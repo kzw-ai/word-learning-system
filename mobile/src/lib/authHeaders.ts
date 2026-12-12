@@ -5,8 +5,22 @@ import { storedGuestId } from './guestIdentity';
 
 const TOKEN_STORAGE_KEY = 'session_token';
 
+// 「Keep me signed in for 7 days」关掉时，token 仅驻留内存，App 冷启后自动失效
+let inMemoryToken: string | null = null;
+let inMemoryUsername: string | null = null;
+
+export const setInMemorySession = (token: string | null, username: string | null = null) => {
+  inMemoryToken = token;
+  inMemoryUsername = username;
+};
+
+export const getInMemoryUsername = (): string | null => inMemoryUsername;
+
 /** 登录用户的 session token；没有则为 null */
-export const getSessionToken = (): Promise<string | null> => getSecure(TOKEN_STORAGE_KEY);
+export const getSessionToken = async (): Promise<string | null> => {
+  if (inMemoryToken) return inMemoryToken;
+  return getSecure(TOKEN_STORAGE_KEY);
+};
 
 /** 未登录访客的 guest id；没有则为 null */
 export const getGuestId = (): Promise<string | null> => storedGuestId();

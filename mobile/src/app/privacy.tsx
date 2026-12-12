@@ -1,5 +1,6 @@
 import { router } from 'expo-router';
-import { ScrollView, StyleSheet, Text, View } from 'react-native';
+import { useCallback, useEffect } from 'react';
+import { BackHandler, ScrollView, StyleSheet, Text, View } from 'react-native';
 import NavBar, { NavButton } from '@/components/NavBar';
 import Screen from '@/components/Screen';
 import { ios, spacing, textStyle } from '@/theme';
@@ -56,13 +57,21 @@ const SECTIONS: { title: string; paragraphs: string[] }[] = [
 
 export default function PrivacyPolicy() {
   const canGoBack = router.canGoBack();
-  const handleBack = () => {
+  const handleBack = useCallback(() => {
     if (canGoBack) {
       router.back();
     } else {
       router.replace('/');
     }
-  };
+  }, [canGoBack]);
+
+  useEffect(() => {
+    const sub = BackHandler.addEventListener('hardwareBackPress', () => {
+      handleBack();
+      return true;
+    });
+    return () => sub.remove();
+  }, [handleBack]);
 
   return (
     <Screen>

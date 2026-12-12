@@ -1,25 +1,46 @@
 // 账号页：登录后从这里退出登录 / 删除账号（Apple 5.1.1(v) 要求 App 内可删账号）。
 import { router } from 'expo-router';
 import { useEffect, useState } from 'react';
-import { Alert, StyleSheet, Text, View } from 'react-native';
+import { Alert, BackHandler, StyleSheet, Text, View } from 'react-native';
 import { FormError } from '@/components/Form';
 import NavBar, { NavButton } from '@/components/NavBar';
 import Screen from '@/components/Screen';
 import SecondaryButton from '@/components/SecondaryButton';
 import SectionHeader from '@/components/SectionHeader';
 import { authenticatedFetch } from '@/lib/authClient';
+import { getInMemoryUsername } from '@/lib/authHeaders';
 import { getSecure } from '@/lib/storage';
 import { useLearningContext } from '@/context/LearningContext';
 import { ios, spacing, textStyle } from '@/theme';
 
 export default function Account() {
-  const { clearAuth } = useLearningContext();
+  const { userId, clearAuth } = useLearningContext();
   const [username, setUsername] = useState('');
   const [signingOut, setSigningOut] = useState(false);
   const [deleting, setDeleting] = useState(false);
   const [deleteError, setDeleteError] = useState<string | null>(null);
 
+  // 未登录访客误入 /account（如深链或凭证过期）时自动转去登录页
   useEffect(() => {
+    if (userId && userId.startsWith('guest_')) {
+      router.replace('/login');
+    }
+  }, [userId]);
+
+  useEffect(() => {
+    const sub = BackHandler.addEventListener('hardwareBackPress', () => {
+      router.replace('/');
+      return true;
+    });
+    return () => sub.remove();
+  }, []);
+
+  useEffect(() => {
+    const mem = getInMemoryUsername();
+    if (mem) {
+      setUsername(mem);
+      return;
+    }
     getSecure('username').then(u => setUsername(u ?? ''));
   }, []);
 
@@ -29,7 +50,7 @@ export default function Account() {
       // 先让服务端凭证失效（失败不阻塞退出，和网页版 useAuth.logout 一致）
       await authenticatedFetch('/api/auth/logout', { method: 'POST' }).catch(() => {});
     } finally {
-      await clearAuth();
+      await clearAuth({ clearLocalUserId: userId });
       router.replace('/');
     }
   };
@@ -41,8 +62,8 @@ export default function Account() {
       const response = await authenticatedFetch('/api/auth/account/delete', { method: 'POST' });
       const result = await response.json();
       if (response.ok && result.success) {
-        // 后端删账号时会一并删 session，这里只需清本地凭证、退回访客身份
-        await clearAuth();
+        // 后端删账号时会一并删 session；清本地凭证、清缓存并轮换新访客 ID，彻底消除删号后残影
+        await clearAuth({ rotateGuest: true, clearLocalUserId: userId });
         router.replace('/');
       } else {
         setDeleteError(
@@ -86,7 +107,7 @@ export default function Account() {
         {deleteError && <FormError message={deleteError} />}
 
         <View style={styles.actions}>
-          <SecondaryButton title="Privacy policy" onPress={() => router.replace('/privacy')} disabled={signingOut || deleting} />
+          <SecondaryButton title="Privacy policy" onPress={() => router.push('/privacy')} disabled={signingOut || deleting} />
           <SecondaryButton title="Sign out" onPress={handleSignOut} loading={signingOut} disabled={deleting} />
           <SecondaryButton title="Delete my account" destructive onPress={confirmDelete} loading={deleting} disabled={signingOut} />
         </View>

@@ -1,10 +1,19 @@
 // 源文件：src/context/LearningContext.tsx（网页版）。RN 版：凭证用 SecureStore，
 // guest id 用 AsyncStorage；去掉 UserSwitcher / 开发期测试用户（App 不需要）。
-import React, { createContext, useCallback, useContext, useEffect, useMemo, useState } from 'react';
-import { ensureGuestId } from '@/lib/guestIdentity';
-import { getSecure, removeSecure, AUTH_KEYS } from '@/lib/storage';
+import React, { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState } from 'react';
+import { AppState } from 'react-native';
+import { ensureGuestId, resetGuestId } from '@/lib/guestIdentity';
+import { getSecure, removeLocal, removeSecure, AUTH_KEYS } from '@/lib/storage';
 import { getDefaultApiBaseUrl, setApiBaseUrl as setApiBaseUrlOverride } from '@/lib/apiClient';
-import { authenticatedFetch } from '@/lib/authClient';
+import { authenticatedFetch, registerUnauthorizedHandler } from '@/lib/authClient';
+import { getSessionToken, setInMemorySession } from '@/lib/authHeaders';
+
+interface ClearAuthOptions {
+  /** 是否同时轮换新的访客 ID（永久删号时启用，避免退回已合并或残留的旧访客态） */
+  rotateGuest?: boolean;
+  /** 可选：同时清掉指定用户的本地学习位置镜像 */
+  clearLocalUserId?: string;
+}
 
 interface LearningContextValue {
   /** 当前身份：登录账号 id，或未登录访客的 guest id。首帧为空（异步读存储）。 */
@@ -14,14 +23,44 @@ interface LearningContextValue {
   setApiBaseUrl: (url: string) => void;
   resetApiBaseUrl: () => void;
   /** 退出登录 / 删除账号后清空本地凭证并退回访客身份 */
-  clearAuth: () => Promise<void>;
+  clearAuth: (options?: ClearAuthOptions) => Promise<void>;
 }
 
 const LearningContext = createContext<LearningContextValue | undefined>(undefined);
 
+const VALIDATE_THROTTLE_MS = 60_000;
+
 export const LearningProvider: React.FC<React.PropsWithChildren<{}>> = ({ children }) => {
   const [userId, setUserIdState] = useState<string>('');
   const [apiBaseUrl, setApiBaseUrlState] = useState<string>(getDefaultApiBaseUrl());
+  const lastValidatedRef = useRef(0);
+  const handlingExpiredRef = useRef(false);
+
+  const clearAuth = useCallback(async (options?: ClearAuthOptions) => {
+    setInMemorySession(null, null);
+    for (const key of AUTH_KEYS) await removeSecure(key);
+    if (options?.clearLocalUserId) {
+      await removeLocal(`learningSession:${options.clearLocalUserId}`);
+    }
+    const nextGuestId = options?.rotateGuest ? await resetGuestId() : await ensureGuestId();
+    setUserIdState(nextGuestId);
+  }, []);
+
+  const validateCurrentToken = useCallback(async () => {
+    const token = await getSessionToken();
+    if (!token) return;
+    lastValidatedRef.current = Date.now();
+    try {
+      const resp = await authenticatedFetch('/api/auth/validate');
+      const result = await resp.json();
+      // 响应较慢时用户可能已重新登录：只清被校验的那个凭证
+      if (result && result.valid === false && (await getSessionToken()) === token) {
+        await clearAuth();
+      }
+    } catch {
+      // 网络失败时保持现状，不因为一次失败就登出
+    }
+  }, [clearAuth]);
 
   useEffect(() => {
     // 启动时确定身份：登录账号（SecureStore 有 token + user_id）> 访客（生成/读 guest id）。
@@ -30,24 +69,40 @@ export const LearningProvider: React.FC<React.PropsWithChildren<{}>> = ({ childr
       const accountId = await getSecure('user_id');
       if (token && accountId) {
         setUserIdState(accountId);
-        // 本地存的登录凭证可能已过期：校验一次，失效就清掉退回访客身份。
-        try {
-          const resp = await authenticatedFetch('/api/auth/validate');
-          const result = await resp.json();
-          // 响应较慢时用户可能已重新登录：只清被校验的那个凭证，
-          // 否则旧凭证的「失效」会把刚登录的新账号清掉（同网页版 src/context/LearningContext.tsx）
-          if (result && result.valid === false && (await getSecure('session_token')) === token) {
-            for (const key of AUTH_KEYS) await removeSecure(key);
-            setUserIdState(await ensureGuestId());
-          }
-        } catch {
-          // 网络失败时保持现状，不因为一次失败就登出
-        }
+        await validateCurrentToken();
       } else {
         setUserIdState(await ensureGuestId());
       }
     })();
-  }, []);
+  }, [validateCurrentToken]);
+
+  // 后台切回前台时复验登录凭证（节流 60 秒），及时处理 7 天过期或异地失效
+  useEffect(() => {
+    const sub = AppState.addEventListener('change', state => {
+      if (state === 'active' && Date.now() - lastValidatedRef.current > VALIDATE_THROTTLE_MS) {
+        void validateCurrentToken();
+      }
+    });
+    return () => sub.remove();
+  }, [validateCurrentToken]);
+
+  // 任意业务请求收到 401（携带过期的 X-Session-Token）时自动退回访客态，避免静默丢记录
+  useEffect(() => {
+    registerUnauthorizedHandler(expiredToken => {
+      if (handlingExpiredRef.current) return;
+      handlingExpiredRef.current = true;
+      (async () => {
+        try {
+          if ((await getSessionToken()) === expiredToken) {
+            await clearAuth();
+          }
+        } finally {
+          handlingExpiredRef.current = false;
+        }
+      })();
+    });
+    return () => registerUnauthorizedHandler(null);
+  }, [clearAuth]);
 
   const setUserId = useCallback((id: string) => {
     const trimmed = id.trim();
@@ -70,12 +125,6 @@ export const LearningProvider: React.FC<React.PropsWithChildren<{}>> = ({ childr
   const resetApiBaseUrl = useCallback(() => {
     setApiBaseUrlState(getDefaultApiBaseUrl());
     setApiBaseUrlOverride(null);
-  }, []);
-
-  const clearAuth = useCallback(async () => {
-    // 清掉 SecureStore 里的凭证，退回访客身份。访客 id 在 AsyncStorage 里，不受影响。
-    for (const key of AUTH_KEYS) await removeSecure(key);
-    setUserIdState(await ensureGuestId());
   }, []);
 
   const value = useMemo<LearningContextValue>(() => ({

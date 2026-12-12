@@ -1,13 +1,14 @@
 // 源文件：pages/login.tsx（网页版）。RN 版：凭证写 SecureStore，跳转用 router.replace。
 import { router } from 'expo-router';
-import { useState } from 'react';
-import { KeyboardAvoidingView, Pressable, ScrollView, StyleSheet, Text, View } from 'react-native';
+import { useEffect, useState } from 'react';
+import { BackHandler, KeyboardAvoidingView, Pressable, ScrollView, StyleSheet, Text, View } from 'react-native';
 import { FormError, FormField, FormSwitch } from '@/components/Form';
 import NavBar, { NavButton } from '@/components/NavBar';
 import PrimaryButton from '@/components/PrimaryButton';
 import Screen from '@/components/Screen';
 import { authenticatedFetch } from '@/lib/authClient';
-import { setSecure } from '@/lib/storage';
+import { setInMemorySession } from '@/lib/authHeaders';
+import { AUTH_KEYS, removeSecure, setSecure } from '@/lib/storage';
 import { useLearningContext } from '@/context/LearningContext';
 import { ios, spacing, textStyle } from '@/theme';
 
@@ -15,9 +16,17 @@ export default function Login() {
   const { setUserId } = useLearningContext();
   const [username, setUsername] = useState('');
   const [password, setPassword] = useState('');
-  const [rememberMe, setRememberMe] = useState(false);
+  const [rememberMe, setRememberMe] = useState(true);
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
+
+  useEffect(() => {
+    const sub = BackHandler.addEventListener('hardwareBackPress', () => {
+      router.replace('/');
+      return true;
+    });
+    return () => sub.remove();
+  }, []);
 
   const handleSubmit = async () => {
     setError(null);
@@ -34,9 +43,16 @@ export default function Login() {
       });
       const result = await response.json();
       if (result.success) {
-        await setSecure('session_token', result.data.session_token);
-        await setSecure('user_id', result.data.user_id);
-        await setSecure('username', result.data.username);
+        if (rememberMe) {
+          setInMemorySession(null, null);
+          await setSecure('session_token', result.data.session_token);
+          await setSecure('user_id', result.data.user_id);
+          await setSecure('username', result.data.username);
+        } else {
+          // 未勾选保持 7 天登录：仅保留内存凭证，冷启后退出登录
+          for (const key of AUTH_KEYS) await removeSecure(key);
+          setInMemorySession(result.data.session_token, result.data.username);
+        }
         setUserId(result.data.user_id);
         router.replace('/');
       } else {
@@ -90,7 +106,7 @@ export default function Login() {
             </Text>
           </Pressable>
 
-          <Pressable style={styles.linkBtn} onPress={() => router.replace('/privacy')} accessibilityRole="link">
+          <Pressable style={styles.linkBtn} onPress={() => router.push('/privacy')} accessibilityRole="link">
             <Text style={styles.linkText}>Privacy policy</Text>
           </Pressable>
         </ScrollView>

@@ -1,23 +1,43 @@
 // 源文件：src/lib/authClient.ts（网页版）。RN 版：去掉 credentials/keepalive（RN 无 cookie 概念），
-// 其余结构照搬。
+// 其余结构照搬，并增加 401 登录过期全局回调避免凭证失效后静默丢记录。
 import { buildApiUrl } from './apiClient';
 import { getAuthHeaders } from './authHeaders';
+
+type UnauthorizedHandler = (expiredToken: string) => void;
+let unauthorizedHandler: UnauthorizedHandler | null = null;
+
+export const registerUnauthorizedHandler = (handler: UnauthorizedHandler | null) => {
+  unauthorizedHandler = handler;
+};
 
 /** 带认证的 fetch：自动加 X-Session-Token / X-Guest-Id 请求头 */
 export async function authenticatedFetch(
   url: string,
   options: RequestInit = {}
 ): Promise<Response> {
+  const authHeaders = await getAuthHeaders();
   const headers: Record<string, string> = {
     'Content-Type': 'application/json',
-    ...(await getAuthHeaders()),
+    ...authHeaders,
     ...((options.headers as Record<string, string>) || {}),
   };
 
-  return fetch(buildApiUrl(url), {
+  const response = await fetch(buildApiUrl(url), {
     ...options,
     headers,
   });
+
+  // 登录凭证过期（401）：通知 LearningContext 清掉失效 token 并回落访客态（登录/注册/删号页自身处理 401）
+  const sentToken = headers['X-Session-Token'];
+  const isAuthEndpoint =
+    url.startsWith('/api/auth/login') ||
+    url.startsWith('/api/auth/register') ||
+    url.startsWith('/api/auth/logout');
+  if (response.status === 401 && sentToken && !isAuthEndpoint) {
+    unauthorizedHandler?.(sentToken);
+  }
+
+  return response;
 }
 
 export async function authenticatedGet(url: string): Promise<Response> {

@@ -2,7 +2,7 @@
 // 存储用 AsyncStorage（卸载即清，重装即新访客）。
 import * as Crypto from 'expo-crypto';
 import AsyncStorage from '@react-native-async-storage/async-storage';
-import { getLocal, setLocal } from './storage';
+import { getLocal, removeLocal, setLocal } from './storage';
 
 /**
  * 未登录访客的身份。每台设备首次启动时生成一个随机 ID，持久保存，
@@ -58,6 +58,15 @@ export const ensureGuestId = async (): Promise<string> => {
     return stored;
   }
   const id = generateGuestId();
+  await setLocal(GUEST_STORAGE_KEY, id);
+  currentGuestId = id;
+  return id;
+};
+
+/** 轮换新的访客 ID（注册合并或永久删号后调用，避免旧访客残留缓存影响新身份） */
+export const resetGuestId = async (): Promise<string> => {
+  const id = generateGuestId();
+  await removeLocal(GUEST_STORAGE_KEY);
   await setLocal(GUEST_STORAGE_KEY, id);
   currentGuestId = id;
   return id;

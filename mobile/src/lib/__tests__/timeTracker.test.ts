@@ -1,3 +1,4 @@
+/* eslint-disable import/first -- jest.mock 必须在 import 之前 */
 import { AppState, type AppStateStatus } from 'react-native';
 import { TimeTracker } from '../timeTracker';
 

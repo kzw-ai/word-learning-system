@@ -1,5 +1,5 @@
 import { router, useFocusEffect } from 'expo-router';
-import { useCallback, useRef, useState } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
 import { Pressable, ScrollView, StyleSheet, Text, useWindowDimensions, View } from 'react-native';
 import Icon, { type IconName } from '@/components/Icon';
 import { NavButton } from '@/components/NavBar';
@@ -26,7 +26,7 @@ const STEPS = ['Chars', 'Word', 'Phrases', 'Sentences', 'Practice'];
 
 export default function HomeScreen() {
   const { userId } = useLearningContext();
-  const { hydrated, session } = useLearningSession();
+  const { hydrated, restored, session } = useLearningSession();
   const [level, setLevel] = useState<Level>(4);
   const levelTouched = useRef(false);
   // 切换等级立刻保存（同网页版）：只改本地的话，点进看板读到的还是服务器上的旧等级。等它存完再跳转
@@ -38,9 +38,18 @@ export default function HomeScreen() {
   const [dueIds, setDueIds] = useState<number[] | null>(null);
   const compact = useWindowDimensions().height < 700;
 
+  // 切换账号 / 退回访客时立刻清掉上一个用户的首页缓存
+  useEffect(() => {
+    levelTouched.current = false;
+    setLastWord(null);
+    setOverview(null);
+    setDueIds(null);
+    setError(false);
+  }, [userId]);
+
   const levelInfo = LEVELS.find(l => l.level === level)!;
   const returning = Boolean(session.wordId);
-  const isGuest = userId.startsWith('guest_');
+  const isGuest = !userId || userId.startsWith('guest_');
 
   // 学过的人：取上次那个词的拼音和释义、到期复习（同复习页的接口）、本级进度（同看板的接口）。回到首页时刷新
   useFocusEffect(
@@ -118,7 +127,7 @@ export default function HomeScreen() {
     try {
       if (!(await levelSaved())) return;
       if (!returning) await saveHskLevel(userId, level);
-      router.push(returning && hasDue ? '/today-review' : '/word-learning-entrance');
+      router.replace(returning && hasDue ? '/today-review' : '/word-learning-entrance');
     } catch {
       setError(true);
     } finally {
@@ -273,8 +282,8 @@ export default function HomeScreen() {
           }
           onPress={handleStart}
           loading={saving}
-          // 学过的人等到期复习取回来再点：按钮文案和去向都看它（取不到按没有到期处理，不会卡住）
-          disabled={!hydrated || (returning && dueIds === null)}
+          // 等本地与服务端状态恢复完毕再放开主按钮，避免老 HSK 3 用户刚登录时误把等级覆盖成 HSK 4
+          disabled={!hydrated || !restored || (returning && dueIds === null)}
         />
       </View>
     </Screen>

@@ -1,18 +1,22 @@
 // 源文件：pages/register.tsx（网页版）。RN 版：跳转用 router.replace。
 import { router } from 'expo-router';
-import { useState } from 'react';
-import { KeyboardAvoidingView, Pressable, ScrollView, StyleSheet, Text, View } from 'react-native';
+import { useEffect, useState } from 'react';
+import { BackHandler, KeyboardAvoidingView, Pressable, ScrollView, StyleSheet, Text, View } from 'react-native';
 import { FormError, FormField } from '@/components/Form';
 import Icon from '@/components/Icon';
 import NavBar, { NavButton } from '@/components/NavBar';
 import PrimaryButton from '@/components/PrimaryButton';
 import Screen from '@/components/Screen';
 import { authenticatedFetch } from '@/lib/authClient';
+import { resetGuestId, storedGuestId } from '@/lib/guestIdentity';
+import { clearLocalSession } from '@/context/LearningSessionContext';
+import { useLearningContext } from '@/context/LearningContext';
 import { ios, spacing, textStyle, warm } from '@/theme';
 
 const LANGUAGES = ['English', 'Español', 'Français', 'Deutsch', '日本語', '한국어'];
 
 export default function Register() {
+  const { setUserId } = useLearningContext();
   const [username, setUsername] = useState('');
   const [email, setEmail] = useState('');
   const [password, setPassword] = useState('');
@@ -21,6 +25,14 @@ export default function Register() {
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [success, setSuccess] = useState(false);
+
+  useEffect(() => {
+    const sub = BackHandler.addEventListener('hardwareBackPress', () => {
+      router.replace('/');
+      return true;
+    });
+    return () => sub.remove();
+  }, []);
 
   const handleSubmit = async () => {
     setError(null);
@@ -51,6 +63,11 @@ export default function Register() {
       });
       const result = await response.json();
       if (result.success) {
+        // 后端已把旧访客记录并入新账号并删除旧访客档：清掉旧访客本地缓存并轮换新访客 ID
+        const mergedGuestId = await storedGuestId();
+        await clearLocalSession(mergedGuestId);
+        const freshGuestId = await resetGuestId();
+        setUserId(freshGuestId);
         setSuccess(true);
       } else {
         setError(result.error || 'Sign-up failed');

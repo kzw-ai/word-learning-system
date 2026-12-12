@@ -2,7 +2,7 @@
 import React, { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState } from 'react';
 import { useLearningContext } from './LearningContext';
 import { fetchLearningState, saveLearningState } from '@/lib/apiClient';
-import { getLocal, setLocal } from '@/lib/storage';
+import { getLocal, removeLocal, setLocal } from '@/lib/storage';
 
 export interface LearningSessionState {
   wordId?: number | null;
@@ -50,6 +50,12 @@ const LearningSessionContext = createContext<LearningSessionContextValue | undef
 
 const storageKeyForUser = (userId: string) => `learningSession:${userId}`;
 
+/** 清理某个用户的本地学习位置镜像（注册并库、退出或永久删号时调用） */
+export const clearLocalSession = async (userId: string | null | undefined) => {
+  if (!userId) return;
+  await removeLocal(storageKeyForUser(userId));
+};
+
 const loadSessionFromStorage = async (userId: string): Promise<LearningSessionState> => {
   try {
     const raw = await getLocal(storageKeyForUser(userId));
@@ -86,7 +92,8 @@ const persistSessionToStorage = async (userId: string, session: LearningSessionS
 export const LearningSessionProvider: React.FC<React.PropsWithChildren<{}>> = ({ children }) => {
   const { userId } = useLearningContext();
   const [session, setSession] = useState<LearningSessionState>(DEFAULT_SESSION);
-  const [hydrated, setHydrated] = useState(false);
+  const [hydratedFor, setHydratedFor] = useState<string | null>(null);
+  const hydrated = Boolean(userId) && hydratedFor === userId;
   const [restoredFor, setRestoredFor] = useState<string | null>(null);
   const restored = Boolean(userId) && restoredFor === userId;
   const [serverStateFor, setServerStateFor] = useState<string | null>(null);
@@ -103,15 +110,22 @@ export const LearningSessionProvider: React.FC<React.PropsWithChildren<{}>> = ({
     }
   }, [userId]);
 
-  // 身份确定后：先读本地，再从服务器取回（较新的覆盖本地），3 秒超时兜底。
+  // 身份确定或切换后：立刻清空旧用户内存态再读本地，再从服务器取回（较新的覆盖本地），3 秒超时兜底。
   useEffect(() => {
-    if (!userId) return;
+    if (!userId) {
+      setSession(DEFAULT_SESSION);
+      setHydratedFor(null);
+      setRestoredFor(null);
+      setServerStateFor(null);
+      return;
+    }
     let cancelled = false;
+    setSession(DEFAULT_SESSION);
     (async () => {
       const localSession = await loadSessionFromStorage(userId);
-      if (cancelled) return;
+      if (cancelled || userIdRef.current !== userId) return;
       setSession(localSession);
-      setHydrated(true);
+      setHydratedFor(userId);
 
       let finished = false;
       const finishRestore = () => {

@@ -14,12 +14,15 @@ jest.mock('../guestIdentity', () => ({
 }));
 
 import * as SecureStore from 'expo-secure-store';
-import { getAuthHeaders } from '../authHeaders';
+import { getAuthHeaders, getInMemoryUsername, setInMemorySession } from '../authHeaders';
+import { authenticatedFetch, registerUnauthorizedHandler } from '../authClient';
 import { storedGuestId } from '../guestIdentity';
 
 describe('getAuthHeaders', () => {
   beforeEach(() => {
     jest.clearAllMocks();
+    setInMemorySession(null, null);
+    registerUnauthorizedHandler(null);
   });
 
   it('有 token 时带 X-Session-Token', async () => {
@@ -43,5 +46,26 @@ describe('getAuthHeaders', () => {
     (SecureStore.getItemAsync as jest.Mock).mockResolvedValue('token123');
     (storedGuestId as jest.Mock).mockResolvedValue('guest_abc123');
     await expect(getAuthHeaders()).resolves.toEqual({ 'X-Session-Token': 'token123' });
+  });
+
+  it('仅内存登录态（未勾选 7 天）优先使用内存 token 与用户名', async () => {
+    (SecureStore.getItemAsync as jest.Mock).mockResolvedValue(null);
+    setInMemorySession('mem_tok', 'alice');
+    await expect(getAuthHeaders()).resolves.toEqual({ 'X-Session-Token': 'mem_tok' });
+    expect(getInMemoryUsername()).toBe('alice');
+  });
+
+  it('业务请求收到 401 时触发过期登录态清理回调', async () => {
+    setInMemorySession('expired_tok', 'alice');
+    const onExpired = jest.fn();
+    registerUnauthorizedHandler(onExpired);
+    const origFetch = globalThis.fetch;
+    globalThis.fetch = jest.fn().mockResolvedValue({ status: 401 }) as any;
+    try {
+      await authenticatedFetch('/api/review/user/u1/due');
+      expect(onExpired).toHaveBeenCalledWith('expired_tok');
+    } finally {
+      globalThis.fetch = origFetch;
+    }
   });
 });

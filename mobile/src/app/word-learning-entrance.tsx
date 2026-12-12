@@ -1,6 +1,6 @@
 import { router, useFocusEffect, useLocalSearchParams } from 'expo-router';
 import { useCallback, useEffect, useState } from 'react';
-import { ActivityIndicator, Pressable, ScrollView, StyleSheet, Text, View, useWindowDimensions } from 'react-native';
+import { ActivityIndicator, BackHandler, Pressable, ScrollView, StyleSheet, Text, View, useWindowDimensions } from 'react-native';
 import Icon from '@/components/Icon';
 import NavBar, { NavButton } from '@/components/NavBar';
 import PrimaryButton from '@/components/PrimaryButton';
@@ -50,8 +50,19 @@ export default function WordLearningEntrance() {
 
   const askedWordId = targetWord?.id ?? DEFAULT_WORD_ID;
 
+  // 安卓实体返回键回首页
+  useEffect(() => {
+    const sub = BackHandler.addEventListener('hardwareBackPress', () => {
+      router.replace('/');
+      return true;
+    });
+    return () => sub.remove();
+  }, []);
+
   useEffect(() => {
     if (!userId || !hydrated) return;
+    setCaughtUp(null);
+    setTargetWord(null);
     // 只有调用方明确把词传过来（地址带 wordId 且和会话一致）才复用，否则一律请求新词。
     // 不能「会话里有 wordId 就直接用」：学完一个词后会话里一直留着它，会把刚学完的词再问一遍。
     if (passedWordId && session.wordId === passedWordId && session.word) {
