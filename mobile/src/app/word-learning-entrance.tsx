@@ -1,16 +1,18 @@
 import { router, useFocusEffect, useLocalSearchParams } from 'expo-router';
 import { useCallback, useEffect, useState } from 'react';
-import { ActivityIndicator, Pressable, StyleSheet, Text, View } from 'react-native';
-import { SafeAreaView } from 'react-native-safe-area-context';
+import { ActivityIndicator, Pressable, ScrollView, StyleSheet, Text, View, useWindowDimensions } from 'react-native';
+import Icon from '@/components/Icon';
+import NavBar, { NavButton } from '@/components/NavBar';
+import PrimaryButton from '@/components/PrimaryButton';
+import Screen from '@/components/Screen';
 import { authenticatedFetch, sendRecommendationFeedback } from '@/lib/authClient';
 import { formatReviewTime } from '@/lib/reviewTime';
 import { useLearningContext } from '@/context/LearningContext';
 import { useLearningSession } from '@/context/LearningSessionContext';
 import { useComprehensiveTracking } from '@/hooks/useTimeTracking';
-import { colors, fontSize, radius, buttonHeight, spacing } from '@/theme';
+import { hanzi, ios, spacing, textStyle, warm } from '@/theme';
 
 const DEFAULT_WORD_ID = 1;
-const DEFAULT_WORD_NAME = '发生';
 
 const learningOptions = [
   { value: 'A', module: 'character', path: '/character-learning', label: 'Characters', text: 'I have never seen this word.' },
@@ -25,9 +27,14 @@ export default function WordLearningEntrance() {
   const { session, hydrated, updateSession } = useLearningSession();
   const [targetWord, setTargetWord] = useState<{ id: number; word: string; recommendationId?: number } | null>(null);
   const [settled, setSettled] = useState(false);
+  // 推荐接口失败：词卡里说明，底部主按钮换成「Try again」（以前停在默认词「发生」上，Continue 点了没反应）
+  const [loadFailed, setLoadFailed] = useState(false);
+  const [reloadKey, setReloadKey] = useState(0);
   const [selected, setSelected] = useState('');
   const [submitting, setSubmitting] = useState(false);
   const [caughtUp, setCaughtUp] = useState<{ nextReviewAt: string | null } | null>(null);
+  // 小屏（iPhone SE）收紧词卡和选项行高：五个选项和 Continue 一屏放下
+  const compact = useWindowDimensions().height < 700;
 
   // 页面重新获得焦点时复位「提交中」状态：防止上一轮 setSubmitting(true) 后跳转未完成，
   // 回来时按钮一直转圈、发不出请求（网页版换页整页重载，RN 不会）。
@@ -57,20 +64,24 @@ export default function WordLearningEntrance() {
     }
     // 请求推荐引擎（新词）；处理「全部学完」（all_caught_up）
     let cancelled = false;
+    setSettled(false);
+    setLoadFailed(false);
     const context = encodeURIComponent(JSON.stringify({ new_only: true }));
     authenticatedFetch(`/api/adaptive/recommendation/${userId}?context=${context}`, { cache: 'no-cache' })
       .then(resp => resp.json())
       .then(result => {
-        if (cancelled || !result.success || !result.data) return;
-        const { word_id, word, recommendationId, type, next_review_at } = result.data;
+        if (cancelled) return;
+        const { word_id, word, recommendationId, type, next_review_at } = (result.success && result.data) || {};
         if (word_id && word) {
           setTargetWord({ id: word_id, word, recommendationId });
         } else if (type === 'all_caught_up') {
           setCaughtUp({ nextReviewAt: next_review_at ?? null });
+        } else {
+          setLoadFailed(true);
         }
       })
       .catch(() => {
-        /* 拉取失败保持默认词，不阻塞流程 */
+        if (!cancelled) setLoadFailed(true);
       })
       .finally(() => {
         if (!cancelled) setSettled(true);
@@ -78,7 +89,7 @@ export default function WordLearningEntrance() {
     return () => {
       cancelled = true;
     };
-  }, [userId, hydrated, passedWordId]);
+  }, [userId, hydrated, passedWordId, reloadKey]);
 
   useEffect(() => {
     setSelected(session.wordId === askedWordId ? session.vksLevel ?? '' : '');
@@ -132,47 +143,64 @@ export default function WordLearningEntrance() {
     router.replace(resolvedPath as any);
   };
 
-  const displayWord = targetWord?.word ?? DEFAULT_WORD_NAME;
 
   return (
-    <SafeAreaView style={styles.safe}>
-      <View style={styles.container}>
-        <View style={styles.header}>
-          <Pressable style={styles.headerBtn} onPress={() => router.replace('/learning-dashboard')}>
-            <Text style={styles.headerBtnText}>← Dashboard</Text>
-          </Pressable>
-          <Text style={styles.headerTitle}>Self-check</Text>
-          <Pressable style={styles.headerBtn} onPress={() => router.replace('/today-review')}>
-            <Text style={styles.headerBtnText}>Review →</Text>
-          </Pressable>
-        </View>
+    <Screen>
+      <NavBar
+        title="Self-check"
+        left={<NavButton label="Dashboard" direction="back" onPress={() => router.replace('/learning-dashboard')} />}
+        right={<NavButton label="Review" direction="forward" onPress={() => router.replace('/today-review')} />}
+      />
 
-        {caughtUp ? (
-          <View style={styles.caughtUpCard}>
-            <Text style={styles.caughtUpTitle}>You’re all caught up</Text>
-            <Text style={styles.caughtUpText}>
-              {caughtUp.nextReviewAt
-                ? `Your next review is ${formatReviewTime(caughtUp.nextReviewAt)}.`
-                : 'There are no new words to learn right now.'}
-            </Text>
+      {caughtUp ? (
+        <>
+          <View style={[styles.content, styles.flex]}>
+            <View style={styles.caughtUpCard}>
+              {/* 学完是成就：暖橙色图标 */}
+              <Icon name="done" size={44} color={warm.icon} />
+              <Text style={styles.caughtUpTitle}>You’re all caught up</Text>
+              <Text style={styles.caughtUpText}>
+                {caughtUp.nextReviewAt
+                  ? `Your next review is ${formatReviewTime(caughtUp.nextReviewAt)}.`
+                  : 'There are no new words to learn right now.'}
+              </Text>
+            </View>
           </View>
-        ) : (
-          <>
-            <View style={styles.card}>
+          <View style={styles.footer}>
+            <PrimaryButton title="See my progress" onPress={() => router.replace('/learning-dashboard')} />
+          </View>
+        </>
+      ) : (
+        <>
+          <ScrollView style={styles.flex} contentContainerStyle={[styles.content, compact && styles.contentCompact]}>
+            {/* 要自评的词是主角：黑色大字放在白卡中间 */}
+            <View style={[styles.card, compact && styles.cardCompact]}>
               <Text style={styles.cardLabel}>New word</Text>
-              <View style={styles.wordBox}>
-                <Text style={styles.wordText}>{displayWord}</Text>
-              </View>
+              {targetWord ? (
+                <Text style={[styles.wordText, compact && styles.wordTextCompact]} numberOfLines={1} adjustsFontSizeToFit minimumFontScale={0.5}>
+                  {targetWord.word}
+                </Text>
+              ) : (
+                // 推荐的词还没到：占住大字的高度转圈，不先画一个默认词再跳成别的
+                <View style={[styles.wordPlaceholder, compact && styles.wordPlaceholderCompact]}>
+                  {loadFailed ? (
+                    <Text style={styles.loadError}>Couldn’t load a new word. Check your connection and try again.</Text>
+                  ) : (
+                    <ActivityIndicator color={ios.secondaryLabel} />
+                  )}
+                </View>
+              )}
               <Text style={styles.question}>How well do you know this word?</Text>
             </View>
 
-            <View style={styles.options}>
+            {/* 五个选项带 1 到 5 序号，一眼看得出有几项；选中样式同练习题的选项 */}
+            <View style={[styles.options, compact && styles.optionsCompact]} accessibilityRole="radiogroup">
               {learningOptions.map((option, index) => {
                 const active = selected === option.value;
                 return (
                   <Pressable
                     key={option.value}
-                    style={[styles.option, active && styles.optionActive]}
+                    style={[styles.option, compact && styles.optionCompact, active && styles.optionActive]}
                     onPress={() => setSelected(option.value)}
                     accessibilityRole="radio"
                     accessibilityState={{ selected: active }}
@@ -180,105 +208,83 @@ export default function WordLearningEntrance() {
                     <View style={[styles.optionBadge, active && styles.optionBadgeActive]}>
                       <Text style={[styles.optionBadgeText, active && styles.optionBadgeTextActive]}>{index + 1}</Text>
                     </View>
-                    <Text style={[styles.optionText, active && styles.optionTextActive]}>{option.text}</Text>
+                    <Text style={styles.optionText}>{option.text}</Text>
                   </Pressable>
                 );
               })}
             </View>
+          </ScrollView>
 
-            <Pressable
-              style={[styles.continueBtn, (!selected || submitting) && styles.continueBtnDisabled]}
-              onPress={handleContinue}
-              disabled={!selected || submitting}
-            >
-              {submitting ? (
-                <ActivityIndicator color="#fff" />
-              ) : (
-                <Text style={styles.continueText}>CONTINUE</Text>
-              )}
-            </Pressable>
-          </>
-        )}
-      </View>
-    </SafeAreaView>
+          <View style={styles.footer}>
+            {loadFailed && !targetWord ? (
+              <PrimaryButton title="Try again" onPress={() => setReloadKey(k => k + 1)} />
+            ) : (
+              <PrimaryButton title="Continue" onPress={handleContinue} disabled={!selected || !targetWord} loading={submitting} />
+            )}
+          </View>
+        </>
+      )}
+    </Screen>
   );
 }
 
 const styles = StyleSheet.create({
-  safe: { flex: 1, backgroundColor: colors.bgStart },
-  container: { flex: 1, paddingHorizontal: 20, paddingVertical: spacing.lg, gap: spacing.lg },
-  header: { flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center' },
-  headerBtn: {
-    minHeight: buttonHeight.min, paddingHorizontal: spacing.md, borderRadius: radius.lg,
-    backgroundColor: colors.white, borderWidth: 1, borderColor: colors.border,
-    alignItems: 'center', justifyContent: 'center',
-  },
-  headerBtnText: { fontSize: fontSize.body, fontWeight: '600', color: colors.primaryDark },
-  headerTitle: { fontSize: fontSize.xl, fontWeight: '800', color: colors.text },
+  flex: { flex: 1 },
+  content: { paddingHorizontal: spacing.xl, paddingTop: spacing.lg, paddingBottom: spacing.lg, gap: spacing.lg },
+  contentCompact: { paddingTop: spacing.sm, gap: spacing.md },
   card: {
-    backgroundColor: colors.white,
-    borderRadius: radius['3xl'],
-    borderWidth: 1,
-    borderColor: colors.primaryBorder,
-    padding: spacing.xl,
-    alignItems: 'center',
-    gap: spacing.md,
-  },
-  cardLabel: { fontSize: fontSize.body, fontWeight: '600', color: colors.primary },
-  caughtUpCard: {
-    backgroundColor: colors.white, borderRadius: radius['3xl'], borderWidth: 1, borderColor: colors.primaryBorder,
-    padding: spacing.xl, gap: spacing.sm, alignItems: 'center',
-  },
-  caughtUpTitle: { fontSize: fontSize.lg, fontWeight: '700', color: colors.text },
-  caughtUpText: { fontSize: fontSize.base, color: colors.textMuted, textAlign: 'center' },
-  wordBox: {
+    backgroundColor: ios.surface,
+    borderRadius: 22,
+    paddingVertical: spacing['2xl'],
     paddingHorizontal: spacing.xl,
-    paddingVertical: spacing.sm,
-    borderRadius: radius.xl,
-    backgroundColor: colors.primaryBg,
-    borderWidth: 1,
-    borderColor: colors.primaryBorder,
+    alignItems: 'center',
+    gap: spacing.sm,
   },
-  wordText: { fontSize: fontSize['3xl'], fontWeight: '800', color: colors.text },
-  question: { fontSize: fontSize.base, fontWeight: '600', color: colors.textStrong },
+  cardCompact: { paddingVertical: spacing.lg, gap: spacing.xs },
+  cardLabel: { ...textStyle.subheadline, fontWeight: '600', color: ios.secondaryLabel },
+  wordText: { fontSize: 56, lineHeight: 68, color: ios.label, ...hanzi },
+  wordTextCompact: { fontSize: 44, lineHeight: 54 },
+  wordPlaceholder: { height: 68, alignItems: 'center', justifyContent: 'center' },
+  wordPlaceholderCompact: { height: 54 },
+  loadError: { ...textStyle.subheadline, color: ios.red, textAlign: 'center' },
+  question: { ...textStyle.headline, color: ios.label, textAlign: 'center' },
+  caughtUpCard: {
+    backgroundColor: ios.surface,
+    borderRadius: 22,
+    padding: spacing['2xl'],
+    gap: spacing.sm,
+    alignItems: 'center',
+  },
+  caughtUpTitle: { ...textStyle.title2, color: ios.label, marginTop: spacing.xs },
+  caughtUpText: { ...textStyle.body, color: ios.secondaryLabel, textAlign: 'center' },
   options: { gap: spacing.sm },
+  optionsCompact: { gap: 6 },
+  // 所有选项都留 2pt 透明边框，选中时只换颜色，行高不跳（同练习页）
   option: {
     flexDirection: 'row',
     alignItems: 'center',
     gap: spacing.md,
     paddingHorizontal: spacing.lg,
     paddingVertical: spacing.md,
-    borderRadius: radius.xl,
-    borderWidth: 1,
-    borderColor: colors.border,
-    backgroundColor: colors.white,
-    minHeight: buttonHeight.lg,
+    borderRadius: 16,
+    borderWidth: 2,
+    borderColor: 'transparent',
+    backgroundColor: ios.surface,
+    minHeight: 56,
   },
-  optionActive: {
-    backgroundColor: colors.primaryBg,
-    borderColor: colors.primary,
-  },
+  optionCompact: { minHeight: 48, paddingVertical: spacing.sm },
+  optionActive: { borderColor: ios.tint, backgroundColor: ios.tintBg },
   optionBadge: {
     width: 28,
     height: 28,
     borderRadius: 14,
-    backgroundColor: '#f1f5f9',
+    backgroundColor: ios.fill,
     alignItems: 'center',
     justifyContent: 'center',
   },
-  optionBadgeActive: { backgroundColor: colors.primary },
-  optionBadgeText: { fontSize: fontSize.body, fontWeight: '700', color: colors.textMuted },
-  optionBadgeTextActive: { color: colors.white },
-  optionText: { flex: 1, fontSize: fontSize.body, fontWeight: '500', color: colors.textStrong, lineHeight: 20 },
-  optionTextActive: { color: colors.primaryDeep, fontWeight: '600' },
-  continueBtn: {
-    marginTop: 'auto',
-    minHeight: buttonHeight.xl,
-    borderRadius: radius.xl,
-    backgroundColor: colors.primary,
-    alignItems: 'center',
-    justifyContent: 'center',
-  },
-  continueBtnDisabled: { backgroundColor: colors.border },
-  continueText: { fontSize: fontSize.base, fontWeight: '700', color: colors.white, letterSpacing: 1 },
+  optionBadgeActive: { backgroundColor: ios.tint },
+  optionBadgeText: { fontSize: 15, fontWeight: '700', color: ios.secondaryLabel, fontVariant: ['tabular-nums'] },
+  optionBadgeTextActive: { color: '#ffffff' },
+  optionText: { flex: 1, ...textStyle.callout, fontWeight: '500', color: ios.label },
+  footer: { paddingHorizontal: spacing.xl, paddingVertical: spacing.sm },
 });

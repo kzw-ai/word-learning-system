@@ -1,13 +1,13 @@
 // 源文件：components/learning/StepProgress.tsx（网页版）。RN 版：Tailwind → StyleSheet + theme。
 import React from 'react';
 import { Pressable, StyleSheet, Text, View } from 'react-native';
-import { colors, fontSize } from '@/theme';
+import { fontSize, ios } from '@/theme';
 
 const STEPS = [
   { key: 'character', label: 'Chars' },
   { key: 'word', label: 'Word' },
   { key: 'collocation', label: 'Phrases' },
-  { key: 'sentence', label: 'Sentence' },
+  { key: 'sentence', label: 'Sentences' },
   { key: 'exercise', label: 'Practice' },
 ] as const;
 
@@ -35,19 +35,22 @@ export default function StepProgress({ current, entry, skipCharacter = false, on
         const active = index === currentIndex;
         const state = active ? 'current' : done ? 'done' : skipped ? 'skipped' : 'not started';
 
-        const labelColor = active
-          ? colors.primaryDeep
-          : done
-            ? colors.primary
-            : skipped
-              ? colors.textFaint
-              : colors.textMuted;
-        const labelWeight = active || done || !skipped ? '600' : '400';
-        const barColor = active ? colors.primary : done ? '#a5b4fc' : skipped ? '#f1f5f9' : '#e2e8f0';
+        // 单色：当前步骤黑字加粗、深色细线；做完的中灰线；没到的二级灰字、浅灰线；跳过的三级灰
+        const labelColor = active ? ios.label : skipped ? ios.tertiaryLabel : ios.secondaryLabel;
+        const labelWeight = active ? '700' : '500';
+        const barColor = active ? ios.label : done ? '#c7c7cc' : skipped ? '#ececf1' : ios.fill;
 
         const content = (
           <>
-            <Text style={[styles.label, { color: labelColor, fontWeight: labelWeight }]}>{step.label}</Text>
+            {/* 当前一步是粗体，小屏（iPhone SE）上「Sentence」会折成两行：限一行，放不下时略缩小 */}
+            <Text
+              style={[styles.label, { color: labelColor, fontWeight: labelWeight }]}
+              numberOfLines={1}
+              adjustsFontSizeToFit
+              minimumFontScale={0.8}
+            >
+              {step.label}
+            </Text>
             <View style={[styles.bar, { backgroundColor: barColor }]} />
           </>
         );
@@ -87,5 +90,5 @@ const styles = StyleSheet.create({
     borderRadius: 8,
   },
   label: { fontSize: fontSize.body, lineHeight: 20 },
-  bar: { height: 4, width: '100%', borderRadius: 999 },
+  bar: { height: 3, width: '100%', borderRadius: 999 },
 });

@@ -2,7 +2,6 @@
 import { router, useLocalSearchParams } from 'expo-router';
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { ActivityIndicator, BackHandler, Pressable, ScrollView, StyleSheet, Text, View } from 'react-native';
-import { SafeAreaView } from 'react-native-safe-area-context';
 import * as Crypto from 'expo-crypto';
 import { authenticatedFetch, authenticatedPost } from '@/lib/authClient';
 import type { ConfusablePair, ContrastQuestion } from '@/lib/types';
@@ -10,7 +9,13 @@ import { afterWordRoute, useLearningSession } from '@/context/LearningSessionCon
 import { useLearningContext } from '@/context/LearningContext';
 import { useTimeTracking } from '@/hooks/useTimeTracking';
 import AudioPlayer from '@/components/AudioPlayer';
-import { colors, fontSize, radius, buttonHeight, spacing } from '@/theme';
+import Icon from '@/components/Icon';
+import NavBar, { NavButton, NavNote } from '@/components/NavBar';
+import PrimaryButton from '@/components/PrimaryButton';
+import Screen from '@/components/Screen';
+import SecondaryButton from '@/components/SecondaryButton';
+import SectionHeader from '@/components/SectionHeader';
+import { hanzi, ios, pinyinColor, spacing, textStyle, warm } from '@/theme';
 
 // 辨析页的英文讲解比学习页长，两次操作之间最多算 180 秒有效时长
 const CONTRAST_IDLE_CAP_SECONDS = 180;
@@ -85,68 +90,75 @@ function ContrastQuiz({ pair }: { pair: ConfusablePair }) {
   const correct = questions.filter((_, i) => isRight(i)).length;
 
   return (
-    <View style={styles.quizCard}>
-      <Text style={styles.quizTitle}>✏️ Check yourself</Text>
-      <Text style={styles.quizHint}>Choose the word that fits each sentence.</Text>
-      {questions.map((q, i) => {
-        const choice = picked[i];
-        return (
-          <View key={i} style={styles.quizQuestion}>
-            <Text style={styles.quizStem}>{q.stem}</Text>
-            <View style={styles.quizOptions}>
-              {q.options.map(option => {
-                const state = !choice || saved[i] === 'stale' ? 'idle'
-                  : option === answerOf(i) ? 'right'
-                  : option === choice ? 'wrong' : 'idle';
-                return (
-                  <Pressable
-                    key={option}
-                    style={[
-                      styles.quizOption,
-                      state === 'right' && styles.quizOptionRight,
-                      state === 'wrong' && styles.quizOptionWrong,
-                    ]}
-                    disabled={!!choice}
-                    onPress={() => choose(i, option)}
-                  >
-                    <Text style={[styles.quizOptionText, state === 'right' && styles.quizOptionTextRight, state === 'wrong' && styles.quizOptionTextWrong]}>
-                      {option}
-                    </Text>
-                  </Pressable>
-                );
-              })}
-            </View>
-            {choice && saved[i] !== 'stale' && (
-              <Text style={[styles.quizResult, isRight(i) ? styles.textCorrect : styles.textWrong]}>
-                {isRight(i) ? 'Correct.' : `Not quite: the answer is ${answerOf(i)}.`}
-              </Text>
-            )}
-            {choice && saved[i] !== 'stale' && q.explanation ? (
-              <Text style={styles.quizExplanation}>{q.explanation}</Text>
-            ) : null}
-            {saved[i] === 'stale' && (
-              <Text style={styles.textWarning}>This question has been updated. Please reload the page.</Text>
-            )}
-            {saved[i] === 'failed' && (
-              <View style={styles.quizFailRow}>
-                <Text style={styles.textWarning}>Your answer wasn’t saved.</Text>
-                <Pressable style={styles.retryBtn} onPress={() => save(i, choice)}>
-                  <Text style={styles.retryBtnText}>Retry</Text>
-                </Pressable>
+    <View style={styles.section}>
+      <SectionHeader title="Check yourself" icon="quiz" />
+      <View style={styles.card}>
+        <Text style={styles.quizHint}>Choose the word that fits each sentence.</Text>
+        {questions.map((q, i) => {
+          const choice = picked[i];
+          const answered = !!choice && saved[i] !== 'stale';
+          return (
+            <View key={i} style={[styles.quizQuestion, i > 0 && styles.quizDivider]}>
+              <Text style={styles.quizStem}>{q.stem}</Text>
+              <View style={styles.quizOptions}>
+                {q.options.map(option => {
+                  const state = !answered ? 'idle' : option === answerOf(i) ? 'right' : option === choice ? 'wrong' : 'idle';
+                  return (
+                    <Pressable
+                      key={option}
+                      style={[
+                        styles.quizOption,
+                        state === 'right' && styles.quizOptionRight,
+                        state === 'wrong' && styles.quizOptionWrong,
+                        answered && state === 'idle' && styles.quizOptionIdle,
+                      ]}
+                      disabled={!!choice}
+                      onPress={() => choose(i, option)}
+                      accessibilityRole="button"
+                      accessibilityState={{ disabled: !!choice, selected: option === choice }}
+                    >
+                      <Text style={[styles.quizOptionText, answered && state === 'idle' && styles.quizOptionTextIdle]}>{option}</Text>
+                      {state === 'right' && <Icon name="correct" size={18} color={ios.green} />}
+                      {state === 'wrong' && <Icon name="wrong" size={18} color={ios.red} />}
+                    </Pressable>
+                  );
+                })}
               </View>
-            )}
+              {/* 结果同练习页：颜色只在图标上，字是黑色 */}
+              {answered && (
+                <View style={styles.quizResultRow}>
+                  <Icon name={isRight(i) ? 'correct' : 'wrong'} size={18} color={isRight(i) ? ios.green : ios.red} />
+                  <Text style={styles.quizResult}>{isRight(i) ? 'Correct.' : `Not quite: the answer is ${answerOf(i)}.`}</Text>
+                </View>
+              )}
+              {answered && q.explanation ? <Text style={styles.quizExplanation}>{q.explanation}</Text> : null}
+              {saved[i] === 'stale' && (
+                <Text style={styles.textWarning}>This question has been updated. Please reload the page.</Text>
+              )}
+              {saved[i] === 'failed' && (
+                <View style={styles.quizFailRow}>
+                  <Text style={[styles.textWarning, styles.flex]}>Your answer wasn’t saved.</Text>
+                  <Pressable style={styles.retryBtn} onPress={() => save(i, choice)} accessibilityRole="button">
+                    <Text style={styles.retryBtnText}>Retry</Text>
+                  </Pressable>
+                </View>
+              )}
+            </View>
+          );
+        })}
+        {allSaved && (
+          <View style={styles.quizScoreRow}>
+            {correct === questions.length && <Icon name="done" size={18} color={warm.icon} />}
+            <Text style={styles.quizScore}>
+              {correct} / {questions.length} correct
+              {correct < questions.length ? '. This pair will come back next time you practise these words.' : '. Well done!'}
+            </Text>
           </View>
-        );
-      })}
-      {allSaved && (
-        <Text style={styles.quizScore}>
-          {correct} / {questions.length} correct
-          {correct < questions.length ? '. This pair will come back next time you practise these words.' : '. Well done!'}
-        </Text>
-      )}
-      {anyStale && (
-        <Text style={styles.textWarning}>Some questions have been updated. Please reload the page to try them again.</Text>
-      )}
+        )}
+        {anyStale && (
+          <Text style={styles.textWarning}>Some questions have been updated. Please reload the page to try them again.</Text>
+        )}
+      </View>
     </View>
   );
 }
@@ -256,98 +268,118 @@ export default function ConfusableWordsPage() {
 
   if (loading) {
     return (
-      <SafeAreaView style={styles.center}>
-        <ActivityIndicator color={colors.primary} />
+      <Screen center>
+        <ActivityIndicator color={ios.secondaryLabel} />
         <Text style={styles.muted}>Loading easily confused words…</Text>
-      </SafeAreaView>
+      </Screen>
     );
   }
 
   if (error) {
     return (
-      <SafeAreaView style={styles.center}>
+      <Screen center>
         <Text style={styles.error}>{error}</Text>
-        <Pressable style={styles.primaryBtn} onPress={loadConfusablePairs}>
-          <Text style={styles.primaryBtnText}>Retry</Text>
-        </Pressable>
-      </SafeAreaView>
+        <SecondaryButton title="Retry" onPress={loadConfusablePairs} style={styles.retryWide} />
+      </Screen>
     );
   }
 
   if (!currentPair) {
     return (
-      <SafeAreaView style={styles.center}>
+      <Screen center>
         <Text style={styles.muted}>No easily confused words yet</Text>
-      </SafeAreaView>
+      </Screen>
     );
   }
 
+  const words = [currentPair.word1, currentPair.word2];
+
   return (
-    <SafeAreaView style={styles.safe}>
-      <View style={styles.header}>
-        <Pressable style={styles.headerBtn} onPress={() => router.replace('/')}>
-          <Text style={styles.headerBtnText}>← Back</Text>
-        </Pressable>
-        <Text style={styles.title}>Easily confused</Text>
-        <View style={styles.headerSpacer} />
-      </View>
-      {pairs.length > 0 && (
-        <Text style={styles.counter}>Pair {currentIndex + 1} of {pairs.length}</Text>
-      )}
+    <Screen>
+      <NavBar
+        title="Easily confused"
+        left={<NavButton label="Home" direction="back" onPress={() => router.replace('/')} />}
+        right={
+          pairs.length > 1 ? (
+            <NavNote accessibilityLabel={`Pair ${currentIndex + 1} of ${pairs.length}`}>
+              {currentIndex + 1} of {pairs.length}
+            </NavNote>
+          ) : null
+        }
+      />
 
-      <ScrollView style={styles.content} contentContainerStyle={styles.contentInner}>
-        {/* 词对比较 */}
+      <ScrollView style={styles.flex} contentContainerStyle={styles.content}>
+        {/* 两个词并排，同样的白卡、同样的黑字（不用两种颜色区分，免得颜色带上对错的意思） */}
         <View style={styles.compareRow}>
-          <View style={[styles.wordCard, styles.wordCardLeft]}>
-            <View style={styles.wordHanziRow}>
-              <Text style={styles.wordHanziLeft}>{currentPair.word1.hanzi ?? currentPair.word1.pinyin}</Text>
-              <AudioPlayer text={currentPair.word1.hanzi ?? currentPair.word1.pinyin} audioUrl={currentPair.word1.audio || undefined} language="zh-CN" />
+          {words.map((w, i) => (
+            <View key={i} style={styles.wordCard}>
+              <View style={styles.wordHanziRow}>
+                <Text style={styles.wordHanzi} numberOfLines={1} adjustsFontSizeToFit minimumFontScale={0.6}>
+                  {w.hanzi ?? w.pinyin}
+                </Text>
+                <AudioPlayer text={w.hanzi ?? w.pinyin} audioUrl={w.audio || undefined} language="zh-CN" />
+              </View>
+              {w.hanzi ? <Text style={styles.wordPinyin}>{w.pinyin}</Text> : null}
+              <Text style={styles.wordDef}>{w.definition}</Text>
             </View>
-            {currentPair.word1.hanzi && <Text style={styles.wordPinyin}>{currentPair.word1.pinyin}</Text>}
-            <Text style={styles.wordDef}>{currentPair.word1.definition}</Text>
-          </View>
-          <View style={[styles.wordCard, styles.wordCardRight]}>
-            <View style={styles.wordHanziRow}>
-              <Text style={styles.wordHanziRight}>{currentPair.word2.hanzi ?? currentPair.word2.pinyin}</Text>
-              <AudioPlayer text={currentPair.word2.hanzi ?? currentPair.word2.pinyin} audioUrl={currentPair.word2.audio || undefined} language="zh-CN" />
-            </View>
-            {currentPair.word2.hanzi && <Text style={styles.wordPinyin}>{currentPair.word2.pinyin}</Text>}
-            <Text style={styles.wordDef}>{currentPair.word2.definition}</Text>
+          ))}
+        </View>
+
+        <View style={styles.section}>
+          <SectionHeader title="Why they get mixed up" icon="reason" />
+          <View style={styles.card}>
+            <Text style={styles.bodyText}>{currentPair.reason}</Text>
           </View>
         </View>
 
-        {/* 混淆原因 */}
-        <View style={[styles.card, styles.reasonCard]}>
-          <Text style={styles.sectionTitleAmber}>💡 Why they get mixed up</Text>
-          <Text style={styles.bodyText}>{currentPair.reason}</Text>
-        </View>
-
-        {/* 显示答案按钮 */}
-        {!showAnswer && (
-          <Pressable style={styles.primaryBtn} onPress={showComparison}>
-            <Text style={styles.primaryBtnText}>See the full comparison</Text>
-          </Pressable>
-        )}
-
-        {/* 详细辨析 */}
         {showAnswer && (
           <>
-            <View style={styles.card}>
-              <Text style={styles.sectionTitle}>📖 The difference</Text>
-              <Text style={styles.bodyText}>{currentPair.difference}</Text>
+            <View style={styles.section}>
+              <SectionHeader title="The difference" icon="difference" />
+              <View style={styles.card}>
+                <Text style={styles.bodyText}>{currentPair.difference}</Text>
+              </View>
             </View>
 
             {currentPair.examples ? (
-              <View style={[styles.card, styles.exampleCard]}>
-                <Text style={styles.sectionTitleGreen}>✏️ Example sentences</Text>
-                <Text style={styles.bodyText}>{currentPair.examples}</Text>
+              <View style={styles.section}>
+                <SectionHeader title="Example sentences" icon="examples" />
+                <View style={styles.card}>
+                  {currentPair.examples
+                    .split('\n')
+                    .map(line => line.trim())
+                    .filter(Boolean)
+                    .map((line, i) => {
+                      const okMatch = /^[✓✔]\s*(.+)$/.exec(line);
+                      const badMatch = /^[✗✘×✕Xx]\s+(.+)$/.exec(line);
+                      if (okMatch || badMatch) {
+                        const isOk = Boolean(okMatch);
+                        const content = okMatch ? okMatch[1] : badMatch![1];
+                        return (
+                          <View key={i} style={[styles.exampleRow, i > 0 && styles.exampleRowDivider]}>
+                            <View style={styles.exampleIcon}>
+                              <Icon name={isOk ? 'correct' : 'wrong'} size={18} color={isOk ? ios.green : ios.red} />
+                            </View>
+                            <Text style={styles.exampleLineText}>{content}</Text>
+                          </View>
+                        );
+                      }
+                      return (
+                        <Text key={i} style={styles.exampleText}>
+                          {line}
+                        </Text>
+                      );
+                    })}
+                </View>
               </View>
             ) : null}
 
             {currentPair.tips ? (
-              <View style={[styles.card, styles.tipCard]}>
-                <Text style={styles.sectionTitleIndigo}>💡 Memory tip</Text>
-                <Text style={styles.bodyText}>{currentPair.tips}</Text>
+              <View style={styles.section}>
+                <SectionHeader title="Memory tip" icon="tip" />
+                <View style={styles.card}>
+                  <Text style={styles.bodyText}>{currentPair.tips}</Text>
+                </View>
               </View>
             ) : null}
 
@@ -355,119 +387,105 @@ export default function ConfusableWordsPage() {
           </>
         )}
 
-        {/* 难度标识 */}
-        <Text style={styles.difficulty}>
+        <Text style={styles.difficulty} accessibilityLabel={`Difficulty ${currentPair.difficulty_level}`}>
           Difficulty {'★'.repeat(currentPair.difficulty_level)}
         </Text>
       </ScrollView>
 
-      {/* Navigation */}
-      {pairs.length > 0 && (
-        <View style={styles.footer}>
-          {fromExercise && (
-            <Pressable
-              style={showAnswer ? styles.primaryBtn : styles.doneBtn}
-              onPress={() => router.replace(afterWordRoute(session) as any)}
-            >
-              <Text style={showAnswer ? styles.primaryBtnText : styles.doneBtnText}>
-                {session.reviewMode ? 'Done · continue reviewing' : 'Done · see my progress'}
-              </Text>
-            </Pressable>
-          )}
-          <View style={styles.navRow}>
-            <Pressable
-              style={[styles.navBtn, currentIndex === 0 && styles.navBtnDisabled]}
-              onPress={handlePrevious}
-              disabled={currentIndex === 0}
-            >
-              <Text style={styles.navBtnText}>← Previous pair</Text>
-            </Pressable>
-            <Pressable
-              style={[styles.navBtn, currentIndex === pairs.length - 1 && styles.navBtnDisabled]}
-              onPress={handleNext}
-              disabled={currentIndex === pairs.length - 1}
-            >
-              <Text style={styles.navBtnText}>Next pair →</Text>
-            </Pressable>
+      {/* 底栏：一个主按钮（没展开时是「See the full comparison」，展开后从练习进来的是「Done」），上一对、下一对是单色文字按钮 */}
+      <View style={styles.footer}>
+        {!showAnswer ? (
+          <PrimaryButton title="See the full comparison" onPress={showComparison} />
+        ) : fromExercise ? (
+          <PrimaryButton
+            title={session.reviewMode ? 'Done · continue reviewing' : 'Done · see my progress'}
+            onPress={() => router.replace(afterWordRoute(session) as any)}
+          />
+        ) : null}
+        {/* 从练习流程进来时只专注当前这一对，不显示上一对/下一对避免把学习者带离主线 */}
+        {((!fromExercise && pairs.length > 1) || (fromExercise && !showAnswer)) && (
+          <View style={[styles.navRow, (fromExercise || pairs.length <= 1) && styles.navRowCenter]}>
+            {!fromExercise && pairs.length > 1 && (
+              <NavButton label="Previous" direction="back" onPress={handlePrevious} disabled={currentIndex === 0} accessibilityLabel="Previous pair" />
+            )}
+            {/* 从练习进来、还没展开：可以不看对比直接离开（同改版前的「Done」次要按钮） */}
+            {fromExercise && !showAnswer && (
+              <NavButton
+                label="Skip"
+                onPress={() => router.replace(afterWordRoute(session) as any)}
+                accessibilityLabel={session.reviewMode ? 'Skip and continue reviewing' : 'Skip and see my progress'}
+              />
+            )}
+            {!fromExercise && pairs.length > 1 && (
+              <NavButton
+                label="Next"
+                direction="forward"
+                onPress={handleNext}
+                disabled={currentIndex === pairs.length - 1}
+                accessibilityLabel="Next pair"
+              />
+            )}
           </View>
-        </View>
-      )}
-    </SafeAreaView>
+        )}
+      </View>
+    </Screen>
   );
 }
 
 const styles = StyleSheet.create({
-  safe: { flex: 1, backgroundColor: colors.bgStart },
-  center: { flex: 1, backgroundColor: colors.bgStart, alignItems: 'center', justifyContent: 'center', gap: spacing.md, paddingHorizontal: spacing.xl },
-  header: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', paddingHorizontal: spacing.xl, paddingVertical: spacing.md },
-  headerBtn: {
-    minHeight: buttonHeight.min, paddingHorizontal: spacing.md, borderRadius: radius.lg,
-    backgroundColor: colors.white, borderWidth: 1, borderColor: colors.border, alignItems: 'center', justifyContent: 'center',
-  },
-  headerBtnText: { fontSize: fontSize.body, fontWeight: '600', color: colors.primaryDark },
-  title: { fontSize: fontSize.xl, fontWeight: '800', color: colors.text },
-  headerSpacer: { width: 76 },
-  counter: { fontSize: fontSize.body, fontWeight: '600', color: colors.textMuted, textAlign: 'center', marginBottom: spacing.sm },
-  content: { flex: 1 },
-  contentInner: { paddingHorizontal: spacing.xl, paddingBottom: spacing.lg, gap: spacing.md },
+  flex: { flex: 1 },
+  muted: { ...textStyle.subheadline, color: ios.secondaryLabel, textAlign: 'center' },
+  error: { ...textStyle.subheadline, color: ios.red, textAlign: 'center' },
+  retryWide: { alignSelf: 'stretch' },
+  content: { paddingHorizontal: spacing.xl, paddingTop: spacing.md, paddingBottom: spacing.xl, gap: spacing.xl },
+  section: { gap: spacing.sm },
+  card: { backgroundColor: ios.surface, borderRadius: 16, padding: spacing.lg, gap: spacing.md },
   compareRow: { flexDirection: 'row', gap: spacing.md },
-  wordHanziRow: { flexDirection: 'row', alignItems: 'center', gap: spacing.sm },
-  wordCard: { flex: 1, padding: spacing.lg, borderRadius: radius.xl, borderWidth: 1, gap: spacing.xs },
-  wordCardLeft: { backgroundColor: colors.white, borderLeftWidth: 4, borderLeftColor: colors.primary, borderColor: colors.border },
-  wordCardRight: { backgroundColor: colors.white, borderLeftWidth: 4, borderLeftColor: '#34d399', borderColor: colors.border },
-  wordHanziLeft: { fontSize: fontSize.xl, fontWeight: '800', color: colors.primaryDark },
-  wordHanziRight: { fontSize: fontSize.xl, fontWeight: '800', color: '#047857' },
-  wordPinyin: { fontSize: fontSize.body, color: colors.textFaint },
-  wordDef: { fontSize: fontSize.body, color: colors.textMuted, lineHeight: 20 },
-  card: { backgroundColor: colors.white, borderRadius: radius.xl, borderWidth: 1, borderColor: colors.border, padding: spacing.lg, gap: spacing.sm },
-  reasonCard: { backgroundColor: '#fffbeb', borderColor: '#fde68a' },
-  exampleCard: { backgroundColor: '#ecfdf5', borderColor: '#a7f3d0' },
-  tipCard: { backgroundColor: colors.primaryBg, borderColor: colors.primaryBorder },
-  sectionTitle: { fontSize: fontSize.body, fontWeight: '700', color: colors.textStrong },
-  sectionTitleAmber: { fontSize: fontSize.body, fontWeight: '700', color: colors.amberText },
-  sectionTitleGreen: { fontSize: fontSize.body, fontWeight: '700', color: colors.success },
-  sectionTitleIndigo: { fontSize: fontSize.body, fontWeight: '700', color: colors.primaryDeep },
-  bodyText: { fontSize: fontSize.body, color: colors.textStrong, lineHeight: 22 },
-  quizCard: { backgroundColor: colors.white, borderRadius: radius.xl, borderWidth: 1, borderColor: colors.border, padding: spacing.lg, gap: spacing.md },
-  quizTitle: { fontSize: fontSize.body, fontWeight: '600', color: colors.textStrong },
-  quizHint: { fontSize: fontSize.body, color: colors.textFaint },
+  wordCard: { flex: 1, backgroundColor: ios.surface, borderRadius: 16, padding: spacing.lg, gap: 4 },
+  wordHanziRow: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', gap: spacing.xs },
+  wordHanzi: { fontSize: 30, color: ios.label, flexShrink: 1, ...hanzi },
+  wordPinyin: { fontSize: 17, fontWeight: '500', color: pinyinColor },
+  wordDef: { ...textStyle.subheadline, color: ios.secondaryLabel, marginTop: 2 },
+  bodyText: { ...textStyle.callout, color: ios.label },
+  // 例句用楷体；原因、区别、提示是讲解，用系统字体（教材惯例：例句楷体，讲解正文）
+  exampleText: { ...textStyle.body, lineHeight: 28, color: ios.label, ...hanzi },
+  exampleRow: { flexDirection: 'row', alignItems: 'flex-start', gap: spacing.sm },
+  exampleRowDivider: { borderTopWidth: StyleSheet.hairlineWidth, borderTopColor: ios.separator, paddingTop: spacing.md },
+  exampleIcon: { paddingTop: 4 },
+  exampleLineText: { flex: 1, ...textStyle.body, lineHeight: 26, color: ios.label, ...hanzi },
+  quizHint: { ...textStyle.subheadline, color: ios.secondaryLabel },
   quizQuestion: { gap: spacing.sm },
-  quizStem: { fontSize: fontSize.base, color: colors.text, lineHeight: 24 },
+  quizDivider: { borderTopWidth: StyleSheet.hairlineWidth, borderTopColor: ios.separator, paddingTop: spacing.md },
+  quizStem: { ...textStyle.body, color: ios.label, ...hanzi },
   quizOptions: { flexDirection: 'row', gap: spacing.sm },
+  // 选项同练习页：灰底（白卡里），判题后对的浅绿底、错的浅红底，字仍是黑色
   quizOption: {
-    flex: 1, minHeight: buttonHeight.lg, borderRadius: radius.xl, borderWidth: 2, borderColor: colors.primaryBorder,
-    backgroundColor: colors.white, alignItems: 'center', justifyContent: 'center', paddingHorizontal: spacing.md,
+    flex: 1,
+    minHeight: 48,
+    borderRadius: 14,
+    backgroundColor: ios.groupedBg,
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'center',
+    gap: 6,
+    paddingHorizontal: spacing.md,
   },
-  quizOptionRight: { borderColor: colors.success, backgroundColor: colors.successBg },
-  quizOptionWrong: { borderColor: colors.danger, backgroundColor: colors.dangerBg },
-  quizOptionText: { fontSize: fontSize.lg, fontWeight: '700', color: colors.text },
-  quizOptionTextRight: { color: colors.success },
-  quizOptionTextWrong: { color: colors.dangerText },
-  quizResult: { fontSize: fontSize.body, fontWeight: '600' },
-  textCorrect: { color: colors.success },
-  textWrong: { color: colors.dangerText },
-  quizExplanation: { fontSize: fontSize.body, color: colors.textMuted, lineHeight: 20 },
-  textWarning: { fontSize: fontSize.body, color: colors.warning },
+  quizOptionRight: { backgroundColor: ios.greenBg },
+  quizOptionWrong: { backgroundColor: ios.redBg },
+  quizOptionIdle: {},
+  quizOptionText: { fontSize: 19, color: ios.label, ...hanzi },
+  quizOptionTextIdle: { color: ios.tertiaryLabel },
+  quizResultRow: { flexDirection: 'row', alignItems: 'center', gap: 6 },
+  quizResult: { ...textStyle.subheadline, fontWeight: '600', color: ios.label, flex: 1 },
+  quizExplanation: { ...textStyle.subheadline, color: ios.secondaryLabel },
+  textWarning: { ...textStyle.subheadline, color: ios.secondaryLabel },
   quizFailRow: { flexDirection: 'row', alignItems: 'center', gap: spacing.sm },
-  retryBtn: { minHeight: buttonHeight.min, paddingHorizontal: spacing.md, borderRadius: radius.lg, backgroundColor: colors.primaryBg, alignItems: 'center', justifyContent: 'center' },
-  retryBtnText: { fontSize: fontSize.body, fontWeight: '600', color: colors.primaryDark },
-  quizScore: { fontSize: fontSize.body, fontWeight: '600', color: colors.textStrong },
-  difficulty: { fontSize: fontSize.body, color: colors.textMuted, textAlign: 'center' },
-  footer: {
-    paddingHorizontal: spacing.xl, paddingVertical: spacing.md,
-    backgroundColor: colors.bgEnd, borderTopWidth: 1, borderTopColor: colors.border, gap: spacing.sm,
-  },
-  primaryBtn: { minHeight: buttonHeight.xl, borderRadius: radius.xl, backgroundColor: colors.primary, alignItems: 'center', justifyContent: 'center' },
-  primaryBtnText: { fontSize: fontSize.base, fontWeight: '700', color: colors.white, letterSpacing: 1 },
-  doneBtn: { minHeight: buttonHeight.xl, borderRadius: radius.xl, backgroundColor: colors.white, borderWidth: 1, borderColor: colors.border, alignItems: 'center', justifyContent: 'center' },
-  doneBtnText: { fontSize: fontSize.base, fontWeight: '600', color: colors.primaryDark },
-  navRow: { flexDirection: 'row', gap: spacing.md },
-  navBtn: {
-    flex: 1, minHeight: buttonHeight.lg, borderRadius: radius.xl, backgroundColor: colors.white, borderWidth: 1, borderColor: colors.border,
-    alignItems: 'center', justifyContent: 'center',
-  },
-  navBtnDisabled: { opacity: 0.4 },
-  navBtnText: { fontSize: fontSize.body, fontWeight: '600', color: colors.textStrong },
-  muted: { fontSize: fontSize.body, color: colors.textFaint, textAlign: 'center' },
-  error: { fontSize: fontSize.body, color: colors.dangerText, textAlign: 'center', marginBottom: spacing.md },
+  retryBtn: { minHeight: 36, paddingHorizontal: spacing.lg, borderRadius: 18, backgroundColor: ios.tintBg, alignItems: 'center', justifyContent: 'center' },
+  retryBtnText: { fontSize: 15, fontWeight: '600', color: ios.tint },
+  quizScoreRow: { flexDirection: 'row', alignItems: 'flex-start', gap: 6 },
+  quizScore: { ...textStyle.subheadline, fontWeight: '600', color: ios.label, flex: 1 },
+  difficulty: { ...textStyle.subheadline, color: ios.secondaryLabel, textAlign: 'center' },
+  footer: { paddingHorizontal: spacing.xl, paddingTop: spacing.sm, paddingBottom: spacing.xs, gap: 2 },
+  navRow: { flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center' },
+  navRowCenter: { justifyContent: 'center' },
 });

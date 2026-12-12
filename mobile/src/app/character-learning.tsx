@@ -1,14 +1,16 @@
-import { useEffect } from 'react';
-import { Pressable, StyleSheet, Text, View } from 'react-native';
+import { router } from 'expo-router';
+import { useEffect, useState } from 'react';
+import { StyleSheet, Text, View } from 'react-native';
 import LearningScreen from '@/components/LearningScreen';
 import StrokeOrderAnimation from '@/components/StrokeOrderAnimation';
 import AudioPlayer from '@/components/AudioPlayer';
+import PrimaryButton from '@/components/PrimaryButton';
 import { useWordData } from '@/hooks/useWordData';
 import { useLearningContext } from '@/context/LearningContext';
 import { useLearningSession } from '@/context/LearningSessionContext';
 import { isSingleCharacter, useLearningNavigation } from '@/hooks/useLearningNavigation';
 import { useComprehensiveTracking } from '@/hooks/useTimeTracking';
-import { colors, fontSize, radius, buttonHeight, spacing } from '@/theme';
+import { ios, pinyinColor, spacing, textStyle } from '@/theme';
 
 export default function CharacterLearning() {
   const { userId } = useLearningContext();
@@ -16,6 +18,12 @@ export default function CharacterLearning() {
   const { word, loading, error } = useWordData({ initialWordId: session.wordId ?? undefined });
   const singleChar = isSingleCharacter(word);
   const { previous, next, goTo } = useLearningNavigation('character', { skipCharacter: singleChar });
+  // 多字词的笔顺动画依次播放：播完第 1 个字再触发第 2 个字
+  const [playUpTo, setPlayUpTo] = useState(0);
+
+  useEffect(() => {
+    setPlayUpTo(0);
+  }, [word?.id]);
 
   const tracking = useComprehensiveTracking({
     userId,
@@ -28,8 +36,17 @@ export default function CharacterLearning() {
   });
 
   useEffect(() => {
+    if (singleChar) return;
     updateSession({ module: 'character' });
-  }, [updateSession]);
+  }, [singleChar, updateSession]);
+
+  // 单字词没有可拆的字，字页和词页内容一样：直接转到词页（同网页版）。自评入口已经这样分流，
+  // 这里接住复习列表、看板推荐、恢复上次进度这些直接送进字页的入口；这一轮本来从字页开始的，改记为从词页开始
+  useEffect(() => {
+    if (!singleChar) return;
+    updateSession({ module: 'word', ...(session.entryModule === 'character' ? { entryModule: 'word' } : {}) });
+    router.replace('/word-learning');
+  }, [singleChar, session.entryModule, updateSession]);
 
   const handleNavigate = (direction: 'previous' | 'next') => {
     const target = direction === 'previous' ? previous : next;
@@ -39,32 +56,36 @@ export default function CharacterLearning() {
   };
 
   const body =
-    loading ? (
+    loading || singleChar ? (
       <Text style={styles.muted}>Loading characters…</Text>
     ) : error || !word ? (
       <Text style={styles.error}>Couldn’t load the word. Please try again later.</Text>
     ) : (
       <>
-        <Text style={styles.intro}>Watch how to write each character.</Text>
+        {/* 每个字一张卡：笔顺动画是主角，下面拼音、发音和释义。
+            动画的字形来自楷体笔画数据，系统字体是黑体，所以动画下面不再印一遍这个字，免得两种字形挨着；
+            读屏时由拼音这一行读出汉字 */}
         {word.characters.map((c, i) => (
           <View key={i} style={styles.card}>
-            <StrokeOrderAnimation character={c.character} size={150} />
-            <View style={styles.charHanziRow}>
-              <Text style={styles.charHanzi}>{c.character}</Text>
+            <StrokeOrderAnimation
+              character={c.character}
+              size={156}
+              autoPlay={i <= playUpTo}
+              onComplete={() => setPlayUpTo(prev => Math.max(prev, i + 1))}
+            />
+            <View style={styles.pinyinRow}>
+              <Text style={styles.charPinyin} accessibilityLabel={`${c.character}, ${c.pinyin}`}>
+                {c.pinyin}
+              </Text>
               <AudioPlayer text={c.character} audioUrl={c.audio || undefined} language="zh-CN" />
             </View>
-            <Text style={styles.charPinyin}>{c.pinyin}</Text>
             <Text style={styles.charDef}>{c.definition}</Text>
           </View>
         ))}
       </>
     );
 
-  const footer = (
-    <Pressable style={styles.continueBtn} onPress={() => handleNavigate('next')}>
-      <Text style={styles.continueText}>CONTINUE</Text>
-    </Pressable>
-  );
+  const footer = <PrimaryButton title="Continue" onPress={() => handleNavigate('next')} />;
 
   return (
     <LearningScreen
@@ -72,8 +93,8 @@ export default function CharacterLearning() {
       module="character"
       entry={session.entryModule}
       skipCharacter={singleChar}
-      previous={previous}
-      next={next}
+      reviewMode={Boolean(session.reviewMode)}
+      word={word ? { hanzi: word.hanzi || session.word, pinyin: word.pinyin, audio: word.audio } : null}
       onPrevious={() => handleNavigate('previous')}
       onNext={() => handleNavigate('next')}
       onStepSelect={key => {
@@ -88,28 +109,18 @@ export default function CharacterLearning() {
 }
 
 const styles = StyleSheet.create({
+  muted: { ...textStyle.subheadline, color: ios.secondaryLabel, textAlign: 'center', marginTop: spacing['2xl'] },
+  error: { ...textStyle.subheadline, color: ios.red, textAlign: 'center', marginTop: spacing['2xl'] },
   card: {
-    backgroundColor: colors.white,
-    borderRadius: radius['3xl'],
-    borderWidth: 1,
-    borderColor: colors.primaryBorder,
-    padding: spacing.lg,
+    backgroundColor: ios.surface,
+    borderRadius: 22,
+    paddingTop: spacing.xl,
+    paddingBottom: spacing.xl,
+    paddingHorizontal: spacing.xl,
     alignItems: 'center',
     gap: spacing.sm,
   },
-  intro: { fontSize: fontSize.base, fontWeight: '600', color: colors.textStrong },
-  muted: { fontSize: fontSize.body, color: colors.textFaint, textAlign: 'center', marginTop: spacing['2xl'] },
-  error: { fontSize: fontSize.body, color: colors.dangerText, textAlign: 'center', marginTop: spacing['2xl'] },
-  charHanzi: { fontSize: fontSize['2xl'], fontWeight: '800', color: colors.text },
-  charHanziRow: { flexDirection: 'row', alignItems: 'center', gap: spacing.sm },
-  charPinyin: { fontSize: fontSize.base, fontWeight: '600', color: colors.primary },
-  charDef: { fontSize: fontSize.body, color: colors.textMuted, lineHeight: 22, textAlign: 'center' },
-  continueBtn: {
-    minHeight: buttonHeight.xl,
-    borderRadius: radius.xl,
-    backgroundColor: colors.primary,
-    alignItems: 'center',
-    justifyContent: 'center',
-  },
-  continueText: { fontSize: fontSize.base, fontWeight: '700', color: colors.white, letterSpacing: 1 },
+  pinyinRow: { flexDirection: 'row', alignItems: 'center', gap: spacing.md },
+  charPinyin: { fontSize: 22, fontWeight: '500', color: pinyinColor },
+  charDef: { ...textStyle.callout, color: ios.secondaryLabel, textAlign: 'center' },
 });

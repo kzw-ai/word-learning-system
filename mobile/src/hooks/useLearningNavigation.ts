@@ -64,9 +64,13 @@ export const useLearningNavigation = (currentModule: string, { skipCharacter = f
   );
 
   const { previous, next } = useMemo(() => {
-    const index = order.indexOf(canonical);
-    const prevKey = index > 0 ? order[index - 1] : null;
-    const nextKey = index >= 0 && index < order.length - 1 ? order[index + 1] : null;
+    // 在完整顺序里找前后最近的、没被跳过的一步。当前这一步本身被跳过时（单字词停在字页）也有上一步、下一步，
+    // 以前用 order.indexOf 得到 -1，上一步、下一步都是空的，底部 Continue 点了没反应
+    const fullIndex = (moduleOrder as readonly string[]).indexOf(canonical);
+    const before = fullIndex < 0 ? [] : moduleOrder.slice(0, fullIndex).filter(key => order.includes(key));
+    const after = fullIndex < 0 ? [] : moduleOrder.slice(fullIndex + 1).filter(key => order.includes(key));
+    const prevKey = before.length > 0 ? before[before.length - 1] : null;
+    const nextKey = after.length > 0 ? after[0] : null;
 
     const toNavigationTarget = (key: string | null): NavigationTarget | null => {
       if (!key) return null;

@@ -31,6 +31,66 @@ export const colors = {
   amberBorder: '#fde68a', // amber-200
 };
 
+/**
+ * iOS 风格（2026-12 改版，参照 Apple Human Interface Guidelines）：分组浅灰底 + 无边框白卡，
+ * 文字用系统的 label / secondaryLabel 层级，主色仍是网页版的靛蓝。改版过的页面用这一组，
+ * 还没改的页面继续用上面的 colors。
+ */
+export const ios = {
+  groupedBg: '#f2f2f7', // systemGroupedBackground
+  surface: '#ffffff', // secondarySystemGroupedBackground
+  label: '#111114',
+  secondaryLabel: '#6c6c72', // 白底上对比度 ≥ 4.5
+  tertiaryLabel: '#a1a1a8',
+  separator: '#e3e3e8',
+  fill: '#e9e9ee', // 未选中的填充（进度条底、字母圆圈）
+  // 清透亮雅配色：晴朗钴蓝主色、青玉绿对、珊瑚红错、暖琥珀待重做（避开高饱和红配绿，也不发暗）
+  tint: '#2563eb',
+  tintPressed: '#1d4ed8',
+  tintBg: '#eaf1ff',
+  green: '#1b8259', // 图标/字母对比度 ≥ 4.5
+  greenBar: '#28a372', // 进度条用更清透的一档
+  greenBg: '#e8f6f0',
+  red: '#d44842', // 珊瑚红，白底对比度 ≥ 4.5
+  redBg: '#fdeeed',
+  amberBar: '#e69738', // 练习进度条「待重做」：和青玉绿邻近和谐，不刺眼
+};
+
+/*
+ * 颜色规则（2026-12 调研后定，见 .review/设计调研-UI与UX规范.md）：一种颜色只表示一种意思。
+ * 靛蓝 = 这一页的主要操作，以及学习内容里能点的东西（发音、选项）；绿 = 答对；红 = 答错；暖橙 = 成就。
+ * 导航栏、步骤条这类控件用单色（同 iOS 26 导航栏）；学习内容（汉字、拼音、释义）一律黑灰；背景不加光晕。
+ */
+
+/** 拼音：比汉字浅一级的深灰，靠字号和调号区分，不用颜色 */
+export const pinyinColor = '#3a3a40';
+
+/**
+ * 学习内容里的汉字用楷体，和笔顺动画（楷体笔画数据）字形一致；界面文字、拼音、英文用系统字体。
+ * 字体是霞鹜文楷 GB v1.530 的子集（GB2312 6763 字 + 学习内容用字），按 OFL 的保留名条款改名 WordKai，
+ * 授权见 assets/fonts/OFL.txt；在 app/_layout.tsx 里加载。
+ * 楷体只有一种粗细：不要加粗（iOS 会退回常规，安卓会生硬地描粗），重点靠字号和颜色。
+ */
+export const HANZI_FONT = 'WordKai';
+export const hanzi = { fontFamily: HANZI_FONT, fontWeight: 'normal' as const };
+/** 含汉字的文字才用楷体：题干、选项有时是英文（释义题） */
+export const hasHanzi = (s?: string | null) => !!s && /[㐀-鿿]/.test(s);
+export const hanziIf = (s?: string | null) => (hasHanzi(s) ? hanzi : null);
+
+/** 成就色：只用于连对、打卡、完成目标 */
+export const warm = { icon: '#f97316' };
+
+/** iOS 文字样式（Dynamic Type 默认大小）。正文不低于 14。 */
+export const textStyle = {
+  largeTitle: { fontSize: 34, fontWeight: '700' as const, letterSpacing: 0.4 },
+  title2: { fontSize: 22, fontWeight: '700' as const },
+  title3: { fontSize: 20, fontWeight: '600' as const },
+  headline: { fontSize: 17, fontWeight: '600' as const },
+  body: { fontSize: 17, fontWeight: '400' as const, lineHeight: 24 },
+  callout: { fontSize: 16, fontWeight: '400' as const, lineHeight: 22 },
+  subheadline: { fontSize: 15, fontWeight: '400' as const, lineHeight: 20 },
+};
+
 export const radius = {
   sm: 6,
   md: 8, // lg

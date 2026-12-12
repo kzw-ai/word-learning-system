@@ -1,16 +1,19 @@
 // 源文件：components/AudioPlayer.tsx（网页版）。RN 版：expo-audio 放音频文件，expo-speech 朗读。
 import { useCallback, useEffect, useRef, useState } from 'react';
-import { ActivityIndicator, Pressable, StyleSheet, Text } from 'react-native';
+import { ActivityIndicator, Pressable, StyleSheet } from 'react-native';
 import { useAudioPlayer, useAudioPlayerStatus } from 'expo-audio';
 import * as Speech from 'expo-speech';
 import { buildApiUrl } from '@/lib/apiClient';
-import { colors, radius } from '@/theme';
+import Icon from '@/components/Icon';
+import { ios } from '@/theme';
 
 interface AudioPlayerProps {
   text: string;
   /** 后端音频文件地址（相对路径，如 /api/audio/xxx.mp3）；没有则直接朗读 */
   audioUrl?: string;
   language?: string;
+  /** plain：只有图标（列表、选项里）；circle：浅主色圆底（单词页大字下面） */
+  variant?: 'plain' | 'circle';
   onPlay?: () => void;
   onEnd?: () => void;
   onError?: (error: Error) => void;
@@ -23,7 +26,15 @@ const FILE_LOAD_TIMEOUT_MS = 3000;
  * zh-CN、rate 0.9）。一次播放最多回退一次；旧播放晚到的错误不打断新播放（attemptRef/fellBackRef）。
  * 文件播放的状态由 status.playing / didJustFinish / error 驱动。
  */
-export default function AudioPlayer({ text, audioUrl, language = 'zh-CN', onPlay, onEnd, onError }: AudioPlayerProps) {
+export default function AudioPlayer({
+  text,
+  audioUrl,
+  language = 'zh-CN',
+  variant = 'plain',
+  onPlay,
+  onEnd,
+  onError,
+}: AudioPlayerProps) {
   const [isPlaying, setIsPlaying] = useState(false);
   const [isLoading, setIsLoading] = useState(false);
   const [hasError, setHasError] = useState(false);
@@ -184,36 +195,49 @@ export default function AudioPlayer({ text, audioUrl, language = 'zh-CN', onPlay
     }
   };
 
+  const iconColor = hasError ? ios.red : ios.tint;
+  const circle = variant === 'circle';
+
   return (
     <Pressable
-      style={[styles.btn, isLoading && styles.btnLoading]}
+      style={({ pressed }) => [
+        circle ? styles.circle : styles.plain,
+        pressed && styles.pressed,
+      ]}
       onPress={handlePlay}
-      hitSlop={6}
+      hitSlop={circle ? 4 : 8}
       accessibilityLabel={isPlaying ? 'Stop audio' : 'Play audio'}
       accessibilityRole="button"
     >
       {isLoading ? (
-        <ActivityIndicator size="small" color={colors.white} />
+        <ActivityIndicator size="small" color={ios.tint} />
       ) : (
-        <Text style={[styles.icon, isPlaying && styles.iconPlaying, hasError && styles.iconError]}>
-          {isPlaying ? '■' : hasError ? '✕' : '🔊'}
-        </Text>
+        <Icon
+          name={isPlaying ? 'stop' : hasError ? 'warning' : 'speaker'}
+          size={circle ? 22 : 20}
+          color={iconColor}
+        />
       )}
     </Pressable>
   );
 }
 
 const styles = StyleSheet.create({
-  btn: {
+  plain: {
     minWidth: 36,
     minHeight: 36,
-    borderRadius: radius.lg,
+    borderRadius: 18,
     alignItems: 'center',
     justifyContent: 'center',
   },
-  // 加载中转圈用白底深色圆点，绿底上也看得见
-  btnLoading: { backgroundColor: 'rgba(0,0,0,0.18)' },
-  icon: { fontSize: 18, color: colors.textFaint },
-  iconPlaying: { color: colors.primary },
-  iconError: { color: colors.dangerText },
+  // 单词页大字下面的圆形按钮：44pt 是 iOS 建议的最小点按尺寸
+  circle: {
+    width: 48,
+    height: 48,
+    borderRadius: 24,
+    backgroundColor: ios.tintBg,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  pressed: { opacity: 0.6 },
 });

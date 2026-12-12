@@ -2,12 +2,16 @@
 import { router } from 'expo-router';
 import { useEffect, useRef, useState } from 'react';
 import { ActivityIndicator, BackHandler, Pressable, ScrollView, StyleSheet, Text, View } from 'react-native';
-import { SafeAreaView } from 'react-native-safe-area-context';
+import Icon from '@/components/Icon';
+import NavBar, { NavButton, NavNote } from '@/components/NavBar';
+import PrimaryButton from '@/components/PrimaryButton';
+import Screen from '@/components/Screen';
+import SecondaryButton from '@/components/SecondaryButton';
 import { authenticatedFetch } from '@/lib/authClient';
 import type { ReviewItem } from '@/lib/types';
 import { useLearningContext } from '@/context/LearningContext';
 import { reviewedToday, useLearningSession } from '@/context/LearningSessionContext';
-import { colors, fontSize, radius, buttonHeight, spacing } from '@/theme';
+import { hanzi, ios, pinyinColor, spacing, textStyle, warm } from '@/theme';
 
 const REVIEW_TYPE_LABELS: Record<string, string> = {
   definition: 'meaning',
@@ -114,191 +118,139 @@ export default function TodayReview() {
     router.replace('/');
   };
 
-  const masteryColor = (level: number) =>
-    level >= 0.8 ? colors.success : level >= 0.6 ? '#1d4ed8' : level >= 0.4 ? colors.warning : colors.dangerText;
-  const masteryBar = (level: number) =>
-    level >= 0.8 ? '#34d399' : level >= 0.6 ? '#60a5fa' : level >= 0.4 ? '#fbbf24' : '#fb7185';
-
   if (loading) {
     return (
-      <SafeAreaView style={styles.center}>
-        <ActivityIndicator color={colors.primary} />
+      <Screen center>
+        <ActivityIndicator color={ios.secondaryLabel} />
         <Text style={styles.muted}>Loading reviews…</Text>
-      </SafeAreaView>
+      </Screen>
     );
   }
 
   return (
-    <SafeAreaView style={styles.safe}>
-      <View style={styles.header}>
-        <Pressable style={styles.headerBtn} onPress={leaveReview}>
-          <Text style={styles.headerBtnText}>← Home</Text>
-        </Pressable>
-        <Text style={styles.title}>Review</Text>
-        <View style={styles.dueBadge}>
-          <Text style={styles.dueBadgeText}>{reviews.length} due</Text>
-        </View>
-      </View>
+    <Screen>
+      <NavBar
+        title="Review"
+        left={<NavButton label="Home" direction="back" onPress={leaveReview} />}
+        right={reviews.length > 0 ? <NavNote accessibilityLabel={`${reviews.length} due`}>{reviews.length} due</NavNote> : null}
+      />
 
-      <ScrollView style={styles.content} contentContainerStyle={styles.contentInner}>
+      <ScrollView style={styles.flex} contentContainerStyle={styles.content}>
         {error && (
-          <View style={styles.errorCard}>
-            <Text style={styles.errorText}>{error}</Text>
-            <Pressable style={styles.reloadBtn} onPress={fetchDueReviews}>
-              <Text style={styles.reloadBtnText}>Reload</Text>
-            </Pressable>
+          <View style={styles.errorBlock} accessibilityRole="alert">
+            <View style={styles.errorRow}>
+              <Icon name="warning" size={17} color={ios.red} />
+              <Text style={styles.errorText}>{error}</Text>
+            </View>
+            <SecondaryButton title="Reload" onPress={fetchDueReviews} />
           </View>
         )}
 
+        {/* 复习清空是成就：暖橙色图标 */}
         {!error && reviews.length === 0 && (
           <View style={styles.doneCard}>
+            <Icon name="done" size={44} color={warm.icon} />
             <Text style={styles.doneTitle}>All reviews done</Text>
             <Text style={styles.doneText}>You’ve completed all your reviews for today.</Text>
-            <Pressable style={styles.primaryBtn} onPress={() => router.replace('/word-learning-entrance')}>
-              <Text style={styles.primaryBtnText}>Learn a new word</Text>
-            </Pressable>
           </View>
         )}
 
         {!error && reviews.length > 1 && (
-          <Text style={styles.hint}>
-            {"Start at the top — these are the words you're most likely to forget."}
-          </Text>
+          <Text style={styles.hint}>{"Start at the top — these are the words you're most likely to forget."}</Text>
         )}
 
-        {reviews.map((review, index) => (
-          <Pressable key={`${review.word_id}-${index}`} style={styles.card} onPress={() => startReview(review)}>
-            <View style={styles.cardHeader}>
-              <Text style={styles.wordText}>
-                {review.word}
-                {review.pinyin && review.pinyin !== review.word ? (
-                  <Text style={styles.pinyin}>  {review.pinyin}</Text>
-                ) : null}
-              </Text>
-            </View>
-            <Text style={styles.reviewedCount}>
-              Reviewed {review.review_count ?? 0} {(review.review_count ?? 0) === 1 ? 'time' : 'times'}
-            </Text>
-            {review.reviews_remaining !== undefined && (
-              <Text style={styles.remaining}>
-                {review.reviews_remaining > 0
-                  ? `${review.reviews_remaining} more ${review.reviews_remaining === 1 ? 'review' : 'reviews'} · ${(review.review_types ?? []).map(t => REVIEW_TYPE_LABELS[t] ?? t).join(', ')}`
-                  : 'Mastered · keeping it fresh'}
-              </Text>
-            )}
+        {/* 每个到期的词一张卡，整张可点（右边「›」）：词和拼音、复习进度、掌握度 */}
+        {reviews.map((review, index) => {
+          const remaining = review.reviews_remaining;
+          const types = (review.review_types ?? []).map(t => REVIEW_TYPE_LABELS[t] ?? t).join(', ');
+          return (
+            <Pressable
+              key={`${review.word_id}-${index}`}
+              style={({ pressed }) => [styles.card, pressed && styles.cardPressed]}
+              onPress={() => startReview(review)}
+              accessibilityRole="button"
+              accessibilityLabel={`Review ${review.word}`}
+            >
+              <View style={styles.cardTop}>
+                <View style={styles.wordBlock}>
+                  <Text style={styles.wordText}>{review.word}</Text>
+                  {review.pinyin && review.pinyin !== review.word ? <Text style={styles.pinyin}>{review.pinyin}</Text> : null}
+                </View>
+                <Icon name="forward" size={16} color={ios.tertiaryLabel} />
+              </View>
 
-            <View style={styles.masteryRow}>
-              <Text style={styles.masteryLabel}>Mastery</Text>
-              <Text style={[styles.masteryValue, { color: masteryColor(review.mastery_level) }]}>
-                {(review.mastery_level * 100).toFixed(0)}%
+              <Text style={styles.meta}>
+                Reviewed {review.review_count ?? 0} {(review.review_count ?? 0) === 1 ? 'time' : 'times'}
+                {review.days_overdue > 0
+                  ? ` · ${review.days_overdue} ${review.days_overdue === 1 ? 'day' : 'days'} overdue`
+                  : ''}
               </Text>
-            </View>
-            <View style={styles.masteryTrack}>
-              <View style={[styles.masteryFill, { width: `${review.mastery_level * 100}%`, backgroundColor: masteryBar(review.mastery_level) }]} />
-            </View>
+              {remaining !== undefined && (
+                <Text style={styles.meta}>
+                  {remaining > 0
+                    ? `${remaining} more ${remaining === 1 ? 'review' : 'reviews'}${types ? ` · ${types}` : ''}`
+                    : 'Mastered · keeping it fresh'}
+                </Text>
+              )}
 
-            {review.days_overdue > 0 && (
-              <Text style={styles.overdue}>
-                {review.days_overdue} {review.days_overdue === 1 ? 'day' : 'days'} overdue
-              </Text>
-            )}
+              {/* 掌握度：中性深色进度条（红绿只表示对错，不拿来分档） */}
+              <View style={styles.masteryRow} accessible accessibilityLabel={`Mastery ${(review.mastery_level * 100).toFixed(0)} percent`}>
+                <Text style={styles.masteryLabel}>Mastery</Text>
+                <View style={styles.masteryTrack}>
+                  <View style={[styles.masteryFill, { width: `${Math.min(100, review.mastery_level * 100)}%` }]} />
+                </View>
+                <Text style={styles.masteryValue}>{(review.mastery_level * 100).toFixed(0)}%</Text>
+              </View>
 
-            <View style={styles.cardFooter}>
-              <Text style={styles.moduleLabel}>{MODULE_LABELS[review.recommended_module] ?? 'Word'}</Text>
-              <Pressable style={styles.reviewBtn} onPress={() => startReview(review)}>
-                <Text style={styles.reviewBtnText}>Review</Text>
-              </Pressable>
-            </View>
-          </Pressable>
-        ))}
+              <Text style={styles.startsAt}>Starts at {MODULE_LABELS[review.recommended_module] ?? 'Word'}</Text>
+            </Pressable>
+          );
+        })}
       </ScrollView>
 
-      {reviews.length > 0 && (
-        <View style={styles.footer}>
-          <Pressable style={styles.primaryBtn} onPress={() => reviews[0] && startReview(reviews[0])}>
-            <Text style={styles.primaryBtnText}>
-              {session.reviewMode ? `Continue review (${reviews.length} left)` : 'Start first review'}
-            </Text>
-          </Pressable>
-        </View>
-      )}
-    </SafeAreaView>
+      <View style={styles.footer}>
+        {reviews.length > 0 ? (
+          <PrimaryButton
+            title={session.reviewMode ? `Continue review (${reviews.length} left)` : 'Start first review'}
+            onPress={() => reviews[0] && startReview(reviews[0])}
+          />
+        ) : !error ? (
+          <PrimaryButton title="Learn a new word" onPress={() => router.replace('/word-learning-entrance')} />
+        ) : null}
+      </View>
+    </Screen>
   );
 }
 
 const styles = StyleSheet.create({
-  safe: { flex: 1, backgroundColor: colors.bgStart },
-  center: { flex: 1, backgroundColor: colors.bgStart, alignItems: 'center', justifyContent: 'center', gap: spacing.md },
-  header: {
-    flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between',
-    paddingHorizontal: spacing.xl, paddingVertical: spacing.md,
-  },
-  headerBtn: {
-    minHeight: buttonHeight.min, paddingHorizontal: spacing.md, borderRadius: radius.lg,
-    backgroundColor: colors.white, borderWidth: 1, borderColor: colors.border,
-    alignItems: 'center', justifyContent: 'center',
-  },
-  headerBtnText: { fontSize: fontSize.body, fontWeight: '600', color: colors.primaryDark },
-  title: { fontSize: fontSize.xl, fontWeight: '800', color: colors.text },
-  dueBadge: {
-    minHeight: buttonHeight.min, paddingHorizontal: spacing.md, borderRadius: radius.lg,
-    backgroundColor: colors.primaryBg, borderWidth: 1, borderColor: colors.primaryBorder,
-    alignItems: 'center', justifyContent: 'center',
-  },
-  dueBadgeText: { fontSize: fontSize.body, fontWeight: '600', color: colors.primaryDark },
-  content: { flex: 1 },
-  contentInner: { paddingHorizontal: spacing.xl, paddingVertical: spacing.md, gap: spacing.md },
-  errorCard: {
-    backgroundColor: colors.dangerBg, borderRadius: radius.xl, borderWidth: 1, borderColor: colors.dangerBorder,
-    padding: spacing.lg, alignItems: 'center', gap: spacing.md,
-  },
-  errorText: { fontSize: fontSize.base, color: colors.dangerText, textAlign: 'center' },
-  reloadBtn: {
-    minHeight: buttonHeight.lg, paddingHorizontal: spacing.lg, borderRadius: radius.xl,
-    backgroundColor: colors.danger, alignItems: 'center', justifyContent: 'center', alignSelf: 'stretch',
-  },
-  reloadBtnText: { fontSize: fontSize.base, fontWeight: '700', color: colors.white },
+  flex: { flex: 1 },
+  muted: { ...textStyle.subheadline, color: ios.secondaryLabel },
+  content: { paddingHorizontal: spacing.xl, paddingTop: spacing.md, paddingBottom: spacing.xl, gap: spacing.md },
+  errorBlock: { gap: spacing.md },
+  errorRow: { flexDirection: 'row', alignItems: 'flex-start', gap: spacing.sm, paddingHorizontal: spacing.xs },
+  errorText: { ...textStyle.subheadline, color: ios.red, flex: 1 },
   doneCard: {
-    backgroundColor: colors.white, borderRadius: radius['3xl'], borderWidth: 1, borderColor: colors.primaryBorder,
-    padding: spacing.xl, alignItems: 'center', gap: spacing.sm,
+    backgroundColor: ios.surface,
+    borderRadius: 22,
+    padding: spacing['2xl'],
+    alignItems: 'center',
+    gap: spacing.sm,
   },
-  doneTitle: { fontSize: fontSize['2xl'], fontWeight: '800', color: colors.text },
-  doneText: { fontSize: fontSize.base, color: colors.textMuted, textAlign: 'center', marginBottom: spacing.md },
-  hint: { fontSize: fontSize.body, color: colors.textMuted },
-  card: {
-    backgroundColor: colors.white, borderRadius: radius.xl, borderWidth: 1, borderColor: colors.border,
-    padding: spacing.lg, gap: spacing.xs,
-  },
-  cardHeader: { flexDirection: 'row', alignItems: 'baseline' },
-  wordText: { fontSize: fontSize.xl, fontWeight: '800', color: colors.text },
-  pinyin: { fontSize: fontSize.body, fontWeight: '400', color: colors.textMuted },
-  reviewedCount: { fontSize: fontSize.body, color: colors.textMuted },
-  remaining: { fontSize: fontSize.body, color: colors.primaryDark },
-  masteryRow: { flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center', marginTop: spacing.xs },
-  masteryLabel: { fontSize: fontSize.body, color: colors.textFaint },
-  masteryValue: { fontSize: fontSize.body, fontWeight: '700' },
-  masteryTrack: { height: 8, borderRadius: 999, backgroundColor: colors.primaryBg, overflow: 'hidden' },
-  masteryFill: { height: 8, borderRadius: 999 },
-  overdue: { fontSize: fontSize.body, fontWeight: '600', color: colors.dangerText, marginTop: spacing.xs },
-  cardFooter: {
-    flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between',
-    borderTopWidth: 1, borderTopColor: colors.border, paddingTop: spacing.md, marginTop: spacing.sm,
-  },
-  moduleLabel: { fontSize: fontSize.body, fontWeight: '500', color: colors.textMuted },
-  reviewBtn: {
-    minHeight: buttonHeight.min, paddingHorizontal: spacing.lg, borderRadius: radius.lg,
-    backgroundColor: colors.primaryBg, borderWidth: 1, borderColor: colors.primaryBorder,
-    alignItems: 'center', justifyContent: 'center',
-  },
-  reviewBtnText: { fontSize: fontSize.body, fontWeight: '600', color: colors.primaryDark },
-  footer: {
-    paddingHorizontal: spacing.xl, paddingVertical: spacing.md,
-    backgroundColor: colors.bgEnd, borderTopWidth: 1, borderTopColor: colors.border,
-  },
-  primaryBtn: {
-    minHeight: buttonHeight.xl, borderRadius: radius.xl, backgroundColor: colors.primary,
-    alignItems: 'center', justifyContent: 'center',
-  },
-  primaryBtnText: { fontSize: fontSize.base, fontWeight: '700', color: colors.white, letterSpacing: 1 },
-  muted: { fontSize: fontSize.body, color: colors.textFaint },
+  doneTitle: { ...textStyle.title2, color: ios.label, marginTop: spacing.xs },
+  doneText: { ...textStyle.body, color: ios.secondaryLabel, textAlign: 'center' },
+  hint: { ...textStyle.subheadline, color: ios.secondaryLabel, paddingHorizontal: spacing.xs },
+  card: { backgroundColor: ios.surface, borderRadius: 16, padding: spacing.lg, gap: 4 },
+  cardPressed: { backgroundColor: ios.fill },
+  cardTop: { flexDirection: 'row', alignItems: 'center', gap: spacing.md, marginBottom: 2 },
+  wordBlock: { flex: 1, flexDirection: 'row', alignItems: 'baseline', flexWrap: 'wrap', columnGap: spacing.md },
+  wordText: { fontSize: 26, color: ios.label, ...hanzi },
+  pinyin: { fontSize: 17, fontWeight: '500', color: pinyinColor },
+  meta: { ...textStyle.subheadline, color: ios.secondaryLabel },
+  masteryRow: { flexDirection: 'row', alignItems: 'center', gap: spacing.md, marginTop: spacing.sm },
+  masteryLabel: { ...textStyle.subheadline, color: ios.secondaryLabel },
+  masteryTrack: { flex: 1, height: 6, borderRadius: 999, backgroundColor: ios.fill, overflow: 'hidden' },
+  masteryFill: { height: 6, borderRadius: 999, backgroundColor: ios.label },
+  masteryValue: { ...textStyle.subheadline, fontWeight: '600', color: ios.label, fontVariant: ['tabular-nums'], minWidth: 40, textAlign: 'right' },
+  startsAt: { ...textStyle.subheadline, color: ios.secondaryLabel, marginTop: spacing.xs },
+  footer: { paddingHorizontal: spacing.xl, paddingVertical: spacing.sm },
 });

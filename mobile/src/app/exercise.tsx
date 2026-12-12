@@ -1,26 +1,62 @@
 import { router } from 'expo-router';
-import { useEffect, useState } from 'react';
-import { ActivityIndicator, BackHandler, KeyboardAvoidingView, Pressable, ScrollView, StyleSheet, Text, TextInput, View } from 'react-native';
+import { useEffect, useRef, useState, type ComponentRef } from 'react';
+import {
+  AccessibilityInfo,
+  ActivityIndicator,
+  Animated,
+  BackHandler,
+  KeyboardAvoidingView,
+  Pressable,
+  ScrollView,
+  StyleSheet,
+  Text,
+  TextInput,
+  View,
+  useWindowDimensions,
+} from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import { fetchWordExercises } from '@/lib/apiClient';
-import { authenticatedGet } from '@/lib/authClient';
+import { authenticatedFetch, authenticatedGet } from '@/lib/authClient';
 import { parseFillHint, completeSentence } from '@/lib/fillHint';
 import { gradeHandwriting, type Stroke } from '@/lib/handwriting';
+import { formatReviewTime } from '@/lib/reviewTime';
 import { loadCharacterData } from '@/lib/strokeData';
 import type { ExerciseQuestionPayload } from '@/lib/types';
 import HandwritingPad, { HandwritingThumb } from '@/components/HandwritingPad';
 import StrokeOrderAnimation from '@/components/StrokeOrderAnimation';
 import AudioPlayer from '@/components/AudioPlayer';
+import Icon from '@/components/Icon';
+import NavBar, { NavButton, NavNote } from '@/components/NavBar';
+import PrimaryButton from '@/components/PrimaryButton';
+import Screen from '@/components/Screen';
+import SecondaryButton from '@/components/SecondaryButton';
 import { useLearningContext } from '@/context/LearningContext';
 import { afterWordRoute, reviewedToday, todayReviewKey, useLearningSession } from '@/context/LearningSessionContext';
 import { useComprehensiveTracking } from '@/hooks/useTimeTracking';
 import { useWordData } from '@/hooks/useWordData';
-import { colors, fontSize, radius, buttonHeight, spacing } from '@/theme';
+import { fontSize, hanzi, hanziIf, ios, pinyinColor, spacing, textStyle, warm } from '@/theme';
 
 const DEFAULT_WORD_ID = 1;
 const DEFAULT_WORD_NAME = '发生';
 
 type ExerciseQuestion = ExerciseQuestionPayload;
+type RoundQuestion = ExerciseQuestion & { originIndex: number };
+
+/** 再考一遍时选项打乱顺序，避免靠位置蒙对 */
+const shuffled = <T,>(items: T[]): T[] => {
+  const out = [...items];
+  for (let i = out.length - 1; i > 0; i -= 1) {
+    const j = Math.floor(Math.random() * (i + 1));
+    [out[i], out[j]] = [out[j], out[i]];
+  }
+  return out;
+};
+
+interface WordSummary {
+  correctFirstTry: number;
+  totalBase: number;
+  nextReviewAt: string | null;
+}
 
 /** 归一化作答后再比对：去首尾空白、全角转半角、英文统一小写。 */
 const normaliseAnswer = (value: string): string =>
@@ -52,16 +88,22 @@ export default function Exercise() {
   const wordLabel = session.word ?? DEFAULT_WORD_NAME;
   const { word } = useWordData({ initialWordId: wordId });
 
-  // 安卓返回键回首页（同 LearningScreen）
+  const exitRoute = session.reviewMode ? '/today-review' : '/';
+  const exitLabel = session.reviewMode ? 'Review' : 'Home';
+
+  // 安卓返回键退出练习（复习回待复习列表，普通学习回首页）
   useEffect(() => {
     const sub = BackHandler.addEventListener('hardwareBackPress', () => {
-      router.replace('/');
+      router.replace(exitRoute);
       return true;
     });
     return () => sub.remove();
-  }, []);
+  }, [exitRoute]);
 
-  const [questions, setQuestions] = useState<ExerciseQuestion[]>([]);
+  const scrollRef = useRef<ComponentRef<typeof ScrollView>>(null);
+  const [questions, setQuestions] = useState<RoundQuestion[]>([]);
+  // 原始题数：一轮最后追加「再考一遍」的题时，用来区分原轮与再考轮
+  const [baseCount, setBaseCount] = useState(0);
   const [index, setIndex] = useState(0);
   const [selected, setSelected] = useState('');
   const [fillAnswer, setFillAnswer] = useState('');
@@ -70,10 +112,31 @@ export default function Exercise() {
   const [writing, setWriting] = useState(false);
   const [showFeedback, setShowFeedback] = useState(false);
   const [isCorrect, setIsCorrect] = useState(false);
+  // 答错再练（对齐网页版）：选择题第一次选错先划掉这一项再选一次；填字题写错可照着再写一遍；
+  // 第一次就答错的题记进 repeatQueueRef，一轮最后再考一次（选项打乱顺序）
+  const [eliminated, setEliminated] = useState<string[]>([]);
+  const [copyMode, setCopyMode] = useState(false);
+  const [handwritingHint, setHandwritingHint] = useState<string | null>(null);
+  const attemptsRef = useRef<Record<string, number>>({});
+  const repeatQueueRef = useRef<RoundQuestion[]>([]);
+  const firstTryRef = useRef<(boolean | undefined)[]>([]);
+  // 基础轮每题进度条的状态（按 originIndex 存）：答对绿、答错红；Once more 答对后红条修成绿条
+  const [results, setResults] = useState<(boolean | undefined)[]>([]);
+  // 连续答对计数（按实际作答顺序）
+  const [streak, setStreak] = useState(0);
+  // 学完本词后的小结卡
+  const [summary, setSummary] = useState<WordSummary | null>(null);
+  const [finishing, setFinishing] = useState(false);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
+  // 出错页点「Try again」时加一，重新取题
+  const [reloadKey, setReloadKey] = useState(0);
+
+  // 小屏（iPhone SE 这类高 667 的屏）收紧卡片内边距和选项行高，判题后题目、选项、反馈卡尽量一屏放下
+  const compact = useWindowDimensions().height < 700;
 
   const current = questions[index] ?? null;
+  const isRepeat = baseCount > 0 && index >= baseCount;
   const fillHint = current?.type === 'fill_word' ? parseFillHint(current.question) : null;
   const isFill = current?.type === 'fill_word';
   const isWriting = isFill && fillMode === 'write';
@@ -96,7 +159,15 @@ export default function Exercise() {
     fetchWordExercises(wordId, { limit: 5, options: 4 })
       .then(data => {
         if (cancelled) return;
-        setQuestions(data.questions);
+        attemptsRef.current = {};
+        repeatQueueRef.current = [];
+        firstTryRef.current = [];
+        setSummary(null);
+        setResults([]);
+        setStreak(0);
+        setBaseCount(data.questions.length);
+        setIndex(0);
+        setQuestions(data.questions.map((q, i) => ({ ...q, originIndex: i })));
         updateSession({ wordId: data.wordId, word: data.word ?? wordLabel, module: 'exercise' });
       })
       .catch(err => {
@@ -109,7 +180,7 @@ export default function Exercise() {
     return () => {
       cancelled = true;
     };
-  }, [hydrated, wordId]);
+  }, [hydrated, wordId, reloadKey]);
 
   // 切题时重置作答状态并计时
   useEffect(() => {
@@ -119,6 +190,9 @@ export default function Exercise() {
     setHandStrokes([]);
     setShowFeedback(false);
     setIsCorrect(false);
+    setEliminated([]);
+    setCopyMode(false);
+    setHandwritingHint(null);
     tracking.exerciseTimer.startTimer();
   }, [index, questions.length]);
 
@@ -131,6 +205,7 @@ export default function Exercise() {
 
     let correct = false;
     let userAnswer = '';
+    let writtenAs = current.correctAnswer;
     let handwriting: ReturnType<typeof gradeHandwriting> | null = null;
 
     if (isFill) {
@@ -148,11 +223,14 @@ export default function Exercise() {
           if (handwriting.correct) break;
           const altData = await loadCharacterData(alt).catch(() => null);
           const altResult = altData && gradeHandwriting(handStrokes, altData);
-          if (altResult?.correct) handwriting = altResult;
+          if (altResult?.correct) {
+            handwriting = altResult;
+            writtenAs = alt;
+          }
         }
         correct = handwriting.correct;
         userAnswer = correct
-          ? current.correctAnswer
+          ? writtenAs
           : `[handwriting ${handwriting.matched}/${handwriting.expected} strokes, ${handwriting.extra} extra]`;
       } else {
         userAnswer = fillAnswer.trim();
@@ -162,6 +240,63 @@ export default function Exercise() {
     } else {
       userAnswer = selected;
       correct = selected === current.correctAnswer;
+    }
+
+    const attemptCount = (attemptsRef.current[current.id] ?? 0) + 1;
+    attemptsRef.current[current.id] = attemptCount;
+
+    // 记下基础轮每题的首次作答结果（用于小结卡统计首答正确率）
+    if (!isRepeat && firstTryRef.current[current.originIndex] === undefined) {
+      firstTryRef.current[current.originIndex] = correct;
+    }
+
+    // 第一次就答错的题（再练、再选都不算）排进本轮末尾再考一次；再考的题本身不再排队
+    if (!correct && attemptCount === 1 && !isRepeat) {
+      const repeat: RoundQuestion = isFill
+        ? current
+        : { ...current, options: shuffled(current.options) };
+      repeatQueueRef.current = [...repeatQueueRef.current, repeat];
+    }
+
+    // 选择题第一次选错：先不揭晓，划掉这一项再选一次（剩下至少两项才有得选）
+    const canChooseAgain = !isFill && !correct && eliminated.length === 0 && current.options.length - 1 >= 2;
+    if (canChooseAgain) {
+      setEliminated([selected]);
+      setSelected('');
+      setStreak(0);
+      setResults(prev => {
+        const next = [...prev];
+        if (next[current.originIndex] === undefined) next[current.originIndex] = false;
+        return next;
+      });
+      tracking.exerciseTimer.startTimer();
+    } else {
+      if (handwriting && !correct) {
+        if (handwriting.extra > 0 && handwriting.matched < handwriting.expected) {
+          setHandwritingHint('Check the stroke count and shape.');
+        } else if (handwriting.matched < handwriting.expected) {
+          setHandwritingHint(`Matched ${handwriting.matched} of ${handwriting.expected} strokes.`);
+        } else if (handwriting.extra > 0) {
+          setHandwritingHint('Looks like there are extra strokes.');
+        } else {
+          setHandwritingHint(null);
+        }
+      } else {
+        setHandwritingHint(null);
+      }
+      setIsCorrect(correct);
+      setStreak(prev => (correct ? prev + 1 : 0));
+      setResults(prev => {
+        const next = [...prev];
+        // 原轮按首次结果标红/绿；Once more 轮答对后，把对应的红条修成绿条（答错维持红条）
+        if (isRepeat) {
+          if (correct) next[current.originIndex] = true;
+        } else if (next[current.originIndex] === undefined) {
+          next[current.originIndex] = correct;
+        }
+        return next;
+      });
+      setShowFeedback(true);
     }
 
     tracking.exerciseTimer.submitAnswer();
@@ -176,57 +311,102 @@ export default function Exercise() {
       endTime,
       hesitationCount: tracking.exerciseTimer.hesitationCount,
       confidenceLevel: tracking.exerciseTimer.hesitationCount === 0 ? 5 : Math.max(1, 5 - tracking.exerciseTimer.hesitationCount),
-      attemptCount: 1,
+      attemptCount,
     });
 
-    setIsCorrect(correct);
-    setShowFeedback(true);
-    tracking.trackEvent('exercise_submit', 'exercise', { questionId: current.id, isCorrect: correct });
+    tracking.trackEvent('exercise_submit', 'exercise', {
+      questionId: current.id,
+      isCorrect: correct,
+      attemptCount,
+      copy: copyMode,
+      repeat: isRepeat,
+    });
+  };
+
+  // 填字题写/打错后照着再写（打）一遍：收起反馈，在题目卡里大号显示答案字作对照
+  const handleCopyAgain = () => {
+    tracking.trackEvent('copy_again', 'exercise', { questionId: current?.id, mode: fillMode });
+    setCopyMode(true);
+    setShowFeedback(false);
+    setIsCorrect(false);
+    setHandwritingHint(null);
+    setHandStrokes([]);
+    setFillAnswer('');
+    tracking.exerciseTimer.startTimer();
   };
 
   const handleContinue = async () => {
+    if (finishing) return;
+
+    // 一轮做完：把第一次答错的题接在后面再考一次
+    if (index === questions.length - 1 && repeatQueueRef.current.length > 0) {
+      const repeats = repeatQueueRef.current;
+      repeatQueueRef.current = [];
+      tracking.trackEvent('repeat_round', 'exercise', { questionIds: repeats.map(q => q.id) });
+      setQuestions([...questions, ...repeats]);
+      setIndex(index + 1);
+      return;
+    }
+
     if (index < questions.length - 1) {
       setIndex(index + 1);
-    } else {
-      // 主线收尾环节：若本词存在易混淆词，先进入辨析再看学习分析。
-      // 必须在 endSession 之前查询并埋点：endSession 会发出最后一批事件并把追踪器标记为已结束。
-      let confusablePairId: number | null = null;
-      let confusableAttempted = false;
-      try {
-        // 带上身份：后端只在两个词分别掌握到一定程度、这一对还没练过关时才带出
-        const resp = await authenticatedGet(`/api/confusable/for-word/${wordId}`);
-        const result = await resp.json();
-        if (result.success && result.pair_id) {
-          confusablePairId = result.pair_id;
-          confusableAttempted = result.attempted === true;
-          tracking.trackEvent('confusable_step', 'exercise-end', { wordId, pairId: result.pair_id });
-        }
-      } catch {
-        // 查询失败不阻塞主流程
-      }
-
-      await tracking.endSession(true);
-
-      // 复习模式下这个词的练习做完了：今天的复习列表不再显示它（作答万一没记下，也不会一直重复同一个词）
-      if (session.reviewMode) {
-        updateSession({
-          reviewedWordIds: [...reviewedToday(session).filter(id => id !== wordId), wordId],
-          reviewDate: todayReviewKey(),
-        });
-      }
-
-      if (confusablePairId) {
-        // 以前做过这一对的辨析题、没全对才再带出：辨析页直接展开讲解
-        router.replace({
-          pathname: '/confusable-words',
-          params: { pair: String(confusablePairId), from: 'exercise', ...(confusableAttempted ? { revisit: '1' } : {}) },
-        });
-        return;
-      }
-
-      // 学完去学习看板；复习模式回今日复习
-      router.replace(afterWordRoute(session) as any);
+      return;
     }
+
+    setFinishing(true);
+    // 主线收尾环节：若本词存在易混淆词，先进入辨析再看学习分析。
+    // 必须在 endSession 之前查询并埋点：endSession 会发出最后一批事件并把追踪器标记为已结束。
+    let confusablePairId: number | null = null;
+    let confusableAttempted = false;
+    try {
+      // 带上身份：后端只在两个词分别掌握到一定程度、这一对还没练过关时才带出
+      const resp = await authenticatedGet(`/api/confusable/for-word/${wordId}`);
+      const result = await resp.json();
+      if (result.success && result.pair_id) {
+        confusablePairId = result.pair_id;
+        confusableAttempted = result.attempted === true;
+        tracking.trackEvent('confusable_step', 'exercise-end', { wordId, pairId: result.pair_id });
+      }
+    } catch {
+      // 查询失败不阻塞主流程
+    }
+
+    await tracking.endSession(true);
+
+    // 复习模式下这个词的练习做完了：今天的复习列表不再显示它（作答万一没记下，也不会一直重复同一个词）
+    if (session.reviewMode) {
+      updateSession({
+        reviewedWordIds: [...reviewedToday(session).filter(id => id !== wordId), wordId],
+        reviewDate: todayReviewKey(),
+      });
+    }
+
+    if (confusablePairId) {
+      // 以前做过这一对的辨析题、没全对才再带出：辨析页直接展开讲解
+      router.replace({
+        pathname: '/confusable-words',
+        params: { pair: String(confusablePairId), from: 'exercise', ...(confusableAttempted ? { revisit: '1' } : {}) },
+      });
+      return;
+    }
+
+    // 查一下这个词刚排好的下次复习时间（查不到也不阻塞小结卡）
+    let nextReviewAt: string | null = null;
+    try {
+      const resp = await authenticatedFetch(`/api/analytics/user/${userId}/progress`);
+      const result = await resp.json();
+      if (resp.ok && result?.success && Array.isArray(result.data)) {
+        const row = result.data.find((item: { wordId?: number; nextReview?: string | null }) => item.wordId === wordId);
+        if (row?.nextReview) nextReviewAt = row.nextReview;
+      }
+    } catch {
+      /* 查不到就省略下次复习时间 */
+    }
+
+    const totalBase = baseCount || questions.length;
+    const correctFirstTry = firstTryRef.current.slice(0, totalBase).filter(v => v === true).length;
+    setFinishing(false);
+    setSummary({ correctFirstTry, totalBase, nextReviewAt });
   };
 
   const handleDone = () => {
@@ -235,48 +415,177 @@ export default function Exercise() {
 
   if (loading) {
     return (
-      <SafeAreaView style={styles.center}>
-        <ActivityIndicator color={colors.primary} />
+      <Screen center>
+        <ActivityIndicator color={ios.secondaryLabel} />
         <Text style={styles.muted}>Loading the exercises…</Text>
-      </SafeAreaView>
+      </Screen>
     );
   }
 
   if (error) {
     return (
-      <SafeAreaView style={styles.center}>
-        <Text style={styles.error}>❌ {error}</Text>
-        <Pressable style={styles.primaryBtn} onPress={() => router.back()}>
-          <Text style={styles.primaryBtnText}>Back</Text>
-        </Pressable>
-      </SafeAreaView>
+      <Screen center>
+        <Text style={styles.error}>{error}</Text>
+        <PrimaryButton title="Try again" onPress={() => setReloadKey(k => k + 1)} style={styles.wide} />
+        {/* 学习步骤之间都是 replace 过来的，栈里没有上一页，router.back() 会点不动 */}
+        <SecondaryButton title="Back to home" onPress={() => router.replace('/')} style={styles.wide} />
+      </Screen>
+    );
+  }
+
+  if (summary) {
+    const accuracyPct = summary.totalBase > 0 ? Math.round((summary.correctFirstTry / summary.totalBase) * 100) : 100;
+    return (
+      <Screen>
+        <NavBar
+          title="Complete"
+          left={
+            <NavButton
+              label={exitLabel}
+              direction="back"
+              onPress={() => router.replace(exitRoute)}
+              accessibilityLabel={session.reviewMode ? 'Back to review list' : 'Back to home'}
+            />
+          }
+        />
+
+        <ScrollView style={styles.content} contentContainerStyle={styles.summaryContent}>
+          <View style={styles.summaryHero}>
+            <Icon name="done" size={44} color={warm.icon} />
+            <Text style={styles.summaryTitle}>Word complete</Text>
+            <Text style={styles.summaryWord} numberOfLines={1} adjustsFontSizeToFit minimumFontScale={0.5}>
+              {word?.hanzi ?? wordLabel}
+            </Text>
+            {word?.pinyin ? (
+              <View style={styles.summaryPinyinRow}>
+                <Text style={styles.summaryPinyin}>{word.pinyin}</Text>
+                <AudioPlayer text={word.hanzi || wordLabel} audioUrl={word.audio || undefined} language="zh-CN" />
+              </View>
+            ) : null}
+            {word?.definition ? (
+              <Text style={styles.summaryDef} numberOfLines={2}>
+                {word.definition.replace(/\s*\|\s*/g, '; ')}
+              </Text>
+            ) : null}
+          </View>
+
+          <View style={styles.summaryList}>
+            <View style={styles.summaryRow}>
+              <Text style={styles.summaryRowLabel}>First-try accuracy</Text>
+              <Text style={styles.summaryRowValue}>
+                {summary.correctFirstTry} / {summary.totalBase} ({accuracyPct}%)
+              </Text>
+            </View>
+            {summary.nextReviewAt ? (
+              <View style={[styles.summaryRow, styles.summaryRowDivider]}>
+                <Text style={styles.summaryRowLabel}>Next review</Text>
+                <Text style={styles.summaryRowValue}>{formatReviewTime(summary.nextReviewAt)}</Text>
+              </View>
+            ) : null}
+          </View>
+        </ScrollView>
+
+        <View style={styles.summaryFooter}>
+          {session.reviewMode ? (
+            <>
+              <PrimaryButton title="Continue reviewing" onPress={() => router.replace('/today-review')} />
+              <SecondaryButton
+                title="Back to home"
+                onPress={() => {
+                  updateSession({ reviewMode: null });
+                  router.replace('/');
+                }}
+              />
+            </>
+          ) : (
+            <>
+              <PrimaryButton title="Next word" onPress={() => router.replace('/word-learning-entrance')} />
+              <SecondaryButton title="See my progress" onPress={() => router.replace('/learning-dashboard')} />
+            </>
+          )}
+        </View>
+      </Screen>
     );
   }
 
   if (!current) {
     return (
-      <SafeAreaView style={styles.center}>
+      <Screen center>
         <Text style={styles.muted}>No exercises available</Text>
-        <Pressable style={styles.primaryBtn} onPress={handleDone}>
-          <Text style={styles.primaryBtnText}>Back to home</Text>
-        </Pressable>
-      </SafeAreaView>
+        <PrimaryButton title="Back to home" onPress={handleDone} style={styles.wide} />
+      </Screen>
     );
   }
 
+  // 进度条始终保持原轮题数（不跳变、不洗成黑条）：Once more 轮保留红/绿条，当前正在重做的那段红条加粗，答对后翻绿
+  const totalBase = baseCount || questions.length;
+  const repeatTotal = Math.max(1, questions.length - baseCount);
+
   return (
+    <View style={styles.root}>
     <SafeAreaView style={styles.safe}>
-      <View style={styles.header}>
-        <Text style={styles.headerTitle}>Practice</Text>
-        <Text style={styles.counter}>
-          {index + 1} / {questions.length}
-        </Text>
+      <NavBar
+        title="Practice"
+        // 左上「‹ Home / ‹ Review」退出：iOS 关了边缘右滑返回，没有它练习页中途出不去。
+        // 已经答过的题都已提交，照常算；中间不放词，免得提示答案
+        left={
+          <NavButton
+            label={exitLabel}
+            direction="back"
+            onPress={() => router.replace(exitRoute)}
+            accessibilityLabel={session.reviewMode ? 'Back to review list' : 'Back to home'}
+          />
+        }
+        right={
+          isRepeat ? (
+            <View style={styles.repeatBadge} accessible accessibilityLabel={`Once more: ${index - baseCount + 1} of ${repeatTotal}`}>
+              <Text style={styles.repeatBadgeText} numberOfLines={1} adjustsFontSizeToFit minimumFontScale={0.85}>
+                Once more · {index - baseCount + 1}/{repeatTotal}
+              </Text>
+            </View>
+          ) : (
+            <NavNote accessibilityLabel={`Question ${index + 1} of ${totalBase}`}>
+              {index + 1} of {totalBase}
+            </NavNote>
+          )
+        }
+      />
+      {/* 一题一段：答对绿、答错红；Once more 轮保持原段红绿颜色，当前正在重做的红段略加粗，答对即翻绿 */}
+      <View style={styles.progress} accessible={false}>
+        {Array.from({ length: totalBase }, (_, i) => {
+          const isActive = i === current.originIndex;
+          return (
+            <View
+              key={i}
+              style={[
+                styles.progressSeg,
+                results[i] === true && styles.progressSegRight,
+                results[i] === false && styles.progressSegWrong,
+                isActive && results[i] === undefined && styles.progressSegOn,
+                isRepeat && isActive && results[i] === false && styles.progressSegActiveRetry,
+              ]}
+            />
+          );
+        })}
       </View>
 
-      <ScrollView style={styles.content} contentContainerStyle={styles.contentInner} keyboardShouldPersistTaps="handled" scrollEnabled={!writing}>
-        <View style={styles.card}>
+      <ScrollView
+        ref={scrollRef}
+        style={styles.content}
+        contentContainerStyle={[styles.contentInner, compact && styles.contentInnerCompact]}
+        keyboardShouldPersistTaps="handled"
+        scrollEnabled={!writing}
+        // 判题后反馈卡出现在选项下面；小屏（iPhone SE）上会落到按钮后面，内容变高时滚到底让它露出来
+        onContentSizeChange={() => {
+          if (showFeedback) scrollRef.current?.scrollToEnd({ animated: true });
+        }}
+      >
+        <View style={[styles.card, compact && styles.cardCompact]}>
           <Text style={styles.questionTitle}>{getQuestionTitle(current)}</Text>
-          <Text style={styles.questionStem}>{fillHint ? fillHint.stem : current.question}</Text>
+          {/* 题干：中文句子用楷体；释义题的题干是英文释义，用系统字体 */}
+          <Text style={[styles.questionStem, hanziIf(fillHint ? fillHint.stem : current.question)]}>
+            {fillHint ? fillHint.stem : current.question}
+          </Text>
           {current.type === 'collocation' && current.gloss ? (
             <Text style={styles.gloss}>{current.gloss}</Text>
           ) : null}
@@ -285,6 +594,13 @@ export default function Exercise() {
               Hint: the pinyin {fillHint.initialOnly ? 'starts with' : 'is'}{' '}
               <Text style={styles.hintStrong}>“{fillHint.hint}”</Text>
             </Text>
+          ) : null}
+          {/* 填字答错后「照着再写/再打」：大号展示标准答案字作对照 */}
+          {copyMode && isFill && !showFeedback ? (
+            <View style={styles.copyPrompt}>
+              <Text style={styles.copyPromptLabel}>{isWriting ? 'Copy this character:' : 'Type this character:'}</Text>
+              <Text style={styles.copyPromptChar}>{current.correctAnswer}</Text>
+            </View>
           ) : null}
         </View>
 
@@ -300,11 +616,11 @@ export default function Exercise() {
                   onWritingChange={setWriting}
                 />
                 <View style={styles.writeTools}>
-                  <Pressable style={styles.toolBtn} onPress={() => setHandStrokes(handStrokes.slice(0, -1))} disabled={handStrokes.length === 0}>
-                    <Text style={styles.toolText}>Undo</Text>
+                  <Pressable style={styles.toolBtn} onPress={() => setHandStrokes(handStrokes.slice(0, -1))} disabled={handStrokes.length === 0} accessibilityRole="button" accessibilityState={{ disabled: handStrokes.length === 0 }}>
+                    <Text style={[styles.toolText, handStrokes.length === 0 && styles.toolTextDisabled]}>Undo</Text>
                   </Pressable>
-                  <Pressable style={styles.toolBtn} onPress={() => setHandStrokes([])} disabled={handStrokes.length === 0}>
-                    <Text style={styles.toolText}>Clear</Text>
+                  <Pressable style={styles.toolBtn} onPress={() => setHandStrokes([])} disabled={handStrokes.length === 0} accessibilityRole="button" accessibilityState={{ disabled: handStrokes.length === 0 }}>
+                    <Text style={[styles.toolText, handStrokes.length === 0 && styles.toolTextDisabled]}>Clear</Text>
                   </Pressable>
                   <Pressable style={[styles.toolBtn, styles.toolBtnPrimary]} onPress={() => setFillMode('type')}>
                     <Text style={[styles.toolText, styles.toolTextPrimary]}>Type instead</Text>
@@ -318,7 +634,7 @@ export default function Exercise() {
             {!showFeedback && (
               <>
                 <TextInput
-                  style={[styles.fillInput, showFeedback && (isCorrect ? styles.inputCorrect : styles.inputWrong)]}
+                  style={[styles.fillInput, hanziIf(fillAnswer), showFeedback && (isCorrect ? styles.inputCorrect : styles.inputWrong)]}
                   value={fillAnswer}
                   onChangeText={setFillAnswer}
                   editable={!showFeedback}
@@ -335,10 +651,11 @@ export default function Exercise() {
             )}
           </View>
         ) : (
-          <View style={styles.options}>
+          <View style={[styles.options, compact && styles.optionsCompact]}>
             {current.options.map((option, i) => {
               const letter = String.fromCharCode(65 + i);
               const isSelected = selected === option;
+              const isEliminated = !showFeedback && eliminated.includes(option);
               const showCorrect = showFeedback && option === current.correctAnswer;
               const showWrong = showFeedback && isSelected && option !== current.correctAnswer;
               const faded = showFeedback && !showCorrect && !isSelected;
@@ -347,19 +664,50 @@ export default function Exercise() {
                   key={i}
                   style={[
                     styles.option,
+                    compact && styles.optionCompact,
                     isSelected && !showFeedback && styles.optionSelected,
+                    isEliminated && styles.optionWrong,
                     showCorrect && styles.optionCorrect,
                     showWrong && styles.optionWrong,
                     faded && styles.optionFaded,
                   ]}
-                  onPress={() => !showFeedback && setSelected(option)}
-                  disabled={showFeedback}
+                  onPress={() => !showFeedback && !isEliminated && setSelected(option)}
+                  disabled={showFeedback || isEliminated}
                   accessible={!showFeedback}
+                  accessibilityLabel={isEliminated ? `${letter}., ${option}: not this one` : `${letter}., ${option}`}
                 >
-                  <Text style={[styles.optionLetter, showCorrect && styles.optionTextLight]}>{letter}.</Text>
-                  <Text style={[styles.optionText, showCorrect && styles.optionTextLight]}>{option}</Text>
-                  {showCorrect && <Text style={styles.optionTextLight}>✓</Text>}
-                  {showWrong && <Text style={styles.optionTextLight}>✗</Text>}
+                  <View
+                    style={[
+                      styles.letterBadge,
+                      isSelected && !showFeedback && styles.letterBadgeSelected,
+                      (showCorrect || showWrong || isEliminated) && styles.letterBadgeOnTint,
+                    ]}
+                  >
+                    <Text
+                      style={[
+                        styles.optionLetter,
+                        isSelected && !showFeedback && styles.optionLetterOn,
+                        showCorrect && styles.optionLetterCorrect,
+                        (showWrong || isEliminated) && styles.optionLetterWrong,
+                        faded && styles.optionTextFaded,
+                      ]}
+                    >
+                      {letter}
+                    </Text>
+                  </View>
+                  <Text
+                    style={[
+                      styles.optionText,
+                      hanziIf(option),
+                      isEliminated && styles.optionTextEliminated,
+                      faded && styles.optionTextFaded,
+                    ]}
+                  >
+                    {option}
+                  </Text>
+                  {isEliminated && <Icon name="wrong" size={20} color={ios.red} />}
+                  {showCorrect && <Icon name="correct" size={22} color={ios.green} />}
+                  {showWrong && <Icon name="wrong" size={22} color={ios.red} />}
                   {/* 答完才给发音（正确项和自己选的那项）：先凭字形作答，答完再把音和形连起来 */}
                   {showFeedback && (showCorrect || isSelected) && (
                     <AudioPlayer
@@ -371,38 +719,75 @@ export default function Exercise() {
                 </Pressable>
               );
             })}
+            {eliminated.length > 0 && !showFeedback ? (
+              <View style={styles.tryAgainRow} accessibilityLiveRegion="polite">
+                <Icon name="warning" size={16} color={ios.red} />
+                <Text style={styles.tryAgainText}>Not quite. Think again and choose another one.</Text>
+              </View>
+            ) : null}
           </View>
         )}
 
         {showFeedback && (
-          <View style={[styles.feedback, isCorrect ? styles.feedbackCorrect : styles.feedbackWrong]}>
-            <Text style={[styles.feedbackTitle, isCorrect ? styles.textCorrect : styles.textWrong]}>
-              {isCorrect ? '✓ Excellent!' : '✗ Incorrect'}
-            </Text>
-            {!isCorrect && (
+          <View style={[styles.feedback, compact && styles.cardCompact]}>
+            <FeedbackHead
+              correct={isCorrect}
+              streak={streak}
+              retrySuccess={isCorrect && (attemptsRef.current[current.id] ?? 1) > 1}
+            />
+            {/* 选择题答错时，正确的那项已经标成绿色带对勾，不再写一遍「Correct answer」；填字题没有选项，要写出来 */}
+            {!isCorrect && isFill && (
               <Text style={styles.feedbackAnswer}>
-                Correct answer: {isFill ? current.correctAnswer : `${String.fromCharCode(65 + current.options.indexOf(current.correctAnswer))}. ${current.correctAnswer}`}
+                Correct answer: <Text style={hanzi}>{current.correctAnswer}</Text>
               </Text>
             )}
+            {!isCorrect && isFill && handwritingHint ? (
+              <Text style={styles.feedbackHint}>{handwritingHint}</Text>
+            ) : null}
+            {isFill && current.options.length > 0 ? (
+              <Text style={styles.feedbackHint}>Also accepted: {current.options.join(', ')}</Text>
+            ) : null}
             {isFill && fillHint && (
-              <Text style={styles.feedbackSentence}>{completeSentence(fillHint.stem, current.correctAnswer)}</Text>
+              <View style={styles.feedbackSentenceRow}>
+                <Text style={[styles.feedbackSentence, styles.flex]}>
+                  {completeSentence(fillHint.stem, current.correctAnswer)}
+                </Text>
+                <AudioPlayer text={completeSentence(fillHint.stem, current.correctAnswer)} language="zh-CN" />
+              </View>
             )}
-            {/* 字 + 拼音 + 释义（网页版反馈卡同款；释义题的题干就是这句释义，不重复） */}
+            {/* 字 + 拼音 + 释义（网页版反馈卡同款；释义题的题干就是这句释义，不重复）。
+                填字题下面紧接着是笔顺动画（楷体字形），这里不再加粗印一遍字，免得黑体和楷体挨着；
+                上面的整句里已经有这个词 */}
             {word && (
               <Text style={styles.feedbackWordInfo}>
-                <Text style={styles.feedbackWordLabel}>{wordLabel}</Text> {word.pinyin}
+                {!isFill && (
+                  <>
+                    <Text style={styles.feedbackWordLabel}>{wordLabel}</Text>{' '}
+                  </>
+                )}
+                {word.pinyin}
                 {current.type !== 'definition' && (
-                  <Text style={styles.feedbackWordDef}> · {word.definition}</Text>
+                  <Text style={styles.feedbackWordDef}> · {word.definition.replace(/\s*\|\s*/g, '; ')}</Text>
                 )}
               </Text>
             )}
-            {/* 填字题：自己写的字和标准写法（笔顺动画）并排对照 */}
+            {/* 填字题：自己写（或打）的字和标准写法（笔顺动画）并排对照 */}
             {isFill && (
               <View style={styles.compareRow}>
                 {isWriting && handStrokes.length > 0 && (
                   <View style={styles.compareItem}>
                     <HandwritingThumb strokes={handStrokes} size={88} result={isCorrect ? 'correct' : 'wrong'} />
                     <Text style={styles.compareLabel}>Your writing</Text>
+                  </View>
+                )}
+                {!isWriting && fillAnswer.trim().length > 0 && (
+                  <View style={styles.compareItem}>
+                    <View style={[styles.typedThumb, { borderColor: isCorrect ? ios.green : ios.red }]}>
+                      <Text style={styles.typedThumbText} numberOfLines={1} adjustsFontSizeToFit minimumFontScale={0.5}>
+                        {fillAnswer.trim()}
+                      </Text>
+                    </View>
+                    <Text style={styles.compareLabel}>Your answer</Text>
                   </View>
                 )}
                 <View style={styles.compareItem}>
@@ -417,138 +802,223 @@ export default function Exercise() {
       <KeyboardAvoidingView behavior="padding">
         <View style={styles.footer}>
           {!showFeedback ? (
-            <Pressable
-              style={[styles.primaryBtn, !hasAnswer && styles.primaryBtnDisabled]}
-              onPress={handleSubmit}
-              disabled={!hasAnswer}
-            >
-              <Text style={styles.primaryBtnText}>CHECK</Text>
-            </Pressable>
+            <PrimaryButton title="Check" onPress={handleSubmit} disabled={!hasAnswer} />
+          ) : !isCorrect && isFill ? (
+            <View style={styles.footerStack}>
+              <PrimaryButton title={isWriting ? 'Write it again' : 'Type it again'} onPress={handleCopyAgain} />
+              <SecondaryButton title="Continue" onPress={handleContinue} loading={finishing} />
+            </View>
           ) : (
-            <Pressable style={styles.primaryBtn} onPress={handleContinue}>
-              <Text style={styles.primaryBtnText}>CONTINUE</Text>
-            </Pressable>
+            <PrimaryButton title="Continue" onPress={handleContinue} loading={finishing} />
           )}
         </View>
       </KeyboardAvoidingView>
     </SafeAreaView>
+    </View>
+  );
+}
+
+/**
+ * 反馈卡的标题行：对勾或叉号弹一下出现，标题用黑字，颜色只在图标上（同微信 WeUI 结果页）；
+ * 连对两题以上，右边一个小火苗加一行灰字。系统开了「减弱动态效果」时不弹，直接显示。
+ */
+function FeedbackHead({ correct, streak, retrySuccess = false }: { correct: boolean; streak: number; retrySuccess?: boolean }) {
+  const pop = useRef(new Animated.Value(0)).current;
+  useEffect(() => {
+    let cancelled = false;
+    AccessibilityInfo.isReduceMotionEnabled().then(reduce => {
+      if (cancelled) return;
+      if (reduce) pop.setValue(1);
+      else Animated.spring(pop, { toValue: 1, friction: 4, tension: 160, useNativeDriver: true }).start();
+    });
+    return () => {
+      cancelled = true;
+    };
+  }, [pop]);
+  const scale = pop.interpolate({ inputRange: [0, 1], outputRange: [0.4, 1] });
+
+  return (
+    <View style={styles.feedbackHead}>
+      <Animated.View style={{ transform: [{ scale }], opacity: pop }}>
+        <Icon name={correct ? 'correct' : 'wrong'} size={28} color={correct ? ios.green : ios.red} />
+      </Animated.View>
+      <Text style={styles.feedbackTitle}>{correct ? (retrySuccess ? 'That’s it!' : 'Excellent!') : 'Incorrect'}</Text>
+      {correct && streak >= 2 && (
+        <View style={styles.streak} accessibilityLabel={`${streak} correct in a row`}>
+          <Icon name="flame" size={15} color={warm.icon} />
+          <Text style={styles.streakText}>{streak} in a row</Text>
+        </View>
+      )}
+    </View>
   );
 }
 
 const styles = StyleSheet.create({
-  safe: { flex: 1, backgroundColor: colors.bgStart },
-  center: {
-    flex: 1,
-    backgroundColor: colors.bgStart,
-    alignItems: 'center',
-    justifyContent: 'center',
-    gap: spacing.md,
-    paddingHorizontal: spacing.xl,
-  },
-  header: {
-    flexDirection: 'row',
-    justifyContent: 'space-between',
-    alignItems: 'center',
-    paddingHorizontal: spacing.xl,
-    paddingVertical: spacing.lg,
-  },
-  headerTitle: { fontSize: fontSize.xl, fontWeight: '800', color: colors.text },
-  counter: { fontSize: fontSize.body, fontWeight: '600', color: colors.textFaint },
+  root: { flex: 1, backgroundColor: ios.groupedBg },
+  safe: { flex: 1 },
+  // 同学习页的导航栏：标题居中，右侧是题号
+  progress: { flexDirection: 'row', alignItems: 'center', gap: 4, paddingHorizontal: spacing.xl, marginTop: spacing.xs, marginBottom: spacing.xs, height: 6 },
+  progressSeg: { flex: 1, height: 3, borderRadius: 999, backgroundColor: ios.fill },
+  progressSegOn: { backgroundColor: ios.label },
+  progressSegRight: { backgroundColor: ios.greenBar },
+  progressSegWrong: { backgroundColor: ios.amberBar },
+  progressSegActiveRetry: { height: 5 },
   content: { flex: 1 },
-  contentInner: { paddingHorizontal: spacing.xl, paddingBottom: spacing.xl, gap: spacing.lg },
-  card: {
-    backgroundColor: colors.white,
-    borderRadius: radius.xl,
-    borderWidth: 1,
-    borderColor: colors.primaryBorder,
-    padding: spacing.lg,
-    gap: spacing.sm,
-  },
-  questionTitle: { fontSize: fontSize.body, fontWeight: '600', color: colors.primary },
-  questionStem: { fontSize: fontSize.lg, fontWeight: '700', color: colors.text, lineHeight: 26 },
-  gloss: { fontSize: fontSize.body, color: colors.textMuted },
-  hint: { fontSize: fontSize.body, color: colors.textMuted },
-  hintStrong: { fontWeight: '700', color: colors.primaryDark },
+  contentInner: { paddingHorizontal: spacing.xl, paddingTop: spacing.xl, paddingBottom: spacing.xl, gap: spacing.lg },
+  contentInnerCompact: { paddingTop: spacing.md, paddingBottom: spacing.md, gap: spacing.md },
+  card: { backgroundColor: ios.surface, borderRadius: 20, padding: spacing.xl, gap: spacing.sm },
+  cardCompact: { paddingHorizontal: spacing.lg, paddingVertical: spacing.md, gap: spacing.xs },
+  questionTitle: { ...textStyle.subheadline, fontWeight: '500', color: ios.secondaryLabel },
+  questionStem: { fontSize: 22, fontWeight: '600', color: ios.label, lineHeight: 30 },
+  gloss: { ...textStyle.subheadline, color: ios.secondaryLabel },
+  hint: { ...textStyle.subheadline, color: ios.secondaryLabel },
+  hintStrong: { fontWeight: '700', color: ios.label },
   options: { gap: spacing.md },
+  optionsCompact: { gap: spacing.sm },
+  // 所有选项都留 2pt 透明边框，选中时只换颜色，行高不跳
   option: {
-    minHeight: buttonHeight.lg,
-    borderRadius: radius.xl,
-    borderWidth: 1,
-    borderColor: colors.border,
-    backgroundColor: colors.white,
+    minHeight: 60,
+    borderRadius: 16,
+    borderWidth: 2,
+    borderColor: 'transparent',
+    backgroundColor: ios.surface,
     paddingHorizontal: spacing.lg,
     paddingVertical: spacing.md,
     flexDirection: 'row',
     alignItems: 'center',
     gap: spacing.md,
   },
-  optionSelected: { backgroundColor: colors.primaryBg, borderColor: colors.primary },
-  optionCorrect: { backgroundColor: colors.success, borderColor: colors.success },
-  optionWrong: { backgroundColor: colors.dangerBg, borderColor: colors.danger },
-  optionFaded: { opacity: 0.5 },
-  optionLetter: { fontSize: fontSize.base, fontWeight: '700', color: colors.primary },
-  optionText: { flex: 1, fontSize: fontSize.base, fontWeight: '600', color: colors.text },
-  optionTextLight: { color: colors.white },
+  optionCompact: { minHeight: 52, paddingVertical: spacing.sm },
+  optionSelected: { borderColor: ios.tint, backgroundColor: ios.tintBg },
+  // 判题后：对的浅绿底、错的浅红底（同 iOS 的 tinted 样式，像荧光笔划重点），字仍是黑色；
+  // 没选的项不整体变透明（会发灰发脏），只把字调浅
+  optionCorrect: { backgroundColor: ios.greenBg },
+  optionWrong: { backgroundColor: ios.redBg },
+  optionFaded: {},
+  letterBadge: {
+    width: 30,
+    height: 30,
+    borderRadius: 15,
+    backgroundColor: ios.fill,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  letterBadgeSelected: { backgroundColor: ios.tint },
+  letterBadgeOnTint: { backgroundColor: '#ffffff' },
+  optionLetterCorrect: { color: ios.green },
+  optionLetterWrong: { color: ios.red },
+  optionTextFaded: { color: ios.tertiaryLabel },
+  optionLetter: { fontSize: 15, fontWeight: '700', color: ios.secondaryLabel },
+  optionLetterOn: { color: '#ffffff' },
+  optionText: { flex: 1, fontSize: 20, fontWeight: '500', color: ios.label },
+  optionTextEliminated: { color: ios.secondaryLabel, textDecorationLine: 'line-through' },
+  tryAgainRow: { flexDirection: 'row', alignItems: 'center', gap: 6, paddingHorizontal: spacing.xs, paddingTop: 2 },
+  tryAgainText: { ...textStyle.subheadline, fontWeight: '600', color: ios.label, flex: 1 },
+  repeatBadge: {
+    backgroundColor: ios.fill,
+    borderRadius: 999,
+    paddingHorizontal: 10,
+    paddingVertical: 4,
+  },
+  repeatBadgeText: { fontSize: 14, fontWeight: '600', color: ios.label, fontVariant: ['tabular-nums'] },
+  copyPrompt: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: spacing.md,
+    marginTop: spacing.xs,
+    paddingTop: spacing.sm,
+    borderTopWidth: StyleSheet.hairlineWidth,
+    borderTopColor: ios.separator,
+  },
+  copyPromptLabel: { ...textStyle.subheadline, fontWeight: '600', color: ios.secondaryLabel },
+  copyPromptChar: { fontSize: 38, lineHeight: 46, color: ios.label, ...hanzi },
   writeArea: { alignItems: 'center', gap: spacing.md },
   writeTools: { flexDirection: 'row', gap: spacing.sm },
   toolBtn: {
-    minHeight: buttonHeight.min,
+    minHeight: 36,
     paddingHorizontal: spacing.lg,
-    borderRadius: radius.lg,
-    borderWidth: 1,
-    borderColor: colors.border,
-    backgroundColor: colors.white,
+    borderRadius: 18,
+    backgroundColor: ios.fill,
     alignItems: 'center',
     justifyContent: 'center',
   },
-  toolBtnPrimary: { backgroundColor: colors.primaryBg, borderColor: colors.primaryBorder },
+  toolBtnPrimary: { backgroundColor: ios.tintBg },
   toolBtnCenter: { alignSelf: 'center' },
-  toolText: { fontSize: fontSize.body, fontWeight: '600', color: colors.textStrong },
-  toolTextPrimary: { color: colors.primaryDark },
+  toolText: { fontSize: 15, fontWeight: '600', color: ios.label },
+  toolTextPrimary: { color: ios.tint },
+  // 还没落笔时点不动，字变灰（同顶栏按钮的禁用色）
+  toolTextDisabled: { color: ios.tertiaryLabel },
   fillInput: {
     minHeight: 64,
     width: 200,
-    borderRadius: radius.xl,
+    borderRadius: 16,
     borderWidth: 2,
-    borderColor: colors.primaryBorder,
-    backgroundColor: colors.white,
+    borderColor: ios.separator,
+    backgroundColor: ios.surface,
     textAlign: 'center',
     fontSize: fontSize['3xl'],
-    fontWeight: '700',
-    color: colors.text,
+    fontWeight: '600',
+    color: ios.label,
   },
-  inputCorrect: { borderColor: colors.success, backgroundColor: colors.successBg, color: colors.success },
-  inputWrong: { borderColor: colors.danger, backgroundColor: colors.dangerBg, color: colors.dangerText },
-  feedback: { borderRadius: radius.xl, padding: spacing.lg, gap: spacing.sm },
-  feedbackCorrect: { backgroundColor: colors.successBg, borderWidth: 1, borderColor: colors.successBorder },
-  feedbackWrong: { backgroundColor: colors.dangerBg, borderWidth: 1, borderColor: colors.dangerBorder },
-  feedbackTitle: { fontSize: fontSize.lg, fontWeight: '800' },
-  textCorrect: { color: colors.success },
-  textWrong: { color: colors.dangerText },
-  feedbackAnswer: { fontSize: fontSize.base, fontWeight: '700', color: colors.dangerText },
-  feedbackSentence: { fontSize: fontSize.base, fontWeight: '600', color: colors.textStrong },
-  feedbackWordInfo: { fontSize: fontSize.base, fontWeight: '500', color: colors.textStrong },
-  feedbackWordLabel: { fontWeight: '700', color: colors.primaryDark },
-  feedbackWordDef: { color: colors.textMuted },
+  inputCorrect: { borderColor: ios.green },
+  inputWrong: { borderColor: ios.red },
+  feedback: { backgroundColor: ios.surface, borderRadius: 20, padding: spacing.xl, gap: spacing.sm },
+  feedbackHead: { flexDirection: 'row', alignItems: 'center', gap: spacing.sm },
+  feedbackTitle: { fontSize: 22, fontWeight: '700', color: ios.label, flexShrink: 1 },
+  streak: { marginLeft: 'auto', flexDirection: 'row', alignItems: 'center', gap: 4 },
+  streakText: { fontSize: 14, fontWeight: '600', color: ios.secondaryLabel, fontVariant: ['tabular-nums'] },
+  flex: { flex: 1 },
+  feedbackAnswer: { ...textStyle.headline, color: ios.label },
+  feedbackHint: { ...textStyle.subheadline, color: ios.secondaryLabel },
+  feedbackSentenceRow: { flexDirection: 'row', alignItems: 'center', gap: spacing.sm },
+  feedbackSentence: { ...textStyle.callout, color: ios.label, ...hanzi },
+  feedbackWordInfo: { ...textStyle.callout, color: ios.label },
+  feedbackWordLabel: { color: ios.label, ...hanzi },
+  feedbackWordDef: { color: ios.secondaryLabel },
   compareRow: { flexDirection: 'row', alignItems: 'flex-start', gap: spacing.lg, marginTop: spacing.sm },
   compareItem: { alignItems: 'center', gap: spacing.xs },
-  compareLabel: { fontSize: fontSize.body, fontWeight: '500', color: colors.textStrong },
-  footer: {
-    paddingHorizontal: spacing.xl,
-    paddingVertical: spacing.md,
-    backgroundColor: colors.bgEnd,
-    borderTopWidth: 1,
-    borderTopColor: colors.border,
-  },
-  primaryBtn: {
-    minHeight: buttonHeight.xl,
-    borderRadius: radius.xl,
-    backgroundColor: colors.primary,
+  compareLabel: { ...textStyle.subheadline, fontWeight: '500', color: ios.secondaryLabel },
+  typedThumb: {
+    width: 88,
+    height: 88,
+    borderRadius: 12,
+    borderWidth: 2,
+    backgroundColor: ios.surface,
     alignItems: 'center',
     justifyContent: 'center',
+    paddingHorizontal: 6,
   },
-  primaryBtnDisabled: { backgroundColor: colors.border },
-  primaryBtnText: { fontSize: fontSize.base, fontWeight: '700', color: colors.white, letterSpacing: 1 },
-  muted: { fontSize: fontSize.body, color: colors.textFaint },
-  error: { fontSize: fontSize.body, color: colors.dangerText, textAlign: 'center' },
+  typedThumbText: { fontSize: 44, color: ios.label, ...hanzi },
+  footer: { paddingHorizontal: spacing.xl, paddingVertical: spacing.sm },
+  footerStack: { gap: spacing.sm },
+  summaryContent: { paddingHorizontal: spacing.xl, paddingTop: spacing.xl, paddingBottom: spacing.xl, gap: spacing.lg },
+  summaryHero: {
+    backgroundColor: ios.surface,
+    borderRadius: 22,
+    paddingVertical: spacing['2xl'],
+    paddingHorizontal: spacing.xl,
+    alignItems: 'center',
+    gap: spacing.sm,
+  },
+  summaryTitle: { ...textStyle.subheadline, fontWeight: '600', color: ios.secondaryLabel, marginTop: spacing.xs },
+  summaryWord: { fontSize: 48, lineHeight: 58, color: ios.label, ...hanzi },
+  summaryPinyinRow: { flexDirection: 'row', alignItems: 'center', gap: spacing.sm },
+  summaryPinyin: { fontSize: 20, fontWeight: '500', color: pinyinColor },
+  summaryDef: { ...textStyle.subheadline, color: ios.secondaryLabel, textAlign: 'center', marginTop: 2 },
+  summaryList: { backgroundColor: ios.surface, borderRadius: 16, paddingLeft: spacing.lg },
+  summaryRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    gap: spacing.md,
+    minHeight: 52,
+    paddingRight: spacing.lg,
+  },
+  summaryRowDivider: { borderTopWidth: StyleSheet.hairlineWidth, borderTopColor: ios.separator },
+  summaryRowLabel: { ...textStyle.callout, color: ios.secondaryLabel },
+  summaryRowValue: { ...textStyle.callout, fontWeight: '600', color: ios.label, fontVariant: ['tabular-nums'], flexShrink: 1, textAlign: 'right' },
+  summaryFooter: { paddingHorizontal: spacing.xl, paddingVertical: spacing.sm, gap: spacing.sm },
+  wide: { alignSelf: 'stretch' },
+  muted: { ...textStyle.subheadline, color: ios.secondaryLabel },
+  error: { ...textStyle.subheadline, color: ios.red, textAlign: 'center' },
 });

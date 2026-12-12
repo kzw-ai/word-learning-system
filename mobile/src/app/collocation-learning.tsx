@@ -1,14 +1,15 @@
 import { useEffect } from 'react';
-import { Pressable, StyleSheet, Text, View } from 'react-native';
+import { StyleSheet, Text, View } from 'react-native';
 import LearningScreen from '@/components/LearningScreen';
 import AudioPlayer from '@/components/AudioPlayer';
-import CollocationText from '@/components/CollocationText';
+import PrimaryButton from '@/components/PrimaryButton';
+import CollocationText, { cleanCollocation } from '@/components/CollocationText';
 import { useWordData } from '@/hooks/useWordData';
 import { useLearningContext } from '@/context/LearningContext';
 import { useLearningSession } from '@/context/LearningSessionContext';
 import { isSingleCharacter, useLearningNavigation } from '@/hooks/useLearningNavigation';
 import { useComprehensiveTracking } from '@/hooks/useTimeTracking';
-import { colors, fontSize, radius, buttonHeight, spacing } from '@/theme';
+import { hanzi, ios, spacing, textStyle } from '@/theme';
 
 export default function CollocationLearning() {
   const { userId } = useLearningContext();
@@ -47,24 +48,22 @@ export default function CollocationLearning() {
       <Text style={styles.muted}>No collocations for this word.</Text>
     ) : (
       <>
-        <Text style={styles.intro}>Which words go with this word?</Text>
-        {word.collocations.map((c, i) => (
-          <View key={i} style={styles.card}>
-            <View style={styles.collocationRow}>
-              <CollocationText text={c.collocation} target={word.hanzi || word.pinyin} style={styles.collocation} />
-              <AudioPlayer text={c.collocation.replace(/（[^）]*）/g, '')} audioUrl={c.audio || undefined} language="zh-CN" />
+        {/* 一组白底列表（同 iOS 分组列表），一条搭配一行，行间是缩进的细分隔线 */}
+        <View style={styles.group}>
+          {word.collocations.map((c, i) => (
+            <View key={i} style={[styles.row, i > 0 && styles.rowDivider]}>
+              <View style={styles.rowText}>
+                <CollocationText text={c.collocation} target={word.hanzi || word.pinyin} style={styles.collocation} />
+                <Text style={styles.translation}>{c.translation}</Text>
+              </View>
+              <AudioPlayer text={cleanCollocation(c.collocation)} audioUrl={c.audio || undefined} language="zh-CN" />
             </View>
-            <Text style={styles.translation}>{c.translation}</Text>
-          </View>
-        ))}
+          ))}
+        </View>
       </>
     );
 
-  const footer = (
-    <Pressable style={styles.continueBtn} onPress={() => handleNavigate('next')}>
-      <Text style={styles.continueText}>CONTINUE</Text>
-    </Pressable>
-  );
+  const footer = <PrimaryButton title="Continue" onPress={() => handleNavigate('next')} />;
 
   return (
     <LearningScreen
@@ -72,8 +71,8 @@ export default function CollocationLearning() {
       module="collocation"
       entry={session.entryModule}
       skipCharacter={singleChar}
-      previous={previous}
-      next={next}
+      reviewMode={Boolean(session.reviewMode)}
+      word={word ? { hanzi: word.hanzi || session.word, pinyin: word.pinyin, audio: word.audio } : null}
       onPrevious={() => handleNavigate('previous')}
       onNext={() => handleNavigate('next')}
       onStepSelect={key => {
@@ -88,26 +87,12 @@ export default function CollocationLearning() {
 }
 
 const styles = StyleSheet.create({
-  card: {
-    backgroundColor: colors.white,
-    borderRadius: radius.xl,
-    borderWidth: 1,
-    borderColor: colors.border,
-    padding: spacing.lg,
-    gap: spacing.xs,
-  },
-  intro: { fontSize: fontSize.base, fontWeight: '600', color: colors.textStrong },
-  muted: { fontSize: fontSize.body, color: colors.textFaint, textAlign: 'center', marginTop: spacing['2xl'] },
-  error: { fontSize: fontSize.body, color: colors.dangerText, textAlign: 'center', marginTop: spacing['2xl'] },
-  collocation: { fontSize: fontSize.lg, fontWeight: '700', color: colors.text, flex: 1 },
-  collocationRow: { flexDirection: 'row', alignItems: 'center', gap: spacing.sm },
-  translation: { fontSize: fontSize.body, color: colors.textMuted, lineHeight: 22 },
-  continueBtn: {
-    minHeight: buttonHeight.xl,
-    borderRadius: radius.xl,
-    backgroundColor: colors.primary,
-    alignItems: 'center',
-    justifyContent: 'center',
-  },
-  continueText: { fontSize: fontSize.base, fontWeight: '700', color: colors.white, letterSpacing: 1 },
+  muted: { ...textStyle.subheadline, color: ios.secondaryLabel, textAlign: 'center', marginTop: spacing['2xl'] },
+  error: { ...textStyle.subheadline, color: ios.red, textAlign: 'center', marginTop: spacing['2xl'] },
+  group: { backgroundColor: ios.surface, borderRadius: 16, paddingLeft: spacing.lg },
+  row: { flexDirection: 'row', alignItems: 'center', gap: spacing.md, paddingVertical: spacing.md + 2, paddingRight: spacing.md },
+  rowDivider: { borderTopWidth: StyleSheet.hairlineWidth, borderTopColor: ios.separator },
+  rowText: { flex: 1, gap: 4 },
+  collocation: { fontSize: 20, color: ios.label, lineHeight: 28, ...hanzi },
+  translation: { ...textStyle.subheadline, color: ios.secondaryLabel },
 });

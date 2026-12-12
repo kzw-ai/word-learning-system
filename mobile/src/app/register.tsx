@@ -1,10 +1,14 @@
 // 源文件：pages/register.tsx（网页版）。RN 版：跳转用 router.replace。
 import { router } from 'expo-router';
 import { useState } from 'react';
-import { ActivityIndicator, KeyboardAvoidingView, Pressable, ScrollView, StyleSheet, Text, TextInput, View } from 'react-native';
-import { SafeAreaView } from 'react-native-safe-area-context';
+import { KeyboardAvoidingView, Pressable, ScrollView, StyleSheet, Text, View } from 'react-native';
+import { FormError, FormField } from '@/components/Form';
+import Icon from '@/components/Icon';
+import NavBar, { NavButton } from '@/components/NavBar';
+import PrimaryButton from '@/components/PrimaryButton';
+import Screen from '@/components/Screen';
 import { authenticatedFetch } from '@/lib/authClient';
-import { colors, fontSize, radius, buttonHeight, spacing } from '@/theme';
+import { ios, spacing, textStyle, warm } from '@/theme';
 
 const LANGUAGES = ['English', 'Español', 'Français', 'Deutsch', '日本語', '한국어'];
 
@@ -14,7 +18,6 @@ export default function Register() {
   const [password, setPassword] = useState('');
   const [confirmPassword, setConfirmPassword] = useState('');
   const [nativeLanguage, setNativeLanguage] = useState('English');
-  const [showPassword, setShowPassword] = useState(false);
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [success, setSuccess] = useState(false);
@@ -61,171 +64,131 @@ export default function Register() {
 
   if (success) {
     return (
-      <SafeAreaView style={styles.center}>
-        <View style={styles.successCard}>
-          <Text style={styles.successEmoji}>🎉</Text>
-          <Text style={styles.successTitle}>You’re signed up!</Text>
-          <Text style={styles.successText}>Your account is ready. Sign in to continue.</Text>
-          <Pressable style={styles.primaryBtn} onPress={() => router.replace('/login')}>
-            <Text style={styles.primaryBtnText}>Sign in now</Text>
-          </Pressable>
+      <Screen>
+        <NavBar title="Sign up" left={<NavButton label="Home" direction="back" onPress={() => router.replace('/')} />} />
+        <View style={[styles.flex, styles.content]}>
+          <View style={styles.successCard}>
+            {/* 注册成功是成就：暖橙色图标（不用 emoji） */}
+            <Icon name="done" size={44} color={warm.icon} />
+            <Text style={styles.successTitle}>You’re signed up!</Text>
+            <Text style={styles.successText}>Your account is ready. Sign in to continue.</Text>
+          </View>
         </View>
-      </SafeAreaView>
+        <View style={styles.footer}>
+          <PrimaryButton title="Sign in now" onPress={() => router.replace('/login')} />
+        </View>
+      </Screen>
     );
   }
 
   return (
-    <SafeAreaView style={styles.safe}>
-      <View style={styles.header}>
-        <Pressable style={styles.headerBtn} onPress={() => router.replace('/')}>
-          <Text style={styles.headerBtnText}>← Home</Text>
-        </Pressable>
-        <Text style={styles.title}>Sign up</Text>
-        <View style={styles.headerSpacer} />
-      </View>
+    <Screen>
+      <NavBar title="Sign up" left={<NavButton label="Home" direction="back" onPress={() => router.replace('/')} />} />
 
       <KeyboardAvoidingView style={styles.flex} behavior="padding">
         <ScrollView style={styles.flex} contentContainerStyle={styles.content} keyboardShouldPersistTaps="handled">
-          <Text style={styles.subtitle}>Create an account to keep your progress on any device</Text>
+          <Text style={styles.subtitle}>Create an account to keep your progress on any device.</Text>
 
-          {error && (
-            <View style={styles.errorCard}>
-              <Text style={styles.errorText}>❌ {error}</Text>
-            </View>
-          )}
+          {error && <FormError message={error} />}
 
-          <View style={styles.card}>
-            <Text style={styles.label}>Username *</Text>
-            <TextInput
-              style={styles.input}
+          <View style={styles.fields}>
+            <FormField
+              label="Username"
               value={username}
               onChangeText={setUsername}
               placeholder="Username"
-              autoCapitalize="none"
-              autoCorrect={false}
               textContentType="username"
               autoComplete="username"
-              placeholderTextColor={colors.textFaint}
             />
-
-            <Text style={styles.label}>Email (optional)</Text>
-            <TextInput
-              style={styles.input}
+            <FormField
+              label="Email (optional)"
               value={email}
               onChangeText={setEmail}
               placeholder="Email"
-              autoCapitalize="none"
-              autoCorrect={false}
               keyboardType="email-address"
               textContentType="emailAddress"
               autoComplete="email"
-              placeholderTextColor={colors.textFaint}
             />
-
-            <Text style={styles.label}>Password *</Text>
-            <View style={styles.passwordRow}>
-              <TextInput
-                style={[styles.input, styles.passwordInput]}
-                value={password}
-                onChangeText={setPassword}
-                placeholder="At least 6 characters"
-                secureTextEntry={!showPassword}
-                autoCapitalize="none"
-                autoCorrect={false}
-                textContentType="newPassword"
-                autoComplete="new-password"
-                placeholderTextColor={colors.textFaint}
-              />
-              <Pressable style={styles.showBtn} onPress={() => setShowPassword(!showPassword)}>
-                <Text style={styles.showBtnText}>{showPassword ? 'Hide' : 'Show'}</Text>
-              </Pressable>
-            </View>
-
-            <Text style={styles.label}>Confirm password *</Text>
-            <TextInput
-              style={styles.input}
+            <FormField
+              label="Password"
+              password
+              value={password}
+              onChangeText={setPassword}
+              placeholder="At least 6 characters"
+              textContentType="newPassword"
+              autoComplete="new-password"
+            />
+            <FormField
+              label="Confirm password"
+              password
               value={confirmPassword}
               onChangeText={setConfirmPassword}
               placeholder="Type the password again"
-              secureTextEntry={!showPassword}
-              autoCapitalize="none"
-              autoCorrect={false}
               textContentType="newPassword"
               autoComplete="new-password"
-              placeholderTextColor={colors.textFaint}
             />
 
-            <Text style={styles.label}>Native language</Text>
-            <View style={styles.langWrap}>
-              {LANGUAGES.map(lang => (
-                <Pressable
-                  key={lang}
-                  style={[styles.langChip, nativeLanguage === lang && styles.langChipActive]}
-                  onPress={() => setNativeLanguage(lang)}
-                >
-                  <Text style={[styles.langText, nativeLanguage === lang && styles.langTextActive]}>{lang}</Text>
-                </Pressable>
-              ))}
+            <View style={styles.langField}>
+              <Text style={styles.label}>Native language</Text>
+              {/* 选中样式同练习选项：靛蓝细框加浅靛蓝底 */}
+              <View style={styles.langWrap} accessibilityRole="radiogroup">
+                {LANGUAGES.map(lang => {
+                  const active = nativeLanguage === lang;
+                  return (
+                    <Pressable
+                      key={lang}
+                      style={[styles.langChip, active && styles.langChipActive]}
+                      onPress={() => setNativeLanguage(lang)}
+                      accessibilityRole="radio"
+                      accessibilityState={{ selected: active }}
+                    >
+                      <Text style={[styles.langText, active && styles.langTextActive]}>{lang}</Text>
+                    </Pressable>
+                  );
+                })}
+              </View>
             </View>
           </View>
 
-          <Pressable style={[styles.primaryBtn, loading && styles.primaryBtnDisabled]} onPress={handleSubmit} disabled={loading}>
-            {loading ? <ActivityIndicator color="#fff" /> : <Text style={styles.primaryBtnText}>Sign up</Text>}
-          </Pressable>
+          <PrimaryButton title="Sign up" onPress={handleSubmit} loading={loading} />
 
-          <Pressable style={styles.linkBtn} onPress={() => router.replace('/login')}>
-            <Text style={styles.linkText}>Already have an account? Sign in</Text>
+          <Pressable style={styles.linkBtn} onPress={() => router.replace('/login')} accessibilityRole="link">
+            <Text style={styles.linkText}>
+              Already have an account? <Text style={styles.linkStrong}>Sign in</Text>
+            </Text>
           </Pressable>
         </ScrollView>
       </KeyboardAvoidingView>
-    </SafeAreaView>
+    </Screen>
   );
 }
 
 const styles = StyleSheet.create({
-  safe: { flex: 1, backgroundColor: colors.bgStart },
   flex: { flex: 1 },
-  center: { flex: 1, backgroundColor: colors.bgStart, alignItems: 'center', justifyContent: 'center', paddingHorizontal: spacing.xl },
-  header: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', paddingHorizontal: spacing.xl, paddingVertical: spacing.md },
-  headerBtn: {
-    minHeight: buttonHeight.min, paddingHorizontal: spacing.md, borderRadius: radius.lg,
-    backgroundColor: colors.white, borderWidth: 1, borderColor: colors.border, alignItems: 'center', justifyContent: 'center',
-  },
-  headerBtnText: { fontSize: fontSize.body, fontWeight: '600', color: colors.primaryDark },
-  title: { fontSize: fontSize.xl, fontWeight: '800', color: colors.text },
-  headerSpacer: { width: 76 },
-  content: { paddingHorizontal: spacing.xl, paddingVertical: spacing.lg, gap: spacing.md },
-  subtitle: { fontSize: fontSize.base, color: colors.textMuted, marginBottom: spacing.sm },
-  errorCard: { backgroundColor: colors.dangerBg, borderRadius: radius.xl, borderWidth: 1, borderColor: colors.dangerBorder, padding: spacing.lg },
-  errorText: { fontSize: fontSize.body, color: colors.dangerText },
-  card: { backgroundColor: colors.white, borderRadius: radius['3xl'], borderWidth: 1, borderColor: colors.border, padding: spacing.xl, gap: spacing.sm },
-  label: { fontSize: fontSize.body, fontWeight: '600', color: colors.textStrong },
-  input: {
-    minHeight: buttonHeight.lg, borderRadius: radius.xl, borderWidth: 1, borderColor: colors.border,
-    backgroundColor: colors.bgEnd, paddingHorizontal: spacing.md, fontSize: fontSize.body, color: colors.text,
-  },
-  passwordRow: { flexDirection: 'row', alignItems: 'center', gap: spacing.sm },
-  passwordInput: { flex: 1 },
-  showBtn: { minHeight: buttonHeight.lg, paddingHorizontal: spacing.md, alignItems: 'center', justifyContent: 'center' },
-  showBtnText: { fontSize: fontSize.body, fontWeight: '600', color: colors.primaryDark },
+  content: { paddingHorizontal: spacing.xl, paddingTop: spacing.md, paddingBottom: spacing.xl, gap: spacing.xl },
+  subtitle: { ...textStyle.body, color: ios.secondaryLabel },
+  fields: { gap: spacing.lg },
+  label: { ...textStyle.subheadline, fontWeight: '600', color: ios.secondaryLabel, paddingHorizontal: spacing.xs },
+  langField: { gap: 6 },
   langWrap: { flexDirection: 'row', flexWrap: 'wrap', gap: spacing.sm },
   langChip: {
-    minHeight: buttonHeight.min, paddingHorizontal: spacing.md, borderRadius: radius.lg,
-    backgroundColor: colors.bgEnd, borderWidth: 1, borderColor: colors.border, alignItems: 'center', justifyContent: 'center',
+    minHeight: 40,
+    paddingHorizontal: spacing.lg,
+    borderRadius: 20,
+    borderWidth: 2,
+    borderColor: 'transparent',
+    backgroundColor: ios.surface,
+    alignItems: 'center',
+    justifyContent: 'center',
   },
-  langChipActive: { backgroundColor: colors.primaryBg, borderColor: colors.primary },
-  langText: { fontSize: fontSize.body, color: colors.textMuted },
-  langTextActive: { color: colors.primaryDark, fontWeight: '600' },
-  primaryBtn: { minHeight: buttonHeight.xl, borderRadius: radius.xl, backgroundColor: colors.primary, alignItems: 'center', justifyContent: 'center' },
-  primaryBtnDisabled: { opacity: 0.6 },
-  primaryBtnText: { fontSize: fontSize.base, fontWeight: '700', color: colors.white, letterSpacing: 1 },
-  linkBtn: { minHeight: buttonHeight.min, alignItems: 'center', justifyContent: 'center' },
-  linkText: { fontSize: fontSize.body, fontWeight: '600', color: colors.primaryDark },
-  successCard: {
-    width: '100%', backgroundColor: colors.white, borderRadius: radius['3xl'], borderWidth: 1, borderColor: colors.primaryBorder,
-    padding: spacing.xl, alignItems: 'center', gap: spacing.md,
-  },
-  successEmoji: { fontSize: 48 },
-  successTitle: { fontSize: fontSize['2xl'], fontWeight: '800', color: colors.text },
-  successText: { fontSize: fontSize.body, color: colors.textMuted, textAlign: 'center', marginBottom: spacing.sm },
+  langChipActive: { borderColor: ios.tint, backgroundColor: ios.tintBg },
+  langText: { fontSize: 15, fontWeight: '500', color: ios.label },
+  langTextActive: { fontWeight: '600' },
+  linkBtn: { minHeight: 44, alignItems: 'center', justifyContent: 'center' },
+  linkText: { ...textStyle.subheadline, color: ios.secondaryLabel },
+  linkStrong: { fontWeight: '600', color: ios.tint },
+  successCard: { backgroundColor: ios.surface, borderRadius: 22, padding: spacing['2xl'], alignItems: 'center', gap: spacing.sm },
+  successTitle: { ...textStyle.title2, color: ios.label, marginTop: spacing.xs },
+  successText: { ...textStyle.body, color: ios.secondaryLabel, textAlign: 'center' },
+  footer: { paddingHorizontal: spacing.xl, paddingVertical: spacing.sm },
 });

@@ -1,18 +1,21 @@
 // 账号页：登录后从这里退出登录 / 删除账号（Apple 5.1.1(v) 要求 App 内可删账号）。
 import { router } from 'expo-router';
 import { useEffect, useState } from 'react';
-import { ActivityIndicator, Pressable, StyleSheet, Text, View } from 'react-native';
-import { SafeAreaView } from 'react-native-safe-area-context';
+import { Alert, StyleSheet, Text, View } from 'react-native';
+import { FormError } from '@/components/Form';
+import NavBar, { NavButton } from '@/components/NavBar';
+import Screen from '@/components/Screen';
+import SecondaryButton from '@/components/SecondaryButton';
+import SectionHeader from '@/components/SectionHeader';
 import { authenticatedFetch } from '@/lib/authClient';
 import { getSecure } from '@/lib/storage';
 import { useLearningContext } from '@/context/LearningContext';
-import { colors, fontSize, radius, buttonHeight, spacing } from '@/theme';
+import { ios, spacing, textStyle } from '@/theme';
 
 export default function Account() {
   const { clearAuth } = useLearningContext();
   const [username, setUsername] = useState('');
   const [signingOut, setSigningOut] = useState(false);
-  const [deleteOpen, setDeleteOpen] = useState(false);
   const [deleting, setDeleting] = useState(false);
   const [deleteError, setDeleteError] = useState<string | null>(null);
 
@@ -55,82 +58,47 @@ export default function Account() {
     }
   };
 
+  // 删账号用系统确认框（iOS / 安卓原生的 Alert，删除按钮是系统的 destructive 红字）
+  const confirmDelete = () => {
+    setDeleteError(null);
+    Alert.alert(
+      'Delete your account permanently?',
+      'This deletes your account and all learning records. This cannot be undone.',
+      [
+        { text: 'Cancel', style: 'cancel' },
+        { text: 'Delete permanently', style: 'destructive', onPress: handleDeleteAccount },
+      ]
+    );
+  };
+
   return (
-    <SafeAreaView style={styles.safe}>
-      <View style={styles.header}>
-        <Pressable style={styles.headerBtn} onPress={() => router.replace('/')}>
-          <Text style={styles.headerBtnText}>← Home</Text>
-        </Pressable>
-        <Text style={styles.title}>Account</Text>
-        <View style={styles.headerSpacer} />
-      </View>
+    <Screen>
+      <NavBar title="Account" left={<NavButton label="Home" direction="back" onPress={() => router.replace('/')} />} />
 
       <View style={styles.content}>
-        <View style={styles.card}>
-          <Text style={styles.label}>Signed in as</Text>
-          <Text style={styles.username}>{username || '—'}</Text>
+        <View style={styles.section}>
+          <SectionHeader title="Signed in as" icon="person" />
+          <View style={styles.card}>
+            <Text style={styles.username}>{username || '—'}</Text>
+          </View>
         </View>
 
-        <Pressable style={styles.signoutBtn} onPress={handleSignOut} disabled={signingOut}>
-          {signingOut ? <ActivityIndicator color={colors.textStrong} /> : <Text style={styles.signoutText}>Sign out</Text>}
-        </Pressable>
+        {deleteError && <FormError message={deleteError} />}
 
-        {deleteError && <Text style={styles.deleteError}>{deleteError}</Text>}
-
-        {deleteOpen ? (
-          <View style={styles.deleteCard}>
-            <Text style={styles.deleteTitle}>Delete your account permanently?</Text>
-            <Text style={styles.deleteHint}>This deletes your account and all learning records. This cannot be undone.</Text>
-            <View style={styles.deleteRow}>
-              <Pressable style={styles.cancelBtn} onPress={() => setDeleteOpen(false)} disabled={deleting}>
-                <Text style={styles.cancelBtnText}>Cancel</Text>
-              </Pressable>
-              <Pressable style={styles.deleteBtn} onPress={handleDeleteAccount} disabled={deleting}>
-                <Text style={styles.deleteBtnText}>{deleting ? 'Deleting…' : 'Delete permanently'}</Text>
-              </Pressable>
-            </View>
-          </View>
-        ) : (
-          <Pressable style={styles.linkBtn} onPress={() => { setDeleteOpen(true); setDeleteError(null); }}>
-            <Text style={styles.deleteLinkText}>Delete my account</Text>
-          </Pressable>
-        )}
+        <View style={styles.actions}>
+          <SecondaryButton title="Privacy policy" onPress={() => router.replace('/privacy')} disabled={signingOut || deleting} />
+          <SecondaryButton title="Sign out" onPress={handleSignOut} loading={signingOut} disabled={deleting} />
+          <SecondaryButton title="Delete my account" destructive onPress={confirmDelete} loading={deleting} disabled={signingOut} />
+        </View>
       </View>
-    </SafeAreaView>
+    </Screen>
   );
 }
 
 const styles = StyleSheet.create({
-  safe: { flex: 1, backgroundColor: colors.bgStart },
-  header: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', paddingHorizontal: spacing.xl, paddingVertical: spacing.md },
-  headerBtn: {
-    minHeight: buttonHeight.min, paddingHorizontal: spacing.md, borderRadius: radius.lg,
-    backgroundColor: colors.white, borderWidth: 1, borderColor: colors.border, alignItems: 'center', justifyContent: 'center',
-  },
-  headerBtnText: { fontSize: fontSize.body, fontWeight: '600', color: colors.primaryDark },
-  title: { fontSize: fontSize.xl, fontWeight: '800', color: colors.text },
-  headerSpacer: { width: 76 },
-  content: { paddingHorizontal: spacing.xl, paddingVertical: spacing.lg, gap: spacing.md },
-  card: { backgroundColor: colors.white, borderRadius: radius['3xl'], borderWidth: 1, borderColor: colors.border, padding: spacing.xl, gap: spacing.xs },
-  label: { fontSize: fontSize.body, color: colors.textMuted },
-  username: { fontSize: fontSize.xl, fontWeight: '700', color: colors.text },
-  signoutBtn: {
-    minHeight: buttonHeight.xl, borderRadius: radius.xl, backgroundColor: colors.white, borderWidth: 1, borderColor: colors.border,
-    alignItems: 'center', justifyContent: 'center',
-  },
-  signoutText: { fontSize: fontSize.base, fontWeight: '600', color: colors.textStrong },
-  deleteError: { fontSize: fontSize.body, color: colors.dangerText, textAlign: 'center' },
-  deleteCard: { backgroundColor: colors.dangerBg, borderRadius: radius.xl, borderWidth: 1, borderColor: colors.dangerBorder, padding: spacing.lg, gap: spacing.sm },
-  deleteTitle: { fontSize: fontSize.body, fontWeight: '700', color: colors.dangerText, textAlign: 'center' },
-  deleteHint: { fontSize: fontSize.body, color: colors.textMuted, textAlign: 'center' },
-  deleteRow: { flexDirection: 'row', gap: spacing.sm, marginTop: spacing.xs },
-  cancelBtn: {
-    flex: 1, minHeight: buttonHeight.lg, borderRadius: radius.xl, backgroundColor: colors.white, borderWidth: 1, borderColor: colors.border,
-    alignItems: 'center', justifyContent: 'center',
-  },
-  cancelBtnText: { fontSize: fontSize.body, fontWeight: '600', color: colors.textStrong },
-  deleteBtn: { flex: 1, minHeight: buttonHeight.lg, borderRadius: radius.xl, backgroundColor: colors.danger, alignItems: 'center', justifyContent: 'center' },
-  deleteBtnText: { fontSize: fontSize.body, fontWeight: '700', color: colors.white },
-  linkBtn: { minHeight: buttonHeight.min, alignItems: 'center', justifyContent: 'center' },
-  deleteLinkText: { fontSize: fontSize.body, fontWeight: '600', color: colors.dangerText },
+  content: { paddingHorizontal: spacing.xl, paddingTop: spacing.md, gap: spacing.xl },
+  section: { gap: spacing.sm },
+  card: { backgroundColor: ios.surface, borderRadius: 16, paddingHorizontal: spacing.lg, paddingVertical: spacing.lg },
+  username: { ...textStyle.title3, color: ios.label },
+  actions: { gap: spacing.md },
 });

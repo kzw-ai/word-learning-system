@@ -1,0 +1,70 @@
+import { ActivityIndicator, Pressable, StyleSheet, Text, View, type StyleProp, type ViewStyle } from 'react-native';
+import { GlassView, isLiquidGlassAvailable } from 'expo-glass-effect';
+import { ios, textStyle } from '@/theme';
+
+// 只在启动时判断一次：iOS 26 起有液态玻璃，旧系统和安卓用实心按钮
+const GLASS = isLiquidGlassAvailable();
+
+/**
+ * 页面底部的主按钮（Continue / Check）：胶囊形、高 52、文字用句首大写（iOS 不用全大写）。
+ * iOS 26+ 是带主色的液态玻璃按钮，按下时有系统的玻璃反馈；其余平台是实心主色。
+ */
+export default function PrimaryButton({
+  title,
+  onPress,
+  disabled = false,
+  loading = false,
+  style,
+}: {
+  title: string;
+  onPress: () => void;
+  disabled?: boolean;
+  /** 提交中：按钮保持主色，文字换成转圈，不能再点 */
+  loading?: boolean;
+  style?: StyleProp<ViewStyle>;
+}) {
+  const label = loading ? (
+    <ActivityIndicator color="#ffffff" />
+  ) : (
+    <Text style={[styles.text, disabled && styles.textDisabled]}>{title}</Text>
+  );
+
+  return (
+    <Pressable
+      onPress={onPress}
+      disabled={disabled || loading}
+      accessibilityRole="button"
+      accessibilityLabel={title}
+      accessibilityState={{ disabled, busy: loading }}
+      style={({ pressed }) => [styles.wrap, style, pressed && !GLASS && styles.pressed]}
+    >
+      {disabled ? (
+        <View style={[styles.shape, styles.disabled]}>{label}</View>
+      ) : GLASS ? (
+        <GlassView style={styles.shape} glassEffectStyle="regular" tintColor={ios.tint} isInteractive>
+          {label}
+        </GlassView>
+      ) : (
+        <View style={[styles.shape, styles.solid]}>{label}</View>
+      )}
+    </Pressable>
+  );
+}
+
+const styles = StyleSheet.create({
+  wrap: { borderRadius: 26 },
+  shape: {
+    minHeight: 52,
+    borderRadius: 26,
+    alignItems: 'center',
+    justifyContent: 'center',
+    paddingHorizontal: 24,
+    overflow: 'hidden',
+  },
+  solid: { backgroundColor: ios.tint },
+  disabled: { backgroundColor: ios.fill },
+  pressed: { opacity: 0.85 },
+  text: { ...textStyle.headline, color: '#ffffff' },
+  // 不可点时仍要读得清「Check」这个字，用二级文字色而不是三级
+  textDisabled: { color: ios.secondaryLabel },
+});

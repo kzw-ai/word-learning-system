@@ -1,19 +1,21 @@
 // 源文件：pages/login.tsx（网页版）。RN 版：凭证写 SecureStore，跳转用 router.replace。
 import { router } from 'expo-router';
 import { useState } from 'react';
-import { ActivityIndicator, KeyboardAvoidingView, Pressable, ScrollView, StyleSheet, Text, TextInput, View } from 'react-native';
-import { SafeAreaView } from 'react-native-safe-area-context';
+import { KeyboardAvoidingView, Pressable, ScrollView, StyleSheet, Text, View } from 'react-native';
+import { FormError, FormField, FormSwitch } from '@/components/Form';
+import NavBar, { NavButton } from '@/components/NavBar';
+import PrimaryButton from '@/components/PrimaryButton';
+import Screen from '@/components/Screen';
 import { authenticatedFetch } from '@/lib/authClient';
 import { setSecure } from '@/lib/storage';
 import { useLearningContext } from '@/context/LearningContext';
-import { colors, fontSize, radius, buttonHeight, spacing } from '@/theme';
+import { ios, spacing, textStyle } from '@/theme';
 
 export default function Login() {
   const { setUserId } = useLearningContext();
   const [username, setUsername] = useState('');
   const [password, setPassword] = useState('');
   const [rememberMe, setRememberMe] = useState(false);
-  const [showPassword, setShowPassword] = useState(false);
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
@@ -48,126 +50,61 @@ export default function Login() {
   };
 
   return (
-    <SafeAreaView style={styles.safe}>
-      <View style={styles.header}>
-        <Pressable style={styles.headerBtn} onPress={() => router.replace('/')}>
-          <Text style={styles.headerBtnText}>← Home</Text>
-        </Pressable>
-        <Text style={styles.title}>Sign in</Text>
-        <View style={styles.headerSpacer} />
-      </View>
+    <Screen>
+      <NavBar title="Sign in" left={<NavButton label="Home" direction="back" onPress={() => router.replace('/')} />} />
 
       <KeyboardAvoidingView style={styles.flex} behavior="padding">
         <ScrollView style={styles.flex} contentContainerStyle={styles.content} keyboardShouldPersistTaps="handled">
-          <Text style={styles.subtitle}>Sign in to continue learning</Text>
+          <Text style={styles.subtitle}>Sign in to continue learning.</Text>
 
-          {error && (
-            <View style={styles.errorCard}>
-              <Text style={styles.errorText}>❌ {error}</Text>
-            </View>
-          )}
+          {error && <FormError message={error} />}
 
-          <View style={styles.card}>
-            <Text style={styles.label}>Username or email</Text>
-            <TextInput
-              style={styles.input}
+          <View style={styles.fields}>
+            <FormField
+              label="Username or email"
               value={username}
               onChangeText={setUsername}
               placeholder="Username or email"
-              autoCapitalize="none"
-              autoCorrect={false}
               textContentType="username"
               autoComplete="username"
-              placeholderTextColor={colors.textFaint}
             />
-
-            <Text style={styles.label}>Password</Text>
-            <View style={styles.passwordRow}>
-              <TextInput
-                style={[styles.input, styles.passwordInput]}
-                value={password}
-                onChangeText={setPassword}
-                placeholder="Password"
-                secureTextEntry={!showPassword}
-                autoCapitalize="none"
-                autoCorrect={false}
-                textContentType="password"
-                autoComplete="current-password"
-                placeholderTextColor={colors.textFaint}
-              />
-              <Pressable style={styles.showBtn} onPress={() => setShowPassword(!showPassword)}>
-                <Text style={styles.showBtnText}>{showPassword ? 'Hide' : 'Show'}</Text>
-              </Pressable>
-            </View>
-
-            <Pressable style={styles.rememberRow} onPress={() => setRememberMe(!rememberMe)}>
-              <View style={[styles.checkbox, rememberMe && styles.checkboxChecked]}>
-                {rememberMe && <Text style={styles.checkboxMark}>✓</Text>}
-              </View>
-              <Text style={styles.rememberText}>Keep me signed in for 7 days</Text>
-            </Pressable>
+            <FormField
+              label="Password"
+              password
+              value={password}
+              onChangeText={setPassword}
+              placeholder="Password"
+              textContentType="password"
+              autoComplete="current-password"
+              returnKeyType="go"
+              onSubmitEditing={handleSubmit}
+            />
+            <FormSwitch label="Keep me signed in for 7 days" value={rememberMe} onValueChange={setRememberMe} />
           </View>
 
-          <Pressable style={[styles.primaryBtn, loading && styles.primaryBtnDisabled]} onPress={handleSubmit} disabled={loading}>
-            {loading ? <ActivityIndicator color="#fff" /> : <Text style={styles.primaryBtnText}>Sign in</Text>}
+          <PrimaryButton title="Sign in" onPress={handleSubmit} loading={loading} />
+
+          <Pressable style={styles.linkBtn} onPress={() => router.replace('/register')} accessibilityRole="link">
+            <Text style={styles.linkText}>
+              No account yet? <Text style={styles.linkStrong}>Sign up</Text>
+            </Text>
           </Pressable>
 
-          <Pressable style={styles.linkBtn} onPress={() => router.replace('/register')}>
-            <Text style={styles.linkText}>No account yet? Sign up</Text>
+          <Pressable style={styles.linkBtn} onPress={() => router.replace('/privacy')} accessibilityRole="link">
+            <Text style={styles.linkText}>Privacy policy</Text>
           </Pressable>
         </ScrollView>
       </KeyboardAvoidingView>
-    </SafeAreaView>
+    </Screen>
   );
 }
 
 const styles = StyleSheet.create({
-  safe: { flex: 1, backgroundColor: colors.bgStart },
   flex: { flex: 1 },
-  header: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', paddingHorizontal: spacing.xl, paddingVertical: spacing.md },
-  headerBtn: {
-    minHeight: buttonHeight.min, paddingHorizontal: spacing.md, borderRadius: radius.lg,
-    backgroundColor: colors.white, borderWidth: 1, borderColor: colors.border, alignItems: 'center', justifyContent: 'center',
-  },
-  headerBtnText: { fontSize: fontSize.body, fontWeight: '600', color: colors.primaryDark },
-  title: { fontSize: fontSize.xl, fontWeight: '800', color: colors.text },
-  headerSpacer: { width: 76 },
-  content: { paddingHorizontal: spacing.xl, paddingVertical: spacing.lg, gap: spacing.md },
-  subtitle: { fontSize: fontSize.base, color: colors.textMuted, marginBottom: spacing.sm },
-  errorCard: { backgroundColor: colors.dangerBg, borderRadius: radius.xl, borderWidth: 1, borderColor: colors.dangerBorder, padding: spacing.lg },
-  errorText: { fontSize: fontSize.body, color: colors.dangerText },
-  card: { backgroundColor: colors.white, borderRadius: radius['3xl'], borderWidth: 1, borderColor: colors.border, padding: spacing.xl, gap: spacing.sm },
-  label: { fontSize: fontSize.body, fontWeight: '600', color: colors.textStrong },
-  input: {
-    minHeight: buttonHeight.lg, borderRadius: radius.xl, borderWidth: 1, borderColor: colors.border,
-    backgroundColor: colors.bgEnd, paddingHorizontal: spacing.md, fontSize: fontSize.body, color: colors.text,
-  },
-  passwordRow: { flexDirection: 'row', alignItems: 'center', gap: spacing.sm },
-  passwordInput: { flex: 1 },
-  showBtn: { minHeight: buttonHeight.lg, paddingHorizontal: spacing.md, alignItems: 'center', justifyContent: 'center' },
-  showBtnText: { fontSize: fontSize.body, fontWeight: '600', color: colors.primaryDark },
-  rememberRow: { flexDirection: 'row', alignItems: 'center', gap: spacing.sm, paddingVertical: spacing.xs },
-  checkbox: { width: 22, height: 22, borderRadius: 6, borderWidth: 2, borderColor: colors.border, alignItems: 'center', justifyContent: 'center' },
-  checkboxChecked: { backgroundColor: colors.primary, borderColor: colors.primary },
-  checkboxMark: { fontSize: 14, color: colors.white, fontWeight: '700' },
-  rememberText: { fontSize: fontSize.body, color: colors.textMuted },
-  primaryBtn: { minHeight: buttonHeight.xl, borderRadius: radius.xl, backgroundColor: colors.primary, alignItems: 'center', justifyContent: 'center' },
-  primaryBtnDisabled: { opacity: 0.6 },
-  primaryBtnText: { fontSize: fontSize.base, fontWeight: '700', color: colors.white, letterSpacing: 1 },
-  linkBtn: { minHeight: buttonHeight.min, alignItems: 'center', justifyContent: 'center' },
-  linkText: { fontSize: fontSize.body, fontWeight: '600', color: colors.primaryDark },
-  deleteSection: { marginTop: spacing.xl, gap: spacing.sm },
-  deleteError: { fontSize: fontSize.body, color: colors.dangerText, textAlign: 'center' },
-  deleteCard: { backgroundColor: colors.dangerBg, borderRadius: radius.xl, borderWidth: 1, borderColor: colors.dangerBorder, padding: spacing.lg, gap: spacing.sm },
-  deleteTitle: { fontSize: fontSize.body, fontWeight: '700', color: colors.dangerText, textAlign: 'center' },
-  deleteHint: { fontSize: fontSize.body, color: colors.textMuted, textAlign: 'center' },
-  deleteRow: { flexDirection: 'row', gap: spacing.sm, marginTop: spacing.xs },
-  cancelBtn: {
-    flex: 1, minHeight: buttonHeight.lg, borderRadius: radius.xl, backgroundColor: colors.white, borderWidth: 1, borderColor: colors.border,
-    alignItems: 'center', justifyContent: 'center',
-  },
-  cancelBtnText: { fontSize: fontSize.body, fontWeight: '600', color: colors.textStrong },
-  deleteBtn: { flex: 1, minHeight: buttonHeight.lg, borderRadius: radius.xl, backgroundColor: colors.danger, alignItems: 'center', justifyContent: 'center' },
-  deleteBtnText: { fontSize: fontSize.body, fontWeight: '700', color: colors.white },
-  deleteLinkText: { fontSize: fontSize.body, fontWeight: '600', color: colors.dangerText },
+  content: { paddingHorizontal: spacing.xl, paddingTop: spacing.md, paddingBottom: spacing.xl, gap: spacing.xl },
+  subtitle: { ...textStyle.body, color: ios.secondaryLabel },
+  fields: { gap: spacing.lg },
+  linkBtn: { minHeight: 44, alignItems: 'center', justifyContent: 'center' },
+  linkText: { ...textStyle.subheadline, color: ios.secondaryLabel },
+  linkStrong: { fontWeight: '600', color: ios.tint },
 });

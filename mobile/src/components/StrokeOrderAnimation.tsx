@@ -3,10 +3,11 @@
 // strokeDashoffset 动画从全长到 0），字形轮廓只在已画出的中线覆盖区域可见 → 逐笔显露。
 import React, { useCallback, useEffect, useRef, useState } from 'react';
 import { Animated, Pressable, StyleSheet, Text, View } from 'react-native';
-import Svg, { ClipPath, Defs, G, Path } from 'react-native-svg';
+import Svg, { ClipPath, Defs, G, Line, Path } from 'react-native-svg';
+import Icon from './Icon';
 import { loadCharacterData } from '@/lib/strokeData';
 import type { CharacterData, Point } from '@/lib/handwriting';
-import { colors, fontSize, radius } from '@/theme';
+import { ios, radius } from '@/theme';
 
 const AnimatedPath = Animated.createAnimatedComponent(Path);
 const COORD = 1024;
@@ -15,6 +16,8 @@ const COORD = 1024;
 const FLIP = 'translate(0, 900) scale(1, -1)';
 // 中线宽度：遮罩可见区域的粗细（够宽才能遮住字形轮廓的笔划）
 const STROKE_WIDTH = 130;
+// 中性浅灰田字格（与手写框统一）
+const GRID = '#d8d8e0';
 
 const toPolyline = (points: Point[]): string =>
   points.map(([x, y], i) => `${i === 0 ? 'M' : 'L'}${x.toFixed(1)} ${y.toFixed(1)}`).join(' ');
@@ -28,14 +31,25 @@ const polylineLen = (points: Point[]): number =>
 interface StrokeOrderAnimationProps {
   character: string;
   size?: number;
+  /** 是否自动播放；多字词依次播放时，后面的字先等前一个播完再置 true */
+  autoPlay?: boolean;
+  /** 一轮自动播放完成后回调（用于依次触发下一个字） */
+  onComplete?: () => void;
 }
 
-export default function StrokeOrderAnimation({ character, size = 110 }: StrokeOrderAnimationProps) {
+export default function StrokeOrderAnimation({
+  character,
+  size = 110,
+  autoPlay = true,
+  onComplete,
+}: StrokeOrderAnimationProps) {
   const [data, setData] = useState<CharacterData | null>(null);
   // 每笔一个 Animated.Value。用 state 存（不用 ref），确保 data 设置后触发 re-render，
   // render 时 progress[i] 已就绪，AnimatedPath 的 strokeDashoffset 绑定的是 Animated 插值而非静态值。
   const [progress, setProgress] = useState<Animated.Value[]>([]);
   const playedRef = useRef(false);
+  const onCompleteRef = useRef(onComplete);
+  onCompleteRef.current = onComplete;
 
   useEffect(() => {
     let cancelled = false;
@@ -57,22 +71,27 @@ export default function StrokeOrderAnimation({ character, size = 110 }: StrokeOr
     };
   }, [character]);
 
-  const play = useCallback(() => {
-    if (progress.length === 0) return;
-    progress.forEach(p => p.setValue(0));
-    const anims = progress.map(p =>
-      Animated.timing(p, { toValue: 1, duration: 700, useNativeDriver: false })
-    );
-    Animated.stagger(220, anims).start();
-  }, [progress]);
+  const play = useCallback(
+    (notifyComplete = false) => {
+      if (progress.length === 0) return;
+      progress.forEach(p => p.setValue(0));
+      const anims = progress.map(p =>
+        Animated.timing(p, { toValue: 1, duration: 700, useNativeDriver: false })
+      );
+      Animated.stagger(220, anims).start(({ finished }) => {
+        if (finished && notifyComplete) onCompleteRef.current?.();
+      });
+    },
+    [progress]
+  );
 
-  // data + progress 都就绪后自动播放一次；Replay 点击直接调用 play()。
+  // autoPlay 为 true 且 data + progress 都就绪后自动播放一次；Replay 点击直接调用 play()。
   useEffect(() => {
-    if (data && progress.length === data.medians.length && !playedRef.current) {
+    if (autoPlay && data && progress.length === data.medians.length && !playedRef.current) {
       playedRef.current = true;
-      play();
+      play(true);
     }
-  }, [data, progress, play]);
+  }, [autoPlay, data, progress, play]);
 
   if (!data) {
     return (
@@ -89,8 +108,9 @@ export default function StrokeOrderAnimation({ character, size = 110 }: StrokeOr
 
   return (
     <View style={styles.wrap}>
-      <View style={[styles.frame, { width: size, height: size }]}>
-        <Svg width={size} height={size} viewBox={`0 0 ${COORD} ${COORD}`}>
+      {/* 点字格本身也能重播（读屏用下面的 Replay） */}
+      <Pressable style={[styles.frame, { width: size, height: size }]} onPress={() => play(false)} accessible={false}>
+        <Svg width={size} height={size} viewBox={`0 0 ${COORD} ${COORD}`} pointerEvents="none">
           <Defs>
             {data.strokes.map((d, i) => (
               <ClipPath key={i} id={`clip-${character}-${i}`}>
@@ -98,11 +118,14 @@ export default function StrokeOrderAnimation({ character, size = 110 }: StrokeOr
               </ClipPath>
             ))}
           </Defs>
+          {/* 中性灰田字格，帮助看清汉字四象限重心 */}
+          <Line x1={COORD / 2} y1={0} x2={COORD / 2} y2={COORD} stroke={GRID} strokeWidth={7} strokeDasharray="24 24" />
+          <Line x1={0} y1={COORD / 2} x2={COORD} y2={COORD / 2} stroke={GRID} strokeWidth={7} strokeDasharray="24 24" />
           {/* ClipPath 复刻 hanzi-writer：浅灰字形轮廓做背景，每笔中线用 strokeDashoffset 动画，
               再裁到该笔的字形轮廓内，逐笔填满字形、不溢出轮廓 */}
           <G transform={FLIP}>
             {data.strokes.map((d, i) => (
-              <Path key={`outline-${i}`} d={d} fill="#e2e8f0" />
+              <Path key={`outline-${i}`} d={d} fill="#dcdce2" />
             ))}
             {medians.map((points, i) => {
               const len = polylineLen(points) || 1;
@@ -110,15 +133,21 @@ export default function StrokeOrderAnimation({ character, size = 110 }: StrokeOr
               const dashOffset = p
                 ? p.interpolate({ inputRange: [0, 1], outputRange: [len, 0] })
                 : len;
+              // strokeLinecap="round" 在 dashOffset=len（p=0）时仍会在起点画出一个半圆点，
+              // 用 opacity 在 p=0 时完全隐藏，开始这一笔的瞬间再显现
+              const strokeOpacity = p
+                ? p.interpolate({ inputRange: [0, 0.001, 1], outputRange: [0, 1, 1] })
+                : 0;
               return (
                 <AnimatedPath
                   key={`stroke-${i}`}
                   d={toPolyline(points)}
-                  stroke="#1f2937"
+                  stroke={ios.label}
                   strokeWidth={STROKE_WIDTH}
                   strokeLinecap="round"
                   strokeLinejoin="round"
                   fill="none"
+                  opacity={strokeOpacity}
                   strokeDasharray={[len, len]}
                   strokeDashoffset={dashOffset}
                   clipPath={`url(#clip-${character}-${i})`}
@@ -127,8 +156,15 @@ export default function StrokeOrderAnimation({ character, size = 110 }: StrokeOr
             })}
           </G>
         </Svg>
-      </View>
-      <Pressable style={styles.replay} onPress={play} accessibilityLabel="Replay animation">
+      </Pressable>
+      {/* 能点的学习内容用靛蓝（theme.ts 的颜色规则），带重播图标，看得出是按钮 */}
+      <Pressable
+        style={({ pressed }) => [styles.replay, pressed && styles.replayPressed]}
+        onPress={() => play(false)}
+        accessibilityRole="button"
+        accessibilityLabel="Replay animation"
+      >
+        <Icon name="replay" size={14} color={ios.tint} />
         <Text style={styles.replayText}>Replay</Text>
       </Pressable>
     </View>
@@ -137,19 +173,21 @@ export default function StrokeOrderAnimation({ character, size = 110 }: StrokeOr
 
 const styles = StyleSheet.create({
   wrap: { alignItems: 'center', gap: 4 },
-  placeholder: { backgroundColor: colors.white, borderWidth: 2, borderColor: colors.border },
+  // 浅灰方块当字格（同单词页的字块），不加边框
+  placeholder: { backgroundColor: ios.groupedBg },
   frame: {
-    backgroundColor: colors.white,
-    borderWidth: 2,
-    borderColor: colors.border,
-    borderRadius: radius.lg,
+    backgroundColor: ios.groupedBg,
+    borderRadius: radius.xl,
     overflow: 'hidden',
   },
   replay: {
     minHeight: 36,
     paddingHorizontal: 12,
+    flexDirection: 'row',
+    gap: 4,
     alignItems: 'center',
     justifyContent: 'center',
   },
-  replayText: { fontSize: fontSize.body, fontWeight: '600', color: colors.textMuted },
+  replayPressed: { opacity: 0.5 },
+  replayText: { fontSize: 15, fontWeight: '600', color: ios.tint },
 });

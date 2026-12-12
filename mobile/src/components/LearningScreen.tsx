@@ -1,19 +1,26 @@
 import React, { useEffect } from 'react';
-import { BackHandler, Pressable, ScrollView, StyleSheet, Text, View } from 'react-native';
+import { BackHandler, ScrollView, StyleSheet, Text, View } from 'react-native';
 import { GestureDetector } from 'react-native-gesture-handler';
 import { router } from 'expo-router';
 import { SafeAreaView } from 'react-native-safe-area-context';
+import AudioPlayer from './AudioPlayer';
 import StepProgress from './StepProgress';
+import NavBar, { NavButton } from './NavBar';
 import { useSwipeNavigation } from '@/hooks/useSwipeNavigation';
-import { colors, fontSize, buttonHeight, radius, spacing } from '@/theme';
+import { hanzi, ios, spacing } from '@/theme';
 
 interface LearningScreenProps {
+  /** 这一步的名字：给读屏用 */
   title: string;
+  /** 正在学的词：放在顶栏中间（只放楷体汉字，简洁且 SE 上不挤掉返回按钮）；
+   *  带 audio 或 hanzi 时顶栏右侧给一个轻量发音按钮，左右视觉平衡、随时能听本词读音。
+   *  不传（词语页：大字词头和大喇叭就在下面）时中间与右侧留空 */
+  word?: { hanzi?: string | null; pinyin?: string | null; audio?: string | null } | null;
   module: string;
   entry?: string | null;
   skipCharacter?: boolean;
-  previous?: { label: string } | null;
-  next?: { label: string } | null;
+  /** 复习模式下返回「‹ Review」回到待复习列表，普通学习返回「‹ Home」 */
+  reviewMode?: boolean;
   onPrevious?: () => void;
   onNext?: () => void;
   onStepSelect?: (key: string) => void;
@@ -24,25 +31,28 @@ interface LearningScreenProps {
 /** 学习链路（字/词/搭配/例句）的共用骨架：顶栏 + 步骤进度 + 滚动内容 + 底部按钮。 */
 export default function LearningScreen({
   title,
+  word,
   module,
   entry,
   skipCharacter = false,
-  previous,
-  next,
+  reviewMode = false,
   onPrevious,
   onNext,
   onStepSelect,
   children,
   footer,
 }: LearningScreenProps) {
-  // 安卓返回键回首页：学习步骤之间用 replace，栈里只有「首页 → 当前步骤」，返回即退出学习流程。
+  const exitRoute = reviewMode ? '/today-review' : '/';
+  const exitLabel = reviewMode ? 'Review' : 'Home';
+
+  // 安卓返回键退出学习流（复习回待复习列表，普通学习回首页）
   useEffect(() => {
     const sub = BackHandler.addEventListener('hardwareBackPress', () => {
-      router.replace('/');
+      router.replace(exitRoute);
       return true;
     });
     return () => sub.remove();
-  }, []);
+  }, [exitRoute]);
 
   const swipe = useSwipeNavigation(direction => {
     if (direction === 'next') onNext?.();
@@ -51,24 +61,43 @@ export default function LearningScreen({
 
   return (
     <GestureDetector gesture={swipe}>
+      <View style={styles.root}>
       <SafeAreaView style={styles.safe}>
-      <View style={styles.header}>
-        <Pressable
-          style={[styles.navBtn, !previous && styles.navBtnDisabled]}
-          onPress={onPrevious}
-          disabled={!previous}
-        >
-          <Text style={styles.navText}>← {previous ? previous.label : 'Back'}</Text>
-        </Pressable>
-        <Text style={styles.title}>{title}</Text>
-        <Pressable
-          style={[styles.navBtn, !next && styles.navBtnDisabled]}
-          onPress={onNext}
-          disabled={!next}
-        >
-          <Text style={styles.navText}>{next ? `${next.label} →` : 'Finish →'}</Text>
-        </Pressable>
-      </View>
+      {/* 顶栏（B1 精简词头版）：左「‹ Home / ‹ Review」，中只放楷体汉字（19pt，SE 上三四字词也不会挤截返回键），
+          右放目标词小发音按钮（词语页不传 word，中间与右侧留空，符合 iOS Large Title 风格）。
+          换步交给步骤条、左右滑动和底部 Continue */}
+      <NavBar
+        title={title}
+        left={
+          <NavButton
+            label={exitLabel}
+            direction="back"
+            onPress={() => router.replace(exitRoute)}
+            accessibilityLabel={reviewMode ? 'Back to review list' : 'Back to home'}
+          />
+        }
+        center={
+          word?.hanzi ? (
+            <View
+              style={styles.wordHead}
+              accessible
+              accessibilityRole="header"
+              accessibilityLabel={`${title}: ${word.hanzi}${word.pinyin ? `, ${word.pinyin}` : ''}`}
+            >
+              <Text style={styles.wordHanzi} numberOfLines={1} adjustsFontSizeToFit minimumFontScale={0.75}>
+                {word.hanzi}
+              </Text>
+            </View>
+          ) : (
+            <View accessible accessibilityRole="header" accessibilityLabel={title} />
+          )
+        }
+        right={
+          word?.hanzi ? (
+            <AudioPlayer text={word.hanzi} audioUrl={word.audio || undefined} language="zh-CN" />
+          ) : null
+        }
+      />
 
       <View style={styles.steps}>
         <StepProgress current={module} entry={entry} skipCharacter={skipCharacter} onSelect={onStepSelect} />
@@ -80,42 +109,22 @@ export default function LearningScreen({
 
       <View style={styles.footer}>{footer}</View>
       </SafeAreaView>
+      </View>
     </GestureDetector>
   );
 }
 
 const styles = StyleSheet.create({
-  safe: { flex: 1, backgroundColor: colors.bgStart },
-  header: {
-    flexDirection: 'row',
-    justifyContent: 'space-between',
-    alignItems: 'center',
-    paddingHorizontal: spacing.xl,
-    paddingTop: spacing.md,
-    paddingBottom: spacing.sm,
-  },
-  navBtn: {
-    minHeight: buttonHeight.min,
-    paddingHorizontal: spacing.md,
-    borderRadius: radius.lg,
-    backgroundColor: colors.white,
-    borderWidth: 1,
-    borderColor: colors.border,
-    alignItems: 'center',
-    justifyContent: 'center',
-  },
-  navBtnDisabled: { opacity: 0.4 },
-  navText: { fontSize: fontSize.body, fontWeight: '600', color: colors.primaryDark },
-  title: { fontSize: fontSize.xl, fontWeight: '800', color: colors.text },
-  steps: { paddingHorizontal: spacing.xl, marginTop: spacing.md },
+  root: { flex: 1, backgroundColor: ios.groupedBg },
+  wordHead: { maxWidth: '50%', alignItems: 'center', justifyContent: 'center' },
+  wordHanzi: { fontSize: 19, lineHeight: 24, color: ios.label, ...hanzi },
+  safe: { flex: 1 },
+  steps: { paddingHorizontal: spacing.xl, marginTop: spacing.xs },
   content: { flex: 1 },
-  contentInner: { paddingHorizontal: spacing.xl, paddingVertical: spacing.lg, gap: spacing.lg },
+  contentInner: { paddingHorizontal: spacing.xl, paddingTop: spacing.lg, paddingBottom: spacing['2xl'], gap: spacing.lg },
   footer: {
     paddingHorizontal: spacing.xl,
-    paddingTop: spacing.md,
-    paddingBottom: spacing.md,
-    backgroundColor: colors.bgEnd,
-    borderTopWidth: 1,
-    borderTopColor: colors.border,
+    paddingTop: spacing.sm,
+    paddingBottom: spacing.sm,
   },
 });

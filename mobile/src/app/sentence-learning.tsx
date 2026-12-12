@@ -1,13 +1,45 @@
-import { useEffect } from 'react';
-import { Pressable, StyleSheet, Text, View } from 'react-native';
+import { Fragment, useEffect } from 'react';
+import { StyleSheet, Text, View } from 'react-native';
 import LearningScreen from '@/components/LearningScreen';
 import AudioPlayer from '@/components/AudioPlayer';
+import PrimaryButton from '@/components/PrimaryButton';
 import { useWordData } from '@/hooks/useWordData';
 import { useLearningContext } from '@/context/LearningContext';
 import { useLearningSession } from '@/context/LearningSessionContext';
 import { isSingleCharacter, useLearningNavigation } from '@/hooks/useLearningNavigation';
 import { useComprehensiveTracking } from '@/hooks/useTimeTracking';
-import { colors, fontSize, radius, buttonHeight, spacing } from '@/theme';
+import { hanzi, ios, pinyinColor, spacing, textStyle } from '@/theme';
+
+/**
+ * 例句拼音：素材是「汉字/拼音」一词一段、中文标点前后带空格（「对/duì  ， 我/wǒ」）。
+ * 去掉汉字前缀；拼音按西文排版，中文标点换成西文标点、贴住前一个音节：「duì, wǒ …」
+ */
+const PINYIN_PUNCT: Record<string, string> = { '，': ',', '、': ',', '。': '.', '！': '!', '？': '?', '；': ';', '：': ':' };
+const cleanPinyin = (raw: string) =>
+  raw
+    .replace(/[\u4e00-\u9fff]+\//g, '')
+    // 只换中文全角标点：半角的「.」「:」可能在数字里（20.5、8:30）
+    .replace(/\s*([，、。！？；：])\s*/g, (_, p: string) => `${PINYIN_PUNCT[p]} `)
+    .replace(/\s+/g, ' ')
+    .trim();
+
+/** 在例句里用淡灰底标出目标词（和搭配页 CollocationText 的样式一致） */
+function HighlightedSentence({ sentence, target }: { sentence: string; target?: string | null }) {
+  if (!target || !sentence.includes(target)) {
+    return <Text style={styles.sentence}>{sentence}</Text>;
+  }
+  const chunks = sentence.split(target);
+  return (
+    <Text style={styles.sentence}>
+      {chunks.map((chunk, i) => (
+        <Fragment key={i}>
+          {i > 0 && <Text style={styles.target}>{target}</Text>}
+          {chunk}
+        </Fragment>
+      ))}
+    </Text>
+  );
+}
 
 export default function SentenceLearning() {
   const { userId } = useLearningContext();
@@ -46,26 +78,23 @@ export default function SentenceLearning() {
       <Text style={styles.muted}>No example sentences for this word.</Text>
     ) : (
       <>
-        <Text style={styles.intro}>See this word in sentences.</Text>
-        {word.examples.map((e, i) => (
-          <View key={i} style={styles.card}>
-            <View style={styles.sentenceRow}>
-              <Text style={styles.sentence}>{e.sentence}</Text>
+        <View style={styles.group}>
+          {word.examples.map((e, i) => (
+            <View key={i} style={[styles.row, i > 0 && styles.rowDivider]}>
+              <View style={styles.rowText}>
+                <HighlightedSentence sentence={e.sentence} target={word.hanzi || session.word} />
+                {/* 素材里的拼音是「对/duì 我/wǒ」，汉字上一行已经有了，只留拼音；词之间的空格保留分词（同网页版 WordBlocks） */}
+                {e.pinyin ? <Text style={styles.pinyin}>{cleanPinyin(e.pinyin)}</Text> : null}
+                {e.translation ? <Text style={styles.translation}>{e.translation}</Text> : null}
+              </View>
               <AudioPlayer text={e.sentence} audioUrl={e.audio || undefined} language="zh-CN" />
             </View>
-            {/* 素材里的拼音是「对/duì 我/wǒ」，汉字上一行已经有了，只留拼音；词之间的空格保留分词（同网页版 WordBlocks） */}
-            {e.pinyin ? <Text style={styles.pinyin}>{e.pinyin.replace(/[\u4e00-\u9fff]+\//g, '')}</Text> : null}
-            {e.translation ? <Text style={styles.translation}>{e.translation}</Text> : null}
-          </View>
-        ))}
+          ))}
+        </View>
       </>
     );
 
-  const footer = (
-    <Pressable style={styles.continueBtn} onPress={() => handleNavigate('next')}>
-      <Text style={styles.continueText}>CONTINUE</Text>
-    </Pressable>
-  );
+  const footer = <PrimaryButton title="Continue" onPress={() => handleNavigate('next')} />;
 
   return (
     <LearningScreen
@@ -73,8 +102,8 @@ export default function SentenceLearning() {
       module="sentence"
       entry={session.entryModule}
       skipCharacter={singleChar}
-      previous={previous}
-      next={next}
+      reviewMode={Boolean(session.reviewMode)}
+      word={word ? { hanzi: word.hanzi || session.word, pinyin: word.pinyin, audio: word.audio } : null}
       onPrevious={() => handleNavigate('previous')}
       onNext={() => handleNavigate('next')}
       onStepSelect={key => {
@@ -89,27 +118,15 @@ export default function SentenceLearning() {
 }
 
 const styles = StyleSheet.create({
-  card: {
-    backgroundColor: colors.white,
-    borderRadius: radius.xl,
-    borderWidth: 1,
-    borderColor: colors.border,
-    padding: spacing.lg,
-    gap: spacing.sm,
-  },
-  intro: { fontSize: fontSize.base, fontWeight: '600', color: colors.textStrong },
-  muted: { fontSize: fontSize.body, color: colors.textFaint, textAlign: 'center', marginTop: spacing['2xl'] },
-  error: { fontSize: fontSize.body, color: colors.dangerText, textAlign: 'center', marginTop: spacing['2xl'] },
-  sentence: { fontSize: fontSize.lg, fontWeight: '700', color: colors.text, lineHeight: 26, flex: 1 },
-  sentenceRow: { flexDirection: 'row', alignItems: 'flex-start', gap: spacing.sm },
-  pinyin: { fontSize: fontSize.body, color: colors.primaryDark, lineHeight: 20 },
-  translation: { fontSize: fontSize.body, color: colors.textMuted, lineHeight: 22 },
-  continueBtn: {
-    minHeight: buttonHeight.xl,
-    borderRadius: radius.xl,
-    backgroundColor: colors.primary,
-    alignItems: 'center',
-    justifyContent: 'center',
-  },
-  continueText: { fontSize: fontSize.base, fontWeight: '700', color: colors.white, letterSpacing: 1 },
+  muted: { ...textStyle.subheadline, color: ios.secondaryLabel, textAlign: 'center', marginTop: spacing['2xl'] },
+  error: { ...textStyle.subheadline, color: ios.red, textAlign: 'center', marginTop: spacing['2xl'] },
+  group: { backgroundColor: ios.surface, borderRadius: 16, paddingLeft: spacing.lg },
+  // 发音按钮和句子第一行对齐（句子可能折几行）
+  row: { flexDirection: 'row', alignItems: 'flex-start', gap: spacing.md, paddingVertical: spacing.lg, paddingRight: spacing.md },
+  rowDivider: { borderTopWidth: StyleSheet.hairlineWidth, borderTopColor: ios.separator },
+  rowText: { flex: 1, gap: 6 },
+  sentence: { fontSize: 20, color: ios.label, lineHeight: 30, ...hanzi },
+  target: { color: ios.label, backgroundColor: ios.fill },
+  pinyin: { ...textStyle.subheadline, color: pinyinColor },
+  translation: { ...textStyle.subheadline, color: ios.secondaryLabel },
 });

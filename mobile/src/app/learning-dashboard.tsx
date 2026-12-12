@@ -2,13 +2,17 @@
 import { router } from 'expo-router';
 import { useEffect, useState } from 'react';
 import { ActivityIndicator, BackHandler, Pressable, ScrollView, StyleSheet, Text, View } from 'react-native';
-import { SafeAreaView } from 'react-native-safe-area-context';
+import Icon from '@/components/Icon';
+import NavBar, { NavButton } from '@/components/NavBar';
+import PrimaryButton from '@/components/PrimaryButton';
+import Screen from '@/components/Screen';
+import SectionHeader from '@/components/SectionHeader';
 import { authenticatedFetch, sendRecommendationFeedback } from '@/lib/authClient';
 import type { DashboardData, Recommendation } from '@/lib/types';
 import { formatReviewTime } from '@/lib/reviewTime';
 import { useLearningContext } from '@/context/LearningContext';
 import { useLearningSession } from '@/context/LearningSessionContext';
-import { colors, fontSize, radius, buttonHeight, spacing } from '@/theme';
+import { hanzi, ios, spacing, textStyle, warm } from '@/theme';
 
 const MODULE_ROUTES: Record<string, string> = {
   character: '/character-learning',
@@ -131,29 +135,33 @@ export default function LearningDashboard() {
   const levelWords = levelProgress?.words ?? overall?.totalWords ?? 0;
   const levelStudied = levelProgress?.studied ?? overall?.studiedWords ?? 0;
 
-  return (
-    <SafeAreaView style={styles.safe}>
-      <View style={styles.header}>
-        <Text style={styles.title}>Dashboard</Text>
-      </View>
+  const learnedRatio = levelWords ? levelStudied / levelWords : 0;
+  const mastery = dashboardData?.overallProgress.averageMastery ?? 0;
+  const due = dashboardData?.dueReviews ?? 0;
 
-      <ScrollView style={styles.content} contentContainerStyle={styles.contentInner}>
+  return (
+    <Screen>
+      <NavBar title="Dashboard" left={<NavButton label="Home" direction="back" onPress={() => router.replace('/')} />} />
+
+      <ScrollView style={styles.flex} contentContainerStyle={styles.content}>
         {loading && !recommendation && (
-          <View style={styles.card}>
-            <ActivityIndicator color={colors.primary} />
+          <View style={[styles.card, styles.centerCard]}>
+            <ActivityIndicator color={ios.secondaryLabel} />
             <Text style={styles.muted}>Loading your progress…</Text>
           </View>
         )}
 
         {error && !recommendation && (
-          <View style={styles.errorCard}>
+          <View style={styles.errorRow} accessibilityRole="alert">
+            <Icon name="warning" size={17} color={ios.red} />
             <Text style={styles.errorText}>{error}</Text>
           </View>
         )}
 
-        {/* 暂时没有任务 */}
+        {/* 暂时没有任务：学完是成就，暖橙色图标 */}
         {recommendation && !recommendation.word_id && (
-          <View style={styles.card}>
+          <View style={[styles.card, styles.centerCard]}>
+            <Icon name="done" size={40} color={warm.icon} />
             <Text style={styles.caughtUpTitle}>You’re all caught up</Text>
             <Text style={styles.caughtUpText}>
               {recommendation.next_review_at
@@ -163,215 +171,164 @@ export default function LearningDashboard() {
           </View>
         )}
 
-        {/* 智能推荐卡片 */}
+        {/* 推荐的下一个词：词放在浅灰字格里（同单词页的字块），这一屏唯一的主按钮 */}
         {recommendation?.word_id && (
-          <View style={styles.recommendCard}>
-            <View style={styles.recommendTop}>
-              <View style={styles.recommendInfo}>
-                <View style={styles.typeBadge}>
-                  <Text style={styles.typeBadgeText}>{TYPE_LABELS[recommendation.type] ?? recommendation.type}</Text>
+          <View style={styles.section}>
+            <SectionHeader title="Up next" icon="learn" />
+            <View style={styles.card}>
+              <View style={styles.recommendTop}>
+                <View style={styles.tile}>
+                  <Text style={styles.tileText} numberOfLines={1} adjustsFontSizeToFit minimumFontScale={0.5}>
+                    {recommendation.word}
+                  </Text>
                 </View>
-                <Text style={styles.reason}>{recommendation.reason}</Text>
+                <View style={styles.recommendInfo}>
+                  <Text style={styles.recommendType}>{TYPE_LABELS[recommendation.type] ?? recommendation.type}</Text>
+                  {recommendation.reason ? <Text style={styles.reason}>{recommendation.reason}</Text> : null}
+                  <Text style={styles.meta}>
+                    {recommendation.type === 'new_learning'
+                      ? 'Starts with a self-check'
+                      : `Starts at ${MODULE_LABELS[recommendation.recommended_module || recommendation.type] ?? 'Word'}`}
+                    {' · '}about {Math.max(1, Math.floor(recommendation.estimated_time / 60))} min
+                  </Text>
+                </View>
               </View>
-              <View style={styles.wordBox}>
-                <Text style={styles.wordBoxText}>{recommendation.word}</Text>
-              </View>
+              <PrimaryButton title="Start now" onPress={startRecommendedLearning} />
             </View>
-
-            <View style={styles.metaRow}>
-              <Text style={styles.metaText}>
-                {recommendation.type === 'new_learning'
-                  ? 'Self-check'
-                  : MODULE_LABELS[recommendation.recommended_module || recommendation.type]}
-              </Text>
-              <Text style={styles.metaSep}>|</Text>
-              <Text style={styles.metaText}>about {Math.floor(recommendation.estimated_time / 60)} min</Text>
-            </View>
-
-            <Pressable style={styles.primaryBtn} onPress={startRecommendedLearning}>
-              <Text style={styles.primaryBtnText}>Start now</Text>
-            </Pressable>
           </View>
         )}
 
-        {/* 今日统计 */}
+        {/* 今日统计：四个数字两行两列，数字黑色、说明灰色 */}
         {dashboardData && (
-          <View style={styles.card}>
-            <Text style={styles.sectionTitle}>Today</Text>
-            <View style={styles.statGrid}>
-              <View style={styles.statCell}>
-                <Text style={styles.statValue}>{dashboardData.todayStats.wordsReviewed}</Text>
-                <Text style={styles.statLabel}>Words studied</Text>
-              </View>
-              <View style={styles.statCell}>
-                <Text style={styles.statValue}>{dashboardData.todayStats.exercisesCompleted}</Text>
-                <Text style={styles.statLabel}>Exercises</Text>
-              </View>
-              <View style={styles.statCell}>
-                <Text style={styles.statValue}>{dashboardData.todayStats.studyTimeMinutes}</Text>
-                <Text style={styles.statLabel}>Minutes</Text>
-              </View>
-              <View style={styles.statCell}>
-                <Text style={styles.statValue}>{(dashboardData.todayStats.averageAccuracy * 100).toFixed(0)}%</Text>
-                <Text style={styles.statLabel}>Accuracy</Text>
-              </View>
+          <View style={styles.section}>
+            <SectionHeader title="Today" icon="today" />
+            <View style={[styles.card, styles.statGrid]}>
+              {[
+                { value: String(dashboardData.todayStats.wordsReviewed), label: 'Words studied' },
+                { value: String(dashboardData.todayStats.exercisesCompleted), label: 'Exercises' },
+                { value: String(dashboardData.todayStats.studyTimeMinutes), label: 'Minutes' },
+                { value: `${(dashboardData.todayStats.averageAccuracy * 100).toFixed(0)}%`, label: 'Accuracy' },
+              ].map(stat => (
+                <View key={stat.label} style={styles.statCell} accessible accessibilityLabel={`${stat.label}: ${stat.value}`}>
+                  <Text style={styles.statValue}>{stat.value}</Text>
+                  <Text style={styles.statLabel}>{stat.label}</Text>
+                </View>
+              ))}
             </View>
           </View>
         )}
 
-        {/* 整体进度 */}
+        {/* 整体进度：进度条用中性深色（颜色只表示对错和成就） */}
         {dashboardData && (
-          <View style={styles.card}>
-            <Text style={styles.sectionTitle}>Overall</Text>
-            <View style={styles.progressBlock}>
-              <View style={styles.progressRow}>
-                <Text style={styles.progressLabel}>HSK {hskLevel} words learned</Text>
-                <Text style={styles.progressValue}>
-                  {levelStudied} <Text style={styles.progressTotal}>/ {levelWords}</Text>
-                </Text>
+          <View style={styles.section}>
+            <SectionHeader title="Overall" icon="progress" />
+            <View style={styles.card}>
+              <View style={styles.progressBlock} accessible accessibilityLabel={`HSK ${hskLevel} words learned: ${levelStudied} of ${levelWords}`}>
+                <View style={styles.progressRow}>
+                  <Text style={styles.progressLabel}>HSK {hskLevel} words learned</Text>
+                  <Text style={styles.progressValue}>
+                    {levelStudied}
+                    <Text style={styles.progressTotal}> / {levelWords}</Text>
+                  </Text>
+                </View>
+                <View style={styles.progressTrack}>
+                  {/* 学过就至少露出一小段：1 / 600 时按比例不到 1px，看着像没进度 */}
+                  <View style={[styles.progressFill, { width: `${Math.min(100, learnedRatio * 100)}%`, minWidth: levelStudied > 0 ? 6 : 0 }]} />
+                </View>
               </View>
-              <View style={styles.progressTrack}>
-                <View style={[styles.progressFill, { width: `${levelWords ? (levelStudied / levelWords) * 100 : 0}%`, backgroundColor: '#6366f1' }]} />
-              </View>
-            </View>
-            <View style={styles.progressBlock}>
-              <View style={styles.progressRow}>
-                <Text style={styles.progressLabel}>Average mastery</Text>
-                <Text style={[styles.progressValue, { color: colors.success }]}>
-                  {(dashboardData.overallProgress.averageMastery * 100).toFixed(1)}%
-                </Text>
-              </View>
-              <View style={styles.progressTrack}>
-                <View style={[styles.progressFill, { width: `${dashboardData.overallProgress.averageMastery * 100}%`, backgroundColor: '#34d399' }]} />
+              <View style={styles.progressBlock} accessible accessibilityLabel={`Average mastery: ${(mastery * 100).toFixed(1)} percent`}>
+                <View style={styles.progressRow}>
+                  <Text style={styles.progressLabel}>Average mastery</Text>
+                  <Text style={styles.progressValue}>{(mastery * 100).toFixed(1)}%</Text>
+                </View>
+                <View style={styles.progressTrack}>
+                  <View style={[styles.progressFill, { width: `${Math.min(100, mastery * 100)}%`, minWidth: mastery > 0 ? 6 : 0 }]} />
+                </View>
               </View>
             </View>
           </View>
         )}
 
-        {/* 快捷操作 */}
-        <View style={styles.shortcuts}>
+        {/* 去别处：iOS 分组列表，灰色图标、右边说明文字和「›」 */}
+        <View style={styles.list}>
           <Pressable
-            style={styles.shortcut}
+            style={({ pressed }) => [styles.listRow, pressed && styles.listRowPressed]}
             onPress={() => {
               sendRecommendationFeedback(userId, recommendation?.recommendationId, false, 'today-review');
               router.replace('/today-review');
             }}
+            accessibilityRole="button"
+            accessibilityLabel={due > 0 ? `Today’s review, ${due} due` : 'Today’s review'}
           >
-            <View style={[styles.shortcutIcon, { backgroundColor: colors.primaryBg }]}>
-              <Text style={[styles.shortcutIconText, { color: colors.primary }]}>⏱</Text>
+            <View style={styles.listIcon}>
+              <Icon name="review" size={15} color={ios.secondaryLabel} />
             </View>
-            <Text style={styles.shortcutLabel}>Today’s review</Text>
-            {dashboardData && dashboardData.dueReviews > 0 && (
-              <View style={styles.shortcutBadge}>
-                <Text style={styles.shortcutBadgeText}>{dashboardData.dueReviews > 99 ? '99+' : dashboardData.dueReviews}</Text>
-              </View>
-            )}
+            <Text style={styles.listLabel}>Today’s review</Text>
+            {due > 0 && <Text style={styles.listDetail}>{due > 99 ? '99+' : due} due</Text>}
+            <Icon name="forward" size={14} color={ios.tertiaryLabel} />
           </Pressable>
           <Pressable
-            style={styles.shortcut}
+            style={({ pressed }) => [styles.listRow, styles.listRowDivider, pressed && styles.listRowPressed]}
             onPress={() => {
               sendRecommendationFeedback(userId, recommendation?.recommendationId, false, 'word-learning-entrance');
               router.replace('/word-learning-entrance');
             }}
+            accessibilityRole="button"
           >
-            <View style={[styles.shortcutIcon, { backgroundColor: '#f3e8ff' }]}>
-              <Text style={[styles.shortcutIconText, { color: '#7c3aed' }]}>📖</Text>
+            <View style={styles.listIcon}>
+              <Icon name="learn" size={15} color={ios.secondaryLabel} />
             </View>
-            <Text style={styles.shortcutLabel}>Start learning</Text>
+            <Text style={styles.listLabel}>Learn a new word</Text>
+            <Icon name="forward" size={14} color={ios.tertiaryLabel} />
           </Pressable>
         </View>
       </ScrollView>
-
-      <View style={styles.footer}>
-        <Pressable style={styles.backBtn} onPress={() => router.replace('/')}>
-          <Text style={styles.backBtnText}>Back to home</Text>
-        </Pressable>
-      </View>
-    </SafeAreaView>
+    </Screen>
   );
 }
 
 const styles = StyleSheet.create({
-  safe: { flex: 1, backgroundColor: colors.bgStart },
-  header: { paddingHorizontal: spacing.xl, paddingVertical: spacing.md },
-  title: { fontSize: fontSize['2xl'], fontWeight: '800', color: colors.text },
-  content: { flex: 1 },
-  contentInner: { paddingHorizontal: spacing.xl, paddingVertical: spacing.md, gap: spacing.lg },
-  card: {
-    backgroundColor: colors.white, borderRadius: radius['3xl'], borderWidth: 1, borderColor: colors.primaryBorder,
-    padding: spacing.xl, gap: spacing.md, alignItems: 'center',
+  flex: { flex: 1 },
+  content: { paddingHorizontal: spacing.xl, paddingTop: spacing.md, paddingBottom: spacing['2xl'], gap: spacing['2xl'] },
+  section: { gap: spacing.sm },
+  card: { backgroundColor: ios.surface, borderRadius: 16, padding: spacing.lg, gap: spacing.lg },
+  centerCard: { alignItems: 'center', gap: spacing.sm, paddingVertical: spacing['2xl'] },
+  muted: { ...textStyle.subheadline, color: ios.secondaryLabel, textAlign: 'center' },
+  errorRow: { flexDirection: 'row', alignItems: 'flex-start', gap: spacing.sm, paddingHorizontal: spacing.xs },
+  errorText: { ...textStyle.subheadline, color: ios.red, flex: 1 },
+  caughtUpTitle: { ...textStyle.title3, color: ios.label },
+  caughtUpText: { ...textStyle.subheadline, color: ios.secondaryLabel, textAlign: 'center' },
+  recommendTop: { flexDirection: 'row', alignItems: 'center', gap: spacing.lg },
+  tile: {
+    width: 76,
+    height: 76,
+    borderRadius: 16,
+    backgroundColor: ios.groupedBg,
+    alignItems: 'center',
+    justifyContent: 'center',
+    paddingHorizontal: 6,
   },
-  muted: { fontSize: fontSize.base, color: colors.textFaint, textAlign: 'center' },
-  errorCard: {
-    backgroundColor: colors.dangerBg, borderRadius: radius.xl, borderWidth: 1, borderColor: colors.dangerBorder,
-    padding: spacing.lg,
-  },
-  errorText: { fontSize: fontSize.base, color: colors.dangerText, textAlign: 'center' },
-  caughtUpTitle: { fontSize: fontSize.lg, fontWeight: '700', color: colors.text },
-  caughtUpText: { fontSize: fontSize.base, color: colors.textMuted, textAlign: 'center' },
-  recommendCard: {
-    backgroundColor: colors.white, borderRadius: radius['3xl'], borderWidth: 1, borderColor: colors.primaryBorder,
-    padding: spacing.xl, gap: spacing.md,
-  },
-  recommendTop: { flexDirection: 'row', alignItems: 'flex-start', gap: spacing.lg },
-  recommendInfo: { flex: 1, gap: spacing.sm },
-  typeBadge: {
-    alignSelf: 'flex-start', paddingHorizontal: spacing.md, paddingVertical: 4,
-    borderRadius: 999, backgroundColor: colors.primaryBg,
-  },
-  typeBadgeText: { fontSize: fontSize.body, fontWeight: '600', color: colors.primaryDark },
-  reason: { fontSize: fontSize.body, color: colors.textMuted, lineHeight: 20 },
-  wordBox: {
-    paddingHorizontal: spacing.lg, paddingVertical: spacing.sm, borderRadius: radius.xl,
-    backgroundColor: colors.primaryBg, borderWidth: 1, borderColor: colors.primaryBorder,
-  },
-  wordBoxText: { fontSize: fontSize['2xl'], fontWeight: '800', color: colors.text },
-  metaRow: {
-    flexDirection: 'row', alignItems: 'center', gap: spacing.sm,
-    paddingVertical: spacing.sm, paddingHorizontal: spacing.md, borderRadius: radius.xl,
-    backgroundColor: colors.bgEnd, borderWidth: 1, borderColor: colors.border,
-  },
-  metaText: { fontSize: fontSize.body, fontWeight: '600', color: colors.textStrong },
-  metaSep: { color: colors.borderStrong },
-  primaryBtn: {
-    minHeight: buttonHeight.xl, borderRadius: radius.xl, backgroundColor: colors.primary,
-    alignItems: 'center', justifyContent: 'center',
-  },
-  primaryBtnText: { fontSize: fontSize.base, fontWeight: '700', color: colors.white, letterSpacing: 1 },
-  sectionTitle: { fontSize: fontSize.lg, fontWeight: '700', color: colors.text },
-  statGrid: { flexDirection: 'row', flexWrap: 'wrap', gap: spacing.md },
-  statCell: {
-    flexBasis: '47%', flexGrow: 1, alignItems: 'center',
-    padding: spacing.md, borderRadius: radius.xl, backgroundColor: colors.bgEnd, borderWidth: 1, borderColor: colors.border,
-  },
-  statValue: { fontSize: fontSize['2xl'], fontWeight: '800', color: colors.text },
-  statLabel: { fontSize: fontSize.body, color: colors.textMuted },
-  // 卡片是 alignItems: 'center'（标题居中）；进度行要撑满卡片，文字靠左、数字靠右
-  progressBlock: { gap: spacing.sm, alignSelf: 'stretch' },
-  progressRow: { flexDirection: 'row', justifyContent: 'space-between', alignItems: 'baseline' },
-  progressLabel: { fontSize: fontSize.base, color: colors.textMuted },
-  progressValue: { fontSize: fontSize.lg, fontWeight: '700', color: colors.text },
-  progressTotal: { fontSize: fontSize.body, fontWeight: '400', color: colors.textFaint },
-  progressTrack: { height: 8, borderRadius: 999, backgroundColor: colors.primaryBg, overflow: 'hidden' },
-  progressFill: { height: 8, borderRadius: 999 },
-  shortcuts: { flexDirection: 'row', gap: spacing.lg, marginBottom: spacing.md },
-  shortcut: {
-    flex: 1, alignItems: 'center', gap: spacing.sm,
-    padding: spacing.lg, borderRadius: radius['3xl'], backgroundColor: colors.white, borderWidth: 1, borderColor: colors.border,
-  },
-  shortcutIcon: { padding: spacing.md, borderRadius: radius.xl },
-  shortcutIconText: { fontSize: fontSize.xl },
-  shortcutLabel: { fontSize: fontSize.base, fontWeight: '700', color: colors.text, textAlign: 'center' },
-  shortcutBadge: {
-    position: 'absolute', top: spacing.sm, right: spacing.sm,
-    minWidth: 24, height: 24, borderRadius: 12, backgroundColor: colors.danger,
-    alignItems: 'center', justifyContent: 'center', paddingHorizontal: 6,
-  },
-  shortcutBadgeText: { fontSize: fontSize.body, fontWeight: '700', color: colors.white },
-  footer: {
-    paddingHorizontal: spacing.xl, paddingVertical: spacing.sm,
-    backgroundColor: colors.bgEnd, borderTopWidth: 1, borderTopColor: colors.border,
-  },
-  backBtn: { minHeight: buttonHeight.lg, alignItems: 'center', justifyContent: 'center' },
-  backBtnText: { fontSize: fontSize.body, fontWeight: '600', color: colors.textMuted },
+  tileText: { fontSize: 30, color: ios.label, ...hanzi },
+  recommendInfo: { flex: 1, gap: 2 },
+  recommendType: { ...textStyle.headline, color: ios.label },
+  reason: { ...textStyle.subheadline, color: ios.secondaryLabel },
+  meta: { ...textStyle.subheadline, color: ios.secondaryLabel },
+  statGrid: { flexDirection: 'row', flexWrap: 'wrap', rowGap: spacing.lg, columnGap: 0 },
+  statCell: { width: '50%', gap: 2 },
+  statValue: { fontSize: 28, fontWeight: '700', color: ios.label, fontVariant: ['tabular-nums'] },
+  statLabel: { ...textStyle.subheadline, color: ios.secondaryLabel },
+  progressBlock: { gap: spacing.sm },
+  progressRow: { flexDirection: 'row', justifyContent: 'space-between', alignItems: 'baseline', gap: spacing.md },
+  progressLabel: { ...textStyle.callout, color: ios.label, flexShrink: 1 },
+  progressValue: { ...textStyle.headline, color: ios.label, fontVariant: ['tabular-nums'] },
+  progressTotal: { ...textStyle.subheadline, fontWeight: '400', color: ios.secondaryLabel },
+  progressTrack: { height: 6, borderRadius: 999, backgroundColor: ios.fill, overflow: 'hidden' },
+  progressFill: { height: 6, borderRadius: 999, backgroundColor: ios.label },
+  list: { backgroundColor: ios.surface, borderRadius: 16, overflow: 'hidden' },
+  listRow: { flexDirection: 'row', alignItems: 'center', gap: spacing.md, minHeight: 52, paddingHorizontal: spacing.lg },
+  listRowDivider: { borderTopWidth: StyleSheet.hairlineWidth, borderTopColor: ios.separator },
+  listRowPressed: { backgroundColor: ios.fill },
+  listIcon: { width: 28, height: 28, borderRadius: 7, backgroundColor: ios.fill, alignItems: 'center', justifyContent: 'center' },
+  listLabel: { ...textStyle.body, color: ios.label, flex: 1 },
+  listDetail: { ...textStyle.body, color: ios.secondaryLabel, fontVariant: ['tabular-nums'] },
 });
