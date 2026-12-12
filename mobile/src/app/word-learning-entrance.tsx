@@ -1,5 +1,5 @@
 import { router, useFocusEffect, useLocalSearchParams } from 'expo-router';
-import { useCallback, useEffect, useState } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
 import { ActivityIndicator, BackHandler, Pressable, ScrollView, StyleSheet, Text, View, useWindowDimensions } from 'react-native';
 import Icon from '@/components/Icon';
 import NavBar, { NavButton } from '@/components/NavBar';
@@ -36,12 +36,30 @@ export default function WordLearningEntrance() {
   const [caughtUp, setCaughtUp] = useState<{ nextReviewAt: string | null } | null>(null);
   // 小屏（iPhone SE）收紧词卡和选项行高：五个选项和 Continue 一屏放下
   const compact = useWindowDimensions().height < 700;
+  const mountedRef = useRef(true);
+  const leavingRef = useRef(false);
+  const userIdRef = useRef(userId);
+  userIdRef.current = userId;
+
+  useEffect(() => {
+    mountedRef.current = true;
+    return () => {
+      mountedRef.current = false;
+    };
+  }, []);
 
   // 页面重新获得焦点时复位「提交中」状态：防止上一轮 setSubmitting(true) 后跳转未完成，
   // 回来时按钮一直转圈、发不出请求（网页版换页整页重载，RN 不会）。
   useFocusEffect(
     useCallback(() => {
+      leavingRef.current = false;
       setSubmitting(false);
+      const sub = BackHandler.addEventListener('hardwareBackPress', () => {
+        leavingRef.current = true;
+        router.replace('/');
+        return true;
+      });
+      return () => sub.remove();
     }, [])
   );
 
@@ -49,15 +67,6 @@ export default function WordLearningEntrance() {
   const passedWordId = Number(paramWordId) || null;
 
   const askedWordId = targetWord?.id ?? DEFAULT_WORD_ID;
-
-  // 安卓实体返回键回首页
-  useEffect(() => {
-    const sub = BackHandler.addEventListener('hardwareBackPress', () => {
-      router.replace('/');
-      return true;
-    });
-    return () => sub.remove();
-  }, []);
 
   useEffect(() => {
     if (!userId || !hydrated) return;
@@ -116,9 +125,10 @@ export default function WordLearningEntrance() {
   });
 
   const handleContinue = async () => {
-    if (!selected || !targetWord) return;
+    if (!selected || !targetWord || submitting) return;
     const opt = learningOptions.find(o => o.value === selected);
     if (!opt) return;
+    const startUserId = userIdRef.current;
     setSubmitting(true);
 
     const resolvedWordId = targetWord.id;
@@ -133,10 +143,10 @@ export default function WordLearningEntrance() {
       selectedLevel: selected,
       resolvedModule,
       recommendationId,
-      userId,
+      userId: startUserId,
     });
     tracking.updateConfig({ wordId: resolvedWordId, moduleType: resolvedModule });
-    sendRecommendationFeedback(userId, recommendationId, true, `${resolvedModule}:${resolvedWordId}`);
+    sendRecommendationFeedback(startUserId, recommendationId, true, `${resolvedModule}:${resolvedWordId}`);
 
     updateSession({
       wordId: resolvedWordId,
@@ -150,6 +160,8 @@ export default function WordLearningEntrance() {
     });
 
     await tracking.endSession(true);
+    // 等待结束会话期间若用户已退回首页或切换了身份，不再强行跳回学习页
+    if (!mountedRef.current || leavingRef.current || userIdRef.current !== startUserId) return;
     // replace 而不是 push：自评页是学习流程的入口，选完就替换成学习步骤，
     // 返回时回首页而不是卡在自评页（旧页面若留在栈里，提交中状态不会复位）。
     router.replace(resolvedPath as any);

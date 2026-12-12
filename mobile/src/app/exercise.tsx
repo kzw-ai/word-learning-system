@@ -23,6 +23,7 @@ import { gradeHandwriting, type Stroke } from '@/lib/handwriting';
 import { formatReviewTime } from '@/lib/reviewTime';
 import { loadCharacterData } from '@/lib/strokeData';
 import type { ExerciseQuestionPayload } from '@/lib/types';
+import type { ExerciseData } from '@/lib/timeTracker';
 import HandwritingPad, { HandwritingThumb } from '@/components/HandwritingPad';
 import StrokeOrderAnimation from '@/components/StrokeOrderAnimation';
 import AudioPlayer from '@/components/AudioPlayer';
@@ -128,9 +129,18 @@ export default function Exercise() {
   // 学完本词后的小结卡
   const [summary, setSummary] = useState<WordSummary | null>(null);
   const [finishing, setFinishing] = useState(false);
+  const finishingRef = useRef(false);
   const [submitting, setSubmitting] = useState(false);
   const submittingRef = useRef(false);
+  const [roundId, setRoundId] = useState(0);
+  const roundIdRef = useRef(0);
+  roundIdRef.current = roundId;
+  const mountedRef = useRef(true);
+  const userIdRef = useRef(userId);
+  userIdRef.current = userId;
   const pendingRecordRef = useRef<Promise<void>>(Promise.resolve());
+  const failedRecordsRef = useRef<ExerciseData[]>([]);
+  const [saveError, setSaveError] = useState<string | null>(null);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
   // 出错页点「Try again」时加一，重新取题
@@ -156,10 +166,21 @@ export default function Exercise() {
   });
 
   useEffect(() => {
+    mountedRef.current = true;
+    return () => {
+      mountedRef.current = false;
+    };
+  }, []);
+
+  useEffect(() => {
     if (!hydrated) return;
     let cancelled = false;
     setLoading(true);
     setError(null);
+    setSaveError(null);
+    finishingRef.current = false;
+    setFinishing(false);
+    failedRecordsRef.current = [];
     fetchWordExercises(wordId, { limit: 5, options: 4 })
       .then(data => {
         if (cancelled) return;
@@ -171,6 +192,7 @@ export default function Exercise() {
         setStreak(0);
         setBaseCount(data.questions.length);
         setIndex(0);
+        setRoundId(r => r + 1);
         setQuestions(data.questions.map((q, i) => ({ ...q, originIndex: i })));
         updateSession({ wordId: data.wordId, word: data.word ?? wordLabel, module: 'exercise' });
       })
@@ -184,9 +206,9 @@ export default function Exercise() {
     return () => {
       cancelled = true;
     };
-  }, [hydrated, wordId, reloadKey]);
+  }, [hydrated, userId, wordId, reloadKey]);
 
-  // 切题时重置作答状态并计时
+  // 切题或换新题集（roundId 变更，哪怕题数和 index 相同）时重置作答状态并计时
   useEffect(() => {
     if (!questions.length) return;
     setSelected('');
@@ -198,16 +220,18 @@ export default function Exercise() {
     setEliminated([]);
     setCopyMode(false);
     setHandwritingHint(null);
+    setSaveError(null);
     tracking.exerciseTimer.startTimer();
-  }, [index, questions.length]);
+  }, [roundId, index]);
 
   const hasAnswer = isFill ? (isWriting ? handStrokes.length > 0 : fillAnswer.trim().length > 0) : selected.length > 0;
 
   const handleSubmit = async () => {
-    if (!current || !hasAnswer || showFeedback || submittingRef.current) return;
+    if (!current || !hasAnswer || showFeedback || submittingRef.current || finishingRef.current) return;
     submittingRef.current = true;
     setSubmitting(true);
     setWriting(false);
+    const submitRoundId = roundIdRef.current;
     try {
       const startTime = tracking.exerciseTimer.startTime;
       const endTime = new Date();
@@ -323,35 +347,46 @@ export default function Exercise() {
         repeat: isRepeat,
       });
 
-      // 把上报挂到 pendingRecordRef 串行队列，最后一题点 Continue 前会 await 它，避免竞态丢记录/漏易混淆词
+      const recordPayload: ExerciseData = {
+        questionId: current.id,
+        questionType: current.type,
+        questionContent: current.question,
+        userAnswer,
+        correctAnswer: current.correctAnswer,
+        isCorrect: correct,
+        startTime: startTime ?? new Date(),
+        endTime,
+        hesitationCount: tracking.exerciseTimer.hesitationCount,
+        confidenceLevel: tracking.exerciseTimer.hesitationCount === 0 ? 5 : Math.max(1, 5 - tracking.exerciseTimer.hesitationCount),
+        attemptCount,
+      };
+
+      // 把上报挂到 pendingRecordRef 串行队列；失败的记录记进 failedRecordsRef，结束前自动重试，绝不静默丢失
       const recordTask = pendingRecordRef.current
-        .then(() =>
-          tracking.trackExercise({
-            questionId: current.id,
-            questionType: current.type,
-            questionContent: current.question,
-            userAnswer,
-            correctAnswer: current.correctAnswer,
-            isCorrect: correct,
-            startTime: startTime ?? new Date(),
-            endTime,
-            hesitationCount: tracking.exerciseTimer.hesitationCount,
-            confidenceLevel: tracking.exerciseTimer.hesitationCount === 0 ? 5 : Math.max(1, 5 - tracking.exerciseTimer.hesitationCount),
-            attemptCount,
-          })
-        )
-        .catch(() => {});
+        .then(async () => {
+          const saved = await tracking.trackExercise(recordPayload);
+          if (!saved && roundIdRef.current === submitRoundId) {
+            failedRecordsRef.current.push(recordPayload);
+          }
+        })
+        .catch(() => {
+          if (roundIdRef.current === submitRoundId) {
+            failedRecordsRef.current.push(recordPayload);
+          }
+        });
       pendingRecordRef.current = recordTask;
       await recordTask;
     } finally {
       submittingRef.current = false;
-      setSubmitting(false);
+      if (mountedRef.current) setSubmitting(false);
     }
   };
 
   // 填字题写/打错后照着再写（打）一遍：收起反馈，在题目卡里大号显示答案字作对照
   const handleCopyAgain = () => {
+    if (finishingRef.current) return;
     tracking.trackEvent('copy_again', 'exercise', { questionId: current?.id, mode: fillMode });
+    setSaveError(null);
     setCopyMode(true);
     setShowFeedback(false);
     setIsCorrect(false);
@@ -362,7 +397,7 @@ export default function Exercise() {
   };
 
   const handleContinue = async () => {
-    if (finishing) return;
+    if (finishingRef.current) return;
 
     // 一轮做完：把第一次答错的题接在后面再考一次
     if (index === questions.length - 1 && repeatQueueRef.current.length > 0) {
@@ -379,63 +414,97 @@ export default function Exercise() {
       return;
     }
 
+    const startUserId = userIdRef.current;
+    const startRoundId = roundIdRef.current;
+    const isStale = () => !mountedRef.current || userIdRef.current !== startUserId || roundIdRef.current !== startRoundId;
+
+    finishingRef.current = true;
     setFinishing(true);
-    // 等待所有在途的做题记录写库完成，确保后续查易混淆词解锁、结束会话和查下次复习时间拿到最新状态
-    await pendingRecordRef.current;
-    // 主线收尾环节：若本词存在易混淆词，先进入辨析再看学习分析。
-    // 必须在 endSession 之前查询并埋点：endSession 会发出最后一批事件并把追踪器标记为已结束。
-    let confusablePairId: number | null = null;
-    let confusableAttempted = false;
+    setSaveError(null);
     try {
-      // 带上身份：后端只在两个词分别掌握到一定程度、这一对还没练过关时才带出
-      const resp = await authenticatedGet(`/api/confusable/for-word/${wordId}`);
-      const result = await resp.json();
-      if (result.success && result.pair_id) {
-        confusablePairId = result.pair_id;
-        confusableAttempted = result.attempted === true;
-        tracking.trackEvent('confusable_step', 'exercise-end', { wordId, pairId: result.pair_id });
+      // 1. 等待所有在途的做题记录落库完成
+      await pendingRecordRef.current;
+      if (isStale()) return;
+
+      // 2. 若本轮有保存失败的作答（例如离线），自动重传一次；仍失败则阻断收尾并提示重试，绝不隐藏未保存的复习词
+      if (failedRecordsRef.current.length > 0) {
+        const toRetry = failedRecordsRef.current.splice(0);
+        const stillFailed: ExerciseData[] = [];
+        for (const rec of toRetry) {
+          if (isStale()) return;
+          const ok = await tracking.trackExercise(rec);
+          if (!ok) stillFailed.push(rec);
+        }
+        if (isStale()) return;
+        if (stillFailed.length > 0) {
+          failedRecordsRef.current = stillFailed;
+          setSaveError('Couldn’t save your answers. Check your connection and tap Continue to try again.');
+          return;
+        }
       }
-    } catch {
-      // 查询失败不阻塞主流程
-    }
 
-    await tracking.endSession(true);
-
-    // 复习模式下这个词的练习做完了：今天的复习列表不再显示它（作答万一没记下，也不会一直重复同一个词）
-    if (session.reviewMode) {
-      updateSession({
-        reviewedWordIds: [...reviewedToday(session).filter(id => id !== wordId), wordId],
-        reviewDate: todayReviewKey(),
-      });
-    }
-
-    if (confusablePairId) {
-      // 以前做过这一对的辨析题、没全对才再带出：辨析页直接展开讲解
-      router.replace({
-        pathname: '/confusable-words',
-        params: { pair: String(confusablePairId), from: 'exercise', ...(confusableAttempted ? { revisit: '1' } : {}) },
-      });
-      return;
-    }
-
-    // 查一下这个词刚排好的下次复习时间（查不到也不阻塞小结卡）
-    let nextReviewAt: string | null = null;
-    try {
-      const resp = await authenticatedFetch(`/api/analytics/user/${userId}/progress`);
-      const result = await resp.json();
-      if (resp.ok && result?.success && Array.isArray(result.data)) {
-        const row = result.data.find((item: { wordId?: number; nextReview?: string | null }) => item.wordId === wordId);
-        if (row?.nextReview) nextReviewAt = row.nextReview;
+      // 3. 主线收尾环节：若本词存在易混淆词，先进入辨析再看学习分析。
+      // 必须在 endSession 之前查询并埋点：endSession 会发出最后一批事件并把追踪器标记为已结束。
+      let confusablePairId: number | null = null;
+      let confusableAttempted = false;
+      try {
+        // 带上身份：后端只在两个词分别掌握到一定程度、这一对还没练过关时才带出
+        const resp = await authenticatedGet(`/api/confusable/for-word/${wordId}`);
+        const result = await resp.json();
+        if (isStale()) return;
+        if (result.success && result.pair_id) {
+          confusablePairId = result.pair_id;
+          confusableAttempted = result.attempted === true;
+          tracking.trackEvent('confusable_step', 'exercise-end', { wordId, pairId: result.pair_id });
+        }
+      } catch {
+        // 查询失败不阻塞主流程
       }
-    } catch {
-      /* 查不到就省略下次复习时间 */
-    }
 
-    const totalBase = baseCount || questions.length;
-    const correctFirstTry = firstTryRef.current.slice(0, totalBase).filter(v => v === true).length;
-    setFinishing(false);
-    hapticSuccess();
-    setSummary({ correctFirstTry, totalBase, nextReviewAt });
+      if (isStale()) return;
+      await tracking.endSession(true);
+      if (isStale()) return;
+
+      // 复习模式下这个词的练习已确认保存：今天的复习列表不再显示它
+      if (session.reviewMode) {
+        updateSession({
+          reviewedWordIds: [...reviewedToday(session).filter(id => id !== wordId), wordId],
+          reviewDate: todayReviewKey(),
+        });
+      }
+
+      if (confusablePairId) {
+        // 以前做过这一对的辨析题、没全对才再带出：辨析页直接展开讲解
+        router.replace({
+          pathname: '/confusable-words',
+          params: { pair: String(confusablePairId), from: 'exercise', ...(confusableAttempted ? { revisit: '1' } : {}) },
+        });
+        return;
+      }
+
+      // 查一下这个词刚排好的下次复习时间（查不到也不阻塞小结卡）
+      let nextReviewAt: string | null = null;
+      try {
+        const resp = await authenticatedFetch(`/api/analytics/user/${startUserId}/progress`);
+        const result = await resp.json();
+        if (isStale()) return;
+        if (resp.ok && result?.success && Array.isArray(result.data)) {
+          const row = result.data.find((item: { wordId?: number; nextReview?: string | null }) => item.wordId === wordId);
+          if (row?.nextReview) nextReviewAt = row.nextReview;
+        }
+      } catch {
+        /* 查不到就省略下次复习时间 */
+      }
+
+      if (isStale()) return;
+      const totalBase = baseCount || questions.length;
+      const correctFirstTry = firstTryRef.current.slice(0, totalBase).filter(v => v === true).length;
+      hapticSuccess();
+      setSummary({ correctFirstTry, totalBase, nextReviewAt });
+    } finally {
+      finishingRef.current = false;
+      if (mountedRef.current) setFinishing(false);
+    }
   };
 
   const handleDone = () => {
@@ -840,11 +909,17 @@ export default function Exercise() {
 
       <KeyboardAvoidingView behavior="padding">
         <View style={styles.footer}>
+          {saveError ? (
+            <View style={styles.tryAgainRow} accessibilityRole="alert">
+              <Icon name="warning" size={16} color={ios.red} />
+              <Text style={styles.tryAgainText}>{saveError}</Text>
+            </View>
+          ) : null}
           {!showFeedback ? (
-            <PrimaryButton title="Check" onPress={handleSubmit} disabled={!hasAnswer || submitting} loading={submitting} />
+            <PrimaryButton title="Check" onPress={handleSubmit} disabled={!hasAnswer || submitting || finishing} loading={submitting} />
           ) : !isCorrect && isFill ? (
             <View style={styles.footerStack}>
-              <PrimaryButton title={isWriting ? 'Write it again' : 'Type it again'} onPress={handleCopyAgain} />
+              <PrimaryButton title={isWriting ? 'Write it again' : 'Type it again'} onPress={handleCopyAgain} disabled={finishing} />
               <SecondaryButton title="Continue" onPress={handleContinue} loading={finishing} />
             </View>
           ) : (

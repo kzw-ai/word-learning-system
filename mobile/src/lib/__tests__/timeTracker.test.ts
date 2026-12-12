@@ -32,6 +32,7 @@ describe('TimeTracker', () => {
     }) as any;
     mockAuthFetch.mockReset();
     mockAuthFetch.mockResolvedValue({
+      ok: true,
       json: async () => ({ success: true }),
     } as any);
   });
@@ -79,7 +80,7 @@ describe('TimeTracker', () => {
     mockAuthFetch.mockImplementation((path: string) => {
       order.push(path);
       if (path === '/api/learning/session/start') return startPromise as any;
-      return Promise.resolve({ json: async () => ({ success: true }) } as any);
+      return Promise.resolve({ ok: true, json: async () => ({ success: true }) } as any);
     });
 
     const tracker = new TimeTracker({
@@ -92,11 +93,11 @@ describe('TimeTracker', () => {
     const endPromise = tracker.endSession(true);
     expect(order).toEqual(['/api/learning/session/start']);
 
-    resolveStart({ json: async () => ({ success: true }) });
+    resolveStart({ ok: true, json: async () => ({ success: true }) });
     await endPromise;
     tracker.dispose();
 
-    expect(order).toEqual(['/api/learning/session/start', '/api/learning/session/end']);
+    expect(order).toEqual(['/api/learning/session/start', '/api/learning/session/end', '/api/learning/events/batch']);
   });
 
   it('emits only one app_blur across iOS inactive -> background transition', async () => {
@@ -115,13 +116,47 @@ describe('TimeTracker', () => {
     await tracker.endSession(true);
     tracker.dispose();
 
-    const batchCalls = (globalThis.fetch as jest.Mock).mock.calls.filter(([url]) =>
-      String(url).endsWith('/api/learning/events/batch')
-    );
-    const allEvents = batchCalls.flatMap(([, init]) => JSON.parse(String(init.body)).events);
+    const batchCalls = mockAuthFetch.mock.calls.filter(([path]) => path === '/api/learning/events/batch');
+    const allEvents = batchCalls.flatMap(([, init]) => JSON.parse(String(init?.body)).events);
     const blurs = allEvents.filter((e: any) => e.type === 'app_blur');
     const focuses = allEvents.filter((e: any) => e.type === 'app_focus');
     expect(blurs).toHaveLength(1);
     expect(focuses).toHaveLength(1);
+  });
+
+  it('retries session/start on trackExercise and returns false when record save fails', async () => {
+    let startAttempts = 0;
+    mockAuthFetch.mockImplementation((path: string) => {
+      if (path === '/api/learning/session/start') {
+        startAttempts += 1;
+        if (startAttempts === 1) return Promise.reject(new Error('offline'));
+        return Promise.resolve({ ok: true, json: async () => ({ success: true }) } as any);
+      }
+      if (path === '/api/learning/exercise/record') {
+        return Promise.resolve({ ok: false, status: 500, json: async () => ({ success: false }) } as any);
+      }
+      return Promise.resolve({ ok: true, json: async () => ({ success: true }) } as any);
+    });
+
+    const tracker = new TimeTracker({
+      userId: 'guest_test1234567890',
+      wordId: 4,
+      moduleType: 'exercise',
+      sessionType: 'exercise',
+    });
+
+    const saved = await tracker.trackExercise({
+      questionId: 'q1',
+      questionType: 'choice',
+      userAnswer: '得',
+      correctAnswer: '得',
+      isCorrect: true,
+      startTime: new Date(),
+      endTime: new Date(),
+    });
+    tracker.dispose();
+
+    expect(startAttempts).toBe(2);
+    expect(saved).toBe(false);
   });
 });

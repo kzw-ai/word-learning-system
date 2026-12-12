@@ -6,7 +6,7 @@ export interface UseTimeTrackingReturn {
   isTracking: boolean;
   sessionInfo: any;
   trackEvent: (eventType: string, target?: string, data?: any) => void;
-  trackExercise: (exerciseData: ExerciseData) => Promise<void>;
+  trackExercise: (exerciseData: ExerciseData) => Promise<boolean>;
   endSession: (completed?: boolean) => Promise<void>;
   updateConfig: (newConfig: Partial<TimeTrackingConfig>) => void;
 }
@@ -56,16 +56,16 @@ export const useTimeTracking = (config: TimeTrackingConfig): UseTimeTrackingRetu
     if (trackerRef.current) trackerRef.current.trackEvent(eventType, target, data);
   }, []);
 
-  const trackExercise = useCallback(async (exerciseData: ExerciseData) => {
+  const trackExercise = useCallback(async (exerciseData: ExerciseData): Promise<boolean> => {
     if (trackerRef.current) {
-      await trackerRef.current.trackExercise(exerciseData);
-    } else {
-      pendingExercisesRef.current.push({
-        userId: configRef.current.userId,
-        wordId: configRef.current.wordId,
-        exercise: exerciseData,
-      });
+      return trackerRef.current.trackExercise(exerciseData);
     }
+    pendingExercisesRef.current.push({
+      userId: configRef.current.userId,
+      wordId: configRef.current.wordId,
+      exercise: exerciseData,
+    });
+    return false;
   }, []);
 
   const endSession = useCallback(async (completed: boolean = true) => {

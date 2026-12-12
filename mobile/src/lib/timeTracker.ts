@@ -3,7 +3,6 @@
 import { AppState, type AppStateStatus } from 'react-native';
 import { getApiBaseUrl } from './apiClient';
 import { authenticatedFetch } from './authClient';
-import { getAuthHeaders } from './authHeaders';
 import { DEFAULT_IDLE_CAP_SECONDS, splitGap } from './activeTime';
 
 export interface TimeTrackingConfig {
@@ -127,11 +126,20 @@ export class TimeTracker {
     return false;
   }
 
+  /** 确认会话已在服务端建好；若首次启动因弱网失败，自动重试一次建会话 */
+  private async ensureSessionStarted(): Promise<boolean> {
+    if (this.disabled) return false;
+    const ok = await this.sessionStarted;
+    if (ok) return true;
+    this.sessionStarted = this.startSession();
+    return this.sessionStarted;
+  }
+
   /** 会话建好之后才得知 VKS 档位时补写。 */
   public async setInitialLevel(level: string, wordId: number) {
     if (this.disabled || this.config.initialLevel || wordId !== this.config.wordId) return;
     this.config = { ...this.config, initialLevel: level };
-    await this.sessionStarted;
+    if (!(await this.ensureSessionStarted())) return;
     try {
       await authenticatedFetch('/api/learning/session/initial-level', {
         method: 'POST',
@@ -158,12 +166,12 @@ export class TimeTracker {
     this.events.push(event);
   }
 
-  public async trackExercise(exerciseData: ExerciseData) {
+  public async trackExercise(exerciseData: ExerciseData): Promise<boolean> {
     if (this.isActive && !this.ended) {
       this.accrue(new Date());
     }
-    if (this.disabled) return;
-    await this.sessionStarted;
+    if (this.disabled) return false;
+    if (!(await this.ensureSessionStarted())) return false;
     try {
       const response = await authenticatedFetch('/api/learning/exercise/record', {
         method: 'POST',
@@ -186,11 +194,14 @@ export class TimeTracker {
         }),
       });
       const result = await response.json();
-      if (!result.success) {
-        console.error('❌ Failed to track exercise:', result.error);
+      if (!response.ok || !result?.success) {
+        console.error('❌ Failed to track exercise:', result?.error ?? response.status);
+        return false;
       }
+      return true;
     } catch (error) {
       console.error('❌ Failed to track exercise:', error);
+      return false;
     }
   }
 
@@ -280,14 +291,13 @@ export class TimeTracker {
 
   private async sendBatchEvents() {
     if (this.disabled || this.events.length === 0) return;
-    const started = await this.sessionStarted;
+    const started = this.ended ? await this.sessionStarted : await this.ensureSessionStarted();
     if (!started || this.events.length === 0) return;
     const eventsToSend = [...this.events];
     this.events = [];
     try {
-      const response = await fetch(`${this.apiBaseUrl}/api/learning/events/batch`, {
+      const response = await authenticatedFetch('/api/learning/events/batch', {
         method: 'POST',
-        headers: { 'Content-Type': 'application/json', ...(await getAuthHeaders()) },
         body: JSON.stringify({
           sessionId: this.sessionId,
           userId: this.config.userId,
@@ -300,7 +310,7 @@ export class TimeTracker {
         }),
       });
       const result = await response.json();
-      if (!result.success) {
+      if (!response.ok || !result?.success) {
         this.requeueFailed(eventsToSend);
       }
     } catch {
