@@ -1,8 +1,9 @@
-import { router } from 'expo-router';
-import { useEffect, useRef, useState, type ComponentRef } from 'react';
+import { router, useFocusEffect } from 'expo-router';
+import { useCallback, useEffect, useRef, useState, type ComponentRef } from 'react';
 import {
   AccessibilityInfo,
   ActivityIndicator,
+  Alert,
   Animated,
   BackHandler,
   KeyboardAvoidingView,
@@ -92,15 +93,7 @@ export default function Exercise() {
 
   const exitRoute = session.reviewMode ? '/today-review' : '/';
   const exitLabel = session.reviewMode ? 'Review' : 'Home';
-
-  // 安卓返回键退出练习（复习回待复习列表，普通学习回首页）
-  useEffect(() => {
-    const sub = BackHandler.addEventListener('hardwareBackPress', () => {
-      router.replace(exitRoute);
-      return true;
-    });
-    return () => sub.remove();
-  }, [exitRoute]);
+  const leavingRef = useRef(false);
 
   const scrollRef = useRef<ComponentRef<typeof ScrollView>>(null);
   const [questions, setQuestions] = useState<RoundQuestion[]>([]);
@@ -132,6 +125,7 @@ export default function Exercise() {
   const finishingRef = useRef(false);
   const [submitting, setSubmitting] = useState(false);
   const submittingRef = useRef(false);
+  const submitSeqRef = useRef(0);
   const [roundId, setRoundId] = useState(0);
   const roundIdRef = useRef(0);
   roundIdRef.current = roundId;
@@ -142,6 +136,41 @@ export default function Exercise() {
   const failedRecordsRef = useRef<ExerciseData[]>([]);
   const [saveError, setSaveError] = useState<string | null>(null);
   const [loading, setLoading] = useState(true);
+
+  const requestExit = useCallback(() => {
+    if (failedRecordsRef.current.length > 0 && !summary) {
+      Alert.alert(
+        'Unsaved answers',
+        'Some answers haven’t been saved yet. If you leave now, they will be lost.',
+        [
+          { text: 'Stay', style: 'cancel' },
+          {
+            text: 'Leave anyway',
+            style: 'destructive',
+            onPress: () => {
+              leavingRef.current = true;
+              router.replace(exitRoute);
+            },
+          },
+        ]
+      );
+      return;
+    }
+    leavingRef.current = true;
+    router.replace(exitRoute);
+  }, [exitRoute, summary]);
+
+  // 安卓返回键退出练习（复习回待复习列表，普通学习回首页；有未保存作答时弹确认）
+  useFocusEffect(
+    useCallback(() => {
+      leavingRef.current = false;
+      const sub = BackHandler.addEventListener('hardwareBackPress', () => {
+        requestExit();
+        return true;
+      });
+      return () => sub.remove();
+    }, [requestExit])
+  );
   const [error, setError] = useState<string | null>(null);
   // 出错页点「Try again」时加一，重新取题
   const [reloadKey, setReloadKey] = useState(0);
@@ -180,7 +209,12 @@ export default function Exercise() {
     setSaveError(null);
     finishingRef.current = false;
     setFinishing(false);
+    submittingRef.current = false;
+    setSubmitting(false);
+    submitSeqRef.current += 1;
     failedRecordsRef.current = [];
+    // 新一轮或新身份立即推进 roundId，使仍在途的手写异步判分自动失效
+    setRoundId(r => r + 1);
     fetchWordExercises(wordId, { limit: 5, options: 4 })
       .then(data => {
         if (cancelled) return;
@@ -228,10 +262,19 @@ export default function Exercise() {
 
   const handleSubmit = async () => {
     if (!current || !hasAnswer || showFeedback || submittingRef.current || finishingRef.current) return;
+    const submitUserId = userIdRef.current;
+    const submitRoundId = roundIdRef.current;
+    const mySubmitSeq = ++submitSeqRef.current;
+    const isSubmitStale = () =>
+      !mountedRef.current ||
+      leavingRef.current ||
+      userIdRef.current !== submitUserId ||
+      roundIdRef.current !== submitRoundId ||
+      submitSeqRef.current !== mySubmitSeq;
+
     submittingRef.current = true;
     setSubmitting(true);
     setWriting(false);
-    const submitRoundId = roundIdRef.current;
     try {
       const startTime = tracking.exerciseTimer.startTime;
       const endTime = new Date();
@@ -245,6 +288,7 @@ export default function Exercise() {
         if (isWriting) {
           // 手写：按笔画和答案字的标准笔画配对判分（不限笔顺）
           const data = await loadCharacterData(current.correctAnswer).catch(() => null);
+          if (isSubmitStale()) return;
           if (!data) {
             // 取不到笔画数据：回退打字作答
             setFillMode('type');
@@ -255,6 +299,7 @@ export default function Exercise() {
           for (const alt of alsoCorrect) {
             if (handwriting.correct) break;
             const altData = await loadCharacterData(alt).catch(() => null);
+            if (isSubmitStale()) return;
             const altResult = altData && gradeHandwriting(handStrokes, altData);
             if (altResult?.correct) {
               handwriting = altResult;
@@ -274,6 +319,8 @@ export default function Exercise() {
         userAnswer = selected;
         correct = selected === current.correctAnswer;
       }
+
+      if (isSubmitStale()) return;
 
       const attemptCount = (attemptsRef.current[current.id] ?? 0) + 1;
       attemptsRef.current[current.id] = attemptCount;
@@ -361,24 +408,29 @@ export default function Exercise() {
         attemptCount,
       };
 
-      // 把上报挂到 pendingRecordRef 串行队列；失败的记录记进 failedRecordsRef，结束前自动重试，绝不静默丢失
+      // 把上报挂到 pendingRecordRef 串行队列；实际发送前再次校验身份与轮次，绝不把旧账号答案发给新身份
       const recordTask = pendingRecordRef.current
         .then(async () => {
+          if (!mountedRef.current || userIdRef.current !== submitUserId || roundIdRef.current !== submitRoundId) {
+            return;
+          }
           const saved = await tracking.trackExercise(recordPayload);
-          if (!saved && roundIdRef.current === submitRoundId) {
+          if (!saved && userIdRef.current === submitUserId && roundIdRef.current === submitRoundId) {
             failedRecordsRef.current.push(recordPayload);
           }
         })
         .catch(() => {
-          if (roundIdRef.current === submitRoundId) {
+          if (userIdRef.current === submitUserId && roundIdRef.current === submitRoundId) {
             failedRecordsRef.current.push(recordPayload);
           }
         });
       pendingRecordRef.current = recordTask;
       await recordTask;
     } finally {
-      submittingRef.current = false;
-      if (mountedRef.current) setSubmitting(false);
+      if (submitSeqRef.current === mySubmitSeq) {
+        submittingRef.current = false;
+        if (mountedRef.current) setSubmitting(false);
+      }
     }
   };
 
@@ -416,7 +468,8 @@ export default function Exercise() {
 
     const startUserId = userIdRef.current;
     const startRoundId = roundIdRef.current;
-    const isStale = () => !mountedRef.current || userIdRef.current !== startUserId || roundIdRef.current !== startRoundId;
+    const isStale = () =>
+      !mountedRef.current || leavingRef.current || userIdRef.current !== startUserId || roundIdRef.current !== startRoundId;
 
     finishingRef.current = true;
     setFinishing(true);
@@ -637,7 +690,7 @@ export default function Exercise() {
           <NavButton
             label={exitLabel}
             direction="back"
-            onPress={() => router.replace(exitRoute)}
+            onPress={requestExit}
             accessibilityLabel={session.reviewMode ? 'Back to review list' : 'Back to home'}
           />
         }

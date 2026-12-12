@@ -53,49 +53,53 @@ export default function HomeScreen() {
   const returning = Boolean(session.wordId);
   const isGuest = !userId || userId.startsWith('guest_');
 
-  // 学过的人：取上次那个词的拼音和释义、到期复习（同复习页的接口）、本级进度（同看板的接口）。回到首页时刷新
+  // 学过的人：取上次那个词的拼音和释义、到期复习、本级进度；已登录账号即使暂无学习位置也查 dashboard 以读取服务端已存 HSK 等级。
   useFocusEffect(
     useCallback(() => {
-      if (!returning || !userId) return;
+      if (!userId) return;
       let alive = true;
-      if (session.wordId) {
-        fetchWord(session.wordId)
-          .then(w => alive && setLastWord({ pinyin: w.pinyin, definition: w.definition }))
-          .catch(() => {});
-      }
-      setDueFailed(false);
-      authenticatedFetch(`/api/review/user/${userId}/due?limit=200`)
-        .then(r => r.json())
-        .then(result => {
-          if (!alive) return;
-          if (result?.success && Array.isArray(result.data)) {
-            setDueFailed(false);
-            setDueIds((result.data as { word_id: number }[]).map(r => r.word_id));
-          } else {
+      if (returning) {
+        if (session.wordId) {
+          fetchWord(session.wordId)
+            .then(w => alive && setLastWord({ pinyin: w.pinyin, definition: w.definition }))
+            .catch(() => {});
+        }
+        setDueFailed(false);
+        authenticatedFetch(`/api/review/user/${userId}/due?limit=200`)
+          .then(r => r.json())
+          .then(result => {
+            if (!alive) return;
+            if (result?.success && Array.isArray(result.data)) {
+              setDueFailed(false);
+              setDueIds((result.data as { word_id: number }[]).map(r => r.word_id));
+            } else {
+              setDueFailed(true);
+              setDueIds(null);
+            }
+          })
+          .catch(() => {
+            if (!alive) return;
             setDueFailed(true);
             setDueIds(null);
-          }
-        })
-        .catch(() => {
-          if (!alive) return;
-          setDueFailed(true);
-          setDueIds(null);
-        });
-      authenticatedFetch(`/api/analytics/user/${userId}/dashboard`)
-        .then(r => r.json())
-        .then(result => {
-          if (!alive || !result?.success) return;
-          const data = result.data as DashboardData;
-          setOverview(data);
-          // 分段控件默认显示用户存过的等级（用户在这一页动过就不覆盖）
-          const saved = data.overallProgress?.hskLevel;
-          if (!levelTouched.current && (saved === 3 || saved === 4)) setLevel(saved);
-        })
-        .catch(() => {});
+          });
+      }
+      if (returning || !isGuest) {
+        authenticatedFetch(`/api/analytics/user/${userId}/dashboard`)
+          .then(r => r.json())
+          .then(result => {
+            if (!alive || !result?.success) return;
+            const data = result.data as DashboardData;
+            setOverview(data);
+            // 分段控件默认显示用户存过的等级（用户在这一页动过就不覆盖）
+            const saved = data.overallProgress?.hskLevel;
+            if (!levelTouched.current && (saved === 3 || saved === 4)) setLevel(saved);
+          })
+          .catch(() => {});
+      }
       return () => {
         alive = false;
       };
-    }, [returning, userId, session.wordId])
+    }, [returning, isGuest, userId, session.wordId])
   );
 
   const chooseLevel = (next: Level) => {

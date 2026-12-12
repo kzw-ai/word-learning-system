@@ -159,4 +159,52 @@ describe('TimeTracker', () => {
     expect(startAttempts).toBe(2);
     expect(saved).toBe(false);
   });
+
+  it('deduplicates concurrent session/start retries via single-flight promise', async () => {
+    let startAttempts = 0;
+    let resolveRetry!: (v: any) => void;
+    const retryPromise = new Promise(resolve => {
+      resolveRetry = resolve;
+    });
+
+    mockAuthFetch.mockImplementation((path: string) => {
+      if (path === '/api/learning/session/start') {
+        startAttempts += 1;
+        if (startAttempts === 1) return Promise.reject(new Error('offline'));
+        return retryPromise as any;
+      }
+      return Promise.resolve({ ok: true, json: async () => ({ success: true }) } as any);
+    });
+
+    const tracker = new TimeTracker({
+      userId: 'guest_test1234567890',
+      wordId: 5,
+      moduleType: 'exercise',
+      sessionType: 'exercise',
+    });
+
+    // Trigger two concurrent exercise submissions after initial session/start failed
+    const rec = {
+      questionId: 'q1',
+      questionType: 'choice',
+      userAnswer: '得',
+      correctAnswer: '得',
+      isCorrect: true,
+      startTime: new Date(),
+      endTime: new Date(),
+    };
+    const p1 = tracker.trackExercise(rec);
+    const p2 = tracker.trackExercise({ ...rec, questionId: 'q2' });
+
+    await Promise.resolve();
+    await Promise.resolve();
+    resolveRetry({ ok: true, json: async () => ({ success: true }) });
+    const [ok1, ok2] = await Promise.all([p1, p2]);
+    tracker.dispose();
+
+    // 1 initial failure + 1 shared retry = 2 total start calls (not 3!)
+    expect(startAttempts).toBe(2);
+    expect(ok1).toBe(true);
+    expect(ok2).toBe(true);
+  });
 });

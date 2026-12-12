@@ -184,6 +184,7 @@ export default function ConfusableWordsPage() {
   const { userId } = useLearningContext();
   const { pair: pairParam, from: fromParam, revisit: revisitParam } = useLocalSearchParams<{ pair?: string; from?: string; revisit?: string }>();
   const [pairs, setPairs] = useState<ConfusablePair[]>([]);
+  const [loadedFor, setLoadedFor] = useState<string | null>(null);
   const [currentIndex, setCurrentIndex] = useState(0);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
@@ -194,10 +195,12 @@ export default function ConfusableWordsPage() {
 
   const loadConfusablePairs = useCallback(async () => {
     if (!userId) return;
+    const requestUser = userId;
     const seq = ++loadSeq.current;
     const stale = () => seq !== loadSeq.current;
     try {
       setLoading(true);
+      setLoadedFor(null);
       const response = await authenticatedFetch('/api/confusable/pairs?limit=20');
       const data = await response.json();
       if (stale()) return;
@@ -220,6 +223,7 @@ export default function ConfusableWordsPage() {
         // 列表和定位一起设（同一次渲染）：先渲染列表首项的话，停留时长会给没看的那一对记一个会话
         const idx = pairId ? list.findIndex(p => p.id === pairId) : -1;
         setPairs(list);
+        setLoadedFor(requestUser);
         setCurrentIndex(Math.max(idx, 0));
         setShowAnswer(idx >= 0 && revisit);
       } else {
@@ -248,7 +252,7 @@ export default function ConfusableWordsPage() {
     moduleType: 'contrast',
     sessionType: session.reviewMode ? 'review' : 'learning',
     idleCapSeconds: CONTRAST_IDLE_CAP_SECONDS,
-    ready: !!currentPair && !loading && !error,
+    ready: !!currentPair && !loading && !error && loadedFor === userId,
   });
 
   useEffect(() => {

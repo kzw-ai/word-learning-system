@@ -13,9 +13,6 @@ export interface UseTimeTrackingReturn {
 
 export const useTimeTracking = (config: TimeTrackingConfig): UseTimeTrackingReturn => {
   const trackerRef = useRef<TimeTracker | null>(null);
-  const pendingExercisesRef = useRef<{ userId: string; wordId: number; exercise: ExerciseData }[]>([]);
-  const configRef = useRef(config);
-  configRef.current = config;
   const [isTracking, setIsTracking] = useState(false);
   const [sessionInfo, setSessionInfo] = useState<any>(null);
 
@@ -25,10 +22,6 @@ export const useTimeTracking = (config: TimeTrackingConfig): UseTimeTrackingRetu
 
     trackerRef.current = new TimeTracker(config);
     setIsTracking(true);
-    const pending = pendingExercisesRef.current.splice(0);
-    pending
-      .filter(item => item.userId === config.userId && item.wordId === config.wordId)
-      .forEach(item => trackerRef.current?.trackExercise(item.exercise));
 
     const interval = setInterval(() => {
       if (trackerRef.current) setSessionInfo(trackerRef.current.getSessionInfo());
@@ -56,16 +49,10 @@ export const useTimeTracking = (config: TimeTrackingConfig): UseTimeTrackingRetu
     if (trackerRef.current) trackerRef.current.trackEvent(eventType, target, data);
   }, []);
 
+  // 不在 hook 层另存待发队列：追踪器尚未就绪时直接返回 false，由调用方（exercise.tsx）单一队列负责重传，杜绝重复提交
   const trackExercise = useCallback(async (exerciseData: ExerciseData): Promise<boolean> => {
-    if (trackerRef.current) {
-      return trackerRef.current.trackExercise(exerciseData);
-    }
-    pendingExercisesRef.current.push({
-      userId: configRef.current.userId,
-      wordId: configRef.current.wordId,
-      exercise: exerciseData,
-    });
-    return false;
+    if (!trackerRef.current) return false;
+    return trackerRef.current.trackExercise(exerciseData);
   }, []);
 
   const endSession = useCallback(async (completed: boolean = true) => {

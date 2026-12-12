@@ -126,12 +126,16 @@ export class TimeTracker {
     return false;
   }
 
-  /** 确认会话已在服务端建好；若首次启动因弱网失败，自动重试一次建会话 */
+  /** 确认会话已在服务端建好；若首次启动因弱网失败，并发调用共享同一次重连（single-flight） */
   private async ensureSessionStarted(): Promise<boolean> {
     if (this.disabled) return false;
-    const ok = await this.sessionStarted;
+    const prev = this.sessionStarted;
+    const ok = await prev;
     if (ok) return true;
-    this.sessionStarted = this.startSession();
+    // 仅当还没有其他并发调用替换掉失败的 promise 时才发起新的一次 startSession
+    if (this.sessionStarted === prev) {
+      this.sessionStarted = this.startSession();
+    }
     return this.sessionStarted;
   }
 

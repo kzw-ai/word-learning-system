@@ -38,6 +38,7 @@ export default function WordLearningEntrance() {
   const compact = useWindowDimensions().height < 700;
   const mountedRef = useRef(true);
   const leavingRef = useRef(false);
+  const submitSeqRef = useRef(0);
   const userIdRef = useRef(userId);
   userIdRef.current = userId;
 
@@ -47,6 +48,12 @@ export default function WordLearningEntrance() {
       mountedRef.current = false;
     };
   }, []);
+
+  // 身份切换（例如 401 回落访客）时主动复位提交锁与请求序号，防止新用户的 Continue 一直转圈
+  useEffect(() => {
+    submitSeqRef.current += 1;
+    setSubmitting(false);
+  }, [userId]);
 
   // 页面重新获得焦点时复位「提交中」状态：防止上一轮 setSubmitting(true) 后跳转未完成，
   // 回来时按钮一直转圈、发不出请求（网页版换页整页重载，RN 不会）。
@@ -129,42 +136,51 @@ export default function WordLearningEntrance() {
     const opt = learningOptions.find(o => o.value === selected);
     if (!opt) return;
     const startUserId = userIdRef.current;
+    const mySeq = ++submitSeqRef.current;
     setSubmitting(true);
 
-    const resolvedWordId = targetWord.id;
-    const resolvedWord = targetWord.word;
-    // 单字词拆不出字：选 A 的也从词页开始（档位仍记 A）
-    const singleChar = Array.from(resolvedWord).length === 1;
-    const resolvedModule = singleChar && opt.module === 'character' ? 'word' : opt.module;
-    const resolvedPath = singleChar && opt.module === 'character' ? '/word-learning' : opt.path;
-    const recommendationId = targetWord.recommendationId ?? null;
+    try {
+      const resolvedWordId = targetWord.id;
+      const resolvedWord = targetWord.word;
+      // 单字词拆不出字：选 A 的也从词页开始（档位仍记 A）
+      const singleChar = Array.from(resolvedWord).length === 1;
+      const resolvedModule = singleChar && opt.module === 'character' ? 'word' : opt.module;
+      const resolvedPath = singleChar && opt.module === 'character' ? '/word-learning' : opt.path;
+      const recommendationId = targetWord.recommendationId ?? null;
 
-    tracking.trackEvent('vks_test_complete', 'entrance', {
-      selectedLevel: selected,
-      resolvedModule,
-      recommendationId,
-      userId: startUserId,
-    });
-    tracking.updateConfig({ wordId: resolvedWordId, moduleType: resolvedModule });
-    sendRecommendationFeedback(startUserId, recommendationId, true, `${resolvedModule}:${resolvedWordId}`);
+      tracking.trackEvent('vks_test_complete', 'entrance', {
+        selectedLevel: selected,
+        resolvedModule,
+        recommendationId,
+        userId: startUserId,
+      });
+      tracking.updateConfig({ wordId: resolvedWordId, moduleType: resolvedModule });
+      sendRecommendationFeedback(startUserId, recommendationId, true, `${resolvedModule}:${resolvedWordId}`);
 
-    updateSession({
-      wordId: resolvedWordId,
-      word: resolvedWord,
-      module: resolvedModule,
-      entryModule: resolvedModule,
-      vksLevel: selected,
-      recommendationId,
-      reviewMode: null,
-      lastUpdated: new Date().toISOString(),
-    });
+      updateSession({
+        wordId: resolvedWordId,
+        word: resolvedWord,
+        module: resolvedModule,
+        entryModule: resolvedModule,
+        vksLevel: selected,
+        recommendationId,
+        reviewMode: null,
+        lastUpdated: new Date().toISOString(),
+      });
 
-    await tracking.endSession(true);
-    // 等待结束会话期间若用户已退回首页或切换了身份，不再强行跳回学习页
-    if (!mountedRef.current || leavingRef.current || userIdRef.current !== startUserId) return;
-    // replace 而不是 push：自评页是学习流程的入口，选完就替换成学习步骤，
-    // 返回时回首页而不是卡在自评页（旧页面若留在栈里，提交中状态不会复位）。
-    router.replace(resolvedPath as any);
+      await tracking.endSession(true);
+      // 等待结束会话期间若用户已退回首页或切换了身份，不再强行跳回学习页
+      if (!mountedRef.current || leavingRef.current || userIdRef.current !== startUserId || submitSeqRef.current !== mySeq) {
+        return;
+      }
+      // replace 而不是 push：自评页是学习流程的入口，选完就替换成学习步骤，
+      // 返回时回首页而不是卡在自评页（旧页面若留在栈里，提交中状态不会复位）。
+      router.replace(resolvedPath as any);
+    } finally {
+      if (mountedRef.current && submitSeqRef.current === mySeq) {
+        setSubmitting(false);
+      }
+    }
   };
 
 
@@ -172,8 +188,26 @@ export default function WordLearningEntrance() {
     <Screen>
       <NavBar
         title="Self-check"
-        left={<NavButton label="Dashboard" direction="back" onPress={() => router.replace('/learning-dashboard')} />}
-        right={<NavButton label="Review" direction="forward" onPress={() => router.replace('/today-review')} />}
+        left={
+          <NavButton
+            label="Dashboard"
+            direction="back"
+            onPress={() => {
+              leavingRef.current = true;
+              router.replace('/learning-dashboard');
+            }}
+          />
+        }
+        right={
+          <NavButton
+            label="Review"
+            direction="forward"
+            onPress={() => {
+              leavingRef.current = true;
+              router.replace('/today-review');
+            }}
+          />
+        }
       />
 
       {caughtUp ? (
