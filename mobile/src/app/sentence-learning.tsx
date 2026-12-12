@@ -8,7 +8,7 @@ import { useLearningContext } from '@/context/LearningContext';
 import { useLearningSession } from '@/context/LearningSessionContext';
 import { isSingleCharacter, useLearningNavigation } from '@/hooks/useLearningNavigation';
 import { useComprehensiveTracking } from '@/hooks/useTimeTracking';
-import { hanzi, ios, pinyinColor, spacing, textStyle } from '@/theme';
+import { ios, pinyinColor, spacing, textStyle } from '@/theme';
 
 /**
  * 例句拼音：素材是「汉字/拼音」一词一段、中文标点前后带空格（「对/duì  ， 我/wǒ」）。
@@ -125,7 +125,7 @@ const styles = StyleSheet.create({
   row: { flexDirection: 'row', alignItems: 'flex-start', gap: spacing.md, paddingVertical: spacing.lg, paddingRight: spacing.md },
   rowDivider: { borderTopWidth: StyleSheet.hairlineWidth, borderTopColor: ios.separator },
   rowText: { flex: 1, gap: 6 },
-  sentence: { fontSize: 20, color: ios.label, lineHeight: 30, ...hanzi },
+  sentence: { fontSize: 19, color: ios.label, lineHeight: 30 },
   target: { color: ios.label, backgroundColor: ios.fill },
   pinyin: { ...textStyle.subheadline, color: pinyinColor },
   translation: { ...textStyle.subheadline, color: ios.secondaryLabel },

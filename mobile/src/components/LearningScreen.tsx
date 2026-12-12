@@ -7,7 +7,7 @@ import AudioPlayer from './AudioPlayer';
 import StepProgress from './StepProgress';
 import NavBar, { NavButton } from './NavBar';
 import { useSwipeNavigation } from '@/hooks/useSwipeNavigation';
-import { hanzi, ios, spacing } from '@/theme';
+import { ios, spacing } from '@/theme';
 
 interface LearningScreenProps {
   /** 这一步的名字：给读屏用 */
@@ -117,7 +117,7 @@ export default function LearningScreen({
 const styles = StyleSheet.create({
   root: { flex: 1, backgroundColor: ios.groupedBg },
   wordHead: { maxWidth: '50%', alignItems: 'center', justifyContent: 'center' },
-  wordHanzi: { fontSize: 19, lineHeight: 24, color: ios.label, ...hanzi },
+  wordHanzi: { fontSize: 19, lineHeight: 24, fontWeight: '600', color: ios.label },
   safe: { flex: 1 },
   steps: { paddingHorizontal: spacing.xl, marginTop: spacing.xs },
   content: { flex: 1 },

@@ -453,16 +453,16 @@ const styles = StyleSheet.create({
   wordPinyin: { fontSize: 17, fontWeight: '500', color: pinyinColor },
   wordDef: { ...textStyle.subheadline, color: ios.secondaryLabel, marginTop: 2 },
   bodyText: { ...textStyle.callout, color: ios.label },
-  // 例句用楷体；原因、区别、提示是讲解，用系统字体（教材惯例：例句楷体，讲解正文）
-  exampleText: { ...textStyle.body, lineHeight: 28, color: ios.label, ...hanzi },
+  // 顶部对比大字保留文楷；例句、讲解与测验题干/选项统一用系统黑体，小字号扫读更干脆
+  exampleText: { ...textStyle.body, lineHeight: 28, color: ios.label },
   exampleRow: { flexDirection: 'row', alignItems: 'flex-start', gap: spacing.sm },
   exampleRowDivider: { borderTopWidth: StyleSheet.hairlineWidth, borderTopColor: ios.separator, paddingTop: spacing.md },
   exampleIcon: { paddingTop: 4 },
-  exampleLineText: { flex: 1, ...textStyle.body, lineHeight: 26, color: ios.label, ...hanzi },
+  exampleLineText: { flex: 1, ...textStyle.body, lineHeight: 26, color: ios.label },
   quizHint: { ...textStyle.subheadline, color: ios.secondaryLabel },
   quizQuestion: { gap: spacing.sm },
   quizDivider: { borderTopWidth: StyleSheet.hairlineWidth, borderTopColor: ios.separator, paddingTop: spacing.md },
-  quizStem: { ...textStyle.body, color: ios.label, ...hanzi },
+  quizStem: { ...textStyle.body, color: ios.label },
   quizOptions: { flexDirection: 'row', gap: spacing.sm },
   // 选项同练习页：灰底（白卡里），判题后对的浅绿底、错的浅红底，字仍是黑色
   quizOption: {
@@ -479,7 +479,7 @@ const styles = StyleSheet.create({
   quizOptionRight: { backgroundColor: ios.greenBg },
   quizOptionWrong: { backgroundColor: ios.redBg },
   quizOptionIdle: {},
-  quizOptionText: { fontSize: 19, color: ios.label, ...hanzi },
+  quizOptionText: { fontSize: 19, fontWeight: '500', color: ios.label },
   quizOptionTextIdle: { color: ios.tertiaryLabel },
   quizResultRow: { flexDirection: 'row', alignItems: 'center', gap: 6 },
   quizResult: { ...textStyle.subheadline, fontWeight: '600', color: ios.label, flex: 1 },

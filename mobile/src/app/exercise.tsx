@@ -35,7 +35,7 @@ import { useLearningContext } from '@/context/LearningContext';
 import { afterWordRoute, reviewedToday, todayReviewKey, useLearningSession } from '@/context/LearningSessionContext';
 import { useComprehensiveTracking } from '@/hooks/useTimeTracking';
 import { useWordData } from '@/hooks/useWordData';
-import { fontSize, hanzi, hanziIf, ios, pinyinColor, spacing, textStyle, warm } from '@/theme';
+import { fontSize, hanzi, ios, pinyinColor, spacing, textStyle, warm } from '@/theme';
 
 const DEFAULT_WORD_ID = 1;
 const DEFAULT_WORD_NAME = '发生';
@@ -590,8 +590,8 @@ export default function Exercise() {
       >
         <View style={[styles.card, compact && styles.cardCompact]}>
           <Text style={styles.questionTitle}>{getQuestionTitle(current)}</Text>
-          {/* 题干：中文句子用楷体；释义题的题干是英文释义，用系统字体 */}
-          <Text style={[styles.questionStem, hanziIf(fillHint ? fillHint.stem : current.question)]}>
+          {/* 题干统一使用系统黑体，中英文混排干净利落、小字号扫读更清晰 */}
+          <Text style={styles.questionStem}>
             {fillHint ? fillHint.stem : current.question}
           </Text>
           {current.type === 'collocation' && current.gloss ? (
@@ -642,7 +642,7 @@ export default function Exercise() {
             {!showFeedback && (
               <>
                 <TextInput
-                  style={[styles.fillInput, hanziIf(fillAnswer), showFeedback && (isCorrect ? styles.inputCorrect : styles.inputWrong)]}
+                  style={[styles.fillInput, showFeedback && (isCorrect ? styles.inputCorrect : styles.inputWrong)]}
                   value={fillAnswer}
                   onChangeText={setFillAnswer}
                   editable={!showFeedback}
@@ -710,7 +710,6 @@ export default function Exercise() {
                   <Text
                     style={[
                       styles.optionText,
-                      hanziIf(option),
                       isEliminated && styles.optionTextEliminated,
                       faded && styles.optionTextFaded,
                     ]}
@@ -750,7 +749,7 @@ export default function Exercise() {
             {/* 选择题答错时，正确的那项已经标成绿色带对勾，不再写一遍「Correct answer」；填字题没有选项，要写出来 */}
             {!isCorrect && isFill && (
               <Text style={styles.feedbackAnswer}>
-                Correct answer: <Text style={hanzi}>{current.correctAnswer}</Text>
+                Correct answer: {current.correctAnswer}
               </Text>
             )}
             {!isCorrect && isFill && handwritingHint ? (
@@ -983,9 +982,9 @@ const styles = StyleSheet.create({
   feedbackAnswer: { ...textStyle.headline, color: ios.label },
   feedbackHint: { ...textStyle.subheadline, color: ios.secondaryLabel },
   feedbackSentenceRow: { flexDirection: 'row', alignItems: 'center', gap: spacing.sm },
-  feedbackSentence: { ...textStyle.callout, color: ios.label, ...hanzi },
+  feedbackSentence: { ...textStyle.callout, color: ios.label },
   feedbackWordInfo: { ...textStyle.callout, color: ios.label },
-  feedbackWordLabel: { color: ios.label, ...hanzi },
+  feedbackWordLabel: { color: ios.label, fontWeight: '600' },
   feedbackWordDef: { color: ios.secondaryLabel },
   compareRow: { flexDirection: 'row', alignItems: 'flex-start', gap: spacing.lg, marginTop: spacing.sm },
   compareItem: { alignItems: 'center', gap: spacing.xs },

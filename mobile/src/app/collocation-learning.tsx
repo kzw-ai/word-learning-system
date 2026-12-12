@@ -9,7 +9,7 @@ import { useLearningContext } from '@/context/LearningContext';
 import { useLearningSession } from '@/context/LearningSessionContext';
 import { isSingleCharacter, useLearningNavigation } from '@/hooks/useLearningNavigation';
 import { useComprehensiveTracking } from '@/hooks/useTimeTracking';
-import { hanzi, ios, spacing, textStyle } from '@/theme';
+import { ios, spacing, textStyle } from '@/theme';
 
 export default function CollocationLearning() {
   const { userId } = useLearningContext();
@@ -93,6 +93,6 @@ const styles = StyleSheet.create({
   row: { flexDirection: 'row', alignItems: 'center', gap: spacing.md, paddingVertical: spacing.md + 2, paddingRight: spacing.md },
   rowDivider: { borderTopWidth: StyleSheet.hairlineWidth, borderTopColor: ios.separator },
   rowText: { flex: 1, gap: 4 },
-  collocation: { fontSize: 20, color: ios.label, lineHeight: 28, ...hanzi },
+  collocation: { fontSize: 20, fontWeight: '500', color: ios.label, lineHeight: 28 },
   translation: { ...textStyle.subheadline, color: ios.secondaryLabel },
 });

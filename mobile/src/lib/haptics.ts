@@ -20,3 +20,4 @@ export const hapticSuccess = () => run(() => Haptics.notificationAsync(Haptics.N
 export const hapticWarning = () => run(() => Haptics.notificationAsync(Haptics.NotificationFeedbackType.Warning));
 
 export const hapticError = () => run(() => Haptics.notificationAsync(Haptics.NotificationFeedbackType.Error));
+
