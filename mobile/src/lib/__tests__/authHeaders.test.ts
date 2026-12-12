@@ -22,6 +22,7 @@ import {
   getInMemoryUsername,
   isAuthTransitioning,
   setInMemorySession,
+  subscribeAuthTransition,
 } from '../authHeaders';
 import { authenticatedFetch, registerUnauthorizedHandler } from '../authClient';
 import { fetchJson } from '../apiClient';
@@ -174,5 +175,31 @@ describe('getAuthHeaders', () => {
       endTransition();
       globalThis.fetch = origFetch;
     }
+  });
+
+  it('subscribeAuthTransition 仅在 0->1 与 1->0 时通知，重叠过渡不会提前触发 false', () => {
+    const events: boolean[] = [];
+    const unsubscribe = subscribeAuthTransition(state => events.push(state));
+
+    const end1 = beginAuthTransition();
+    const end2 = beginAuthTransition();
+    expect(isAuthTransitioning()).toBe(true);
+    expect(events).toEqual([true]);
+
+    // 第一段结束时第二段仍在进行，不应提前通知 false
+    end1();
+    expect(isAuthTransitioning()).toBe(true);
+    expect(events).toEqual([true]);
+
+    // 全部过渡结束后通知 false，重复调用幂等
+    end2();
+    end2();
+    expect(isAuthTransitioning()).toBe(false);
+    expect(events).toEqual([true, false]);
+
+    unsubscribe();
+    const end3 = beginAuthTransition();
+    end3();
+    expect(events).toEqual([true, false]);
   });
 });

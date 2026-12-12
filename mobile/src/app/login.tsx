@@ -7,7 +7,7 @@ import NavBar, { NavButton } from '@/components/NavBar';
 import PrimaryButton from '@/components/PrimaryButton';
 import Screen from '@/components/Screen';
 import { authenticatedFetch } from '@/lib/authClient';
-import { beginAuthTransition, setInMemorySession } from '@/lib/authHeaders';
+import { beginAuthTransition, setActiveAuthUserId, setInMemorySession } from '@/lib/authHeaders';
 import { AUTH_KEYS, removeSecure, setSecure } from '@/lib/storage';
 import { useLearningContext } from '@/context/LearningContext';
 import { ios, spacing, textStyle } from '@/theme';
@@ -75,6 +75,7 @@ export default function Login() {
           }
           if (!mountedRef.current) return;
           setPassword('');
+          setActiveAuthUserId(result.data.user_id);
           endTransition();
           setUserId(result.data.user_id);
           router.replace('/');

@@ -35,13 +35,14 @@ export const LearningProvider: React.FC<React.PropsWithChildren<{}>> = ({ childr
   const [apiBaseUrl, setApiBaseUrlState] = useState<string>(getDefaultApiBaseUrl());
   const lastValidatedRef = useRef(0);
   const handlingExpiredRef = useRef(false);
+  const clearAuthInFlightRef = useRef<Promise<void> | null>(null);
 
   const updateActiveUser = useCallback((nextId: string) => {
     setActiveAuthUserId(nextId);
     setUserIdState(nextId);
   }, []);
 
-  const clearAuth = useCallback(async (options?: ClearAuthOptions) => {
+  const runClearAuth = useCallback(async (options?: ClearAuthOptions) => {
     // 进入认证过渡期：立刻作废所有在途旧 tracker，并阻止清理中途新建的旧身份 tracker 携带访客头发送请求
     const endTransition = beginAuthTransition();
     try {
@@ -51,13 +52,43 @@ export const LearningProvider: React.FC<React.PropsWithChildren<{}>> = ({ childr
         await removeLocal(`learningSession:${options.clearLocalUserId}`);
       }
       const nextGuestId = options?.rotateGuest ? await resetGuestId() : await ensureGuestId();
-      // 同步结束过渡态并立刻更新新访客身份（中间无 await），确保新身份重渲染建新 tracker 时过渡态已解除
+      // 先写入最终访客身份再解除过渡态并提交 React 状态（全程无 await），
+      // 确保过渡态解除通知发出瞬间凭证、activeAuthUserId 与 authEpoch 已完全一致
+      setActiveAuthUserId(nextGuestId);
       endTransition();
-      updateActiveUser(nextGuestId);
+      setUserIdState(nextGuestId);
     } finally {
       endTransition();
     }
-  }, [updateActiveUser]);
+  }, []);
+
+  const clearAuth = useCallback((options?: ClearAuthOptions): Promise<void> => {
+    const hasExtraCleanup = Boolean(options?.rotateGuest || options?.clearLocalUserId);
+    // 自动过期清理（401 / validateCurrentToken）共享同一次 single-flight Promise，避免并发重叠清理
+    if (!hasExtraCleanup && clearAuthInFlightRef.current) {
+      return clearAuthInFlightRef.current;
+    }
+    const prev = clearAuthInFlightRef.current;
+    let task!: Promise<void>;
+    task = (async () => {
+      try {
+        if (prev) {
+          try {
+            await prev;
+          } catch {
+            // 前一次清理异常不影响本次显式清理继续执行
+          }
+        }
+        await runClearAuth(options);
+      } finally {
+        if (clearAuthInFlightRef.current === task) {
+          clearAuthInFlightRef.current = null;
+        }
+      }
+    })();
+    clearAuthInFlightRef.current = task;
+    return task;
+  }, [runClearAuth]);
 
   const validateCurrentToken = useCallback(async () => {
     const token = await getSessionToken();

@@ -8,7 +8,7 @@ import NavBar, { NavButton } from '@/components/NavBar';
 import PrimaryButton from '@/components/PrimaryButton';
 import Screen from '@/components/Screen';
 import { authenticatedFetch } from '@/lib/authClient';
-import { beginAuthTransition, getSessionToken } from '@/lib/authHeaders';
+import { beginAuthTransition, getSessionToken, setActiveAuthUserId } from '@/lib/authHeaders';
 import { resetGuestId, storedGuestId } from '@/lib/guestIdentity';
 import { clearLocalSession } from '@/context/LearningSessionContext';
 import { useLearningContext } from '@/context/LearningContext';
@@ -90,6 +90,7 @@ export default function Register() {
             await clearLocalSession(submittedGuestId);
             const freshGuestId = await resetGuestId();
             if (mountedRef.current && !(await getSessionToken())) {
+              setActiveAuthUserId(freshGuestId);
               endTransition();
               setUserId(freshGuestId);
             }

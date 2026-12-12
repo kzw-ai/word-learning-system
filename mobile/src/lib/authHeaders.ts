@@ -13,10 +13,25 @@ let activeAuthUserId: string | null = null;
 let authEpoch = 0;
 let authTransitionDepth = 0;
 
+type AuthTransitionListener = (transitioning: boolean) => void;
+const authTransitionListeners = new Set<AuthTransitionListener>();
+
+const notifyAuthTransition = (transitioning: boolean) => {
+  authTransitionListeners.forEach(listener => listener(transitioning));
+};
+
 export const getAuthEpoch = (): number => authEpoch;
 
 /** 是否正处于认证清理/切换过渡期（凭证可能已删除或部分写入，禁止新旧后台任务发业务请求） */
 export const isAuthTransitioning = (): boolean => authTransitionDepth > 0;
+
+/** 订阅认证过渡态变化（0->1 进入过渡期、1->0 彻底退出过渡期），供 useTimeTracking 在过渡结束后重建 tracker */
+export const subscribeAuthTransition = (listener: AuthTransitionListener): (() => void) => {
+  authTransitionListeners.add(listener);
+  return () => {
+    authTransitionListeners.delete(listener);
+  };
+};
 
 /** 同步递增认证代次（立刻作废所有在途旧身份任务） */
 export const bumpAuthEpoch = (): number => {
@@ -27,17 +42,21 @@ export const bumpAuthEpoch = (): number => {
 /**
  * 标记认证凭证进入清理/切换过渡期：
  * - 进入时同步递增 authEpoch 并递增过渡计数，立刻作废旧任务且阻断期间新建 tracker；
- * - 返回的结束回调幂等（只生效一次），结束时递减计数并再次递增 authEpoch，杜绝过渡期产物复活。
+ * - 返回的结束回调幂等（只生效一次），结束时递减计数并再次递增 authEpoch，杜绝过渡期产物复活；
+ * - 计数从 0->1 或 1->0 时通知订阅方。
  */
 export const beginAuthTransition = (): (() => void) => {
+  const wasTransitioning = authTransitionDepth > 0;
   authTransitionDepth += 1;
   authEpoch += 1;
+  if (!wasTransitioning) notifyAuthTransition(true);
   let finished = false;
   return () => {
     if (finished) return;
     finished = true;
     authTransitionDepth = Math.max(0, authTransitionDepth - 1);
     authEpoch += 1;
+    if (authTransitionDepth === 0) notifyAuthTransition(false);
   };
 };
 
