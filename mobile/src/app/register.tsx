@@ -8,7 +8,7 @@ import NavBar, { NavButton } from '@/components/NavBar';
 import PrimaryButton from '@/components/PrimaryButton';
 import Screen from '@/components/Screen';
 import { authenticatedFetch } from '@/lib/authClient';
-import { getSessionToken } from '@/lib/authHeaders';
+import { beginAuthTransition, getSessionToken } from '@/lib/authHeaders';
 import { resetGuestId, storedGuestId } from '@/lib/guestIdentity';
 import { clearLocalSession } from '@/context/LearningSessionContext';
 import { useLearningContext } from '@/context/LearningContext';
@@ -85,10 +85,16 @@ export default function Register() {
         // 仅当页面仍挂载、尚未登录且仍为原访客时才清理旧访客缓存并轮换 ID，避免慢请求覆盖已登录账号
         const activeToken = await getSessionToken();
         if (submittedGuestId && !activeToken && userIdRef.current === submittedGuestId) {
-          await clearLocalSession(submittedGuestId);
-          const freshGuestId = await resetGuestId();
-          if (mountedRef.current && !(await getSessionToken())) {
-            setUserId(freshGuestId);
+          const endTransition = beginAuthTransition();
+          try {
+            await clearLocalSession(submittedGuestId);
+            const freshGuestId = await resetGuestId();
+            if (mountedRef.current && !(await getSessionToken())) {
+              endTransition();
+              setUserId(freshGuestId);
+            }
+          } finally {
+            endTransition();
           }
         }
         if (mountedRef.current) setSuccess(true);

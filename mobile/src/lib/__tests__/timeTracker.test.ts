@@ -7,10 +7,12 @@ jest.mock('../authClient', () => ({
 }));
 let mockActiveUserId: string | null = null;
 let mockAuthEpoch = 0;
+let mockAuthTransitioning = false;
 jest.mock('../authHeaders', () => ({
   getAuthHeaders: jest.fn().mockResolvedValue({}),
   getActiveAuthUserId: () => mockActiveUserId,
   getAuthEpoch: () => mockAuthEpoch,
+  isAuthTransitioning: () => mockAuthTransitioning,
 }));
 
 import { authenticatedFetch } from '../authClient';
@@ -26,6 +28,7 @@ describe('TimeTracker', () => {
     jest.setSystemTime(new Date('2026-12-12T00:00:00.000Z'));
     mockActiveUserId = null;
     mockAuthEpoch = 0;
+    mockAuthTransitioning = false;
     appStateListener = null;
     jest.spyOn(AppState, 'addEventListener').mockImplementation((_type, handler) => {
       appStateListener = handler;
@@ -302,5 +305,58 @@ describe('TimeTracker', () => {
 
     expect(saved).toBe(false);
     expect(calledPaths).toEqual(['/api/learning/session/start']);
+  });
+
+  it('disables a new tracker created mid-clearAuth transition and never revives it after transition ends', async () => {
+    const calledPaths: string[] = [];
+    mockAuthFetch.mockImplementation((path: string) => {
+      calledPaths.push(path);
+      return Promise.resolve({ ok: true, json: async () => ({ success: true }) } as any);
+    });
+
+    // Simulate clearAuth() halfway through: beginAuthTransition() has bumped authEpoch and marked transitioning,
+    // token is deleted, but activeAuthUserId is STILL 'account_A'.
+    mockActiveUserId = 'account_A';
+    mockAuthEpoch = 6;
+    mockAuthTransitioning = true;
+
+    const tracker = new TimeTracker({
+      userId: 'account_A',
+      wordId: 12,
+      moduleType: 'exercise',
+      sessionType: 'exercise',
+    });
+
+    const savedDuringTransition = await tracker.trackExercise({
+      questionId: 'q3',
+      questionType: 'choice',
+      userAnswer: '得',
+      correctAnswer: '得',
+      isCorrect: true,
+      startTime: new Date(),
+      endTime: new Date(),
+    });
+    expect(savedDuringTransition).toBe(false);
+    expect(calledPaths).toEqual([]);
+
+    // Transition finishes (even if hypothetically userId stayed or switched to guest), tracker stays disabled forever
+    mockAuthTransitioning = false;
+    mockAuthEpoch += 1;
+    mockActiveUserId = 'guest_G12345678901234';
+
+    const savedAfterTransition = await tracker.trackExercise({
+      questionId: 'q4',
+      questionType: 'choice',
+      userAnswer: '得',
+      correctAnswer: '得',
+      isCorrect: true,
+      startTime: new Date(),
+      endTime: new Date(),
+    });
+    await tracker.endSession(true);
+    tracker.dispose();
+
+    expect(savedAfterTransition).toBe(false);
+    expect(calledPaths).toEqual([]);
   });
 });

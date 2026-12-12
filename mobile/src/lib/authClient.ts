@@ -1,7 +1,7 @@
 // 源文件：src/lib/authClient.ts（网页版）。RN 版：去掉 credentials/keepalive（RN 无 cookie 概念），
 // 其余结构照搬，并增加 401 登录过期全局回调避免凭证失效后静默丢记录。
 import { buildApiUrl } from './apiClient';
-import { getAuthEpoch, getAuthHeaders, notifyIfUnauthorized, registerUnauthorizedHandler } from './authHeaders';
+import { getAuthEpoch, getAuthHeaders, isAuthTransitioning, notifyIfUnauthorized, registerUnauthorizedHandler } from './authHeaders';
 
 export { registerUnauthorizedHandler };
 
@@ -16,12 +16,12 @@ export async function authenticatedFetch(
   options: AuthenticatedRequestInit = {}
 ): Promise<Response> {
   const { expectedAuthEpoch, ...fetchOptions } = options;
-  if (expectedAuthEpoch !== undefined && getAuthEpoch() !== expectedAuthEpoch) {
+  if (expectedAuthEpoch !== undefined && (isAuthTransitioning() || getAuthEpoch() !== expectedAuthEpoch)) {
     throw new Error('Auth session changed');
   }
 
   const authHeaders = await getAuthHeaders();
-  if (expectedAuthEpoch !== undefined && getAuthEpoch() !== expectedAuthEpoch) {
+  if (expectedAuthEpoch !== undefined && (isAuthTransitioning() || getAuthEpoch() !== expectedAuthEpoch)) {
     throw new Error('Auth session changed');
   }
 

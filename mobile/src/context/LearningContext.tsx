@@ -6,7 +6,7 @@ import { ensureGuestId, resetGuestId } from '@/lib/guestIdentity';
 import { getSecure, removeLocal, removeSecure, AUTH_KEYS } from '@/lib/storage';
 import { getDefaultApiBaseUrl, setApiBaseUrl as setApiBaseUrlOverride } from '@/lib/apiClient';
 import { authenticatedFetch, registerUnauthorizedHandler } from '@/lib/authClient';
-import { bumpAuthEpoch, getSessionToken, setActiveAuthUserId, setInMemorySession } from '@/lib/authHeaders';
+import { beginAuthTransition, getSessionToken, setActiveAuthUserId, setInMemorySession } from '@/lib/authHeaders';
 
 interface ClearAuthOptions {
   /** 是否同时轮换新的访客 ID（永久删号时启用，避免退回已合并或残留的旧访客态） */
@@ -42,15 +42,21 @@ export const LearningProvider: React.FC<React.PropsWithChildren<{}>> = ({ childr
   }, []);
 
   const clearAuth = useCallback(async (options?: ClearAuthOptions) => {
-    // 清理凭证前同步递增 authEpoch，立刻作废所有在途旧身份 tracker，杜绝 clearAuth 中途用访客头发送旧账号请求
-    bumpAuthEpoch();
-    setInMemorySession(null, null);
-    for (const key of AUTH_KEYS) await removeSecure(key);
-    if (options?.clearLocalUserId) {
-      await removeLocal(`learningSession:${options.clearLocalUserId}`);
+    // 进入认证过渡期：立刻作废所有在途旧 tracker，并阻止清理中途新建的旧身份 tracker 携带访客头发送请求
+    const endTransition = beginAuthTransition();
+    try {
+      setInMemorySession(null, null);
+      for (const key of AUTH_KEYS) await removeSecure(key);
+      if (options?.clearLocalUserId) {
+        await removeLocal(`learningSession:${options.clearLocalUserId}`);
+      }
+      const nextGuestId = options?.rotateGuest ? await resetGuestId() : await ensureGuestId();
+      // 同步结束过渡态并立刻更新新访客身份（中间无 await），确保新身份重渲染建新 tracker 时过渡态已解除
+      endTransition();
+      updateActiveUser(nextGuestId);
+    } finally {
+      endTransition();
     }
-    const nextGuestId = options?.rotateGuest ? await resetGuestId() : await ensureGuestId();
-    updateActiveUser(nextGuestId);
   }, [updateActiveUser]);
 
   const validateCurrentToken = useCallback(async () => {

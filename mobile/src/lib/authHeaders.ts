@@ -8,16 +8,37 @@ const TOKEN_STORAGE_KEY = 'session_token';
 // 「Keep me signed in for 7 days」关掉时，token 仅驻留内存，App 冷启后自动失效
 let inMemoryToken: string | null = null;
 let inMemoryUsername: string | null = null;
-// 当前生效的用户身份与认证代次（由 LearningContext 同步维护），供 TimeTracker 等异步后台任务在发请求前校验身份未切换
+// 当前生效的用户身份、认证代次与切换过渡态（由 LearningContext 同步维护），供 TimeTracker 等异步后台任务在发请求前校验身份未切换
 let activeAuthUserId: string | null = null;
 let authEpoch = 0;
+let authTransitionDepth = 0;
 
 export const getAuthEpoch = (): number => authEpoch;
 
-/** 同步递增认证代次（在 clearAuth 第一行或身份切换时调用，立刻作废所有在途旧身份任务） */
+/** 是否正处于认证清理/切换过渡期（凭证可能已删除或部分写入，禁止新旧后台任务发业务请求） */
+export const isAuthTransitioning = (): boolean => authTransitionDepth > 0;
+
+/** 同步递增认证代次（立刻作废所有在途旧身份任务） */
 export const bumpAuthEpoch = (): number => {
   authEpoch += 1;
   return authEpoch;
+};
+
+/**
+ * 标记认证凭证进入清理/切换过渡期：
+ * - 进入时同步递增 authEpoch 并递增过渡计数，立刻作废旧任务且阻断期间新建 tracker；
+ * - 返回的结束回调幂等（只生效一次），结束时递减计数并再次递增 authEpoch，杜绝过渡期产物复活。
+ */
+export const beginAuthTransition = (): (() => void) => {
+  authTransitionDepth += 1;
+  authEpoch += 1;
+  let finished = false;
+  return () => {
+    if (finished) return;
+    finished = true;
+    authTransitionDepth = Math.max(0, authTransitionDepth - 1);
+    authEpoch += 1;
+  };
 };
 
 export const setActiveAuthUserId = (userId: string | null) => {

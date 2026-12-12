@@ -3,7 +3,7 @@
 import { AppState, type AppStateStatus } from 'react-native';
 import { getApiBaseUrl } from './apiClient';
 import { authenticatedFetch } from './authClient';
-import { getActiveAuthUserId, getAuthEpoch } from './authHeaders';
+import { getActiveAuthUserId, getAuthEpoch, isAuthTransitioning } from './authHeaders';
 import { DEFAULT_IDLE_CAP_SECONDS, splitGap } from './activeTime';
 
 export interface TimeTrackingConfig {
@@ -70,10 +70,11 @@ export class TimeTracker {
     this.lastActiveTime = new Date();
     this.isActive = AppState.currentState === 'active';
     this.authEpoch = getAuthEpoch();
-    // 未登录也记录：后端凭 X-Guest-Id 识别访客身份。身份未确定时不建追踪器（由 ready 控制）。
-    this.disabled = !config.userId;
+    // 未登录也记录：后端凭 X-Guest-Id 识别访客身份。身份未确定或正处于认证切换过渡期时直接禁用，过渡结束后亦不得复活。
+    this.disabled = !config.userId || isAuthTransitioning();
     if (this.disabled) {
-      console.info('⏸️ 身份尚未确定，学习时间追踪暂不上报');
+      console.info('⏸️ 身份尚未确定或正在切换，学习时间追踪暂不上报');
+      return;
     }
     this.initializeTracking();
   }
@@ -102,8 +103,9 @@ export class TimeTracker {
     }
   }
 
-  /** 校验认证代次与当前生效身份均未变化，clearAuth 一旦开始（尚未落新访客 ID）即刻失效 */
+  /** 校验认证未处于切换过渡期、认证代次与当前生效身份均未变化，clearAuth 一旦开始（无论新旧 tracker）即刻失效 */
   private isIdentityActive(): boolean {
+    if (this.disabled || isAuthTransitioning()) return false;
     if (getAuthEpoch() !== this.authEpoch) return false;
     const active = getActiveAuthUserId();
     return active === null || active === this.config.userId;

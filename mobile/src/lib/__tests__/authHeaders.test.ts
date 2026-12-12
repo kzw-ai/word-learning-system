@@ -14,7 +14,15 @@ jest.mock('../guestIdentity', () => ({
 }));
 
 import * as SecureStore from 'expo-secure-store';
-import { bumpAuthEpoch, getAuthEpoch, getAuthHeaders, getInMemoryUsername, setInMemorySession } from '../authHeaders';
+import {
+  beginAuthTransition,
+  bumpAuthEpoch,
+  getAuthEpoch,
+  getAuthHeaders,
+  getInMemoryUsername,
+  isAuthTransitioning,
+  setInMemorySession,
+} from '../authHeaders';
 import { authenticatedFetch, registerUnauthorizedHandler } from '../authClient';
 import { fetchJson } from '../apiClient';
 import { storedGuestId } from '../guestIdentity';
@@ -113,6 +121,57 @@ describe('getAuthHeaders', () => {
       await expect(reqPromise).rejects.toThrow('Auth session changed');
       expect(fetchSpy).not.toHaveBeenCalled();
     } finally {
+      globalThis.fetch = origFetch;
+    }
+  });
+
+  it('beginAuthTransition 期间即使携带当前 authEpoch 也会拒绝发请求，且过渡结束后不复活', async () => {
+    (SecureStore.getItemAsync as jest.Mock).mockResolvedValue(null);
+    (storedGuestId as jest.Mock).mockResolvedValue('guest_G12345678901234');
+    const origFetch = globalThis.fetch;
+    const fetchSpy = jest.fn().mockResolvedValue({ status: 200, ok: true });
+    globalThis.fetch = fetchSpy as any;
+
+    const endTransition = beginAuthTransition();
+    try {
+      expect(isAuthTransitioning()).toBe(true);
+      const midEpoch = getAuthEpoch();
+
+      // 过渡期内新建任务即使捕获到递增后的 midEpoch，也必须被拒绝且不发 fetch
+      await expect(
+        authenticatedFetch('/api/learning/session/start', {
+          method: 'POST',
+          expectedAuthEpoch: midEpoch,
+          body: JSON.stringify({ userId: 'account_A' }),
+        })
+      ).rejects.toThrow('Auth session changed');
+      expect(fetchSpy).not.toHaveBeenCalled();
+
+      // 过渡结束（幂等调用多次也不出现负计数）
+      endTransition();
+      endTransition();
+      expect(isAuthTransitioning()).toBe(false);
+
+      // 过渡期捕获的 midEpoch 在过渡结束后依然作废
+      await expect(
+        authenticatedFetch('/api/learning/session/start', {
+          method: 'POST',
+          expectedAuthEpoch: midEpoch,
+          body: JSON.stringify({ userId: 'account_A' }),
+        })
+      ).rejects.toThrow('Auth session changed');
+      expect(fetchSpy).not.toHaveBeenCalled();
+
+      // 过渡结束后以新代次发起的正常访客请求放行
+      const postEpoch = getAuthEpoch();
+      await authenticatedFetch('/api/learning/session/start', {
+        method: 'POST',
+        expectedAuthEpoch: postEpoch,
+        body: JSON.stringify({ userId: 'guest_G12345678901234' }),
+      });
+      expect(fetchSpy).toHaveBeenCalledTimes(1);
+    } finally {
+      endTransition();
       globalThis.fetch = origFetch;
     }
   });

@@ -7,7 +7,7 @@ import NavBar, { NavButton } from '@/components/NavBar';
 import PrimaryButton from '@/components/PrimaryButton';
 import Screen from '@/components/Screen';
 import { authenticatedFetch } from '@/lib/authClient';
-import { bumpAuthEpoch, setInMemorySession } from '@/lib/authHeaders';
+import { beginAuthTransition, setInMemorySession } from '@/lib/authHeaders';
 import { AUTH_KEYS, removeSecure, setSecure } from '@/lib/storage';
 import { useLearningContext } from '@/context/LearningContext';
 import { ios, spacing, textStyle } from '@/theme';
@@ -60,22 +60,27 @@ export default function Login() {
       const result = await response.json();
       if (!mountedRef.current) return;
       if (result.success) {
-        // 写入新账号凭证前同步递增 authEpoch，防止前序页面尚未结束的访客 tracker 携带新账号 token 发送请求
-        bumpAuthEpoch();
-        if (keepSignedIn) {
-          setInMemorySession(null, null);
-          await setSecure('session_token', result.data.session_token);
-          await setSecure('user_id', result.data.user_id);
-          await setSecure('username', result.data.username);
-        } else {
-          // 未勾选保持 7 天登录：仅保留内存凭证，冷启后退出登录
-          for (const key of AUTH_KEYS) await removeSecure(key);
-          setInMemorySession(result.data.session_token, result.data.username);
+        // 写入新账号凭证期间标记认证过渡态，防止旧访客 tracker 携带新账号 token 发送请求或期间新建错误 tracker
+        const endTransition = beginAuthTransition();
+        try {
+          if (keepSignedIn) {
+            setInMemorySession(null, null);
+            await setSecure('session_token', result.data.session_token);
+            await setSecure('user_id', result.data.user_id);
+            await setSecure('username', result.data.username);
+          } else {
+            // 未勾选保持 7 天登录：仅保留内存凭证，冷启后退出登录
+            for (const key of AUTH_KEYS) await removeSecure(key);
+            setInMemorySession(result.data.session_token, result.data.username);
+          }
+          if (!mountedRef.current) return;
+          setPassword('');
+          endTransition();
+          setUserId(result.data.user_id);
+          router.replace('/');
+        } finally {
+          endTransition();
         }
-        if (!mountedRef.current) return;
-        setPassword('');
-        setUserId(result.data.user_id);
-        router.replace('/');
       } else {
         setError(result.error || 'Sign-in failed');
       }
