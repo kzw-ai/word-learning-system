@@ -47,6 +47,8 @@ export default function AudioPlayer({
   const mountedRef = useRef(true);
   const onPlayFiredRef = useRef(false);
   const startedThisAttemptRef = useRef(false);
+  const isSpeakingRef = useRef(false);
+  const ignoredErrorRef = useRef<string | null>(null);
   const loadTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const onPlayRef = useRef(onPlay);
   onPlayRef.current = onPlay;
@@ -74,7 +76,11 @@ export default function AudioPlayer({
     } catch {
       /* 没在放文件或已卸载 */
     }
-    Speech.stop();
+    // 仅当本实例正在使用系统朗读时才调全局 Speech.stop，避免空闲实例挂载/卸载打断其他按钮朗读
+    if (isSpeakingRef.current) {
+      isSpeakingRef.current = false;
+      Speech.stop();
+    }
     if (mountedRef.current) {
       setIsPlaying(false);
       setIsLoading(false);
@@ -106,6 +112,7 @@ export default function AudioPlayer({
   const speak = useCallback(
     (attempt: number) => {
       clearLoadTimer();
+      isSpeakingRef.current = true;
       Speech.stop();
       Speech.speak(text, {
         language,
@@ -120,6 +127,7 @@ export default function AudioPlayer({
         },
         onDone: () => {
           if (!mountedRef.current || attempt !== attemptRef.current) return;
+          isSpeakingRef.current = false;
           setIsPlaying(false);
           setIsLoading(false);
           setSpeechMode(false);
@@ -128,12 +136,14 @@ export default function AudioPlayer({
         },
         onStopped: () => {
           if (!mountedRef.current || attempt !== attemptRef.current) return;
+          isSpeakingRef.current = false;
           setIsPlaying(false);
           setIsLoading(false);
           setSpeechMode(false);
         },
         onError: () => {
           if (!mountedRef.current || attempt !== attemptRef.current) return;
+          isSpeakingRef.current = false;
           setIsPlaying(false);
           setIsLoading(false);
           setSpeechMode(false);
@@ -179,10 +189,15 @@ export default function AudioPlayer({
     }
   }, [clearLoadTimer, status.playing, status.didJustFinish, speechMode]);
 
-  // 文件加载失败（status.error 有值）→ 停掉文件、回退朗读
+  // 文件加载失败（status.error 有值）→ 停掉文件、回退朗读；跳过重试前残留的旧 error
   useEffect(() => {
+    if (!status.error) {
+      ignoredErrorRef.current = null;
+      return;
+    }
     if (!mountedRef.current || speechMode || !isLoading) return;
-    if (status.error && !status.playing && !status.didJustFinish) {
+    if (ignoredErrorRef.current && status.error === ignoredErrorRef.current) return;
+    if (!status.playing && !status.didJustFinish) {
       try {
         player.pause();
       } catch {
@@ -209,6 +224,8 @@ export default function AudioPlayer({
     clearLoadTimer();
     attemptRef.current += 1;
     const attempt = attemptRef.current;
+    // 记住上一轮残留的 status.error，避免恢复网络后首次重试立刻误触发旧错误回退
+    ignoredErrorRef.current = status.error ?? null;
     setIsLoading(true);
     setHasError(false);
     setSpeechMode(false);

@@ -49,6 +49,7 @@ export default function StrokeOrderAnimation({
   // render 时 progress[i] 已就绪，AnimatedPath 的 strokeDashoffset 绑定的是 Animated 插值而非静态值。
   const [progress, setProgress] = useState<Animated.Value[]>([]);
   const playedRef = useRef(false);
+  const completedNotifiedRef = useRef(false);
   const animRef = useRef<Animated.CompositeAnimation | null>(null);
   const onCompleteRef = useRef(onComplete);
   onCompleteRef.current = onComplete;
@@ -61,6 +62,7 @@ export default function StrokeOrderAnimation({
     setLoadFailed(false);
     setProgress([]);
     playedRef.current = false;
+    completedNotifiedRef.current = false;
     loadCharacterData(character)
       .then(d => {
         if (!cancelled) {
@@ -93,18 +95,29 @@ export default function StrokeOrderAnimation({
       animRef.current = composite;
       composite.start(({ finished }) => {
         if (animRef.current === composite) animRef.current = null;
-        if (finished && notifyComplete) onCompleteRef.current?.();
+        if (finished && notifyComplete && !completedNotifiedRef.current) {
+          completedNotifiedRef.current = true;
+          onCompleteRef.current?.();
+        }
       });
     },
     [progress]
   );
+
+  const handleManualReplay = () => {
+    // 若多字词首轮自动播放尚未通知完成就点了重播，重播结束后仍通知外部推进后续汉字
+    play(autoPlay && !completedNotifiedRef.current);
+  };
 
   // autoPlay 为 true 且 data + progress 都就绪后自动播放一次；若该字加载失败也通知完成，不卡住多字词后续字。
   useEffect(() => {
     if (!autoPlay || playedRef.current) return;
     if (loadFailed) {
       playedRef.current = true;
-      onCompleteRef.current?.();
+      if (!completedNotifiedRef.current) {
+        completedNotifiedRef.current = true;
+        onCompleteRef.current?.();
+      }
       return;
     }
     if (data && progress.length === data.medians.length) {
@@ -129,7 +142,7 @@ export default function StrokeOrderAnimation({
   return (
     <View style={styles.wrap}>
       {/* 点字格本身也能重播（读屏用下面的 Replay） */}
-      <Pressable style={[styles.frame, { width: size, height: size }]} onPress={() => play(false)} accessible={false}>
+      <Pressable style={[styles.frame, { width: size, height: size }]} onPress={handleManualReplay} accessible={false}>
         <Svg width={size} height={size} viewBox={`0 0 ${COORD} ${COORD}`} pointerEvents="none">
           <Defs>
             {data.strokes.map((d, i) => (
@@ -180,7 +193,7 @@ export default function StrokeOrderAnimation({
       {/* 能点的学习内容用靛蓝（theme.ts 的颜色规则），带重播图标，看得出是按钮 */}
       <Pressable
         style={({ pressed }) => [styles.replay, pressed && styles.replayPressed]}
-        onPress={() => play(false)}
+        onPress={handleManualReplay}
         accessibilityRole="button"
         accessibilityLabel="Replay animation"
       >

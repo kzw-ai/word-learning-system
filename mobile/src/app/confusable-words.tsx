@@ -1,5 +1,5 @@
 // 源文件：pages/confusable-words.tsx（网页版）。RN 版：跳转用 router.replace，音频 M8 补。
-import { router, useLocalSearchParams } from 'expo-router';
+import { router, useFocusEffect, useLocalSearchParams } from 'expo-router';
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { ActivityIndicator, BackHandler, Pressable, ScrollView, StyleSheet, Text, View } from 'react-native';
 import * as Crypto from 'expo-crypto';
@@ -193,6 +193,7 @@ export default function ConfusableWordsPage() {
   const loadSeq = useRef(0);
 
   const loadConfusablePairs = useCallback(async () => {
+    if (!userId) return;
     const seq = ++loadSeq.current;
     const stale = () => seq !== loadSeq.current;
     try {
@@ -230,7 +231,7 @@ export default function ConfusableWordsPage() {
     } finally {
       if (!stale()) setLoading(false);
     }
-  }, [pairParam, revisit]);
+  }, [pairParam, revisit, userId]);
 
   useEffect(() => {
     loadConfusablePairs();
@@ -260,13 +261,15 @@ export default function ConfusableWordsPage() {
   }, [session.reviewMode, updateSession]);
 
   // 安卓返回键回上一页（学习流程中回主页并清掉复习态）
-  useEffect(() => {
-    const sub = BackHandler.addEventListener('hardwareBackPress', () => {
-      leaveToHome();
-      return true;
-    });
-    return () => sub.remove();
-  }, [leaveToHome]);
+  useFocusEffect(
+    useCallback(() => {
+      const sub = BackHandler.addEventListener('hardwareBackPress', () => {
+        leaveToHome();
+        return true;
+      });
+      return () => sub.remove();
+    }, [leaveToHome])
+  );
 
   const showComparison = () => {
     setShowAnswer(true);
@@ -411,7 +414,7 @@ export default function ConfusableWordsPage() {
               </View>
             ) : null}
 
-            <ContrastQuiz pair={currentPair} onReload={loadConfusablePairs} />
+            <ContrastQuiz key={`${userId}-${currentPair.id}`} pair={currentPair} onReload={loadConfusablePairs} />
           </>
         )}
 
