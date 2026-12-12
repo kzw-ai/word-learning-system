@@ -8,11 +8,24 @@ const TOKEN_STORAGE_KEY = 'session_token';
 // 「Keep me signed in for 7 days」关掉时，token 仅驻留内存，App 冷启后自动失效
 let inMemoryToken: string | null = null;
 let inMemoryUsername: string | null = null;
-// 当前生效的用户身份（由 LearningContext 同步维护），供 TimeTracker 等异步后台任务在发请求前校验身份未切换
+// 当前生效的用户身份与认证代次（由 LearningContext 同步维护），供 TimeTracker 等异步后台任务在发请求前校验身份未切换
 let activeAuthUserId: string | null = null;
+let authEpoch = 0;
+
+export const getAuthEpoch = (): number => authEpoch;
+
+/** 同步递增认证代次（在 clearAuth 第一行或身份切换时调用，立刻作废所有在途旧身份任务） */
+export const bumpAuthEpoch = (): number => {
+  authEpoch += 1;
+  return authEpoch;
+};
 
 export const setActiveAuthUserId = (userId: string | null) => {
-  activeAuthUserId = userId && userId.trim() ? userId.trim() : null;
+  const next = userId && userId.trim() ? userId.trim() : null;
+  if (next !== activeAuthUserId) {
+    authEpoch += 1;
+    activeAuthUserId = next;
+  }
 };
 
 export const getActiveAuthUserId = (): string | null => activeAuthUserId;

@@ -14,7 +14,7 @@ jest.mock('../guestIdentity', () => ({
 }));
 
 import * as SecureStore from 'expo-secure-store';
-import { getAuthHeaders, getInMemoryUsername, setInMemorySession } from '../authHeaders';
+import { bumpAuthEpoch, getAuthEpoch, getAuthHeaders, getInMemoryUsername, setInMemorySession } from '../authHeaders';
 import { authenticatedFetch, registerUnauthorizedHandler } from '../authClient';
 import { fetchJson } from '../apiClient';
 import { storedGuestId } from '../guestIdentity';
@@ -79,6 +79,39 @@ describe('getAuthHeaders', () => {
     try {
       await expect(fetchJson('/words')).rejects.toThrow('401');
       expect(onExpired).toHaveBeenCalledWith('expired_tok2');
+    } finally {
+      globalThis.fetch = origFetch;
+    }
+  });
+
+  it('authenticatedFetch 在读取凭证中途发生 clearAuth（authEpoch 变更）时立即中止且不发 fetch', async () => {
+    let resolveToken!: (v: string | null) => void;
+    (SecureStore.getItemAsync as jest.Mock).mockImplementationOnce(
+      () =>
+        new Promise<string | null>(resolve => {
+          resolveToken = resolve;
+        })
+    );
+    (storedGuestId as jest.Mock).mockResolvedValue('guest_G12345678901234');
+
+    const startEpoch = getAuthEpoch();
+    const origFetch = globalThis.fetch;
+    const fetchSpy = jest.fn();
+    globalThis.fetch = fetchSpy as any;
+
+    try {
+      const reqPromise = authenticatedFetch('/api/learning/exercise/record', {
+        method: 'POST',
+        expectedAuthEpoch: startEpoch,
+        body: JSON.stringify({ userId: 'account_A' }),
+      });
+
+      // clearAuth() 在读取凭证中途执行：同步递增 authEpoch 并删除了 token，此时 getAuthHeaders 会回退到 guest_G
+      bumpAuthEpoch();
+      resolveToken(null);
+
+      await expect(reqPromise).rejects.toThrow('Auth session changed');
+      expect(fetchSpy).not.toHaveBeenCalled();
     } finally {
       globalThis.fetch = origFetch;
     }

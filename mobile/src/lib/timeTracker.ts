@@ -3,7 +3,7 @@
 import { AppState, type AppStateStatus } from 'react-native';
 import { getApiBaseUrl } from './apiClient';
 import { authenticatedFetch } from './authClient';
-import { getActiveAuthUserId } from './authHeaders';
+import { getActiveAuthUserId, getAuthEpoch } from './authHeaders';
 import { DEFAULT_IDLE_CAP_SECONDS, splitGap } from './activeTime';
 
 export interface TimeTrackingConfig {
@@ -57,6 +57,7 @@ export class TimeTracker {
   private disabled: boolean;
   private ended = false;
   private disposed = false;
+  private readonly authEpoch: number;
   private sessionStarted: Promise<boolean> = Promise.resolve(false);
   private readonly boundAppState = this.handleAppState.bind(this);
   private subscription: { remove: () => void } | null = null;
@@ -68,6 +69,7 @@ export class TimeTracker {
     this.startTime = new Date();
     this.lastActiveTime = new Date();
     this.isActive = AppState.currentState === 'active';
+    this.authEpoch = getAuthEpoch();
     // 未登录也记录：后端凭 X-Guest-Id 识别访客身份。身份未确定时不建追踪器（由 ready 控制）。
     this.disabled = !config.userId;
     if (this.disabled) {
@@ -100,8 +102,9 @@ export class TimeTracker {
     }
   }
 
-  /** 校验当前应用生效身份是否仍是本 tracker 创建时的 userId，防止切身份/401 后用新凭证发旧账号请求 */
+  /** 校验认证代次与当前生效身份均未变化，clearAuth 一旦开始（尚未落新访客 ID）即刻失效 */
   private isIdentityActive(): boolean {
+    if (getAuthEpoch() !== this.authEpoch) return false;
     const active = getActiveAuthUserId();
     return active === null || active === this.config.userId;
   }
@@ -111,6 +114,7 @@ export class TimeTracker {
     try {
       const response = await authenticatedFetch('/api/learning/session/start', {
         method: 'POST',
+        expectedAuthEpoch: this.authEpoch,
         body: JSON.stringify({
           sessionId: this.sessionId,
           userId: this.config.userId,
@@ -163,6 +167,7 @@ export class TimeTracker {
     try {
       await authenticatedFetch('/api/learning/session/initial-level', {
         method: 'POST',
+        expectedAuthEpoch: this.authEpoch,
         body: JSON.stringify({ sessionId: this.sessionId, initialLevel: level }),
       });
     } catch (error) {
@@ -196,6 +201,7 @@ export class TimeTracker {
     try {
       const response = await authenticatedFetch('/api/learning/exercise/record', {
         method: 'POST',
+        expectedAuthEpoch: this.authEpoch,
         body: JSON.stringify({
           sessionId: this.sessionId,
           userId: this.config.userId,
@@ -286,6 +292,7 @@ export class TimeTracker {
       if (started && this.isIdentityActive()) {
         const response = await authenticatedFetch('/api/learning/session/end', {
           method: 'POST',
+          expectedAuthEpoch: this.authEpoch,
           body: JSON.stringify({
             sessionId: this.sessionId,
             userId: this.config.userId,
@@ -320,6 +327,7 @@ export class TimeTracker {
     try {
       const response = await authenticatedFetch('/api/learning/events/batch', {
         method: 'POST',
+        expectedAuthEpoch: this.authEpoch,
         body: JSON.stringify({
           sessionId: this.sessionId,
           userId: this.config.userId,

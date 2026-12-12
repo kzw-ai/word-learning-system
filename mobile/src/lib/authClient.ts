@@ -1,24 +1,38 @@
 // 源文件：src/lib/authClient.ts（网页版）。RN 版：去掉 credentials/keepalive（RN 无 cookie 概念），
 // 其余结构照搬，并增加 401 登录过期全局回调避免凭证失效后静默丢记录。
 import { buildApiUrl } from './apiClient';
-import { getAuthHeaders, notifyIfUnauthorized, registerUnauthorizedHandler } from './authHeaders';
+import { getAuthEpoch, getAuthHeaders, notifyIfUnauthorized, registerUnauthorizedHandler } from './authHeaders';
 
 export { registerUnauthorizedHandler };
+
+export interface AuthenticatedRequestInit extends RequestInit {
+  /** 若提供，则在读完认证头之后、实际发出 fetch 前再次校验认证代次未变，防止切身份/clearAuth 中途错配凭证 */
+  expectedAuthEpoch?: number;
+}
 
 /** 带认证的 fetch：自动加 X-Session-Token / X-Guest-Id 请求头 */
 export async function authenticatedFetch(
   url: string,
-  options: RequestInit = {}
+  options: AuthenticatedRequestInit = {}
 ): Promise<Response> {
+  const { expectedAuthEpoch, ...fetchOptions } = options;
+  if (expectedAuthEpoch !== undefined && getAuthEpoch() !== expectedAuthEpoch) {
+    throw new Error('Auth session changed');
+  }
+
   const authHeaders = await getAuthHeaders();
+  if (expectedAuthEpoch !== undefined && getAuthEpoch() !== expectedAuthEpoch) {
+    throw new Error('Auth session changed');
+  }
+
   const headers: Record<string, string> = {
     'Content-Type': 'application/json',
     ...authHeaders,
-    ...((options.headers as Record<string, string>) || {}),
+    ...((fetchOptions.headers as Record<string, string>) || {}),
   };
 
   const response = await fetch(buildApiUrl(url), {
-    ...options,
+    ...fetchOptions,
     headers,
   });
 

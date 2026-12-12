@@ -7,7 +7,7 @@ import NavBar, { NavButton } from '@/components/NavBar';
 import PrimaryButton from '@/components/PrimaryButton';
 import Screen from '@/components/Screen';
 import { authenticatedFetch } from '@/lib/authClient';
-import { setInMemorySession } from '@/lib/authHeaders';
+import { bumpAuthEpoch, setInMemorySession } from '@/lib/authHeaders';
 import { AUTH_KEYS, removeSecure, setSecure } from '@/lib/storage';
 import { useLearningContext } from '@/context/LearningContext';
 import { ios, spacing, textStyle } from '@/theme';
@@ -60,6 +60,8 @@ export default function Login() {
       const result = await response.json();
       if (!mountedRef.current) return;
       if (result.success) {
+        // 写入新账号凭证前同步递增 authEpoch，防止前序页面尚未结束的访客 tracker 携带新账号 token 发送请求
+        bumpAuthEpoch();
         if (keepSignedIn) {
           setInMemorySession(null, null);
           await setSecure('session_token', result.data.session_token);

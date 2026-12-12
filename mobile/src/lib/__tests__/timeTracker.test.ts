@@ -6,9 +6,11 @@ jest.mock('../authClient', () => ({
   authenticatedFetch: jest.fn(),
 }));
 let mockActiveUserId: string | null = null;
+let mockAuthEpoch = 0;
 jest.mock('../authHeaders', () => ({
   getAuthHeaders: jest.fn().mockResolvedValue({}),
   getActiveAuthUserId: () => mockActiveUserId,
+  getAuthEpoch: () => mockAuthEpoch,
 }));
 
 import { authenticatedFetch } from '../authClient';
@@ -23,6 +25,7 @@ describe('TimeTracker', () => {
     jest.useFakeTimers();
     jest.setSystemTime(new Date('2026-12-12T00:00:00.000Z'));
     mockActiveUserId = null;
+    mockAuthEpoch = 0;
     appStateListener = null;
     jest.spyOn(AppState, 'addEventListener').mockImplementation((_type, handler) => {
       appStateListener = handler;
@@ -250,6 +253,52 @@ describe('TimeTracker', () => {
     resolveStart({ ok: true, json: async () => ({ success: true }) });
     const saved = await recordPromise;
     await endPromise;
+
+    expect(saved).toBe(false);
+    expect(calledPaths).toEqual(['/api/learning/session/start']);
+  });
+
+  it('aborts record/end/batch mid-clearAuth before activeAuthUserId finishes updating to guest', async () => {
+    let resolveStart!: (v: any) => void;
+    const startPromise = new Promise(resolve => {
+      resolveStart = resolve;
+    });
+    const calledPaths: string[] = [];
+
+    mockActiveUserId = 'account_A';
+    mockAuthEpoch = 5;
+    mockAuthFetch.mockImplementation((path: string) => {
+      calledPaths.push(path);
+      if (path === '/api/learning/session/start') return startPromise as any;
+      return Promise.resolve({ ok: true, json: async () => ({ success: true }) } as any);
+    });
+
+    const tracker = new TimeTracker({
+      userId: 'account_A',
+      wordId: 11,
+      moduleType: 'exercise',
+      sessionType: 'exercise',
+    });
+
+    const recordPromise = tracker.trackExercise({
+      questionId: 'q2',
+      questionType: 'choice',
+      userAnswer: '得',
+      correctAnswer: '得',
+      isCorrect: true,
+      startTime: new Date(),
+      endTime: new Date(),
+    });
+
+    // Simulate clearAuth() halfway through: bumpAuthEpoch() already ran synchronously,
+    // token is already deleted, but activeAuthUserId is STILL 'account_A' while SecureStore/ensureGuestId await.
+    mockAuthEpoch += 1;
+    expect(mockActiveUserId).toBe('account_A');
+
+    resolveStart({ ok: true, json: async () => ({ success: true }) });
+    const saved = await recordPromise;
+    await tracker.endSession(true);
+    tracker.dispose();
 
     expect(saved).toBe(false);
     expect(calledPaths).toEqual(['/api/learning/session/start']);

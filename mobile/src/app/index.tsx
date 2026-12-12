@@ -105,13 +105,15 @@ export default function HomeScreen() {
   const chooseLevel = (next: Level) => {
     if (next === level) return;
     const previous = level;
+    const previousTouched = levelTouched.current;
     levelTouched.current = true;
     setLevel(next);
     setError(false);
     if (!userId) return;
     const pending = saveHskLevel(userId, next).catch(() => {
-      // 没存上：退回原来的等级，下面显示出错
+      // 没存上：退回原来的等级和 touched 状态，避免失败回滚后把默认等级误当用户主动选择
       setLevel(previous);
+      levelTouched.current = previousTouched;
       setError(true);
       throw new Error('level not saved');
     });
@@ -146,8 +148,8 @@ export default function HomeScreen() {
     setError(false);
     try {
       if (!(await levelSaved())) return;
-      // 仅在访客或用户主动切换过等级时才保存等级；已登录账号未手动改等级时不覆写服务端已存 HSK 等级（即使 dashboard 慢或失败）
-      if (!returning && (isGuest || levelTouched.current)) {
+      // 已登录账号手动切换等级已在 chooseLevel 中保存；这里仅给新访客保存初始等级，绝不覆盖老账号服务端等级
+      if (!returning && isGuest) {
         await saveHskLevel(userId, level);
       }
       router.replace(returning && hasDue ? '/today-review' : '/word-learning-entrance');
