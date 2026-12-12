@@ -12,6 +12,7 @@ import type { DashboardData } from '@/lib/types';
 import { useLearningContext } from '@/context/LearningContext';
 import { reviewedToday, useLearningSession } from '@/context/LearningSessionContext';
 import { hanzi, ios, pinyinColor, spacing, textStyle } from '@/theme';
+import { hapticSelection } from '@/lib/haptics';
 
 type Level = 3 | 4;
 
@@ -237,7 +238,10 @@ export default function HomeScreen() {
                 <Pressable
                   key={l}
                   style={[styles.segment, active && styles.segmentActive]}
-                  onPress={() => chooseLevel(l)}
+                  onPress={() => {
+                    hapticSelection();
+                    chooseLevel(l);
+                  }}
                   accessibilityRole="radio"
                   accessibilityState={{ selected: active }}
                   accessibilityLabel={`HSK ${l}, ${words} words`}

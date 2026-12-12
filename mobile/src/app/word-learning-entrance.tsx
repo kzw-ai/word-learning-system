@@ -11,6 +11,7 @@ import { useLearningContext } from '@/context/LearningContext';
 import { useLearningSession } from '@/context/LearningSessionContext';
 import { useComprehensiveTracking } from '@/hooks/useTimeTracking';
 import { hanzi, ios, spacing, textStyle, warm } from '@/theme';
+import { hapticSelection } from '@/lib/haptics';
 
 const DEFAULT_WORD_ID = 1;
 
@@ -201,7 +202,10 @@ export default function WordLearningEntrance() {
                   <Pressable
                     key={option.value}
                     style={[styles.option, compact && styles.optionCompact, active && styles.optionActive]}
-                    onPress={() => setSelected(option.value)}
+                    onPress={() => {
+                      hapticSelection();
+                      setSelected(option.value);
+                    }}
                     accessibilityRole="radio"
                     accessibilityState={{ selected: active }}
                   >

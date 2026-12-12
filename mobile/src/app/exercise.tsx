@@ -18,6 +18,7 @@ import { SafeAreaView } from 'react-native-safe-area-context';
 import { fetchWordExercises } from '@/lib/apiClient';
 import { authenticatedFetch, authenticatedGet } from '@/lib/authClient';
 import { parseFillHint, completeSentence } from '@/lib/fillHint';
+import { hapticError, hapticLight, hapticSelection, hapticSuccess, hapticWarning } from '@/lib/haptics';
 import { gradeHandwriting, type Stroke } from '@/lib/handwriting';
 import { formatReviewTime } from '@/lib/reviewTime';
 import { loadCharacterData } from '@/lib/strokeData';
@@ -261,6 +262,7 @@ export default function Exercise() {
     // 选择题第一次选错：先不揭晓，划掉这一项再选一次（剩下至少两项才有得选）
     const canChooseAgain = !isFill && !correct && eliminated.length === 0 && current.options.length - 1 >= 2;
     if (canChooseAgain) {
+      hapticWarning();
       setEliminated([selected]);
       setSelected('');
       setStreak(0);
@@ -271,6 +273,11 @@ export default function Exercise() {
       });
       tracking.exerciseTimer.startTimer();
     } else {
+      if (correct) {
+        hapticSuccess();
+      } else {
+        hapticError();
+      }
       if (handwriting && !correct) {
         if (handwriting.extra > 0 && handwriting.matched < handwriting.expected) {
           setHandwritingHint('Check the stroke count and shape.');
@@ -406,6 +413,7 @@ export default function Exercise() {
     const totalBase = baseCount || questions.length;
     const correctFirstTry = firstTryRef.current.slice(0, totalBase).filter(v => v === true).length;
     setFinishing(false);
+    hapticSuccess();
     setSummary({ correctFirstTry, totalBase, nextReviewAt });
   };
 
@@ -616,13 +624,13 @@ export default function Exercise() {
                   onWritingChange={setWriting}
                 />
                 <View style={styles.writeTools}>
-                  <Pressable style={styles.toolBtn} onPress={() => setHandStrokes(handStrokes.slice(0, -1))} disabled={handStrokes.length === 0} accessibilityRole="button" accessibilityState={{ disabled: handStrokes.length === 0 }}>
+                  <Pressable style={styles.toolBtn} onPress={() => { hapticLight(); setHandStrokes(handStrokes.slice(0, -1)); }} disabled={handStrokes.length === 0} accessibilityRole="button" accessibilityState={{ disabled: handStrokes.length === 0 }}>
                     <Text style={[styles.toolText, handStrokes.length === 0 && styles.toolTextDisabled]}>Undo</Text>
                   </Pressable>
-                  <Pressable style={styles.toolBtn} onPress={() => setHandStrokes([])} disabled={handStrokes.length === 0} accessibilityRole="button" accessibilityState={{ disabled: handStrokes.length === 0 }}>
+                  <Pressable style={styles.toolBtn} onPress={() => { hapticLight(); setHandStrokes([]); }} disabled={handStrokes.length === 0} accessibilityRole="button" accessibilityState={{ disabled: handStrokes.length === 0 }}>
                     <Text style={[styles.toolText, handStrokes.length === 0 && styles.toolTextDisabled]}>Clear</Text>
                   </Pressable>
-                  <Pressable style={[styles.toolBtn, styles.toolBtnPrimary]} onPress={() => setFillMode('type')}>
+                  <Pressable style={[styles.toolBtn, styles.toolBtnPrimary]} onPress={() => { hapticLight(); setFillMode('type'); }}>
                     <Text style={[styles.toolText, styles.toolTextPrimary]}>Type instead</Text>
                   </Pressable>
                 </View>
@@ -644,7 +652,7 @@ export default function Exercise() {
                   returnKeyType="done"
                   onSubmitEditing={handleSubmit}
                 />
-                <Pressable style={[styles.toolBtn, styles.toolBtnPrimary, styles.toolBtnCenter]} onPress={() => setFillMode('write')}>
+                <Pressable style={[styles.toolBtn, styles.toolBtnPrimary, styles.toolBtnCenter]} onPress={() => { hapticLight(); setFillMode('write'); }}>
                   <Text style={[styles.toolText, styles.toolTextPrimary]}>Write instead</Text>
                 </Pressable>
               </>
@@ -671,7 +679,11 @@ export default function Exercise() {
                     showWrong && styles.optionWrong,
                     faded && styles.optionFaded,
                   ]}
-                  onPress={() => !showFeedback && !isEliminated && setSelected(option)}
+                  onPress={() => {
+                    if (showFeedback || isEliminated) return;
+                    hapticSelection();
+                    setSelected(option);
+                  }}
                   disabled={showFeedback || isEliminated}
                   accessible={!showFeedback}
                   accessibilityLabel={isEliminated ? `${letter}., ${option}: not this one` : `${letter}., ${option}`}

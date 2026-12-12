@@ -4,6 +4,7 @@ import { useCallback, useEffect, useRef, useState } from 'react';
 import { ActivityIndicator, BackHandler, Pressable, ScrollView, StyleSheet, Text, View } from 'react-native';
 import * as Crypto from 'expo-crypto';
 import { authenticatedFetch, authenticatedPost } from '@/lib/authClient';
+import { hapticError, hapticSuccess } from '@/lib/haptics';
 import type { ConfusablePair, ContrastQuestion } from '@/lib/types';
 import { afterWordRoute, useLearningSession } from '@/context/LearningSessionContext';
 import { useLearningContext } from '@/context/LearningContext';
@@ -76,6 +77,11 @@ function ContrastQuiz({ pair }: { pair: ConfusablePair }) {
 
   const choose = (index: number, option: string) => {
     if (picked[index]) return;
+    if (option === questions[index].correct_answer) {
+      hapticSuccess();
+    } else {
+      hapticError();
+    }
     setPicked(prev => ({ ...prev, [index]: option }));
     elapsed.current[index] = (Date.now() - shownAt.current) / 1000;
     attempts.current[index] = newAttemptId();

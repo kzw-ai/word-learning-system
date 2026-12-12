@@ -2,6 +2,7 @@
 import React from 'react';
 import { Pressable, StyleSheet, Text, View } from 'react-native';
 import { fontSize, ios } from '@/theme';
+import { hapticSelection } from '@/lib/haptics';
 
 const STEPS = [
   { key: 'character', label: 'Chars' },
@@ -61,7 +62,10 @@ export default function StepProgress({ current, entry, skipCharacter = false, on
             {selectable ? (
               <Pressable
                 style={styles.stepBox}
-                onPress={() => onSelect(step.key)}
+                onPress={() => {
+                  hapticSelection();
+                  onSelect(step.key);
+                }}
                 accessibilityLabel={`${step.label}: ${state}. Go to this step`}
               >
                 {content}
