@@ -3,6 +3,7 @@
 import { AppState, type AppStateStatus } from 'react-native';
 import { getApiBaseUrl } from './apiClient';
 import { authenticatedFetch } from './authClient';
+import { getActiveAuthUserId } from './authHeaders';
 import { DEFAULT_IDLE_CAP_SECONDS, splitGap } from './activeTime';
 
 export interface TimeTrackingConfig {
@@ -55,6 +56,7 @@ export class TimeTracker {
   private batchEventTimer: ReturnType<typeof setInterval> | null = null;
   private disabled: boolean;
   private ended = false;
+  private disposed = false;
   private sessionStarted: Promise<boolean> = Promise.resolve(false);
   private readonly boundAppState = this.handleAppState.bind(this);
   private subscription: { remove: () => void } | null = null;
@@ -89,6 +91,7 @@ export class TimeTracker {
   }
 
   dispose() {
+    this.disposed = true;
     this.subscription?.remove();
     this.subscription = null;
     if (this.batchEventTimer) {
@@ -97,8 +100,14 @@ export class TimeTracker {
     }
   }
 
+  /** 校验当前应用生效身份是否仍是本 tracker 创建时的 userId，防止切身份/401 后用新凭证发旧账号请求 */
+  private isIdentityActive(): boolean {
+    const active = getActiveAuthUserId();
+    return active === null || active === this.config.userId;
+  }
+
   private async startSession(): Promise<boolean> {
-    if (this.disabled) return false;
+    if (this.disabled || this.disposed || !this.isIdentityActive()) return false;
     try {
       const response = await authenticatedFetch('/api/learning/session/start', {
         method: 'POST',
@@ -116,7 +125,9 @@ export class TimeTracker {
       });
       const result = await response.json();
       if (result.success) {
-        this.trackEvent('session_start', 'timetracker', { config: this.config, deviceType: 'mobile' });
+        if (!this.disposed && this.isIdentityActive()) {
+          this.trackEvent('session_start', 'timetracker', { config: this.config, deviceType: 'mobile' });
+        }
         return true;
       }
       console.error('❌ Failed to start session:', result.error);
@@ -128,22 +139,27 @@ export class TimeTracker {
 
   /** 确认会话已在服务端建好；若首次启动因弱网失败，并发调用共享同一次重连（single-flight） */
   private async ensureSessionStarted(): Promise<boolean> {
-    if (this.disabled) return false;
+    if (this.disabled || this.disposed || !this.isIdentityActive()) return false;
     const prev = this.sessionStarted;
     const ok = await prev;
+    if (this.disposed || !this.isIdentityActive()) return false;
     if (ok) return true;
     // 仅当还没有其他并发调用替换掉失败的 promise 时才发起新的一次 startSession
     if (this.sessionStarted === prev) {
       this.sessionStarted = this.startSession();
     }
-    return this.sessionStarted;
+    const retried = await this.sessionStarted;
+    return retried && !this.disposed && this.isIdentityActive();
   }
 
   /** 会话建好之后才得知 VKS 档位时补写。 */
   public async setInitialLevel(level: string, wordId: number) {
-    if (this.disabled || this.config.initialLevel || wordId !== this.config.wordId) return;
+    if (this.disabled || this.disposed || !this.isIdentityActive() || this.config.initialLevel || wordId !== this.config.wordId) {
+      return;
+    }
     this.config = { ...this.config, initialLevel: level };
     if (!(await this.ensureSessionStarted())) return;
+    if (this.disposed || !this.isIdentityActive()) return;
     try {
       await authenticatedFetch('/api/learning/session/initial-level', {
         method: 'POST',
@@ -174,8 +190,9 @@ export class TimeTracker {
     if (this.isActive && !this.ended) {
       this.accrue(new Date());
     }
-    if (this.disabled) return false;
+    if (this.disabled || this.disposed || !this.isIdentityActive()) return false;
     if (!(await this.ensureSessionStarted())) return false;
+    if (this.disposed || !this.isIdentityActive()) return false;
     try {
       const response = await authenticatedFetch('/api/learning/exercise/record', {
         method: 'POST',
@@ -256,7 +273,7 @@ export class TimeTracker {
       eventCount: this.events.length,
     });
 
-    if (this.disabled) {
+    if (this.disabled || !this.isIdentityActive()) {
       if (this.batchEventTimer) {
         clearInterval(this.batchEventTimer);
         this.batchEventTimer = null;
@@ -265,7 +282,8 @@ export class TimeTracker {
     }
     try {
       const started = await this.sessionStarted;
-      if (started) {
+      // 等待 session/start 期间若身份已切换，绝不携带新身份凭证发送旧账号的 end / batch
+      if (started && this.isIdentityActive()) {
         const response = await authenticatedFetch('/api/learning/session/end', {
           method: 'POST',
           body: JSON.stringify({
@@ -294,9 +312,9 @@ export class TimeTracker {
   }
 
   private async sendBatchEvents() {
-    if (this.disabled || this.events.length === 0) return;
+    if (this.disabled || this.events.length === 0 || !this.isIdentityActive()) return;
     const started = this.ended ? await this.sessionStarted : await this.ensureSessionStarted();
-    if (!started || this.events.length === 0) return;
+    if (!started || this.events.length === 0 || !this.isIdentityActive()) return;
     const eventsToSend = [...this.events];
     this.events = [];
     try {

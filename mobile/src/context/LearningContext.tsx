@@ -6,7 +6,7 @@ import { ensureGuestId, resetGuestId } from '@/lib/guestIdentity';
 import { getSecure, removeLocal, removeSecure, AUTH_KEYS } from '@/lib/storage';
 import { getDefaultApiBaseUrl, setApiBaseUrl as setApiBaseUrlOverride } from '@/lib/apiClient';
 import { authenticatedFetch, registerUnauthorizedHandler } from '@/lib/authClient';
-import { getSessionToken, setInMemorySession } from '@/lib/authHeaders';
+import { getSessionToken, setActiveAuthUserId, setInMemorySession } from '@/lib/authHeaders';
 
 interface ClearAuthOptions {
   /** 是否同时轮换新的访客 ID（永久删号时启用，避免退回已合并或残留的旧访客态） */
@@ -36,6 +36,11 @@ export const LearningProvider: React.FC<React.PropsWithChildren<{}>> = ({ childr
   const lastValidatedRef = useRef(0);
   const handlingExpiredRef = useRef(false);
 
+  const updateActiveUser = useCallback((nextId: string) => {
+    setActiveAuthUserId(nextId);
+    setUserIdState(nextId);
+  }, []);
+
   const clearAuth = useCallback(async (options?: ClearAuthOptions) => {
     setInMemorySession(null, null);
     for (const key of AUTH_KEYS) await removeSecure(key);
@@ -43,8 +48,8 @@ export const LearningProvider: React.FC<React.PropsWithChildren<{}>> = ({ childr
       await removeLocal(`learningSession:${options.clearLocalUserId}`);
     }
     const nextGuestId = options?.rotateGuest ? await resetGuestId() : await ensureGuestId();
-    setUserIdState(nextGuestId);
-  }, []);
+    updateActiveUser(nextGuestId);
+  }, [updateActiveUser]);
 
   const validateCurrentToken = useCallback(async () => {
     const token = await getSessionToken();
@@ -68,13 +73,13 @@ export const LearningProvider: React.FC<React.PropsWithChildren<{}>> = ({ childr
       const token = await getSecure('session_token');
       const accountId = await getSecure('user_id');
       if (token && accountId) {
-        setUserIdState(accountId);
+        updateActiveUser(accountId);
         await validateCurrentToken();
       } else {
-        setUserIdState(await ensureGuestId());
+        updateActiveUser(await ensureGuestId());
       }
     })();
-  }, [validateCurrentToken]);
+  }, [updateActiveUser, validateCurrentToken]);
 
   // 后台切回前台时复验登录凭证（节流 60 秒），及时处理 7 天过期或异地失效
   useEffect(() => {
@@ -107,8 +112,8 @@ export const LearningProvider: React.FC<React.PropsWithChildren<{}>> = ({ childr
   const setUserId = useCallback((id: string) => {
     const trimmed = id.trim();
     if (!trimmed) return;
-    setUserIdState(trimmed);
-  }, []);
+    updateActiveUser(trimmed);
+  }, [updateActiveUser]);
 
   const setApiBaseUrl = useCallback((url: string) => {
     const trimmed = url.trim();

@@ -5,8 +5,10 @@ import { TimeTracker } from '../timeTracker';
 jest.mock('../authClient', () => ({
   authenticatedFetch: jest.fn(),
 }));
+let mockActiveUserId: string | null = null;
 jest.mock('../authHeaders', () => ({
   getAuthHeaders: jest.fn().mockResolvedValue({}),
+  getActiveAuthUserId: () => mockActiveUserId,
 }));
 
 import { authenticatedFetch } from '../authClient';
@@ -20,6 +22,7 @@ describe('TimeTracker', () => {
   beforeEach(() => {
     jest.useFakeTimers();
     jest.setSystemTime(new Date('2026-12-12T00:00:00.000Z'));
+    mockActiveUserId = null;
     appStateListener = null;
     jest.spyOn(AppState, 'addEventListener').mockImplementation((_type, handler) => {
       appStateListener = handler;
@@ -206,5 +209,49 @@ describe('TimeTracker', () => {
     expect(startAttempts).toBe(2);
     expect(ok1).toBe(true);
     expect(ok2).toBe(true);
+  });
+
+  it('aborts exercise/end/batch requests if active identity switches while session/start is pending', async () => {
+    let resolveStart!: (v: any) => void;
+    const startPromise = new Promise(resolve => {
+      resolveStart = resolve;
+    });
+    const calledPaths: string[] = [];
+
+    mockActiveUserId = 'account_A';
+    mockAuthFetch.mockImplementation((path: string) => {
+      calledPaths.push(path);
+      if (path === '/api/learning/session/start') return startPromise as any;
+      return Promise.resolve({ ok: true, json: async () => ({ success: true }) } as any);
+    });
+
+    const tracker = new TimeTracker({
+      userId: 'account_A',
+      wordId: 10,
+      moduleType: 'exercise',
+      sessionType: 'exercise',
+    });
+
+    const recordPromise = tracker.trackExercise({
+      questionId: 'q1',
+      questionType: 'choice',
+      userAnswer: '得',
+      correctAnswer: '得',
+      isCorrect: true,
+      startTime: new Date(),
+      endTime: new Date(),
+    });
+
+    // Identity switches to guest G (e.g. 401 fallback) before session/start resolves
+    mockActiveUserId = 'guest_G12345678901234';
+    const endPromise = tracker.endSession(true);
+    tracker.dispose();
+
+    resolveStart({ ok: true, json: async () => ({ success: true }) });
+    const saved = await recordPromise;
+    await endPromise;
+
+    expect(saved).toBe(false);
+    expect(calledPaths).toEqual(['/api/learning/session/start']);
   });
 });

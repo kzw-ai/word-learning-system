@@ -133,15 +133,21 @@ export default function Exercise() {
   const userIdRef = useRef(userId);
   userIdRef.current = userId;
   const pendingRecordRef = useRef<Promise<void>>(Promise.resolve());
+  const inFlightRecordsRef = useRef(0);
   const failedRecordsRef = useRef<ExerciseData[]>([]);
   const [saveError, setSaveError] = useState<string | null>(null);
   const [loading, setLoading] = useState(true);
 
   const requestExit = useCallback(() => {
-    if (failedRecordsRef.current.length > 0 && !summary) {
+    const hasPendingOrUnsaved =
+      failedRecordsRef.current.length > 0 ||
+      inFlightRecordsRef.current > 0 ||
+      submittingRef.current ||
+      finishingRef.current;
+    if (hasPendingOrUnsaved && !summary) {
       Alert.alert(
         'Unsaved answers',
-        'Some answers haven’t been saved yet. If you leave now, they will be lost.',
+        'Some answers are still saving or haven’t been saved yet. If you leave now, they may be lost.',
         [
           { text: 'Stay', style: 'cancel' },
           {
@@ -409,6 +415,7 @@ export default function Exercise() {
       };
 
       // 把上报挂到 pendingRecordRef 串行队列；实际发送前再次校验身份与轮次，绝不把旧账号答案发给新身份
+      inFlightRecordsRef.current += 1;
       const recordTask = pendingRecordRef.current
         .then(async () => {
           if (!mountedRef.current || userIdRef.current !== submitUserId || roundIdRef.current !== submitRoundId) {
@@ -423,6 +430,9 @@ export default function Exercise() {
           if (userIdRef.current === submitUserId && roundIdRef.current === submitRoundId) {
             failedRecordsRef.current.push(recordPayload);
           }
+        })
+        .finally(() => {
+          inFlightRecordsRef.current = Math.max(0, inFlightRecordsRef.current - 1);
         });
       pendingRecordRef.current = recordTask;
       await recordTask;
@@ -479,18 +489,19 @@ export default function Exercise() {
       await pendingRecordRef.current;
       if (isStale()) return;
 
-      // 2. 若本轮有保存失败的作答（例如离线），自动重传一次；仍失败则阻断收尾并提示重试，绝不隐藏未保存的复习词
+      // 2. 若本轮有保存失败的作答（例如离线），逐条重传并仅在确认成功后再从失败队列移除，确保重传期间退出保护始终生效
       if (failedRecordsRef.current.length > 0) {
-        const toRetry = failedRecordsRef.current.splice(0);
-        const stillFailed: ExerciseData[] = [];
-        for (const rec of toRetry) {
+        const snapshot = [...failedRecordsRef.current];
+        for (const rec of snapshot) {
           if (isStale()) return;
           const ok = await tracking.trackExercise(rec);
-          if (!ok) stillFailed.push(rec);
+          if (isStale()) return;
+          if (ok) {
+            failedRecordsRef.current = failedRecordsRef.current.filter(item => item !== rec);
+          }
         }
         if (isStale()) return;
-        if (stillFailed.length > 0) {
-          failedRecordsRef.current = stillFailed;
+        if (failedRecordsRef.current.length > 0) {
           setSaveError('Couldn’t save your answers. Check your connection and tap Continue to try again.');
           return;
         }

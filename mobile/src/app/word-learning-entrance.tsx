@@ -27,6 +27,7 @@ export default function WordLearningEntrance() {
   const { userId } = useLearningContext();
   const { session, hydrated, updateSession } = useLearningSession();
   const [targetWord, setTargetWord] = useState<{ id: number; word: string; recommendationId?: number } | null>(null);
+  const [loadedFor, setLoadedFor] = useState<string | null>(null);
   const [settled, setSettled] = useState(false);
   // 推荐接口失败：词卡里说明，底部主按钮换成「Try again」（以前停在默认词「发生」上，Continue 点了没反应）
   const [loadFailed, setLoadFailed] = useState(false);
@@ -49,10 +50,16 @@ export default function WordLearningEntrance() {
     };
   }, []);
 
-  // 身份切换（例如 401 回落访客）时主动复位提交锁与请求序号，防止新用户的 Continue 一直转圈
+  // 身份切换（例如 401 回落访客）时立即清空旧用户的推荐词、选择与提交锁，不等 hydrated，杜绝旧推荐词写给新身份
   useEffect(() => {
     submitSeqRef.current += 1;
     setSubmitting(false);
+    setTargetWord(null);
+    setCaughtUp(null);
+    setLoadedFor(null);
+    setSelected('');
+    setSettled(false);
+    setLoadFailed(false);
   }, [userId]);
 
   // 页面重新获得焦点时复位「提交中」状态：防止上一轮 setSubmitting(true) 后跳转未完成，
@@ -77,8 +84,10 @@ export default function WordLearningEntrance() {
 
   useEffect(() => {
     if (!userId || !hydrated) return;
+    const requestUser = userId;
     setCaughtUp(null);
     setTargetWord(null);
+    setLoadedFor(null);
     // 只有调用方明确把词传过来（地址带 wordId 且和会话一致）才复用，否则一律请求新词。
     // 不能「会话里有 wordId 就直接用」：学完一个词后会话里一直留着它，会把刚学完的词再问一遍。
     if (passedWordId && session.wordId === passedWordId && session.word) {
@@ -87,6 +96,7 @@ export default function WordLearningEntrance() {
         word: session.word,
         recommendationId: session.recommendationId ?? undefined,
       });
+      setLoadedFor(requestUser);
       setSettled(true);
       return;
     }
@@ -95,44 +105,48 @@ export default function WordLearningEntrance() {
     setSettled(false);
     setLoadFailed(false);
     const context = encodeURIComponent(JSON.stringify({ new_only: true }));
-    authenticatedFetch(`/api/adaptive/recommendation/${userId}?context=${context}`, { cache: 'no-cache' })
+    authenticatedFetch(`/api/adaptive/recommendation/${requestUser}?context=${context}`, { cache: 'no-cache' })
       .then(resp => resp.json())
       .then(result => {
-        if (cancelled) return;
+        if (cancelled || userIdRef.current !== requestUser) return;
         const { word_id, word, recommendationId, type, next_review_at } = (result.success && result.data) || {};
         if (word_id && word) {
           setTargetWord({ id: word_id, word, recommendationId });
+          setLoadedFor(requestUser);
         } else if (type === 'all_caught_up') {
           setCaughtUp({ nextReviewAt: next_review_at ?? null });
+          setLoadedFor(requestUser);
         } else {
           setLoadFailed(true);
         }
       })
       .catch(() => {
-        if (!cancelled) setLoadFailed(true);
+        if (!cancelled && userIdRef.current === requestUser) setLoadFailed(true);
       })
       .finally(() => {
-        if (!cancelled) setSettled(true);
+        if (!cancelled && userIdRef.current === requestUser) setSettled(true);
       });
     return () => {
       cancelled = true;
     };
   }, [userId, hydrated, passedWordId, reloadKey]);
 
+  const wordReadyForCurrentUser = hydrated && loadedFor === userId && Boolean(targetWord);
+
   useEffect(() => {
-    setSelected(session.wordId === askedWordId ? session.vksLevel ?? '' : '');
-  }, [askedWordId, session.wordId, session.vksLevel]);
+    setSelected(wordReadyForCurrentUser && session.wordId === askedWordId ? session.vksLevel ?? '' : '');
+  }, [wordReadyForCurrentUser, askedWordId, session.wordId, session.vksLevel]);
 
   const tracking = useComprehensiveTracking({
     userId,
     wordId: askedWordId,
     moduleType: 'entrance',
     sessionType: 'learning',
-    ready: settled && Boolean(targetWord),
+    ready: settled && wordReadyForCurrentUser,
   });
 
   const handleContinue = async () => {
-    if (!selected || !targetWord || submitting) return;
+    if (!selected || !targetWord || !wordReadyForCurrentUser || submitting) return;
     const opt = learningOptions.find(o => o.value === selected);
     if (!opt) return;
     const startUserId = userIdRef.current;
@@ -280,7 +294,7 @@ export default function WordLearningEntrance() {
             {loadFailed && !targetWord ? (
               <PrimaryButton title="Try again" onPress={() => setReloadKey(k => k + 1)} />
             ) : (
-              <PrimaryButton title="Continue" onPress={handleContinue} disabled={!selected || !targetWord} loading={submitting} />
+              <PrimaryButton title="Continue" onPress={handleContinue} disabled={!selected || !wordReadyForCurrentUser} loading={submitting} />
             )}
           </View>
         </>

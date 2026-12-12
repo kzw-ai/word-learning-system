@@ -26,7 +26,7 @@ const STEPS = ['Chars', 'Word', 'Phrases', 'Sentences', 'Practice'];
 
 export default function HomeScreen() {
   const { userId } = useLearningContext();
-  const { hydrated, restored, serverStateLoaded, session } = useLearningSession();
+  const { hydrated, restored, session } = useLearningSession();
   const [level, setLevel] = useState<Level>(4);
   const levelTouched = useRef(false);
   // 切换等级立刻保存（同网页版）：只改本地的话，点进看板读到的还是服务器上的旧等级。等它存完再跳转
@@ -146,8 +146,8 @@ export default function HomeScreen() {
     setError(false);
     try {
       if (!(await levelSaved())) return;
-      // 仅在访客、服务端状态已明确取回或用户主动切过等级时才写等级，避免老 HSK 3 用户 3 秒恢复超时被默认 HSK 4 覆盖
-      if (!returning && (isGuest || serverStateLoaded || levelTouched.current)) {
+      // 仅在访客或用户主动切换过等级时才保存等级；已登录账号未手动改等级时不覆写服务端已存 HSK 等级（即使 dashboard 慢或失败）
+      if (!returning && (isGuest || levelTouched.current)) {
         await saveHskLevel(userId, level);
       }
       router.replace(returning && hasDue ? '/today-review' : '/word-learning-entrance');
