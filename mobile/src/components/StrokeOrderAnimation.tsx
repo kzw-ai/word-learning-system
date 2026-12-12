@@ -44,16 +44,21 @@ export default function StrokeOrderAnimation({
   onComplete,
 }: StrokeOrderAnimationProps) {
   const [data, setData] = useState<CharacterData | null>(null);
+  const [loadFailed, setLoadFailed] = useState(false);
   // 每笔一个 Animated.Value。用 state 存（不用 ref），确保 data 设置后触发 re-render，
   // render 时 progress[i] 已就绪，AnimatedPath 的 strokeDashoffset 绑定的是 Animated 插值而非静态值。
   const [progress, setProgress] = useState<Animated.Value[]>([]);
   const playedRef = useRef(false);
+  const animRef = useRef<Animated.CompositeAnimation | null>(null);
   const onCompleteRef = useRef(onComplete);
   onCompleteRef.current = onComplete;
 
   useEffect(() => {
     let cancelled = false;
+    animRef.current?.stop();
+    animRef.current = null;
     setData(null);
+    setLoadFailed(false);
     setProgress([]);
     playedRef.current = false;
     loadCharacterData(character)
@@ -64,34 +69,49 @@ export default function StrokeOrderAnimation({
         }
       })
       .catch(() => {
-        if (!cancelled) setData(null);
+        if (!cancelled) {
+          setData(null);
+          setLoadFailed(true);
+        }
       });
     return () => {
       cancelled = true;
+      animRef.current?.stop();
+      animRef.current = null;
     };
   }, [character]);
 
   const play = useCallback(
     (notifyComplete = false) => {
       if (progress.length === 0) return;
+      animRef.current?.stop();
       progress.forEach(p => p.setValue(0));
       const anims = progress.map(p =>
         Animated.timing(p, { toValue: 1, duration: 700, useNativeDriver: false })
       );
-      Animated.stagger(220, anims).start(({ finished }) => {
+      const composite = Animated.stagger(220, anims);
+      animRef.current = composite;
+      composite.start(({ finished }) => {
+        if (animRef.current === composite) animRef.current = null;
         if (finished && notifyComplete) onCompleteRef.current?.();
       });
     },
     [progress]
   );
 
-  // autoPlay 为 true 且 data + progress 都就绪后自动播放一次；Replay 点击直接调用 play()。
+  // autoPlay 为 true 且 data + progress 都就绪后自动播放一次；若该字加载失败也通知完成，不卡住多字词后续字。
   useEffect(() => {
-    if (autoPlay && data && progress.length === data.medians.length && !playedRef.current) {
+    if (!autoPlay || playedRef.current) return;
+    if (loadFailed) {
+      playedRef.current = true;
+      onCompleteRef.current?.();
+      return;
+    }
+    if (data && progress.length === data.medians.length) {
       playedRef.current = true;
       play(true);
     }
-  }, [autoPlay, data, progress, play]);
+  }, [autoPlay, data, loadFailed, progress, play]);
 
   if (!data) {
     return (

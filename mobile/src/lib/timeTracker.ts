@@ -143,11 +143,25 @@ export class TimeTracker {
   }
 
   public trackEvent(eventType: string, target?: string, data?: any) {
-    const event: LearningEvent = { type: eventType, target, data, timestamp: new Date() };
+    const now = new Date();
+    // 连续前台操作时刷新活跃计时点，避免长练习被误截断成 90 秒
+    const isActivity =
+      eventType !== 'idle_gap' &&
+      eventType !== 'app_blur' &&
+      eventType !== 'app_focus' &&
+      eventType !== 'session_start' &&
+      eventType !== 'session_end';
+    if (isActivity && this.isActive && !this.ended) {
+      this.accrue(now);
+    }
+    const event: LearningEvent = { type: eventType, target, data, timestamp: now };
     this.events.push(event);
   }
 
   public async trackExercise(exerciseData: ExerciseData) {
+    if (this.isActive && !this.ended) {
+      this.accrue(new Date());
+    }
     if (this.disabled) return;
     await this.sessionStarted;
     try {
@@ -197,15 +211,17 @@ export class TimeTracker {
   private handleAppState(nextState: AppStateStatus) {
     if (this.ended) return;
     if (nextState === 'active') {
+      if (this.isActive) return;
       this.isActive = true;
       this.lastActiveTime = new Date();
       this.trackEvent('app_focus', 'appstate');
     } else {
-      // 切后台之前把最后一次操作到 now 的间隔也算上，然后 flush（iOS 后台定时器会被挂起）。
-      if (this.isActive) this.accrue(new Date());
+      // iOS 切后台会依次经过 inactive → background，仅首次失活时结算并上报，避免重复 app_blur
+      if (!this.isActive) return;
+      this.accrue(new Date());
       this.isActive = false;
       this.trackEvent('app_blur', 'appstate');
-      this.sendBatchEvents();
+      void this.sendBatchEvents();
     }
   }
 
@@ -233,23 +249,26 @@ export class TimeTracker {
       return;
     }
     try {
-      const response = await authenticatedFetch('/api/learning/session/end', {
-        method: 'POST',
-        body: JSON.stringify({
-          sessionId: this.sessionId,
-          userId: this.config.userId,
-          endTime: endTime.toISOString(),
-          durationSeconds: totalDuration,
-          activeTimeSeconds: activeDuration,
-          completed,
-          eventCount: this.events.length,
-        }),
-      });
-      const result = await response.json();
-      if (!result.success) {
-        console.error('❌ Failed to end session:', result.error);
+      const started = await this.sessionStarted;
+      if (started) {
+        const response = await authenticatedFetch('/api/learning/session/end', {
+          method: 'POST',
+          body: JSON.stringify({
+            sessionId: this.sessionId,
+            userId: this.config.userId,
+            endTime: endTime.toISOString(),
+            durationSeconds: totalDuration,
+            activeTimeSeconds: activeDuration,
+            completed,
+            eventCount: this.events.length,
+          }),
+        });
+        const result = await response.json();
+        if (!result.success) {
+          console.error('❌ Failed to end session:', result.error);
+        }
+        await this.sendBatchEvents();
       }
-      await this.sendBatchEvents();
     } catch (error) {
       console.error('❌ Failed to end session:', error);
     }
@@ -260,7 +279,9 @@ export class TimeTracker {
   }
 
   private async sendBatchEvents() {
-    if (this.events.length === 0) return;
+    if (this.disabled || this.events.length === 0) return;
+    const started = await this.sessionStarted;
+    if (!started || this.events.length === 0) return;
     const eventsToSend = [...this.events];
     this.events = [];
     try {
@@ -296,7 +317,12 @@ export class TimeTracker {
   public getSessionInfo() {
     const now = new Date();
     const duration = Math.round((now.getTime() - this.startTime.getTime()) / 1000);
-    const activeDuration = Math.round(this.activeTime / 1000);
+    let liveActiveMs = this.activeTime;
+    if (this.isActive && !this.ended) {
+      const capMs = (this.config.idleCapSeconds ?? DEFAULT_IDLE_CAP_SECONDS) * 1000;
+      liveActiveMs += splitGap(now.getTime() - this.lastActiveTime.getTime(), capMs).activeMs;
+    }
+    const activeDuration = Math.round(liveActiveMs / 1000);
     return {
       sessionId: this.sessionId,
       startTime: this.startTime,

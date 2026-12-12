@@ -21,6 +21,9 @@ interface AudioPlayerProps {
 
 const FILE_LOAD_TIMEOUT_MS = 3000;
 
+// 同屏互斥：任意一个发音按钮开始播放时，自动停掉上一个正在播放的按钮，避免重叠串音。
+let stopCurrentPlayer: (() => void) | null = null;
+
 /**
  * 发音按钮：先放后端音频文件；文件取不到（404/格式不支持）才用系统朗读（expo-speech，
  * zh-CN、rate 0.9）。一次播放最多回退一次；旧播放晚到的错误不打断新播放（attemptRef/fellBackRef）。
@@ -43,6 +46,8 @@ export default function AudioPlayer({
   const fellBackRef = useRef(-1);
   const mountedRef = useRef(true);
   const onPlayFiredRef = useRef(false);
+  const startedThisAttemptRef = useRef(false);
+  const loadTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const onPlayRef = useRef(onPlay);
   onPlayRef.current = onPlay;
   const onEndRef = useRef(onEnd);
@@ -53,32 +58,61 @@ export default function AudioPlayer({
   const fileSource = audioUrl ? buildApiUrl(audioUrl) : null;
   const player = useAudioPlayer();
   const status = useAudioPlayerStatus(player);
-  const statusRef = useRef(status);
-  statusRef.current = status;
+
+  const clearLoadTimer = useCallback(() => {
+    if (loadTimerRef.current) {
+      clearTimeout(loadTimerRef.current);
+      loadTimerRef.current = null;
+    }
+  }, []);
+
+  const stopSelf = useCallback(() => {
+    attemptRef.current += 1;
+    clearLoadTimer();
+    try {
+      player.pause();
+    } catch {
+      /* 没在放文件或已卸载 */
+    }
+    Speech.stop();
+    if (mountedRef.current) {
+      setIsPlaying(false);
+      setIsLoading(false);
+      setSpeechMode(false);
+    }
+    onPlayFiredRef.current = false;
+    startedThisAttemptRef.current = false;
+  }, [clearLoadTimer, player]);
+
+  const stopSelfRef = useRef(stopSelf);
+  stopSelfRef.current = stopSelf;
 
   // 卸载后：迟到的媒体事件不能再朗读（会读出上一页内容）；停掉文件和朗读
   useEffect(() => {
     mountedRef.current = true;
     return () => {
       mountedRef.current = false;
-      attemptRef.current += 1;
-      Speech.stop();
-      try {
-        player.pause();
-      } catch {
-        /* 已卸载 */
-      }
+      if (stopCurrentPlayer === stopSelfRef.current) stopCurrentPlayer = null;
+      stopSelfRef.current();
     };
-  }, [player]);
+  }, []);
+
+  // 文本或音频地址变更（例如易混淆词切到下一对）时，停止旧音频并复位状态
+  useEffect(() => {
+    stopSelfRef.current();
+    setHasError(false);
+  }, [text, fileSource]);
 
   const speak = useCallback(
     (attempt: number) => {
+      clearLoadTimer();
       Speech.stop();
       Speech.speak(text, {
         language,
         rate: 0.9,
         onStart: () => {
           if (!mountedRef.current || attempt !== attemptRef.current) return;
+          startedThisAttemptRef.current = true;
           setIsPlaying(true);
           setIsLoading(false);
           setSpeechMode(true);
@@ -87,12 +121,15 @@ export default function AudioPlayer({
         onDone: () => {
           if (!mountedRef.current || attempt !== attemptRef.current) return;
           setIsPlaying(false);
+          setIsLoading(false);
           setSpeechMode(false);
+          if (stopCurrentPlayer === stopSelfRef.current) stopCurrentPlayer = null;
           onEndRef.current?.();
         },
         onStopped: () => {
           if (!mountedRef.current || attempt !== attemptRef.current) return;
           setIsPlaying(false);
+          setIsLoading(false);
           setSpeechMode(false);
         },
         onError: () => {
@@ -101,27 +138,31 @@ export default function AudioPlayer({
           setIsLoading(false);
           setSpeechMode(false);
           setHasError(true);
+          if (stopCurrentPlayer === stopSelfRef.current) stopCurrentPlayer = null;
           onErrorRef.current?.(new Error('Speech synthesis failed'));
         },
       });
     },
-    [text, language]
+    [clearLoadTimer, text, language]
   );
 
   const fallBackToSpeech = useCallback(
     (attempt: number, cause: unknown) => {
       if (!mountedRef.current || attempt !== attemptRef.current || fellBackRef.current === attempt) return;
       fellBackRef.current = attempt;
+      clearLoadTimer();
       console.warn('Audio file unavailable, using speech synthesis instead:', cause);
       speak(attempt);
     },
-    [speak]
+    [clearLoadTimer, speak]
   );
 
   // 文件播放状态驱动：开始播放时收起 loading、置播放中并 onPlay；自然播完复位
   useEffect(() => {
     if (!mountedRef.current || speechMode) return;
     if (status.playing) {
+      clearLoadTimer();
+      startedThisAttemptRef.current = true;
       setIsLoading(false);
       setIsPlaying(true);
       if (!onPlayFiredRef.current) {
@@ -129,16 +170,18 @@ export default function AudioPlayer({
         onPlayRef.current?.();
       }
     } else if (status.didJustFinish) {
+      clearLoadTimer();
       setIsPlaying(false);
       setIsLoading(false);
       onPlayFiredRef.current = false;
+      if (stopCurrentPlayer === stopSelfRef.current) stopCurrentPlayer = null;
       onEndRef.current?.();
     }
-  }, [status.playing, status.didJustFinish, speechMode]);
+  }, [clearLoadTimer, status.playing, status.didJustFinish, speechMode]);
 
   // 文件加载失败（status.error 有值）→ 停掉文件、回退朗读
   useEffect(() => {
-    if (!mountedRef.current || speechMode) return;
+    if (!mountedRef.current || speechMode || !isLoading) return;
     if (status.error && !status.playing && !status.didJustFinish) {
       try {
         player.pause();
@@ -147,38 +190,39 @@ export default function AudioPlayer({
       }
       fallBackToSpeech(attemptRef.current, new Error(status.error));
     }
-  }, [status.error, speechMode, fallBackToSpeech, player]);
+  }, [isLoading, status.error, status.playing, status.didJustFinish, speechMode, fallBackToSpeech, player]);
 
   const handlePlay = () => {
-    if (isPlaying) {
-      // 播放中再点一下 = 停止（文件和朗读都停）
-      try {
-        player.pause();
-      } catch {
-        /* 没在放文件 */
-      }
-      Speech.stop();
-      setIsPlaying(false);
-      setSpeechMode(false);
-      onPlayFiredRef.current = false;
+    if (isPlaying || isLoading) {
+      // 播放或加载中再点一下 = 停止
+      if (stopCurrentPlayer === stopSelfRef.current) stopCurrentPlayer = null;
+      stopSelf();
       return;
     }
 
+    // 先停掉屏幕上其他正在发声的 AudioPlayer，避免串音
+    if (stopCurrentPlayer && stopCurrentPlayer !== stopSelfRef.current) {
+      stopCurrentPlayer();
+    }
+    stopCurrentPlayer = stopSelfRef.current;
+
+    clearLoadTimer();
     attemptRef.current += 1;
     const attempt = attemptRef.current;
     setIsLoading(true);
     setHasError(false);
     setSpeechMode(false);
     onPlayFiredRef.current = false;
+    startedThisAttemptRef.current = false;
 
     if (fileSource) {
       try {
         player.replace(fileSource);
         player.play();
-        // 兜底超时：status.error 可能不触发（网络慢等），超时还没加载出来就回退
-        setTimeout(() => {
-          const s = statusRef.current;
-          if (mountedRef.current && attempt === attemptRef.current && !s.playing && !s.isLoaded && !s.error) {
+        // 兜底超时：仅以本次尝试是否真的开始播为准，避免旧的 status.error/isLoaded 残留导致永远转圈
+        loadTimerRef.current = setTimeout(() => {
+          loadTimerRef.current = null;
+          if (mountedRef.current && attempt === attemptRef.current && !startedThisAttemptRef.current) {
             try {
               player.pause();
             } catch {

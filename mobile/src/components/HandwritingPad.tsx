@@ -1,6 +1,6 @@
 // 源文件：components/learning/HandwritingPad.tsx（网页版，canvas + PointerEvent）。
 // RN 版：react-native-svg + PanResponder 手势采集，坐标仍按 240 见方记录（判分见 handwriting.ts）。
-import React, { useCallback, useRef, useState } from 'react';
+import React, { useCallback, useEffect, useRef, useState } from 'react';
 import { PanResponder, StyleSheet, Text, useWindowDimensions, View, type LayoutChangeEvent } from 'react-native';
 import Svg, { Circle, Line, Path } from 'react-native-svg';
 import type { Point, Stroke } from '@/lib/handwriting';
@@ -31,7 +31,8 @@ export default function HandwritingPad({ strokes, onChange, disabled = false, re
   const strokesRef = useRef(strokes);
   strokesRef.current = strokes;
   const currentStrokeRef = useRef<Stroke | null>(null);
-  currentStrokeRef.current = currentStroke;
+  const disabledRef = useRef(disabled);
+  disabledRef.current = disabled;
   const sizeRef = useRef(SIZE);
   const onWritingChangeRef = useRef(onWritingChange);
   onWritingChangeRef.current = onWritingChange;
@@ -48,42 +49,60 @@ export default function HandwritingPad({ strokes, onChange, disabled = false, re
 
   const finishStroke = useCallback(
     (stroke: Stroke | null) => {
+      currentStrokeRef.current = null;
       if (stroke && stroke.length > 0) onChange([...strokesRef.current, stroke]);
       setCurrentStroke(null);
     },
     [onChange]
   );
+  const finishStrokeRef = useRef(finishStroke);
+  finishStrokeRef.current = finishStroke;
+
+  // 卸载时确保恢复外层 ScrollView 滚动，避免手指未松开就切换模式导致页面锁死
+  useEffect(() => {
+    return () => {
+      onWritingChangeRef.current?.(false);
+    };
+  }, []);
 
   const panResponder = useRef(
     PanResponder.create({
-      onStartShouldSetPanResponder: () => !disabled,
-      onMoveShouldSetPanResponder: () => !disabled,
+      onStartShouldSetPanResponder: () => !disabledRef.current,
+      onMoveShouldSetPanResponder: () => !disabledRef.current,
       // iOS 的 ScrollView 默认回弹，竖向拖动会被它抢走、终止我们的手势（竖笔画丢失）。
       // 不让出手势；外层 ScrollView 也会在写字时 scrollEnabled=false 双保险。
       onPanResponderTerminationRequest: () => false,
       onPanResponderGrant: evt => {
         onWritingChangeRef.current?.(true);
         const { locationX, locationY } = evt.nativeEvent;
-        setCurrentStroke([toPoint(locationX, locationY)]);
+        // 同步写入 ref，不等 React 渲染提交，避免快写「点」笔画时 Release 读到 null 被吞笔
+        const next: Stroke = [toPoint(locationX, locationY)];
+        currentStrokeRef.current = next;
+        setCurrentStroke(next);
       },
       onPanResponderMove: evt => {
         const { locationX, locationY } = evt.nativeEvent;
         const p = toPoint(locationX, locationY);
-        setCurrentStroke(prev => {
-          if (!prev) return [p];
-          const last = prev[prev.length - 1];
-          // 太近的点跳过，减少冗余坐标
-          if (Math.hypot(p[0] - last[0], p[1] - last[1]) < 1.5) return prev;
-          return [...prev, p];
-        });
+        const prev = currentStrokeRef.current;
+        if (!prev) {
+          currentStrokeRef.current = [p];
+          setCurrentStroke([p]);
+          return;
+        }
+        const last = prev[prev.length - 1];
+        // 太近的点跳过，减少冗余坐标
+        if (Math.hypot(p[0] - last[0], p[1] - last[1]) < 1.5) return;
+        const next: Stroke = [...prev, p];
+        currentStrokeRef.current = next;
+        setCurrentStroke(next);
       },
       onPanResponderRelease: () => {
         onWritingChangeRef.current?.(false);
-        finishStroke(currentStrokeRef.current);
+        finishStrokeRef.current(currentStrokeRef.current);
       },
       onPanResponderTerminate: () => {
         onWritingChangeRef.current?.(false);
-        finishStroke(currentStrokeRef.current);
+        finishStrokeRef.current(currentStrokeRef.current);
       },
     })
   ).current;
