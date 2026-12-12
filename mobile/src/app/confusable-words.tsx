@@ -27,7 +27,7 @@ type SaveState = 'saving' | 'saved' | 'failed' | 'stale';
 const newAttemptId = () => Crypto.randomUUID();
 
 /** 辨析题：每题选一次，选完即把题号和所选答案交给后端判分记录（不计入论文表 4.2 的复习次数）。 */
-function ContrastQuiz({ pair }: { pair: ConfusablePair }) {
+function ContrastQuiz({ pair, onReload }: { pair: ConfusablePair; onReload: () => void }) {
   const questions: ContrastQuestion[] = pair.questions ?? [];
   const [picked, setPicked] = useState<Record<number, string>>({});
   const [saved, setSaved] = useState<Record<number, SaveState>>({});
@@ -139,7 +139,12 @@ function ContrastQuiz({ pair }: { pair: ConfusablePair }) {
               )}
               {answered && q.explanation ? <Text style={styles.quizExplanation}>{q.explanation}</Text> : null}
               {saved[i] === 'stale' && (
-                <Text style={styles.textWarning}>This question has been updated. Please reload the page.</Text>
+                <View style={styles.quizFailRow}>
+                  <Text style={[styles.textWarning, styles.flex]}>This question was updated.</Text>
+                  <Pressable style={styles.retryBtn} onPress={onReload} accessibilityRole="button">
+                    <Text style={styles.retryBtnText}>Reload</Text>
+                  </Pressable>
+                </View>
               )}
               {saved[i] === 'failed' && (
                 <View style={styles.quizFailRow}>
@@ -162,7 +167,12 @@ function ContrastQuiz({ pair }: { pair: ConfusablePair }) {
           </View>
         )}
         {anyStale && (
-          <Text style={styles.textWarning}>Some questions have been updated. Please reload the page to try them again.</Text>
+          <View style={styles.quizFailRow}>
+            <Text style={[styles.textWarning, styles.flex]}>Questions were updated. Reload to try again.</Text>
+            <Pressable style={styles.retryBtn} onPress={onReload} accessibilityRole="button">
+              <Text style={styles.retryBtnText}>Reload</Text>
+            </Pressable>
+          </View>
         )}
       </View>
     </View>
@@ -170,7 +180,7 @@ function ContrastQuiz({ pair }: { pair: ConfusablePair }) {
 }
 
 export default function ConfusableWordsPage() {
-  const { session } = useLearningSession();
+  const { session, updateSession } = useLearningSession();
   const { userId } = useLearningContext();
   const { pair: pairParam, from: fromParam, revisit: revisitParam } = useLocalSearchParams<{ pair?: string; from?: string; revisit?: string }>();
   const [pairs, setPairs] = useState<ConfusablePair[]>([]);
@@ -244,14 +254,19 @@ export default function ConfusableWordsPage() {
     if (currentPair) trackEvent('contrast_pair', String(currentPair.id), { revisit });
   }, [currentPair, trackEvent, revisit]);
 
-  // 安卓返回键回上一页（学习流程中回主页）
+  const leaveToHome = useCallback(() => {
+    if (session.reviewMode) updateSession({ reviewMode: null });
+    router.replace('/');
+  }, [session.reviewMode, updateSession]);
+
+  // 安卓返回键回上一页（学习流程中回主页并清掉复习态）
   useEffect(() => {
     const sub = BackHandler.addEventListener('hardwareBackPress', () => {
-      router.replace('/');
+      leaveToHome();
       return true;
     });
     return () => sub.remove();
-  }, []);
+  }, [leaveToHome]);
 
   const showComparison = () => {
     setShowAnswer(true);
@@ -283,17 +298,24 @@ export default function ConfusableWordsPage() {
 
   if (error) {
     return (
-      <Screen center>
-        <Text style={styles.error}>{error}</Text>
-        <SecondaryButton title="Retry" onPress={loadConfusablePairs} style={styles.retryWide} />
+      <Screen>
+        <NavBar title="Easily confused" left={<NavButton label="Home" direction="back" onPress={leaveToHome} />} />
+        <View style={styles.centerPane}>
+          <Text style={styles.error}>{error}</Text>
+          <SecondaryButton title="Retry" onPress={loadConfusablePairs} style={styles.retryWide} />
+        </View>
       </Screen>
     );
   }
 
   if (!currentPair) {
     return (
-      <Screen center>
-        <Text style={styles.muted}>No easily confused words yet</Text>
+      <Screen>
+        <NavBar title="Easily confused" left={<NavButton label="Home" direction="back" onPress={leaveToHome} />} />
+        <View style={styles.centerPane}>
+          <Text style={styles.muted}>No easily confused words yet</Text>
+          <SecondaryButton title="Retry" onPress={loadConfusablePairs} style={styles.retryWide} />
+        </View>
       </Screen>
     );
   }
@@ -304,9 +326,9 @@ export default function ConfusableWordsPage() {
     <Screen>
       <NavBar
         title="Easily confused"
-        left={<NavButton label="Home" direction="back" onPress={() => router.replace('/')} />}
+        left={<NavButton label="Home" direction="back" onPress={leaveToHome} />}
         right={
-          pairs.length > 1 ? (
+          !fromExercise && pairs.length > 1 ? (
             <NavNote accessibilityLabel={`Pair ${currentIndex + 1} of ${pairs.length}`}>
               {currentIndex + 1} of {pairs.length}
             </NavNote>
@@ -318,7 +340,7 @@ export default function ConfusableWordsPage() {
         {/* 两个词并排，同样的白卡、同样的黑字（不用两种颜色区分，免得颜色带上对错的意思） */}
         <View style={styles.compareRow}>
           {words.map((w, i) => (
-            <View key={i} style={styles.wordCard}>
+            <View key={`${currentPair.id}-${i}`} style={styles.wordCard}>
               <View style={styles.wordHanziRow}>
                 <Text style={styles.wordHanzi} numberOfLines={1} adjustsFontSizeToFit minimumFontScale={0.6}>
                   {w.hanzi ?? w.pinyin}
@@ -389,7 +411,7 @@ export default function ConfusableWordsPage() {
               </View>
             ) : null}
 
-            <ContrastQuiz pair={currentPair} />
+            <ContrastQuiz pair={currentPair} onReload={loadConfusablePairs} />
           </>
         )}
 
@@ -443,6 +465,7 @@ const styles = StyleSheet.create({
   muted: { ...textStyle.subheadline, color: ios.secondaryLabel, textAlign: 'center' },
   error: { ...textStyle.subheadline, color: ios.red, textAlign: 'center' },
   retryWide: { alignSelf: 'stretch' },
+  centerPane: { flex: 1, alignItems: 'center', justifyContent: 'center', paddingHorizontal: spacing.xl, gap: spacing.lg },
   content: { paddingHorizontal: spacing.xl, paddingTop: spacing.md, paddingBottom: spacing.xl, gap: spacing.xl },
   section: { gap: spacing.sm },
   card: { backgroundColor: ios.surface, borderRadius: 16, padding: spacing.lg, gap: spacing.md },

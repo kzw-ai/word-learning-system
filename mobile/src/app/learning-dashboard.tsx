@@ -1,10 +1,11 @@
 // 源文件：pages/learning-dashboard.tsx（网页版）。RN 版：跳转用 router.replace。
 import { router } from 'expo-router';
-import { useEffect, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { ActivityIndicator, BackHandler, Pressable, ScrollView, StyleSheet, Text, View } from 'react-native';
 import Icon from '@/components/Icon';
 import NavBar, { NavButton } from '@/components/NavBar';
 import PrimaryButton from '@/components/PrimaryButton';
+import SecondaryButton from '@/components/SecondaryButton';
 import Screen from '@/components/Screen';
 import SectionHeader from '@/components/SectionHeader';
 import { authenticatedFetch, sendRecommendationFeedback } from '@/lib/authClient';
@@ -51,11 +52,15 @@ export default function LearningDashboard() {
   const [error, setError] = useState<string | null>(null);
   const [dashboardData, setDashboardData] = useState<DashboardData | null>(null);
   const [recommendation, setRecommendation] = useState<Recommendation | null>(null);
+  const currentUserRef = useRef(userId);
+  currentUserRef.current = userId;
 
-  const fetchDashboardData = async () => {
+  const fetchDashboardData = async (requestUser = userId) => {
+    if (!requestUser) return;
     try {
-      const response = await authenticatedFetch(`/api/analytics/user/${userId}/dashboard`);
+      const response = await authenticatedFetch(`/api/analytics/user/${requestUser}/dashboard`);
       const result = await response.json();
+      if (currentUserRef.current !== requestUser) return;
       if (response.ok && result.success) {
         setDashboardData(result.data);
       }
@@ -64,27 +69,43 @@ export default function LearningDashboard() {
     }
   };
 
-  const fetchRecommendation = async () => {
+  const fetchRecommendation = async (requestUser = userId) => {
+    if (!requestUser) return;
     try {
       setLoading(true);
-      const response = await authenticatedFetch(`/api/adaptive/recommendation/${userId}`);
+      setError(null);
+      const response = await authenticatedFetch(`/api/adaptive/recommendation/${requestUser}`);
       const result = await response.json();
+      if (currentUserRef.current !== requestUser) return;
       if (response.ok && result.success) {
+        setError(null);
         setRecommendation(result.data);
       } else {
         setError(result.error || 'The service is unavailable');
       }
     } catch {
-      setError('Couldn’t connect. Please try again later.');
+      if (currentUserRef.current === requestUser) {
+        setError('Couldn’t connect. Please try again later.');
+      }
     } finally {
-      setLoading(false);
+      if (currentUserRef.current === requestUser) {
+        setLoading(false);
+      }
     }
+  };
+
+  const reloadAll = () => {
+    fetchDashboardData();
+    fetchRecommendation();
   };
 
   useEffect(() => {
     if (!userId) return;
-    fetchDashboardData();
-    fetchRecommendation();
+    setDashboardData(null);
+    setRecommendation(null);
+    setError(null);
+    fetchDashboardData(userId);
+    fetchRecommendation(userId);
   }, [userId]);
 
   // 安卓返回键回首页
@@ -152,9 +173,12 @@ export default function LearningDashboard() {
         )}
 
         {error && !recommendation && (
-          <View style={styles.errorRow} accessibilityRole="alert">
-            <Icon name="warning" size={17} color={ios.red} />
-            <Text style={styles.errorText}>{error}</Text>
+          <View style={styles.card} accessibilityRole="alert">
+            <View style={styles.errorRow}>
+              <Icon name="warning" size={17} color={ios.red} />
+              <Text style={styles.errorText}>{error}</Text>
+            </View>
+            <SecondaryButton title="Reload" onPress={reloadAll} />
           </View>
         )}
 

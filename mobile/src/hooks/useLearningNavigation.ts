@@ -69,7 +69,9 @@ export const useLearningNavigation = (currentModule: string, { skipCharacter = f
     const fullIndex = (moduleOrder as readonly string[]).indexOf(canonical);
     const before = fullIndex < 0 ? [] : moduleOrder.slice(0, fullIndex).filter(key => order.includes(key));
     const after = fullIndex < 0 ? [] : moduleOrder.slice(fullIndex + 1).filter(key => order.includes(key));
-    const prevKey = before.length > 0 ? before[before.length - 1] : null;
+    // 不允许从字页或单字词的词页右滑退回无参自评页，否则会丢掉当前词并破坏复习模式
+    const rawPrevKey = before.length > 0 ? before[before.length - 1] : null;
+    const prevKey = rawPrevKey === 'entrance' ? null : rawPrevKey;
     const nextKey = after.length > 0 ? after[0] : null;
 
     const toNavigationTarget = (key: string | null): NavigationTarget | null => {

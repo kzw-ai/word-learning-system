@@ -3,6 +3,7 @@ import { StyleSheet, Text, View } from 'react-native';
 import LearningScreen from '@/components/LearningScreen';
 import AudioPlayer from '@/components/AudioPlayer';
 import PrimaryButton from '@/components/PrimaryButton';
+import SecondaryButton from '@/components/SecondaryButton';
 import SectionHeader from '@/components/SectionHeader';
 import { useWordData } from '@/hooks/useWordData';
 import { useLearningContext } from '@/context/LearningContext';
@@ -14,7 +15,7 @@ import { hanzi, ios, pinyinColor, spacing, textStyle } from '@/theme';
 export default function WordLearning() {
   const { userId } = useLearningContext();
   const { session, hydrated, restored, updateSession } = useLearningSession();
-  const { word, loading, error } = useWordData({ initialWordId: session.wordId ?? undefined });
+  const { word, loading, error, refresh } = useWordData({ initialWordId: session.wordId ?? undefined });
   const singleChar = isSingleCharacter(word);
   const { previous, next, goTo } = useLearningNavigation('word', { skipCharacter: singleChar });
 
@@ -44,10 +45,13 @@ export default function WordLearning() {
   };
 
   const body =
-    loading ? (
+    !hydrated || loading ? (
       <Text style={styles.muted}>Loading the word…</Text>
     ) : error || !word ? (
-      <Text style={styles.error}>Couldn’t load the word. Please try again later.</Text>
+      <View style={styles.errorBox}>
+        <Text style={styles.error}>Couldn’t load the word. Please try again later.</Text>
+        <SecondaryButton title="Try again" onPress={refresh} />
+      </View>
     ) : (
       <>
         {/* 汉字是这一页的主角：黑色大字居中，拼音（深灰）和发音紧跟在下面 */}
@@ -88,7 +92,7 @@ export default function WordLearning() {
       </>
     );
 
-  const footer = <PrimaryButton title="Continue" onPress={() => handleNavigate('next')} />;
+  const footer = <PrimaryButton title="Continue" onPress={() => handleNavigate('next')} disabled={!word} />;
 
   return (
     <LearningScreen
@@ -142,7 +146,8 @@ function Definition({ text }: { text: string }) {
 
 const styles = StyleSheet.create({
   muted: { ...textStyle.subheadline, color: ios.secondaryLabel, textAlign: 'center', marginTop: spacing['2xl'] },
-  error: { ...textStyle.subheadline, color: ios.red, textAlign: 'center', marginTop: spacing['2xl'] },
+  error: { ...textStyle.subheadline, color: ios.red, textAlign: 'center' },
+  errorBox: { marginTop: spacing['2xl'], gap: spacing.lg },
   hero: {
     backgroundColor: ios.surface,
     borderRadius: 22,

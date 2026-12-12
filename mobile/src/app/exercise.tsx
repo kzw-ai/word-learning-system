@@ -128,6 +128,9 @@ export default function Exercise() {
   // 学完本词后的小结卡
   const [summary, setSummary] = useState<WordSummary | null>(null);
   const [finishing, setFinishing] = useState(false);
+  const [submitting, setSubmitting] = useState(false);
+  const submittingRef = useRef(false);
+  const pendingRecordRef = useRef<Promise<void>>(Promise.resolve());
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
   // 出错页点「Try again」时加一，重新取题
@@ -189,6 +192,7 @@ export default function Exercise() {
     setSelected('');
     setFillAnswer('');
     setHandStrokes([]);
+    setWriting(false);
     setShowFeedback(false);
     setIsCorrect(false);
     setEliminated([]);
@@ -200,134 +204,149 @@ export default function Exercise() {
   const hasAnswer = isFill ? (isWriting ? handStrokes.length > 0 : fillAnswer.trim().length > 0) : selected.length > 0;
 
   const handleSubmit = async () => {
-    if (!current || !hasAnswer) return;
-    const startTime = tracking.exerciseTimer.startTime;
-    const endTime = new Date();
+    if (!current || !hasAnswer || showFeedback || submittingRef.current) return;
+    submittingRef.current = true;
+    setSubmitting(true);
+    setWriting(false);
+    try {
+      const startTime = tracking.exerciseTimer.startTime;
+      const endTime = new Date();
 
-    let correct = false;
-    let userAnswer = '';
-    let writtenAs = current.correctAnswer;
-    let handwriting: ReturnType<typeof gradeHandwriting> | null = null;
+      let correct = false;
+      let userAnswer = '';
+      let writtenAs = current.correctAnswer;
+      let handwriting: ReturnType<typeof gradeHandwriting> | null = null;
 
-    if (isFill) {
-      if (isWriting) {
-        // 手写：按笔画和答案字的标准笔画配对判分（不限笔顺）
-        const data = await loadCharacterData(current.correctAnswer).catch(() => null);
-        if (!data) {
-          // 取不到笔画数据：回退打字作答
-          setFillMode('type');
-          return;
-        }
-        handwriting = gradeHandwriting(handStrokes, data);
-        const alsoCorrect = current.options ?? [];
-        for (const alt of alsoCorrect) {
-          if (handwriting.correct) break;
-          const altData = await loadCharacterData(alt).catch(() => null);
-          const altResult = altData && gradeHandwriting(handStrokes, altData);
-          if (altResult?.correct) {
-            handwriting = altResult;
-            writtenAs = alt;
+      if (isFill) {
+        if (isWriting) {
+          // 手写：按笔画和答案字的标准笔画配对判分（不限笔顺）
+          const data = await loadCharacterData(current.correctAnswer).catch(() => null);
+          if (!data) {
+            // 取不到笔画数据：回退打字作答
+            setFillMode('type');
+            return;
           }
+          handwriting = gradeHandwriting(handStrokes, data);
+          const alsoCorrect = current.options ?? [];
+          for (const alt of alsoCorrect) {
+            if (handwriting.correct) break;
+            const altData = await loadCharacterData(alt).catch(() => null);
+            const altResult = altData && gradeHandwriting(handStrokes, altData);
+            if (altResult?.correct) {
+              handwriting = altResult;
+              writtenAs = alt;
+            }
+          }
+          correct = handwriting.correct;
+          userAnswer = correct
+            ? writtenAs
+            : `[handwriting ${handwriting.matched}/${handwriting.expected} strokes, ${handwriting.extra} extra]`;
+        } else {
+          userAnswer = fillAnswer.trim();
+          const alsoCorrect = current.options ?? [];
+          correct = [current.correctAnswer, ...alsoCorrect].some(a => normaliseAnswer(userAnswer) === normaliseAnswer(a));
         }
-        correct = handwriting.correct;
-        userAnswer = correct
-          ? writtenAs
-          : `[handwriting ${handwriting.matched}/${handwriting.expected} strokes, ${handwriting.extra} extra]`;
       } else {
-        userAnswer = fillAnswer.trim();
-        const alsoCorrect = current.options ?? [];
-        correct = [current.correctAnswer, ...alsoCorrect].some(a => normaliseAnswer(userAnswer) === normaliseAnswer(a));
+        userAnswer = selected;
+        correct = selected === current.correctAnswer;
       }
-    } else {
-      userAnswer = selected;
-      correct = selected === current.correctAnswer;
-    }
 
-    const attemptCount = (attemptsRef.current[current.id] ?? 0) + 1;
-    attemptsRef.current[current.id] = attemptCount;
+      const attemptCount = (attemptsRef.current[current.id] ?? 0) + 1;
+      attemptsRef.current[current.id] = attemptCount;
 
-    // 记下基础轮每题的首次作答结果（用于小结卡统计首答正确率）
-    if (!isRepeat && firstTryRef.current[current.originIndex] === undefined) {
-      firstTryRef.current[current.originIndex] = correct;
-    }
+      // 记下基础轮每题的首次作答结果（用于小结卡统计首答正确率）
+      if (!isRepeat && firstTryRef.current[current.originIndex] === undefined) {
+        firstTryRef.current[current.originIndex] = correct;
+      }
 
-    // 第一次就答错的题（再练、再选都不算）排进本轮末尾再考一次；再考的题本身不再排队
-    if (!correct && attemptCount === 1 && !isRepeat) {
-      const repeat: RoundQuestion = isFill
-        ? current
-        : { ...current, options: shuffled(current.options) };
-      repeatQueueRef.current = [...repeatQueueRef.current, repeat];
-    }
+      // 第一次就答错的题（再练、再选都不算）排进本轮末尾再考一次；再考的题本身不再排队
+      if (!correct && attemptCount === 1 && !isRepeat) {
+        const repeat: RoundQuestion = isFill
+          ? current
+          : { ...current, options: shuffled(current.options) };
+        repeatQueueRef.current = [...repeatQueueRef.current, repeat];
+      }
 
-    // 选择题第一次选错：先不揭晓，划掉这一项再选一次（剩下至少两项才有得选）
-    const canChooseAgain = !isFill && !correct && eliminated.length === 0 && current.options.length - 1 >= 2;
-    if (canChooseAgain) {
-      hapticWarning();
-      setEliminated([selected]);
-      setSelected('');
-      setStreak(0);
-      setResults(prev => {
-        const next = [...prev];
-        if (next[current.originIndex] === undefined) next[current.originIndex] = false;
-        return next;
-      });
-      tracking.exerciseTimer.startTimer();
-    } else {
-      if (correct) {
-        hapticSuccess();
+      // 选择题第一次选错：先不揭晓，划掉这一项再选一次（剩下至少两项才有得选）
+      const canChooseAgain = !isFill && !correct && eliminated.length === 0 && current.options.length - 1 >= 2;
+      if (canChooseAgain) {
+        hapticWarning();
+        setEliminated([selected]);
+        setSelected('');
+        setStreak(0);
+        setResults(prev => {
+          const next = [...prev];
+          if (next[current.originIndex] === undefined) next[current.originIndex] = false;
+          return next;
+        });
+        tracking.exerciseTimer.startTimer();
       } else {
-        hapticError();
-      }
-      if (handwriting && !correct) {
-        if (handwriting.extra > 0 && handwriting.matched < handwriting.expected) {
-          setHandwritingHint('Check the stroke count and shape.');
-        } else if (handwriting.matched < handwriting.expected) {
-          setHandwritingHint(`Matched ${handwriting.matched} of ${handwriting.expected} strokes.`);
-        } else if (handwriting.extra > 0) {
-          setHandwritingHint('Looks like there are extra strokes.');
+        if (correct) {
+          hapticSuccess();
+        } else {
+          hapticError();
+        }
+        if (handwriting && !correct) {
+          if (handwriting.extra > 0 && handwriting.matched < handwriting.expected) {
+            setHandwritingHint('Check the stroke count and shape.');
+          } else if (handwriting.matched < handwriting.expected) {
+            setHandwritingHint(`Matched ${handwriting.matched} of ${handwriting.expected} strokes.`);
+          } else if (handwriting.extra > 0) {
+            setHandwritingHint('Looks like there are extra strokes.');
+          } else {
+            setHandwritingHint(null);
+          }
         } else {
           setHandwritingHint(null);
         }
-      } else {
-        setHandwritingHint(null);
+        setIsCorrect(correct);
+        setStreak(prev => (correct ? prev + 1 : 0));
+        setResults(prev => {
+          const next = [...prev];
+          // 原轮按首次结果标红/绿；Once more 轮答对后，把对应的红条修成绿条（答错维持红条）
+          if (isRepeat) {
+            if (correct) next[current.originIndex] = true;
+          } else if (next[current.originIndex] === undefined) {
+            next[current.originIndex] = correct;
+          }
+          return next;
+        });
+        setShowFeedback(true);
       }
-      setIsCorrect(correct);
-      setStreak(prev => (correct ? prev + 1 : 0));
-      setResults(prev => {
-        const next = [...prev];
-        // 原轮按首次结果标红/绿；Once more 轮答对后，把对应的红条修成绿条（答错维持红条）
-        if (isRepeat) {
-          if (correct) next[current.originIndex] = true;
-        } else if (next[current.originIndex] === undefined) {
-          next[current.originIndex] = correct;
-        }
-        return next;
+
+      tracking.exerciseTimer.submitAnswer();
+      tracking.trackEvent('exercise_submit', 'exercise', {
+        questionId: current.id,
+        isCorrect: correct,
+        attemptCount,
+        copy: copyMode,
+        repeat: isRepeat,
       });
-      setShowFeedback(true);
+
+      // 把上报挂到 pendingRecordRef 串行队列，最后一题点 Continue 前会 await 它，避免竞态丢记录/漏易混淆词
+      const recordTask = pendingRecordRef.current
+        .then(() =>
+          tracking.trackExercise({
+            questionId: current.id,
+            questionType: current.type,
+            questionContent: current.question,
+            userAnswer,
+            correctAnswer: current.correctAnswer,
+            isCorrect: correct,
+            startTime: startTime ?? new Date(),
+            endTime,
+            hesitationCount: tracking.exerciseTimer.hesitationCount,
+            confidenceLevel: tracking.exerciseTimer.hesitationCount === 0 ? 5 : Math.max(1, 5 - tracking.exerciseTimer.hesitationCount),
+            attemptCount,
+          })
+        )
+        .catch(() => {});
+      pendingRecordRef.current = recordTask;
+      await recordTask;
+    } finally {
+      submittingRef.current = false;
+      setSubmitting(false);
     }
-
-    tracking.exerciseTimer.submitAnswer();
-    await tracking.trackExercise({
-      questionId: current.id,
-      questionType: current.type,
-      questionContent: current.question,
-      userAnswer,
-      correctAnswer: current.correctAnswer,
-      isCorrect: correct,
-      startTime: startTime ?? new Date(),
-      endTime,
-      hesitationCount: tracking.exerciseTimer.hesitationCount,
-      confidenceLevel: tracking.exerciseTimer.hesitationCount === 0 ? 5 : Math.max(1, 5 - tracking.exerciseTimer.hesitationCount),
-      attemptCount,
-    });
-
-    tracking.trackEvent('exercise_submit', 'exercise', {
-      questionId: current.id,
-      isCorrect: correct,
-      attemptCount,
-      copy: copyMode,
-      repeat: isRepeat,
-    });
   };
 
   // 填字题写/打错后照着再写（打）一遍：收起反馈，在题目卡里大号显示答案字作对照
@@ -361,6 +380,8 @@ export default function Exercise() {
     }
 
     setFinishing(true);
+    // 等待所有在途的做题记录写库完成，确保后续查易混淆词解锁、结束会话和查下次复习时间拿到最新状态
+    await pendingRecordRef.current;
     // 主线收尾环节：若本词存在易混淆词，先进入辨析再看学习分析。
     // 必须在 endSession 之前查询并埋点：endSession 会发出最后一批事件并把追踪器标记为已结束。
     let confusablePairId: number | null = null;
@@ -436,7 +457,14 @@ export default function Exercise() {
         <Text style={styles.error}>{error}</Text>
         <PrimaryButton title="Try again" onPress={() => setReloadKey(k => k + 1)} style={styles.wide} />
         {/* 学习步骤之间都是 replace 过来的，栈里没有上一页，router.back() 会点不动 */}
-        <SecondaryButton title="Back to home" onPress={() => router.replace('/')} style={styles.wide} />
+        <SecondaryButton
+          title="Back to home"
+          onPress={() => {
+            if (session.reviewMode) updateSession({ reviewMode: null });
+            router.replace('/');
+          }}
+          style={styles.wide}
+        />
       </Screen>
     );
   }
@@ -630,7 +658,7 @@ export default function Exercise() {
                   <Pressable style={styles.toolBtn} onPress={() => { hapticLight(); setHandStrokes([]); }} disabled={handStrokes.length === 0} accessibilityRole="button" accessibilityState={{ disabled: handStrokes.length === 0 }}>
                     <Text style={[styles.toolText, handStrokes.length === 0 && styles.toolTextDisabled]}>Clear</Text>
                   </Pressable>
-                  <Pressable style={[styles.toolBtn, styles.toolBtnPrimary]} onPress={() => { hapticLight(); setFillMode('type'); }}>
+                  <Pressable style={[styles.toolBtn, styles.toolBtnPrimary]} onPress={() => { hapticLight(); setWriting(false); setFillMode('type'); }}>
                     <Text style={[styles.toolText, styles.toolTextPrimary]}>Type instead</Text>
                   </Pressable>
                 </View>
@@ -813,7 +841,7 @@ export default function Exercise() {
       <KeyboardAvoidingView behavior="padding">
         <View style={styles.footer}>
           {!showFeedback ? (
-            <PrimaryButton title="Check" onPress={handleSubmit} disabled={!hasAnswer} />
+            <PrimaryButton title="Check" onPress={handleSubmit} disabled={!hasAnswer || submitting} loading={submitting} />
           ) : !isCorrect && isFill ? (
             <View style={styles.footerStack}>
               <PrimaryButton title={isWriting ? 'Write it again' : 'Type it again'} onPress={handleCopyAgain} />

@@ -24,9 +24,11 @@ export interface UseWordDataOptions {
 }
 
 export const useWordData = (options: UseWordDataOptions = {}) => {
-  const [wordId, setWordIdState] = useState<number | null>(options.initialWordId ?? null);
+  const initialId = options.initialWordId ?? null;
+  const [wordId, setWordIdState] = useState<number | null>(initialId);
   const [word, setWord] = useState<WordData | null>(null);
-  const [loading, setLoading] = useState<boolean>(false);
+  // 已有目标 wordId 时首帧即视为 loading，避免在 useEffect 启动前短暂闪出红字报错
+  const [loading, setLoading] = useState<boolean>(initialId !== null);
   const [error, setError] = useState<string | null>(null);
   const [requestToken, setRequestToken] = useState(0);
 
@@ -34,7 +36,11 @@ export const useWordData = (options: UseWordDataOptions = {}) => {
   const requestedId = options.initialWordId ?? null;
   useEffect(() => {
     if (requestedId !== null) {
-      setWordIdState(current => (current === requestedId ? current : requestedId));
+      setWordIdState(current => {
+        if (current === requestedId) return current;
+        setLoading(true);
+        return requestedId;
+      });
     }
   }, [requestedId]);
 

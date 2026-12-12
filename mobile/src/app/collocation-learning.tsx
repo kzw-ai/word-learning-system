@@ -3,6 +3,7 @@ import { StyleSheet, Text, View } from 'react-native';
 import LearningScreen from '@/components/LearningScreen';
 import AudioPlayer from '@/components/AudioPlayer';
 import PrimaryButton from '@/components/PrimaryButton';
+import SecondaryButton from '@/components/SecondaryButton';
 import CollocationText, { cleanCollocation } from '@/components/CollocationText';
 import { useWordData } from '@/hooks/useWordData';
 import { useLearningContext } from '@/context/LearningContext';
@@ -14,7 +15,7 @@ import { ios, spacing, textStyle } from '@/theme';
 export default function CollocationLearning() {
   const { userId } = useLearningContext();
   const { session, hydrated, restored, updateSession } = useLearningSession();
-  const { word, loading, error } = useWordData({ initialWordId: session.wordId ?? undefined });
+  const { word, loading, error, refresh } = useWordData({ initialWordId: session.wordId ?? undefined });
   const singleChar = isSingleCharacter(word);
   const { previous, next, goTo } = useLearningNavigation('collocation', { skipCharacter: singleChar });
 
@@ -40,10 +41,13 @@ export default function CollocationLearning() {
   };
 
   const body =
-    loading ? (
+    !hydrated || loading ? (
       <Text style={styles.muted}>Loading collocations…</Text>
     ) : error || !word ? (
-      <Text style={styles.error}>Couldn’t load the word. Please try again later.</Text>
+      <View style={styles.errorBox}>
+        <Text style={styles.error}>Couldn’t load the word. Please try again later.</Text>
+        <SecondaryButton title="Try again" onPress={refresh} />
+      </View>
     ) : word.collocations.length === 0 ? (
       <Text style={styles.muted}>No collocations for this word.</Text>
     ) : (
@@ -63,7 +67,7 @@ export default function CollocationLearning() {
       </>
     );
 
-  const footer = <PrimaryButton title="Continue" onPress={() => handleNavigate('next')} />;
+  const footer = <PrimaryButton title="Continue" onPress={() => handleNavigate('next')} disabled={!word} />;
 
   return (
     <LearningScreen
@@ -88,7 +92,8 @@ export default function CollocationLearning() {
 
 const styles = StyleSheet.create({
   muted: { ...textStyle.subheadline, color: ios.secondaryLabel, textAlign: 'center', marginTop: spacing['2xl'] },
-  error: { ...textStyle.subheadline, color: ios.red, textAlign: 'center', marginTop: spacing['2xl'] },
+  error: { ...textStyle.subheadline, color: ios.red, textAlign: 'center' },
+  errorBox: { marginTop: spacing['2xl'], gap: spacing.lg },
   group: { backgroundColor: ios.surface, borderRadius: 16, paddingLeft: spacing.lg },
   row: { flexDirection: 'row', alignItems: 'center', gap: spacing.md, paddingVertical: spacing.md + 2, paddingRight: spacing.md },
   rowDivider: { borderTopWidth: StyleSheet.hairlineWidth, borderTopColor: ios.separator },

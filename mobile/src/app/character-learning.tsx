@@ -5,6 +5,7 @@ import LearningScreen from '@/components/LearningScreen';
 import StrokeOrderAnimation from '@/components/StrokeOrderAnimation';
 import AudioPlayer from '@/components/AudioPlayer';
 import PrimaryButton from '@/components/PrimaryButton';
+import SecondaryButton from '@/components/SecondaryButton';
 import { useWordData } from '@/hooks/useWordData';
 import { useLearningContext } from '@/context/LearningContext';
 import { useLearningSession } from '@/context/LearningSessionContext';
@@ -15,7 +16,7 @@ import { ios, pinyinColor, spacing, textStyle } from '@/theme';
 export default function CharacterLearning() {
   const { userId } = useLearningContext();
   const { session, hydrated, restored, updateSession } = useLearningSession();
-  const { word, loading, error } = useWordData({ initialWordId: session.wordId ?? undefined });
+  const { word, loading, error, refresh } = useWordData({ initialWordId: session.wordId ?? undefined });
   const singleChar = isSingleCharacter(word);
   const { previous, next, goTo } = useLearningNavigation('character', { skipCharacter: singleChar });
   // 多字词的笔顺动画依次播放：播完第 1 个字再触发第 2 个字
@@ -56,10 +57,13 @@ export default function CharacterLearning() {
   };
 
   const body =
-    loading || singleChar ? (
+    !hydrated || loading || singleChar ? (
       <Text style={styles.muted}>Loading characters…</Text>
     ) : error || !word ? (
-      <Text style={styles.error}>Couldn’t load the word. Please try again later.</Text>
+      <View style={styles.errorBox}>
+        <Text style={styles.error}>Couldn’t load the word. Please try again later.</Text>
+        <SecondaryButton title="Try again" onPress={refresh} />
+      </View>
     ) : (
       <>
         {/* 每个字一张卡：笔顺动画是主角，下面拼音、发音和释义。
@@ -85,7 +89,7 @@ export default function CharacterLearning() {
       </>
     );
 
-  const footer = <PrimaryButton title="Continue" onPress={() => handleNavigate('next')} />;
+  const footer = <PrimaryButton title="Continue" onPress={() => handleNavigate('next')} disabled={!word} />;
 
   return (
     <LearningScreen
@@ -110,7 +114,8 @@ export default function CharacterLearning() {
 
 const styles = StyleSheet.create({
   muted: { ...textStyle.subheadline, color: ios.secondaryLabel, textAlign: 'center', marginTop: spacing['2xl'] },
-  error: { ...textStyle.subheadline, color: ios.red, textAlign: 'center', marginTop: spacing['2xl'] },
+  error: { ...textStyle.subheadline, color: ios.red, textAlign: 'center' },
+  errorBox: { marginTop: spacing['2xl'], gap: spacing.lg },
   card: {
     backgroundColor: ios.surface,
     borderRadius: 22,

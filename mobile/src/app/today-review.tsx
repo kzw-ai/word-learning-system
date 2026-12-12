@@ -57,6 +57,7 @@ export default function TodayReview() {
     if (!requestUser) return;
     try {
       setLoading(true);
+      setError(null);
       setLoadedFor(null);
       setReviews([]);
       // limit 取足：前端还要再滤掉今天复习过的词，后端只给前 N 个的话，排在后面的到期词会被挡住
@@ -64,15 +65,20 @@ export default function TodayReview() {
       const result = await response.json();
       if (currentUserRef.current !== requestUser) return;
       if (response.ok && result.success) {
+        setError(null);
         setReviews(result.data);
         setLoadedFor(requestUser);
       } else {
         setError(result.error || 'The service is unavailable');
       }
     } catch {
-      setError('Couldn’t connect. Please try again later.');
+      if (currentUserRef.current === requestUser) {
+        setError('Couldn’t connect. Please try again later.');
+      }
     } finally {
-      setLoading(false);
+      if (currentUserRef.current === requestUser) {
+        setLoading(false);
+      }
     }
   };
 
