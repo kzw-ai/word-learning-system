@@ -1,5 +1,5 @@
-import { router } from 'expo-router';
-import { useCallback, useEffect } from 'react';
+import { router, useFocusEffect } from 'expo-router';
+import { useCallback } from 'react';
 import { BackHandler, ScrollView, StyleSheet, Text, View } from 'react-native';
 import NavBar, { NavButton } from '@/components/NavBar';
 import Screen from '@/components/Screen';
@@ -15,9 +15,9 @@ const SECTIONS: { title: string; paragraphs: string[] }[] = [
   {
     title: 'Information We Collect',
     paragraphs: [
-      'Guest mode: When you study without signing in, the app generates a random guest identifier stored in secure on-device storage so your progress can be saved and restored.',
-      'Optional account: If you choose to register, we store your username, a salted cryptographic hash of your password, your optional email address, and your optional native language preference.',
-      'Learning records: Words studied, self-check ratings, exercise answers, handwriting practice scores, review schedules, and active study time within the app.',
+      'Guest mode: When you study without signing in, the app generates a random guest identifier stored in local app storage on your device so your progress can be saved and restored until the app is uninstalled.',
+      'Optional account: If you choose to register, we store your username, a salted cryptographic hash of your password, your optional email address, and your native language preference (defaults to English and can be changed during sign-up).',
+      'Learning records: Words studied, self-check ratings, exercise answers, handwriting practice scores, review schedules, active study time, and in-app study interaction events (such as module navigation, foreground/background transitions, and idle intervals).',
     ],
   },
   {
@@ -37,7 +37,7 @@ const SECTIONS: { title: string; paragraphs: string[] }[] = [
   {
     title: 'Storage, Security & Account Deletion',
     paragraphs: [
-      'Authentication tokens and guest identifiers are stored in encrypted on-device storage (iOS Keychain / Android Keystore). Production network requests use HTTPS.',
+      'When you choose to stay signed in, authentication tokens are stored in encrypted on-device storage (iOS Keychain / Android Keystore); otherwise they are kept in memory for the current session only. Guest identifiers and local session mirrors are stored in standard app-private local storage and cleared when the app is uninstalled. Production network requests use HTTPS.',
       'You can permanently delete your account and all associated learning records at any time inside the app under Account → Delete my account.',
     ],
   },
@@ -65,13 +65,15 @@ export default function PrivacyPolicy() {
     }
   }, [canGoBack]);
 
-  useEffect(() => {
-    const sub = BackHandler.addEventListener('hardwareBackPress', () => {
-      handleBack();
-      return true;
-    });
-    return () => sub.remove();
-  }, [handleBack]);
+  useFocusEffect(
+    useCallback(() => {
+      const sub = BackHandler.addEventListener('hardwareBackPress', () => {
+        handleBack();
+        return true;
+      });
+      return () => sub.remove();
+    }, [handleBack])
+  );
 
   return (
     <Screen>

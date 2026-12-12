@@ -16,6 +16,7 @@ jest.mock('../guestIdentity', () => ({
 import * as SecureStore from 'expo-secure-store';
 import { getAuthHeaders, getInMemoryUsername, setInMemorySession } from '../authHeaders';
 import { authenticatedFetch, registerUnauthorizedHandler } from '../authClient';
+import { fetchJson } from '../apiClient';
 import { storedGuestId } from '../guestIdentity';
 
 describe('getAuthHeaders', () => {
@@ -64,6 +65,20 @@ describe('getAuthHeaders', () => {
     try {
       await authenticatedFetch('/api/review/user/u1/due');
       expect(onExpired).toHaveBeenCalledWith('expired_tok');
+    } finally {
+      globalThis.fetch = origFetch;
+    }
+  });
+
+  it('apiClient.fetchJson 收到 401 同样触发过期登录态清理回调', async () => {
+    setInMemorySession('expired_tok2', 'bob');
+    const onExpired = jest.fn();
+    registerUnauthorizedHandler(onExpired);
+    const origFetch = globalThis.fetch;
+    globalThis.fetch = jest.fn().mockResolvedValue({ ok: false, status: 401 }) as any;
+    try {
+      await expect(fetchJson('/words')).rejects.toThrow('401');
+      expect(onExpired).toHaveBeenCalledWith('expired_tok2');
     } finally {
       globalThis.fetch = origFetch;
     }

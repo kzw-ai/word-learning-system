@@ -7,7 +7,7 @@ import type {
   WordResponse,
   WordSummary,
 } from './types';
-import { getAuthHeaders } from './authHeaders';
+import { getAuthHeaders, notifyIfUnauthorized } from './authHeaders';
 
 // 开发期（__DEV__）默认连本地后端（iOS 模拟器 127.0.0.1；安卓模拟器先 adb reverse tcp:5014 tcp:5014）；
 // 正式包默认连线上，避免忘了设 EXPO_PUBLIC_API_BASE_URL 时连到用户手机的本机地址。
@@ -42,13 +42,15 @@ export const buildApiUrl = (path: string) => {
 };
 
 export const fetchJson = async <T>(path: string, init?: RequestInit): Promise<T> => {
+  const headers: Record<string, string> = {
+    ...(await getAuthHeaders()),
+    ...(init?.headers as Record<string, string> | undefined),
+  };
   const response = await fetch(buildApiUrl(path), {
     ...init,
-    headers: {
-      ...(await getAuthHeaders()),
-      ...(init?.headers as Record<string, string> | undefined),
-    },
+    headers,
   });
+  notifyIfUnauthorized(path, headers, response.status);
   if (!response.ok) {
     throw new Error(`Request failed with status ${response.status}`);
   }

@@ -43,13 +43,24 @@ export function FormField({
 }
 
 /** 开关一行（白色圆角条，文字在左、开关在右），代替勾选框。 */
-export function FormSwitch({ label, value, onValueChange }: { label: string; value: boolean; onValueChange: (v: boolean) => void }) {
+export function FormSwitch({
+  label,
+  value,
+  onValueChange,
+  disabled = false,
+}: {
+  label: string;
+  value: boolean;
+  onValueChange: (v: boolean) => void;
+  disabled?: boolean;
+}) {
   return (
     <View style={styles.switchRow}>
       <Text style={styles.switchLabel}>{label}</Text>
       <Switch
         value={value}
         onValueChange={onValueChange}
+        disabled={disabled}
         // 关着的轨道用中灰（白底上看得见；ios.fill 太浅，安卓上几乎看不出有个开关）
         trackColor={{ true: ios.tint, false: '#c7c7cc' }}
         thumbColor="#ffffff"

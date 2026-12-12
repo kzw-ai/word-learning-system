@@ -1,14 +1,9 @@
 // 源文件：src/lib/authClient.ts（网页版）。RN 版：去掉 credentials/keepalive（RN 无 cookie 概念），
 // 其余结构照搬，并增加 401 登录过期全局回调避免凭证失效后静默丢记录。
 import { buildApiUrl } from './apiClient';
-import { getAuthHeaders } from './authHeaders';
+import { getAuthHeaders, notifyIfUnauthorized, registerUnauthorizedHandler } from './authHeaders';
 
-type UnauthorizedHandler = (expiredToken: string) => void;
-let unauthorizedHandler: UnauthorizedHandler | null = null;
-
-export const registerUnauthorizedHandler = (handler: UnauthorizedHandler | null) => {
-  unauthorizedHandler = handler;
-};
+export { registerUnauthorizedHandler };
 
 /** 带认证的 fetch：自动加 X-Session-Token / X-Guest-Id 请求头 */
 export async function authenticatedFetch(
@@ -27,16 +22,7 @@ export async function authenticatedFetch(
     headers,
   });
 
-  // 登录凭证过期（401）：通知 LearningContext 清掉失效 token 并回落访客态（登录/注册/删号页自身处理 401）
-  const sentToken = headers['X-Session-Token'];
-  const isAuthEndpoint =
-    url.startsWith('/api/auth/login') ||
-    url.startsWith('/api/auth/register') ||
-    url.startsWith('/api/auth/logout');
-  if (response.status === 401 && sentToken && !isAuthEndpoint) {
-    unauthorizedHandler?.(sentToken);
-  }
-
+  notifyIfUnauthorized(url, headers, response.status);
   return response;
 }
 

@@ -26,16 +26,18 @@ export default function WordLearning() {
     sessionType: session.reviewMode ? 'review' : 'learning',
     initialLevel: session.vksLevel ?? undefined,
     recommendationId: session.recommendationId ?? undefined,
-    ready: hydrated && restored,
+    ready: hydrated && restored && Boolean(session.wordId),
   });
 
   useEffect(() => {
+    if (!hydrated || !session.wordId) return;
     updateSession({ module: 'word' });
-  }, [updateSession]);
+  }, [hydrated, session.wordId, updateSession]);
 
   useEffect(() => {
-    if (word) updateSession({ wordId: word.id, word: word.hanzi });
-  }, [word, updateSession]);
+    // 仅当返回的词仍与当前会话词一致时补写词形，防止切账号后旧请求污染新用户会话
+    if (word && session.wordId === word.id) updateSession({ wordId: word.id, word: word.hanzi });
+  }, [word, session.wordId, updateSession]);
 
   const handleNavigate = (direction: 'previous' | 'next') => {
     const target = direction === 'previous' ? previous : next;

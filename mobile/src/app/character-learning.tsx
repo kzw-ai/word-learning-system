@@ -33,13 +33,13 @@ export default function CharacterLearning() {
     sessionType: session.reviewMode ? 'review' : 'learning',
     initialLevel: session.vksLevel ?? undefined,
     recommendationId: session.recommendationId ?? undefined,
-    ready: hydrated && restored,
+    ready: hydrated && restored && Boolean(session.wordId),
   });
 
   useEffect(() => {
-    if (singleChar) return;
+    if (singleChar || !hydrated || !session.wordId) return;
     updateSession({ module: 'character' });
-  }, [singleChar, updateSession]);
+  }, [singleChar, hydrated, session.wordId, updateSession]);
 
   // 单字词没有可拆的字，字页和词页内容一样：直接转到词页（同网页版）。自评入口已经这样分流，
   // 这里接住复习列表、看板推荐、恢复上次进度这些直接送进字页的入口；这一轮本来从字页开始的，改记为从词页开始

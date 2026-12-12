@@ -26,7 +26,7 @@ const STEPS = ['Chars', 'Word', 'Phrases', 'Sentences', 'Practice'];
 
 export default function HomeScreen() {
   const { userId } = useLearningContext();
-  const { hydrated, restored, session } = useLearningSession();
+  const { hydrated, restored, serverStateLoaded, session } = useLearningSession();
   const [level, setLevel] = useState<Level>(4);
   const levelTouched = useRef(false);
   // 切换等级立刻保存（同网页版）：只改本地的话，点进看板读到的还是服务器上的旧等级。等它存完再跳转
@@ -36,6 +36,7 @@ export default function HomeScreen() {
   const [lastWord, setLastWord] = useState<{ pinyin: string; definition: string } | null>(null);
   const [overview, setOverview] = useState<DashboardData | null>(null);
   const [dueIds, setDueIds] = useState<number[] | null>(null);
+  const [dueFailed, setDueFailed] = useState(false);
   const compact = useWindowDimensions().height < 700;
 
   // 切换账号 / 退回访客时立刻清掉上一个用户的首页缓存
@@ -44,6 +45,7 @@ export default function HomeScreen() {
     setLastWord(null);
     setOverview(null);
     setDueIds(null);
+    setDueFailed(false);
     setError(false);
   }, [userId]);
 
@@ -61,10 +63,24 @@ export default function HomeScreen() {
           .then(w => alive && setLastWord({ pinyin: w.pinyin, definition: w.definition }))
           .catch(() => {});
       }
+      setDueFailed(false);
       authenticatedFetch(`/api/review/user/${userId}/due?limit=200`)
         .then(r => r.json())
-        .then(result => alive && setDueIds(result?.success ? (result.data as { word_id: number }[]).map(r => r.word_id) : []))
-        .catch(() => alive && setDueIds([]));
+        .then(result => {
+          if (!alive) return;
+          if (result?.success && Array.isArray(result.data)) {
+            setDueFailed(false);
+            setDueIds((result.data as { word_id: number }[]).map(r => r.word_id));
+          } else {
+            setDueFailed(true);
+            setDueIds(null);
+          }
+        })
+        .catch(() => {
+          if (!alive) return;
+          setDueFailed(true);
+          setDueIds(null);
+        });
       authenticatedFetch(`/api/analytics/user/${userId}/dashboard`)
         .then(r => r.json())
         .then(result => {
@@ -126,7 +142,10 @@ export default function HomeScreen() {
     setError(false);
     try {
       if (!(await levelSaved())) return;
-      if (!returning) await saveHskLevel(userId, level);
+      // 仅在访客、服务端状态已明确取回或用户主动切过等级时才写等级，避免老 HSK 3 用户 3 秒恢复超时被默认 HSK 4 覆盖
+      if (!returning && (isGuest || serverStateLoaded || levelTouched.current)) {
+        await saveHskLevel(userId, level);
+      }
       router.replace(returning && hasDue ? '/today-review' : '/word-learning-entrance');
     } catch {
       setError(true);
@@ -201,7 +220,7 @@ export default function HomeScreen() {
               <ListRow
                 icon="review"
                 label="Today’s review"
-                detail={due === null ? undefined : hasDue ? `${due > 99 ? '99+' : due} due` : 'All done'}
+                detail={dueFailed ? 'Tap to check' : due === null ? undefined : hasDue ? `${due > 99 ? '99+' : due} due` : 'All done'}
                 accessibilityLabel={hasDue ? `Today’s review, ${due} due` : 'Today’s review'}
                 onPress={() => router.replace('/today-review')}
               />
@@ -282,8 +301,8 @@ export default function HomeScreen() {
           }
           onPress={handleStart}
           loading={saving}
-          // 等本地与服务端状态恢复完毕再放开主按钮，避免老 HSK 3 用户刚登录时误把等级覆盖成 HSK 4
-          disabled={!hydrated || !restored || (returning && dueIds === null)}
+          // 等本地与服务端状态恢复完毕再放开主按钮；复习接口失败（dueFailed）时放开按钮避免卡死
+          disabled={!hydrated || !restored || (returning && dueIds === null && !dueFailed)}
         />
       </View>
     </Screen>

@@ -56,12 +56,13 @@ export default function SentenceLearning() {
     sessionType: session.reviewMode ? 'review' : 'learning',
     initialLevel: session.vksLevel ?? undefined,
     recommendationId: session.recommendationId ?? undefined,
-    ready: hydrated && restored,
+    ready: hydrated && restored && Boolean(session.wordId),
   });
 
   useEffect(() => {
+    if (!hydrated || !session.wordId) return;
     updateSession({ module: 'sentence' });
-  }, [updateSession]);
+  }, [hydrated, session.wordId, updateSession]);
 
   const handleNavigate = (direction: 'previous' | 'next') => {
     const target = direction === 'previous' ? previous : next;

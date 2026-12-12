@@ -36,3 +36,24 @@ export const getAuthHeaders = async (): Promise<Record<string, string>> => {
   if (guestId) return { 'X-Guest-Id': guestId };
   return {};
 };
+
+type UnauthorizedHandler = (expiredToken: string) => void;
+let unauthorizedHandler: UnauthorizedHandler | null = null;
+
+export const registerUnauthorizedHandler = (handler: UnauthorizedHandler | null) => {
+  unauthorizedHandler = handler;
+};
+
+/** 业务请求携带 X-Session-Token 却收到 401 时，统一通知 LearningContext 清理过期登录态 */
+export const notifyIfUnauthorized = (url: string, headers: Record<string, string>, status: number) => {
+  if (status !== 401) return;
+  const sentToken = headers['X-Session-Token'];
+  if (!sentToken) return;
+  const isAuthEndpoint =
+    url.includes('/api/auth/login') ||
+    url.includes('/api/auth/register') ||
+    url.includes('/api/auth/logout');
+  if (!isAuthEndpoint) {
+    unauthorizedHandler?.(sentToken);
+  }
+};

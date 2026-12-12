@@ -1,6 +1,6 @@
 // 账号页：登录后从这里退出登录 / 删除账号（Apple 5.1.1(v) 要求 App 内可删账号）。
-import { router } from 'expo-router';
-import { useEffect, useState } from 'react';
+import { router, useFocusEffect } from 'expo-router';
+import { useCallback, useEffect, useState } from 'react';
 import { Alert, BackHandler, StyleSheet, Text, View } from 'react-native';
 import { FormError } from '@/components/Form';
 import NavBar, { NavButton } from '@/components/NavBar';
@@ -20,20 +20,21 @@ export default function Account() {
   const [deleting, setDeleting] = useState(false);
   const [deleteError, setDeleteError] = useState<string | null>(null);
 
-  // 未登录访客误入 /account（如深链或凭证过期）时自动转去登录页
-  useEffect(() => {
-    if (userId && userId.startsWith('guest_')) {
-      router.replace('/login');
-    }
-  }, [userId]);
-
-  useEffect(() => {
-    const sub = BackHandler.addEventListener('hardwareBackPress', () => {
-      router.replace('/');
-      return true;
-    });
-    return () => sub.remove();
-  }, []);
+  // 仅在账号页位于栈顶获得焦点时处理访客拦截和实体返回键，避免打开隐私页期间触发 401 时误替换隐私页
+  useFocusEffect(
+    useCallback(() => {
+      if (userId && userId.startsWith('guest_')) {
+        router.replace('/login');
+        return;
+      }
+      const sub = BackHandler.addEventListener('hardwareBackPress', () => {
+        if (signingOut || deleting) return true;
+        router.replace('/');
+        return true;
+      });
+      return () => sub.remove();
+    }, [userId, signingOut, deleting])
+  );
 
   useEffect(() => {
     const mem = getInMemoryUsername();
@@ -62,8 +63,8 @@ export default function Account() {
       const response = await authenticatedFetch('/api/auth/account/delete', { method: 'POST' });
       const result = await response.json();
       if (response.ok && result.success) {
-        // 后端删账号时会一并删 session；清本地凭证、清缓存并轮换新访客 ID，彻底消除删号后残影
-        await clearAuth({ rotateGuest: true, clearLocalUserId: userId });
+        // 后端删账号时会一并删 session；清掉该账号的本地缓存并退回原有独立访客身份（不轮换访客 ID，避免丢失未合并的访客记录）
+        await clearAuth({ clearLocalUserId: userId });
         router.replace('/');
       } else {
         setDeleteError(

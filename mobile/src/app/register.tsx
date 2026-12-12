@@ -1,6 +1,6 @@
 // 源文件：pages/register.tsx（网页版）。RN 版：跳转用 router.replace。
-import { router } from 'expo-router';
-import { useEffect, useState } from 'react';
+import { router, useFocusEffect } from 'expo-router';
+import { useCallback, useEffect, useRef, useState } from 'react';
 import { BackHandler, KeyboardAvoidingView, Pressable, ScrollView, StyleSheet, Text, View } from 'react-native';
 import { FormError, FormField } from '@/components/Form';
 import Icon from '@/components/Icon';
@@ -8,6 +8,7 @@ import NavBar, { NavButton } from '@/components/NavBar';
 import PrimaryButton from '@/components/PrimaryButton';
 import Screen from '@/components/Screen';
 import { authenticatedFetch } from '@/lib/authClient';
+import { getSessionToken } from '@/lib/authHeaders';
 import { resetGuestId, storedGuestId } from '@/lib/guestIdentity';
 import { clearLocalSession } from '@/context/LearningSessionContext';
 import { useLearningContext } from '@/context/LearningContext';
@@ -16,7 +17,7 @@ import { ios, spacing, textStyle, warm } from '@/theme';
 const LANGUAGES = ['English', 'Español', 'Français', 'Deutsch', '日本語', '한국어'];
 
 export default function Register() {
-  const { setUserId } = useLearningContext();
+  const { userId, setUserId } = useLearningContext();
   const [username, setUsername] = useState('');
   const [email, setEmail] = useState('');
   const [password, setPassword] = useState('');
@@ -25,16 +26,31 @@ export default function Register() {
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [success, setSuccess] = useState(false);
+  const submittingRef = useRef(false);
+  const mountedRef = useRef(true);
+  const userIdRef = useRef(userId);
+  userIdRef.current = userId;
 
   useEffect(() => {
-    const sub = BackHandler.addEventListener('hardwareBackPress', () => {
-      router.replace('/');
-      return true;
-    });
-    return () => sub.remove();
+    mountedRef.current = true;
+    return () => {
+      mountedRef.current = false;
+    };
   }, []);
 
+  useFocusEffect(
+    useCallback(() => {
+      const sub = BackHandler.addEventListener('hardwareBackPress', () => {
+        if (submittingRef.current) return true;
+        router.replace('/');
+        return true;
+      });
+      return () => sub.remove();
+    }, [])
+  );
+
   const handleSubmit = async () => {
+    if (submittingRef.current) return;
     setError(null);
     // 客户端验证
     if (password !== confirmPassword) {
@@ -49,7 +65,9 @@ export default function Register() {
       setError('Please enter a username');
       return;
     }
+    submittingRef.current = true;
     setLoading(true);
+    const submittedGuestId = await storedGuestId();
     try {
       // 还没登录：请求头只有 X-Guest-Id，后端据此把访客期间的学习记录并入新账号
       const response = await authenticatedFetch('/api/auth/register', {
@@ -62,27 +80,33 @@ export default function Register() {
         }),
       });
       const result = await response.json();
+      if (!mountedRef.current) return;
       if (result.success) {
-        // 后端已把旧访客记录并入新账号并删除旧访客档：清掉旧访客本地缓存并轮换新访客 ID
-        const mergedGuestId = await storedGuestId();
-        await clearLocalSession(mergedGuestId);
-        const freshGuestId = await resetGuestId();
-        setUserId(freshGuestId);
-        setSuccess(true);
+        // 仅当页面仍挂载、尚未登录且仍为原访客时才清理旧访客缓存并轮换 ID，避免慢请求覆盖已登录账号
+        const activeToken = await getSessionToken();
+        if (submittedGuestId && !activeToken && userIdRef.current === submittedGuestId) {
+          await clearLocalSession(submittedGuestId);
+          const freshGuestId = await resetGuestId();
+          if (mountedRef.current && !(await getSessionToken())) {
+            setUserId(freshGuestId);
+          }
+        }
+        if (mountedRef.current) setSuccess(true);
       } else {
         setError(result.error || 'Sign-up failed');
       }
     } catch {
-      setError('Network error. Please try again later.');
+      if (mountedRef.current) setError('Network error. Please try again later.');
     } finally {
-      setLoading(false);
+      submittingRef.current = false;
+      if (mountedRef.current) setLoading(false);
     }
   };
 
   if (success) {
     return (
       <Screen>
-        <NavBar title="Sign up" left={<NavButton label="Home" direction="back" onPress={() => router.replace('/')} />} />
+        <NavBar title="Sign up" left={<NavButton label="Home" direction="back" disabled={loading} onPress={() => router.replace('/')} />} />
         <View style={[styles.flex, styles.content]}>
           <View style={styles.successCard}>
             {/* 注册成功是成就：暖橙色图标（不用 emoji） */}
@@ -100,7 +124,7 @@ export default function Register() {
 
   return (
     <Screen>
-      <NavBar title="Sign up" left={<NavButton label="Home" direction="back" onPress={() => router.replace('/')} />} />
+      <NavBar title="Sign up" left={<NavButton label="Home" direction="back" disabled={loading} onPress={() => router.replace('/')} />} />
 
       <KeyboardAvoidingView style={styles.flex} behavior="padding">
         <ScrollView style={styles.flex} contentContainerStyle={styles.content} keyboardShouldPersistTaps="handled">
@@ -114,6 +138,7 @@ export default function Register() {
               value={username}
               onChangeText={setUsername}
               placeholder="Username"
+              editable={!loading}
               textContentType="username"
               autoComplete="username"
             />
@@ -122,6 +147,7 @@ export default function Register() {
               value={email}
               onChangeText={setEmail}
               placeholder="Email"
+              editable={!loading}
               keyboardType="email-address"
               textContentType="emailAddress"
               autoComplete="email"
@@ -132,6 +158,7 @@ export default function Register() {
               value={password}
               onChangeText={setPassword}
               placeholder="At least 6 characters"
+              editable={!loading}
               textContentType="newPassword"
               autoComplete="new-password"
             />
@@ -141,6 +168,7 @@ export default function Register() {
               value={confirmPassword}
               onChangeText={setConfirmPassword}
               placeholder="Type the password again"
+              editable={!loading}
               textContentType="newPassword"
               autoComplete="new-password"
             />
@@ -155,6 +183,7 @@ export default function Register() {
                     <Pressable
                       key={lang}
                       style={[styles.langChip, active && styles.langChipActive]}
+                      disabled={loading}
                       onPress={() => setNativeLanguage(lang)}
                       accessibilityRole="radio"
                       accessibilityState={{ selected: active }}
@@ -169,7 +198,7 @@ export default function Register() {
 
           <PrimaryButton title="Sign up" onPress={handleSubmit} loading={loading} />
 
-          <Pressable style={styles.linkBtn} onPress={() => router.replace('/login')} accessibilityRole="link">
+          <Pressable style={styles.linkBtn} disabled={loading} onPress={() => router.replace('/login')} accessibilityRole="link">
             <Text style={styles.linkText}>
               Already have an account? <Text style={styles.linkStrong}>Sign in</Text>
             </Text>
