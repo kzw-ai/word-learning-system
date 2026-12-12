@@ -1,6 +1,6 @@
 // 源文件：hooks/useTimeTracking.ts（网页版）。RN 版：TimeTracker 内部用 AppState，hook 结构照搬。
-import { useCallback, useEffect, useRef, useState } from 'react';
-import { isAuthTransitioning, subscribeAuthTransition } from '@/lib/authHeaders';
+import { useCallback, useEffect, useRef, useState, useSyncExternalStore } from 'react';
+import { getAuthStateSnapshot, subscribeAuthState } from '@/lib/authHeaders';
 import { TimeTracker, type TimeTrackingConfig, type ExerciseData } from '@/lib/timeTracker';
 
 export interface UseTimeTrackingReturn {
@@ -16,15 +16,15 @@ export const useTimeTracking = (config: TimeTrackingConfig): UseTimeTrackingRetu
   const trackerRef = useRef<TimeTracker | null>(null);
   const [isTracking, setIsTracking] = useState(false);
   const [sessionInfo, setSessionInfo] = useState<any>(null);
-  const [authTransitioning, setAuthTransitioning] = useState<boolean>(() => isAuthTransitioning());
+  const { authEpoch, transitioning: authTransitioning } = useSyncExternalStore(
+    subscribeAuthState,
+    getAuthStateSnapshot,
+    getAuthStateSnapshot
+  );
 
   useEffect(() => {
-    setAuthTransitioning(isAuthTransitioning());
-    return subscribeAuthTransition(setAuthTransitioning);
-  }, []);
-
-  useEffect(() => {
-    // 等会话状态水合完毕且认证切换过渡彻底结束再建追踪器，避免幽灵会话或过渡期建出永久禁用的 tracker。
+    // 等会话状态水合完毕且认证切换过渡彻底结束再建追踪器；
+    // 依赖 authEpoch 确保即便 React 批量合并了快速 false->true->false 过渡，旧代次 tracker 也会重建。
     if (config.ready === false || authTransitioning) return;
 
     trackerRef.current = new TimeTracker(config);
@@ -43,7 +43,7 @@ export const useTimeTracking = (config: TimeTrackingConfig): UseTimeTrackingRetu
       setIsTracking(false);
       clearInterval(interval);
     };
-  }, [config.userId, config.wordId, config.sessionKey, config.moduleType, config.sessionType, config.ready, authTransitioning]);
+  }, [config.userId, config.wordId, config.sessionKey, config.moduleType, config.sessionType, config.ready, authTransitioning, authEpoch]);
 
   // 追踪器建好之后档位才到：补写进当前会话。
   useEffect(() => {

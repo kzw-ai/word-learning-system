@@ -19,10 +19,11 @@ import {
   bumpAuthEpoch,
   getAuthEpoch,
   getAuthHeaders,
+  getAuthStateSnapshot,
   getInMemoryUsername,
   isAuthTransitioning,
   setInMemorySession,
-  subscribeAuthTransition,
+  subscribeAuthState,
 } from '../authHeaders';
 import { authenticatedFetch, registerUnauthorizedHandler } from '../authClient';
 import { fetchJson } from '../apiClient';
@@ -177,29 +178,43 @@ describe('getAuthHeaders', () => {
     }
   });
 
-  it('subscribeAuthTransition 仅在 0->1 与 1->0 时通知，重叠过渡不会提前触发 false', () => {
-    const events: boolean[] = [];
-    const unsubscribe = subscribeAuthTransition(state => events.push(state));
+  it('subscribeAuthState 与 getAuthStateSnapshot 在重叠过渡及 epoch 递增时返回稳定快照', () => {
+    const snapshots: { authEpoch: number; transitioning: boolean }[] = [];
+    const before = getAuthStateSnapshot();
+    expect(getAuthStateSnapshot()).toBe(before);
+
+    const unsubscribe = subscribeAuthState(() => {
+      snapshots.push(getAuthStateSnapshot());
+    });
 
     const end1 = beginAuthTransition();
     const end2 = beginAuthTransition();
     expect(isAuthTransitioning()).toBe(true);
-    expect(events).toEqual([true]);
+    expect(snapshots).toHaveLength(2);
+    expect(snapshots[0].transitioning).toBe(true);
+    expect(snapshots[1].transitioning).toBe(true);
+    expect(snapshots[1].authEpoch).toBe(snapshots[0].authEpoch + 1);
 
-    // 第一段结束时第二段仍在进行，不应提前通知 false
+    // 第一段结束时第二段仍在进行，transitioning 仍为 true，但 epoch 递增
     end1();
     expect(isAuthTransitioning()).toBe(true);
-    expect(events).toEqual([true]);
+    expect(snapshots[snapshots.length - 1].transitioning).toBe(true);
 
-    // 全部过渡结束后通知 false，重复调用幂等
+    // 全部过渡结束后 transitioning 变回 false，重复调用幂等不额外通知
     end2();
+    const countAfterEnd2 = snapshots.length;
     end2();
     expect(isAuthTransitioning()).toBe(false);
-    expect(events).toEqual([true, false]);
+    expect(snapshots).toHaveLength(countAfterEnd2);
+    expect(snapshots[snapshots.length - 1].transitioning).toBe(false);
+
+    // 未变更时连续读取快照保持引用一致（符合 useSyncExternalStore 契约）
+    const stable = getAuthStateSnapshot();
+    expect(getAuthStateSnapshot()).toBe(stable);
 
     unsubscribe();
     const end3 = beginAuthTransition();
     end3();
-    expect(events).toEqual([true, false]);
+    expect(snapshots).toHaveLength(countAfterEnd2);
   });
 });

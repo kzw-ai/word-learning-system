@@ -94,6 +94,26 @@ jest.mock('react', () => {
         mockReactState.pendingEffects.push({ slotIndex: idx, fn });
       }
     },
+    useSyncExternalStore: (subscribe: (cb: () => void) => () => void, getSnapshot: () => any) => {
+      const idx = mockReactState.cursor++;
+      if (idx >= mockReactState.slots.length) {
+        const entry = {
+          snapshot: getSnapshot(),
+          cleanup: undefined as (() => void) | undefined,
+        };
+        entry.cleanup = subscribe(() => {
+          const next = getSnapshot();
+          if (!Object.is(entry.snapshot, next)) {
+            entry.snapshot = next;
+            mockReactState.onScheduleRender?.();
+          }
+        });
+        mockReactState.slots[idx] = entry;
+      }
+      const current = getSnapshot();
+      mockReactState.slots[idx].snapshot = current;
+      return current;
+    },
   };
 });
 
@@ -222,6 +242,65 @@ describe('useTimeTracking + LearningContext auth transition recovery', () => {
 
     const recordReqs = requests.filter(r => r.url.endsWith('/api/learning/exercise/record'));
     expect(recordReqs).toHaveLength(2);
+    for (const req of recordReqs) {
+      expect(req.headers['X-Guest-Id']).toBe('guest_G12345678901234');
+      expect(req.body.userId).toBe('guest_G12345678901234');
+    }
+
+    await hookResult.endSession(true);
+  });
+
+  it('React 批量合并快速 false->true->false 清理（同一访客 ID）时，凭 authEpoch 变更仍重建可用 tracker', async () => {
+    const requests: { url: string; headers: Record<string, string>; body: any }[] = [];
+    globalThis.fetch = jest.fn(async (url: string, init?: any) => {
+      requests.push({
+        url: String(url),
+        headers: (init?.headers ?? {}) as Record<string, string>,
+        body: init?.body ? JSON.parse(String(init.body)) : null,
+      });
+      return { ok: true, status: 200, json: async () => ({ success: true }) } as any;
+    }) as any;
+
+    let hookResult!: UseTimeTrackingReturn;
+    let renderDirty = false;
+    const RenderTrackingHook = () => {
+      renderDirty = false;
+      mockReactState.cursor = 0;
+      hookResult = useTimeTracking({
+        userId: 'guest_G12345678901234',
+        wordId: 11,
+        moduleType: 'exercise',
+        sessionType: 'exercise',
+        ready: true,
+      });
+      flushEffects();
+    };
+    // 模拟 React 19 自动批处理：状态变更仅标脏，不在中间帧同步提交，直到整批结束后单次提交渲染
+    mockReactState.onScheduleRender = () => {
+      renderDirty = true;
+    };
+
+    // 访客 G 的 tracker 正常建好并工作
+    setActiveAuthUserId('guest_G12345678901234');
+    RenderTrackingHook();
+    expect(await hookResult.trackExercise(sampleExercise)).toBe(true);
+
+    // 同一访客下触发快速二次清理（false -> true -> false），期间不渲染中间帧
+    const endRapid = beginAuthTransition();
+    endRapid();
+
+    // React 合并为单次提交：transitioning 仍为 false、userId 仍为 guest_G，但 authEpoch 已递增
+    expect(renderDirty).toBe(true);
+    RenderTrackingHook();
+    expect(isAuthTransitioning()).toBe(false);
+
+    // 重建后的 tracker 首次保存与连续重试全部成功
+    expect(await hookResult.trackExercise({ ...sampleExercise, questionId: 'q2' })).toBe(true);
+    expect(await hookResult.trackExercise({ ...sampleExercise, questionId: 'q3' })).toBe(true);
+    expect(await hookResult.trackExercise({ ...sampleExercise, questionId: 'q4' })).toBe(true);
+
+    const recordReqs = requests.filter(r => r.url.endsWith('/api/learning/exercise/record'));
+    expect(recordReqs).toHaveLength(4);
     for (const req of recordReqs) {
       expect(req.headers['X-Guest-Id']).toBe('guest_G12345678901234');
       expect(req.body.userId).toBe('guest_G12345678901234');
