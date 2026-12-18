@@ -5,7 +5,7 @@ import { ArrowLeft, ArrowRight, BookOpen, Lightbulb, ListChecks, PenLine, Search
 import AudioPlayer from '@/components/AudioPlayer';
 import { authenticatedFetch, authenticatedPost } from '@/src/lib/authClient';
 import { afterWordRoute, useLearningSession } from '@/src/context/LearningSessionContext';
-import { useLearningContext } from '@/src/context/LearningContext';
+import { isIdentityCurrent, useLearningContext } from '@/src/context/LearningContext';
 import useTimeTracking from '@/hooks/useTimeTracking';
 
 // 辨析页的英文讲解比学习页长（150–250 个词），两次操作之间最多算 180 秒有效时长（见 utils/activeTime.ts）
@@ -44,7 +44,8 @@ interface ContrastQuestion {
   version: string;
 }
 
-type SaveState = 'saving' | 'saved' | 'failed' | 'stale';
+// locked：两个词还没分别学到位（直接打开了辨析页），后端判了对错但不记这次作答
+type SaveState = 'saving' | 'saved' | 'failed' | 'stale' | 'locked' | 'switched' | 'expired';
 
 // 每次作答一个编号，重试沿用同一个，后端据此去重
 const newAttemptId = () =>
@@ -58,6 +59,8 @@ const newAttemptId = () =>
  */
 function ContrastQuiz({ pair }: { pair: ConfusablePair }) {
   const questions = pair.questions ?? [];
+  // 这组题属于哪个身份（外层按身份和词对给了 key，身份一换就重建）
+  const { userId: ownerUserId } = useLearningContext();
   const [picked, setPicked] = useState<Record<number, string>>({});
   const [saved, setSaved] = useState<Record<number, SaveState>>({});
   // 后端判分结果（对错与正确答案），以它为准；没返回之前先按本地答案显示
@@ -78,6 +81,13 @@ function ContrastQuiz({ pair }: { pair: ConfusablePair }) {
   if (questions.length === 0) return null;
 
   const save = async (index: number, option: string) => {
+    // 只以这组题的主人身份发：别的标签页换了账号或退出以后，共用的凭证当场就变了，本页的身份要等
+    // storage 事件送达才跟上（提示层盖住前还能点）；读不出登录凭证时请求头会退成访客。
+    // 当场读共用存储核对，对不上就不发，请刷新
+    if (!isIdentityCurrent(ownerUserId)) {
+      setSaved(prev => ({ ...prev, [index]: 'switched' }));
+      return;
+    }
     setSaved(prev => ({ ...prev, [index]: 'saving' }));
     try {
       const resp = await authenticatedPost('/api/confusable/exercise/record', {
@@ -93,9 +103,15 @@ function ContrastQuiz({ pair }: { pair: ConfusablePair }) {
         setSaved(prev => ({ ...prev, [index]: 'stale' }));
         return;
       }
+      // 登录凭证在页面开着时失效了（过期、在别的设备上退出）：重试也一样，要刷新重新登录
+      if (resp.status === 401 && result?.code === 'SESSION_EXPIRED') {
+        setSaved(prev => ({ ...prev, [index]: 'expired' }));
+        return;
+      }
+      const locked = resp.status === 403 && result?.code === 'CONTRAST_LOCKED';
       const ok = resp.ok && result?.success;
-      setSaved(prev => ({ ...prev, [index]: ok ? 'saved' : 'failed' }));
-      if (ok && typeof result.is_correct === 'boolean') {
+      setSaved(prev => ({ ...prev, [index]: locked ? 'locked' : ok ? 'saved' : 'failed' }));
+      if ((ok || locked) && typeof result.is_correct === 'boolean') {
         const answer = typeof result.correct_answer === 'string' ? result.correct_answer : questions[index].correct_answer;
         setJudged(prev => ({ ...prev, [index]: { ok: result.is_correct, answer } }));
       }
@@ -117,6 +133,7 @@ function ContrastQuiz({ pair }: { pair: ConfusablePair }) {
   const isRight = (i: number) => judged[i]?.ok ?? picked[i] === answerOf(i);
   const allSaved = questions.every((_, i) => saved[i] === 'saved');
   const anyStale = questions.some((_, i) => saved[i] === 'stale');
+  const anyLocked = questions.some((_, i) => saved[i] === 'locked');
   const correct = questions.filter((_, i) => isRight(i)).length;
 
   return (
@@ -162,6 +179,16 @@ function ContrastQuiz({ pair }: { pair: ConfusablePair }) {
               {saved[i] === 'stale' && (
                 <p className="text-sm mt-1.5 text-amber-700">This question has been updated. Please reload the page.</p>
               )}
+              {saved[i] === 'switched' && (
+                <p className="text-sm mt-1.5 text-amber-700">
+                  You signed in or out in another tab, so this answer wasn&apos;t saved. Reload the page and try again.
+                </p>
+              )}
+              {saved[i] === 'expired' && (
+                <p className="text-sm mt-1.5 text-amber-700">
+                  Your sign-in has expired, so this answer wasn&apos;t saved. Reload the page, sign in, and try again.
+                </p>
+              )}
               {saved[i] === 'failed' && (
                 <div className="flex items-center gap-2 mt-1.5">
                   <p className="text-sm text-amber-700">Your answer wasn&apos;t saved.</p>
@@ -187,6 +214,11 @@ function ContrastQuiz({ pair }: { pair: ConfusablePair }) {
       {anyStale && (
         <p className="text-sm font-semibold text-amber-700 mt-4">
           Some questions have been updated. Please reload the page to try them again.
+        </p>
+      )}
+      {anyLocked && (
+        <p className="text-sm text-slate-600 mt-4">
+          These answers don&apos;t count yet. This check opens after you finish reviewing both words.
         </p>
       )}
     </div>
@@ -423,7 +455,7 @@ export default function ConfusableWordsPage() {
               </div>
             )}
 
-            <ContrastQuiz pair={currentPair} />
+            <ContrastQuiz key={`${userId}-${currentPair.id}`} pair={currentPair} />
           </>
         )}
 
