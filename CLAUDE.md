@@ -12,12 +12,37 @@
 | 服务 | PM2 名称 | 端口 | 启动命令 | 说明 |
 |------|----------|------|----------|------|
 | 前端 | `learn-frontend` | 3002 (内部) | `npm start -- -p 3002` | Next.js 生产模式 |
-| 后端 | `learn-backend` | 5004 | `/home/coder/venvs/learn-backend/bin/python app_phase.py` | Flask API 服务（Python 3.12 虚拟环境，见下） |
+| 后端 | `learn-backend` | 5004 | `exec /home/coder/venvs/learn-backend/bin/gunicorn -c gunicorn.conf.py app_phase:app` | Flask API 服务，gunicorn 单进程 8 线程（Python 3.12 虚拟环境，见下） |
 
-### 后端的 Python
+### 后端的 Python 与 gunicorn
 - 后端用 `/home/coder/venvs/learn-backend` 里的 Python 3.12（uv 装的，不碰系统自带的 3.9）。依赖变了要装进这个环境：
   `/root/.local/bin/uv pip install --python /home/coder/venvs/learn-backend/bin/python -r requirements.txt`
-- 退回系统 Python：`pm2 delete learn-backend && pm2 start /usr/bin/bash --name learn-backend --cwd "/home/coder/word learning system" -- -c "python3 app_phase.py" && pm2 save`
+- 由 gunicorn 跑（2026-12-19 起，此前是 Flask 自带的开发服务器）。参数都在 `gunicorn.conf.py`，改了只需 `pm2 restart learn-backend`。
+  **只能一个工作进程**：登录注册限流和几处缓存在进程内存里，多进程会各数各的；并发靠线程（`threads`）。
+- 访问日志（每个请求一行，含状态码）在 `pm2 logs` 的 out 日志里，gunicorn 自己的启停信息在 error 日志里。
+- 线上进程环境里有 `SECRET_KEY`（和 PM2 里保存的配置一起）。换启动方式只能 `pm2 delete` 再 `pm2 start`，
+  新进程只带执行命令那个 shell 的环境变量，所以**用脚本重建，不要手敲**：
+  ```bash
+  cd "/home/coder/word learning system"
+  scripts/pm2_switch_backend.sh gunicorn   # 换成 gunicorn；换成 Flask 自带服务器：scripts/pm2_switch_backend.sh flask
+  # 外网冒烟、普通 pm2 restart learn-backend 都通过后：
+  pm2 save && scripts/pm2_switch_backend.sh done
+  # 在 done 之前要退回切换前的启动方式（新进程挂了也行），退回后同样要 pm2 save：
+  scripts/pm2_switch_backend.sh restore
+  ```
+  - 脚本把旧进程的启动命令和环境变量（原样，不混进当前 shell 的，不打印值）存进 `~/.learn-backend-switch`
+    （只有 root 能读，`env.json` 里有密钥），用它们重建新进程；删除前对旧进程验收一遍、记下基线。
+    旧进程要是 `bash -c` 直接运行 python 或 gunicorn（命令里不改环境变量、不换目录），否则不处理。
+  - 新进程验收：两个引擎启用、词数和词库内容不变、出题正常、PM2 里的命令和环境变量对、没重启过、gunicorn 正好一个工作进程，
+    再观察 20 秒。不过、或者被 Ctrl-C / kill 打断，就自动用旧命令重建（恢复期间不理会 Ctrl-C / kill）。
+  - 它**不执行 `pm2 save`**。退出码 0 成功；1 失败但已恢复旧命令；2 失败且没恢复成功（排除故障后运行 `restore`）；
+    3 动手前的检查没过，什么都没改。同一时间只能跑一个（锁 `~/.learn-backend-switch.lock`）；
+    上次切换还没 `done` / `restore` 时不会开始新的切换。
+  - 当前进程已经坏了（`done` 之后 gunicorn 起不来之类）要应急换回：`ALLOW_UNHEALTHY=1 scripts/pm2_switch_backend.sh flask`
+    （没有基线可比，只做固定的验收；PM2 里还得有这个进程的记录，errored / stopped 都行，被 `pm2 delete` 掉了就不行）。
+  - 在服务器上用 `setsid nohup` 跑，SSH 断了也不影响，退出码记进日志，看到 `EXIT=0` 才往下做：
+    `(umask 077; setsid nohup bash -c 'scripts/pm2_switch_backend.sh gunicorn; echo "EXIT=$?"' > ~/switch-$(date +%m%d%H%M%S).log 2>&1 < /dev/null &)`
+- `pm2 restart` 会截断正在处理的请求（PM2 默认发 SIGINT，gunicorn 立即退出，以前的 Flask 自带服务器也一样），避开有人在学的时段。
 
 ### 常用操作
 ```bash
@@ -48,11 +73,12 @@ pm2 logs learn-backend --lines 50
 - **3000, 3001**：未使用，访问会 Connection Refused，这是**正常的**
 - **80/443**：Nginx 对外端口
 
-## 已知的正常警告（不需要修复）
+## 启动和构建时的警告
 
-### ⚠️ `自适应引擎模块未找到，将使用简化版本`
-这是后端启动时的**预期行为**。完整的自适应推荐引擎尚未集成，代码中设计了 fallback 机制使用简化版本。
-此警告**不是 Bug，不要尝试修复**。
+### ⚠️ `自适应引擎模块未找到，将使用简化版本`（线上出现就不正常）
+线上跑的是完整的推荐引擎和间隔重复算法（`adaptive_engine.py`，依赖 numpy）。这条警告只在缺依赖的本地环境里算正常；
+**线上出现就是出了问题**（虚拟环境缺包、导入失败），复习会退回固定间隔。部署、重建虚拟环境、换启动方式之后，
+都要确认 `/api/stats` 返回的 `adaptiveEngine` 和 `spacedRepetition` 都是 `true`。
 
 ### ⚠️ `Browserslist: browsers data is X months old`
 这是 Next.js 构建时的兼容性数据提示，不影响构建结果。可忽略。
@@ -109,6 +135,5 @@ word learning system/
 ### 不要做的事情
 - ❌ 不要手动运行 `python3 app_phase.py` 或 `node` 启动服务
 - ❌ 不要修改 `/etc/nginx/` 配置（除非明确被要求）
-- ❌ 不要尝试"修复"自适应引擎警告
 - ❌ 不要在 3001 端口寻找服务或尝试启动服务
 - ❌ 不要安装全局系统包

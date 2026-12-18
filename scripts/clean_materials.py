@@ -23,6 +23,11 @@ import_learning_materials.py 只插入不更新，修好它的解析器并不能
    而且只改论文词库的词：归属四级批次（hsk4_batch_owner）的词由流水线校对，不动
    （「当时 dàngshí」也是合法读音，义为「当即」，不能见到就改）。
 
+归属批次的词（hsk4_batch_owner，三级、四级流水线的素材）以上各条一律不动：它们由流水线校对，
+后端每次启动都按批次素材同步，字、搭配、例句和素材不一致就整组删掉重插。这里改了，同一次启动
+接着就被改回去，下次启动又改，来回往复（「态度」「味道」「行李箱」里读轻声的「度」「道」「李」
+素材本来就不标调，曾被第 3 条当成缺声调，每次启动都改一遍、又被整组重插一遍）。
+
 用法：
     python3 scripts/clean_materials.py --report     # 只看会改什么，不写库
     python3 scripts/clean_materials.py --apply      # 写库
@@ -118,11 +123,15 @@ def _has_tone(text: str | None) -> bool:
 def plan_fixes(conn: sqlite3.Connection) -> list[tuple[str, str, tuple]]:
     """算出要执行的修改：[(说明, SQL, 参数)]。只读，不写库。"""
     fixes: list[tuple[str, str, tuple]] = []
+    tables = {row[0] for row in conn.execute("SELECT name FROM sqlite_master WHERE type = 'table'")}
+    # 归属批次的词由流水线校对、每次启动按素材同步：下面各条都不动它们（见文件开头的说明）
+    batch_words = {r for (r,) in conn.execute("SELECT ref_id FROM hsk4_batch_owner WHERE kind = 'word'")} \
+        if 'hsk4_batch_owner' in tables else set()
 
     # 1. 种子词的无声调拼音
     word_pinyin = {}
     for wid, pinyin in conn.execute('SELECT id, pinyin FROM word'):
-        fixed = SEED_WORD_PINYIN.get(pinyin)
+        fixed = SEED_WORD_PINYIN.get(pinyin) if wid not in batch_words else None
         if fixed:
             fixes.append((f'词 {wid} 拼音 {pinyin} -> {fixed}',
                           'UPDATE word SET pinyin = ? WHERE id = ?', (fixed, wid)))
@@ -133,8 +142,8 @@ def plan_fixes(conn: sqlite3.Connection) -> list[tuple[str, str, tuple]]:
         'SELECT id, word_id, character, pinyin, definition FROM character ORDER BY word_id, id'
     ).fetchall()
     char_pinyin = {}
-    for cid, _wid, char, pinyin, definition in chars:
-        split = split_pinyin_prefix(definition or '')
+    for cid, wid, char, pinyin, definition in chars:
+        split = split_pinyin_prefix(definition or '') if wid not in batch_words else None
         if split and (not pinyin or strip_tones(pinyin) == strip_tones(split[0])):
             new_pinyin, rest = split
             new_def = format_definition(parse_pos_blocks([rest])) or rest
@@ -150,7 +159,7 @@ def plan_fixes(conn: sqlite3.Connection) -> list[tuple[str, str, tuple]]:
         by_word.setdefault(wid, []).append((cid, char))
     for wid, members in by_word.items():
         current = [char_pinyin[cid] for cid, _ in members]
-        if all(_has_tone(p) for p in current) or not _has_tone(word_pinyin.get(wid)):
+        if wid in batch_words or all(_has_tone(p) for p in current) or not _has_tone(word_pinyin.get(wid)):
             continue
         syllables = split_word_pinyin(word_pinyin[wid], len(members))
         if not syllables:
@@ -169,14 +178,12 @@ def plan_fixes(conn: sqlite3.Connection) -> list[tuple[str, str, tuple]]:
     parsed = {w['hanzi']: [c['collocation'] for c in w['collocations']] for w in source_words}
     for cid, wid, text in conn.execute('SELECT id, word_id, collocation FROM collocation'):
         head = hanzi_by_word.get(wid)
-        if not head or head in text:
+        if not head or head in text or wid in batch_words:
             continue
         candidates = [c for c in parsed.get(head, []) if text in c and head in c]
         if len(candidates) == 1:
             fixes.append((f'搭配 {cid}（{head}）{text!r} -> {candidates[0]!r}',
                           'UPDATE collocation SET collocation = ? WHERE id = ?', (candidates[0], cid)))
-
-    tables = {row[0] for row in conn.execute("SELECT name FROM sqlite_master WHERE type = 'table'")}
 
     # 5. 空壳词补入课件素材
     if 'example' in tables:
@@ -184,7 +191,7 @@ def plan_fixes(conn: sqlite3.Connection) -> list[tuple[str, str, tuple]]:
             if not (source['collocations'] or source['examples']):
                 continue
             for wid, hanzi in hanzi_by_word.items():
-                if hanzi != source['hanzi']:
+                if hanzi != source['hanzi'] or wid in batch_words:
                     continue
                 has_material = conn.execute(
                     'SELECT (SELECT COUNT(*) FROM example WHERE word_id = ?) + '
@@ -214,6 +221,8 @@ def plan_fixes(conn: sqlite3.Connection) -> list[tuple[str, str, tuple]]:
         for table, column in references if table in tables
     )
     for wid, pinyin in conn.execute(f'SELECT w.id, w.pinyin FROM word w WHERE {conditions}').fetchall():
+        if wid in batch_words:
+            continue
         if 'adaptive_recommendation' in tables:
             stale = conn.execute('SELECT COUNT(*) FROM adaptive_recommendation WHERE target_word_id = ?',
                                  (wid,)).fetchone()[0]
@@ -223,8 +232,6 @@ def plan_fixes(conn: sqlite3.Connection) -> list[tuple[str, str, tuple]]:
         fixes.append((f'删除孤立词 {wid}（{pinyin}）', 'DELETE FROM word WHERE id = ?', (wid,)))
 
     # 7. 论文课件素材的拼音勘误，只改论文词库的词。字按 id 顺序拼成词（与页面显示一致）
-    batch_words = {r for (r,) in conn.execute("SELECT ref_id FROM hsk4_batch_owner WHERE kind = 'word'")} \
-        if 'hsk4_batch_owner' in tables else set()
     word_chars: dict[int, list[tuple[int, str, str]]] = {}
     for cid, wid, char, pinyin in conn.execute('SELECT id, word_id, character, pinyin FROM character ORDER BY word_id, id'):
         if wid not in batch_words:

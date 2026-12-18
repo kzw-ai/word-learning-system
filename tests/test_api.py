@@ -705,6 +705,23 @@ class TestGuestIdentity:
         mod.initialize_database()
         assert calls == [1]
 
+    def test_startup_syncs_thesis_questions_after_batches(self, app, monkeypatch, capsys):
+        """论文题按汉字找词：放在两级批次导入之后，批次这次才新增的词同一次启动就能配上题
+        （以前在批次之前，要靠 python app_phase.py 跑的第二遍初始化才补上）。
+        归属批次却找不到审核素材的词，启动时报出来"""
+        import app_phase as mod
+        sys.path.insert(0, str(PROJECT_ROOT / 'scripts'))
+        import import_hsk4_batches as imp  # pyrefly: ignore  # 运行时动态路径
+        import parse_answer_decks as decks  # pyrefly: ignore  # 运行时动态路径
+        calls = []
+        monkeypatch.setattr(imp, 'import_into', lambda db, level=4: calls.append(f'HSK{level}') or (0, 0, 0, 0))
+        monkeypatch.setattr(imp, 'import_pairs_into', lambda db, level=4: calls.append(f'HSK{level} pairs') or 0)
+        monkeypatch.setattr(decks, 'import_into', lambda db: calls.append('thesis') or (0, 0, 0, 0))
+        monkeypatch.setattr(imp, 'unsourced_words', lambda db: [(7, '壬癸', '第09批')])
+        mod.initialize_database()
+        assert calls == ['HSK4', 'HSK3', 'HSK4 pairs', 'thesis']
+        assert '有 1 个归属批次的词找不到审核通过的批次素材，不会再同步：壬癸（第09批）' in capsys.readouterr().out
+
     def test_register_merges_guest_data(self, app):
         import sqlite3
         guest = 'guest_' + 'm3rg3m3rg3m3rg3m3rg3'
@@ -2325,6 +2342,69 @@ class TestHsk4BatchImport:
             assert decks == {'HSK4 测试批 戊己', 'HSK3 测试批 庚辛'}
         finally:
             conn.close()
+
+    def test_pairs_whose_words_come_from_later_batches(self, app, tmp_path, monkeypatch):
+        """词对里的词可能是后面的批次、或三级批次才新增的：同一次启动就要导入（以前靠 python app_phase.py
+        跑的第二遍初始化才补上）"""
+        import json
+        sys.path.insert(0, str(PROJECT_ROOT / 'scripts'))
+        import import_hsk4_batches as imp  # pyrefly: ignore  # 运行时动态路径
+        db = app.config['SQLALCHEMY_DATABASE_URI'].replace('sqlite:///', '')
+        hsk4, hsk3 = tmp_path / 'hsk4', tmp_path / 'hsk3'
+        hsk4.mkdir()
+        hsk3.mkdir()
+        monkeypatch.setattr(imp, 'BATCH_DIR', hsk4)
+        monkeypatch.setattr(imp, 'HSK3_BATCH_DIR', hsk3)
+        q = [{'question_type': 'confusable', 'stem': '我 ( ) 。', 'options': ['寅卯', '辰巳'], 'correct_answer': '寅卯'}]
+
+        def pair(a, b):
+            return {'word1': a, 'word2': b, 'reason': 'r', 'difference': 'd', 'examples': 'e', 'tips': 't',
+                    'difficulty_level': 2, 'questions': q, 'word2_level': 4}
+
+        def write(path, name, words, pairs):
+            path.write_text(json.dumps({'batch': name, 'status': imp.APPROVED, 'words': words, 'confusable_pairs': pairs},
+                                       ensure_ascii=False), encoding='utf-8')
+
+        # 四级第01批的词对要用第02批的词；第02批的词对要用三级批次的词
+        write(hsk4 / '第01批.json', '第01批', [self._word('寅卯', '寅卯')], [pair('寅卯', '辰巳')])
+        write(hsk4 / '第02批.json', '第02批', [self._word('辰巳', '辰巳')], [pair('辰巳', '午未')])
+        write(hsk3 / '第01批.json', '第01批', [self._word('午未', '午未')], [])
+        assert imp.import_details(db)['pairs_added'] == 1, '同一等级里后面批次的词：一次导入'
+        assert imp.import_into(db, level=3)[0] == 1
+        assert imp.import_pairs_into(db, level=4) == 1, '三级批次的词进库之后，补上四级的词对'
+        assert imp.import_pairs_into(db, level=4) == 0, '再跑不变'
+
+    def test_owned_words_without_approved_source_are_reported(self, app, tmp_path, monkeypatch):
+        """归属批次的词在审核通过的素材里找不到（素材没传、撤回审核、从批次里删了）：
+        导入不再同步、勘误也不动，启动时要报出来"""
+        import sqlite3
+        sys.path.insert(0, str(PROJECT_ROOT / 'scripts'))
+        import import_hsk4_batches as imp  # pyrefly: ignore  # 运行时动态路径
+        db = app.config['SQLALCHEMY_DATABASE_URI'].replace('sqlite:///', '')
+        hsk4, hsk3 = tmp_path / 'hsk4', tmp_path / 'hsk3'
+        hsk4.mkdir()
+        hsk3.mkdir()
+        monkeypatch.setattr(imp, 'BATCH_DIR', hsk4)
+        monkeypatch.setattr(imp, 'HSK3_BATCH_DIR', hsk3)
+        words = [self._word('壬癸', '壬癸'), self._word('子丑', '子丑')]
+        self._write(hsk4 / '测试批.json', imp.APPROVED, words)
+        assert imp.import_into(db)[0] == 2
+        conn = sqlite3.connect(db)
+        ids = imp.hanzi_map(conn)
+        conn.close()
+        mine = {ids['壬癸'], ids['子丑']}
+
+        def unsourced():
+            return {h for wid, h, batch in imp.unsourced_words(db) if wid in mine}
+
+        assert unsourced() == set()
+        self._write(hsk4 / '测试批.json', imp.APPROVED, words[:1])
+        assert unsourced() == {'子丑'}, '词从批次里删了'
+        self._write(hsk4 / '测试批.json', '待审核', words)
+        assert unsourced() == {'壬癸', '子丑'}, '批次撤回审核'
+        (hsk4 / '测试批.json').unlink()
+        self._write(hsk3 / '测试批.json', imp.APPROVED, words)
+        assert unsourced() == {'壬癸', '子丑'}, '同名的三级批次不是它们的来源'
 
     def test_frequency_tiers_follow_the_word_list(self, app, tmp_path):
         """词频排名、档位和等级按汉字写进词库（批次的词、论文词库的旧词都写），三级、四级两张表都读，

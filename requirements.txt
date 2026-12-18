@@ -2,6 +2,7 @@ Flask>=2.2.0,<3.0
 Flask-Cors>=4.0.0
 Flask-SQLAlchemy>=3.0.0
 Werkzeug>=2.3.0
-gunicorn>=21.0.0
+# 线上实测过的版本（gunicorn.conf.py 里的说明按它写）；升大版本前重新核对
+gunicorn>=27.0.1,<28
 # 推荐引擎和间隔重复算法（adaptive_engine.py）要用；缺了后端会悄悄退回简化版，复习不再按论文排期
 numpy>=1.26
