@@ -182,13 +182,30 @@ export const fetchLearningState = async (userId: string): Promise<LearningStateD
   return result.data;
 };
 
-export const saveLearningState = async (userId: string, state: Partial<LearningStateData>): Promise<void> => {
+/** 这一次保存的来历：记下的时刻（本机 Date.now()）、发出它的来源（这个页面）、它是这个来源的第几次保存 */
+export interface SaveOrigin {
+  recordedAt: number;
+  clientId: string;
+  seq: number;
+}
+
+/** 服务器据 origin 丢掉迟到的旧写入：比库里已存的位置记得还早就不写（不盖掉另一台设备更晚记下的位置）；
+ * 同一个来源的按顺序号定先后。不给 origin 的（清空学习位置）按「刚记下」处理 */
+export const saveLearningState = async (
+  userId: string,
+  state: Partial<LearningStateData>,
+  origin?: SaveOrigin
+): Promise<void> => {
+  // 「多久以前」在发出前一刻才算（请求头是同步读的，下面到 fetch 之间不会停下来）
+  const body = origin
+    ? { ...state, clientId: origin.clientId, seq: origin.seq, ageMs: Math.max(0, Date.now() - origin.recordedAt) }
+    : state;
   await fetchJson<{ success: boolean; error?: string }>(
     `/api/users/${userId}/learning-state`,
     {
       method: 'PUT',
       headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify(state)
+      body: JSON.stringify(body)
     }
   );
 };

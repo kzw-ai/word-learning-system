@@ -14,7 +14,9 @@ import re
 import json
 import random
 import sqlite3
-from sqlalchemy import func, text
+import rate_limit
+import hashlib
+from sqlalchemy import and_, case, func, or_, text
 from sqlalchemy.exc import IntegrityError
 from werkzeug.exceptions import HTTPException
 
@@ -182,6 +184,9 @@ class UserProfile(db.Model):
     # 学习位置最后一次保存的时间（不带时区的 UTC）。两台设备比谁的位置新就看它；不能用 updated_at：
     # 改等级、用户名等档案里的别的字段也会刷新 updated_at，服务器上旧的位置就被当成新的，盖掉本机更新的进度
     learning_state_updated_at = db.Column(db.DateTime)
+    # 这个学习位置是哪个页面（或哪次打开的 App）发来的、是它的第几次保存：同一个来源的保存按顺序号判断先后（见 save_learning_state）
+    learning_state_client = db.Column(db.String(64))
+    learning_state_seq = db.Column(db.Integer)
     created_at = db.Column(db.DateTime, default=datetime.utcnow)
     updated_at = db.Column(db.DateTime, default=datetime.utcnow, onupdate=datetime.utcnow)
 
@@ -1801,6 +1806,10 @@ def get_learning_state(user_id, current_user_id=None, **kwargs):
         return jsonify({'success': False, 'error': str(exc)}), 500
 
 
+# 学习位置写入带的「多久以前记下的」最多认 30 天（再久的按 30 天算）
+LEARNING_STATE_MAX_AGE_MS = 30 * 24 * 3600 * 1000
+
+
 @app.route('/api/users/<user_id>/learning-state', methods=['PUT'])
 @require_authentication(allow_url_param=True)
 def save_learning_state(user_id, current_user_id=None, **kwargs):
@@ -1808,35 +1817,87 @@ def save_learning_state(user_id, current_user_id=None, **kwargs):
     if user_id != current_user_id:
         return jsonify({'success': False, 'error': 'You can only change your own data', 'code': 'PERMISSION_DENIED'}), 403
     try:
-        data = request.get_json()
-        if not data:
+        data = request.get_json(silent=True)
+        if not data or not isinstance(data, dict):
             return jsonify({'success': False, 'error': 'No data provided'}), 400
-        
-        profile = UserProfile.query.filter_by(user_id=user_id).first()
-        if not profile:
-            # 自动创建用户 profile
-            profile = UserProfile(user_id=user_id)
-            db.session.add(profile)
-        
+
+        # 这个位置是客户端多久以前记下的（毫秒）。迟到的旧写入（排在慢请求后面的、手机挂起后才发出的）不能盖掉
+        # 服务器上更晚记下的位置（另一台设备在这期间学的）。传「多久以前」而不是客户端的时刻：设备时钟不准也不影响。
+        # 不带的（部署前还开着的旧页面）按「刚记下」处理，和以前一样直接写
+        now = datetime.utcnow()
+        recorded_at = now
+        age_ms = data.get('ageMs')
+        if isinstance(age_ms, (int, float)) and not isinstance(age_ms, bool) and age_ms == age_ms and age_ms > 0:
+            recorded_at -= timedelta(milliseconds=min(age_ms, LEARNING_STATE_MAX_AGE_MS))
+        # 哪个页面（或这次打开的 App）发的、是它发的第几次。同一个来源的保存本来就逐个发出、按顺序记下：
+        # 只看顺序号，不比时间。不然前一次在网络上走得慢（服务器按到达推算的时刻偏晚），紧接着的下一步反被当成更早的拒掉
+        client_id, seq = data.get('clientId'), data.get('seq')
+        if not (isinstance(client_id, str) and 0 < len(client_id) <= 64 and type(seq) is int and 0 <= seq < 2 ** 53):
+            client_id, seq = None, None
+
+        values = {}
         if 'wordId' in data:
-            profile.current_word_id = data['wordId']
+            values['current_word_id'] = data['wordId']
         if 'word' in data:
-            profile.current_word = data['word']
+            values['current_word'] = data['word']
         if 'module' in data:
-            profile.current_module = data['module']
+            values['current_module'] = data['module']
         if 'vksLevel' in data:
-            profile.current_vks_level = data['vksLevel']
+            values['current_vks_level'] = data['vksLevel']
         # 缺这个字段也当作「没有」：现在的前端每次都带，不带的是部署前还开着的旧页面，
         # 它从今日复习等入口重新开始时不会清掉，沿用会把无关的学习记到旧推荐上。
         # 只存整数；是否属于本人、是否针对这个词，在建学习会话绑定时再校验
         rec_id = data.get('recommendationId')
-        profile.current_recommendation_id = rec_id if type(rec_id) is int else None
-        
-        profile.learning_state_updated_at = datetime.utcnow()
+        values['current_recommendation_id'] = rec_id if type(rec_id) is int else None
+        values['learning_state_client'] = client_id
+        values['learning_state_seq'] = seq
+
+        if not UserProfile.query.filter_by(user_id=user_id).first():
+            # 自动创建用户 profile（同一个人两台设备同时第一次保存时，另一个请求可能抢先建好了）
+            try:
+                db.session.add(UserProfile(user_id=user_id))
+                db.session.commit()
+            except IntegrityError:
+                db.session.rollback()
+
+        # 比较和写入在同一条 UPDATE 里：两个请求同时到达时不会都按旧的时间判断、再一前一后写入
+        P = UserProfile
+        stored = P.learning_state_updated_at
+        # 存着的时间比现在晚很多（旧数据回填时混进了本地时间，差好几个小时）不作数：不然这个账号之后的保存全被拒掉。
+        # 留 10 分钟余量：并发时另一个请求刚写下的时间可能比这个请求进来时的「现在」晚一点，那不是坏数据
+        bad_future = now + timedelta(minutes=10)
+        newer = or_(
+            stored.is_(None),
+            stored > bad_future,
+        )
+        if client_id is not None:
+            same_client = P.learning_state_client == client_id
+            newer = or_(newer,
+                        and_(same_client, P.learning_state_seq < seq),
+                        and_(or_(P.learning_state_client.is_(None), ~same_client), stored <= recorded_at))
+        else:
+            newer = or_(newer, stored <= recorded_at)
+        # 记下的时间每写一次都严格往后走：同一来源按顺序号写入的这一步，推算出的时刻可能不晚于上一步（上一步在路上走得慢、
+        # 推算偏晚）；存成相同或更早的时间的话，已经取到上一步的设备按时间比较（相同也不用）会一直不接受这一步。
+        # 这时存「原来的时间 + 1 毫秒」（客户端按毫秒比较：推算的时刻比原来的晚、但落在同一毫秒里也算），在 SQL 里算，
+        # 格式和 SQLAlchemy 写的一样（6 位小数）
+        values['learning_state_updated_at'] = case(
+            (and_(stored.isnot(None), stored > recorded_at - timedelta(milliseconds=1), stored <= bad_future),
+             func.strftime('%Y-%m-%d %H:%M:%f', stored, '+0.001 seconds').concat('000')),
+            else_=recorded_at.strftime('%Y-%m-%d %H:%M:%S.%f'),
+        )
+        updated = P.query.filter(P.user_id == user_id, newer).update(values, synchronize_session=False)
         db.session.commit()
-        
+        if not updated:
+            return jsonify({
+                'success': True,
+                'applied': False,
+                'message': 'A newer learning position is already saved'
+            })
+
         return jsonify({
             'success': True,
+            'applied': True,
             'message': 'Learning state saved successfully'
         })
     except Exception as exc:
@@ -2012,8 +2073,16 @@ def get_user_dashboard(user_id, current_user_id=None, **kwargs):
             }), 403
         
         time_range = request.args.get('range', 'month')  # week, month, all
-        
-        dashboard_data = generate_dashboard_data(user_id, time_range)
+        # 浏览器、手机的 getTimezoneOffset()（分钟，UTC 减本地时间，北京是 -480）：「今天」按用户的本地日期算，
+        # 不然北京时间早上 8 点前学的都算到前一天。不带或不合法时按 UTC
+        try:
+            tz_offset = int(request.args.get('tzOffset', '0'))
+        except ValueError:
+            tz_offset = 0
+        if not -840 <= tz_offset <= 840:
+            tz_offset = 0
+
+        dashboard_data = generate_dashboard_data(user_id, time_range, tz_offset)
         
         return jsonify({
             'success': True,
@@ -2208,11 +2277,13 @@ def get_simple_due_reviews(user_id, limit):
     finally:
         conn.close()
 
-def generate_dashboard_data(user_id, time_range):
-    """生成dashboard数据"""
+def generate_dashboard_data(user_id, time_range, tz_offset_minutes=0):
+    """生成dashboard数据。tz_offset_minutes：用户的 getTimezoneOffset()，按它把 UTC 时间换成本地日期"""
     conn = get_db_connection()
     cursor = conn.cursor()
-    
+    # 库里的时间都是 UTC；SQLite 的日期修饰符把它挪到用户的本地时间再取日期（北京是 '+480 minutes'）
+    local_shift = f'{-int(tz_offset_minutes):+d} minutes'
+
     try:
         # 时间范围过滤
         if time_range == 'week':
@@ -2265,14 +2336,14 @@ def generate_dashboard_data(user_id, time_range):
         # 学习时间趋势（最近7天）
         cursor.execute("""
             SELECT 
-                DATE(start_time) as date,
+                DATE(start_time, ?) as date,
                 SUM(duration_seconds) as daily_time,
                 COUNT(*) as daily_sessions
             FROM learning_session
             WHERE user_id = ? AND start_time >= datetime('now', '-7 days')
-            GROUP BY DATE(start_time)
+            GROUP BY DATE(start_time, ?)
             ORDER BY date
-        """, (user_id,))
+        """, (local_shift, user_id, local_shift))
         
         daily_stats = cursor.fetchall()
         
@@ -2284,8 +2355,8 @@ def generate_dashboard_data(user_id, time_range):
                 SUM(duration_seconds) as study_time,
                 COUNT(DISTINCT CASE WHEN module_type != 'entrance' THEN word_id END) as words_studied
             FROM learning_session
-            WHERE user_id = ? AND DATE(start_time) = DATE('now')
-        """, (user_id,))
+            WHERE user_id = ? AND DATE(start_time, ?) = DATE('now', ?)
+        """, (user_id, local_shift, local_shift))
         
         today = cursor.fetchone()
         
@@ -2296,8 +2367,8 @@ def generate_dashboard_data(user_id, time_range):
                 AVG(CASE WHEN is_correct = 1 THEN 1.0 ELSE 0.0 END) as accuracy
             FROM exercise_record er
             JOIN learning_session ls ON er.session_id = ls.session_id
-            WHERE ls.user_id = ? AND DATE(er.created_at) = DATE('now')
-        """, (user_id,))
+            WHERE ls.user_id = ? AND DATE(er.created_at, ?) = DATE('now', ?)
+        """, (user_id, local_shift, local_shift))
         
         today_exercises = cursor.fetchone()
         
@@ -2400,7 +2471,13 @@ def merge_guest_into_user(guest_id, user_id):
     learning_event / exercise_record 挂在 session_id 上，随 learning_session 一起转移。
     访客的档案（当前学习位置等）复制到新账号后删除。
     """
-    conn = sqlite3.connect(_db_path, timeout=30)
+    # 连不上库也算「没并过来」：账号已经建好了，不能让注册接口回 503（用户再提交会被告知用户名已占用）。
+    # 等锁最多 5 秒：客户端的注册请求 20 秒超时，等太久的话客户端先放弃，收不到「没并过来」的说明
+    try:
+        conn = sqlite3.connect(_db_path, timeout=5)
+    except sqlite3.Error as e:
+        print(f"⚠️  访客数据合并失败（连不上数据库）: {e}")
+        return None
     try:
         moved = 0
         for table in ('learning_session', 'user_progress', 'adaptive_recommendation',
@@ -2416,6 +2493,8 @@ def merge_guest_into_user(guest_id, user_id):
                 current_vks_level = (SELECT current_vks_level FROM user_profile WHERE user_id = :g),
                 current_recommendation_id = (SELECT current_recommendation_id FROM user_profile WHERE user_id = :g),
                 learning_state_updated_at = (SELECT learning_state_updated_at FROM user_profile WHERE user_id = :g),
+                learning_state_client = (SELECT learning_state_client FROM user_profile WHERE user_id = :g),
+                learning_state_seq = (SELECT learning_state_seq FROM user_profile WHERE user_id = :g),
                 hsk_level = COALESCE((SELECT hsk_level FROM user_profile WHERE user_id = :g), hsk_level)
             WHERE user_id = :u AND EXISTS (SELECT 1 FROM user_profile WHERE user_id = :g)
         """, {'g': guest_id, 'u': user_id})
@@ -2430,13 +2509,68 @@ def merge_guest_into_user(guest_id, user_id):
         conn.close()
 
 
+# 登录、注册的限流（计数在 rate_limit 模块里，进程内存）。一个班的学生可能共用一个出口 IP，
+# 按 IP 的上限放宽些；猜某个账号密码主要靠按账号数的那条拦
+LOGIN_WINDOW_SECONDS = 15 * 60
+LOGIN_FAILURES_PER_ACCOUNT = 10
+LOGIN_FAILURES_PER_IP = 50
+REGISTER_WINDOW_SECONDS = 60 * 60
+REGISTERS_PER_IP = 30
+# 只给本地的浏览器回归测试用（一台机器上注册、登录几百次）。生产环境绝不能设置
+RATE_LIMIT_DISABLED = os.environ.get('DISABLE_AUTH_RATE_LIMIT') == '1'
+
+
+def _client_ip():
+    """真实的客户端 IP。线上前面是 Cloudflare 和 nginx，remote_addr 是 Cloudflare 的节点；
+    CF-Connecting-IP 由 Cloudflare 填写。绕过 Cloudflare 直连源站的请求能伪造它，只影响限流按哪个 IP 数"""
+    cf_ip = request.headers.get('CF-Connecting-IP', '').strip()
+    if cf_ip:
+        return cf_ip
+    forwarded = request.headers.get('X-Forwarded-For', '').split(',')[0].strip()
+    return forwarded or request.remote_addr or 'unknown'
+
+
+def _is_https_request():
+    """浏览器到站点这一段是不是 HTTPS。线上 TLS 在 Cloudflare、nginx 终止，看 nginx 转来的 X-Forwarded-Proto；
+    客户端伪造它最多让 cookie 多带一个 Secure（只在 HTTPS 下发送），不会更不安全。本地开发走 http，不加"""
+    proto = request.headers.get('X-Forwarded-Proto', '').split(',')[0].strip().lower()
+    return request.is_secure or proto == 'https'
+
+
+def _reserve_attempt(checks, window):
+    """先给这次尝试占名额（检查和计数在同一把锁里，并发打进来的请求不会一起越过上限）。
+    返回 (要等的秒数, 记下的时刻)；超了上限时秒数大于 0、什么都不记"""
+    if RATE_LIMIT_DISABLED:
+        return 0, None
+    return rate_limit.reserve(checks, window)
+
+
+def _limit_key(prefix, text):
+    """限流用的键：长输入取摘要，限流表里不长期留着任意长的字符串"""
+    if len(text) <= 64:
+        return f'{prefix}:{text}'
+    return f'{prefix}#' + hashlib.sha256(text.encode('utf-8', 'replace')).hexdigest()
+
+
+def _too_many_attempts(wait_seconds, what):
+    minutes = max(1, (wait_seconds + 59) // 60)
+    response = jsonify({
+        'success': False,
+        'error': f'Too many {what}. Please try again in {minutes} minute{"" if minutes == 1 else "s"}.',
+        'code': 'RATE_LIMITED',
+    })
+    response.status_code = 429
+    response.headers['Retry-After'] = str(wait_seconds)
+    return response
+
+
 @app.route('/api/auth/register', methods=['POST'])
 def register():
     """用户注册"""
     try:
         if not AuthManager:
             return jsonify({'success': False, 'error': 'Accounts are not available'}), 503
-        
+
         auth_manager = AuthManager()
         data = request.get_json(silent=True)
         if not isinstance(data, dict):
@@ -2462,20 +2596,31 @@ def register():
         if not 2 <= len(username) <= 30 or any(unicodedata.category(ch) == 'Cc' for ch in username):
             return jsonify({'success': False, 'error': 'Use 2 to 30 characters for the username'}), 400
         # 邮箱至少要有 @：不然它和用户名分不开，交叉查重时能把别人想用的用户名占掉
-        if email and '@' not in email:
+        if email and ('@' not in email or len(email) > 254):
             return jsonify({'success': False, 'error': 'Enter a valid email address, or leave it empty.'}), 400
         
         # 验证密码强度
         if len(password) < 6:
             return jsonify({'success': False, 'error': 'Use at least 6 characters for the password'}), 400
+        if len(password) > 1024:
+            return jsonify({'success': False, 'error': 'Use at most 1024 characters for the password'}), 400
         
-        # 注册用户
-        result = auth_manager.register_user(
-            username=username,
-            password=password,
-            email=email,
-            native_language=native_language
-        )
+        # 同一个 IP 注册太多次先拒绝一阵。格式不对的不算次数；真去建号的才算，成没成都算（也拦着试探用户名
+        # 是否被占），服务器出错的退还
+        ip_key = _limit_key('register-ip', _client_ip())
+        wait, stamp = _reserve_attempt([(ip_key, REGISTERS_PER_IP)], REGISTER_WINDOW_SECONDS)
+        if wait:
+            return _too_many_attempts(wait, 'sign-ups from this network')
+        try:
+            result = auth_manager.register_user(
+                username=username,
+                password=password,
+                email=email,
+                native_language=native_language
+            )
+        except Exception:
+            rate_limit.release([ip_key], stamp)
+            raise
         
         if result['success']:
             # 先以访客身份学习、后注册的学习者，进度并入新账号
@@ -2495,7 +2640,10 @@ def register():
             })
         else:
             return jsonify({'success': False, 'error': result['message']}), 400
-            
+
+    except sqlite3.Error as e:
+        print(f"⚠️  注册接口数据库出错: {e}")
+        return _auth_backend_unavailable(e)
     except Exception as e:
         # 异常原文可能带表名、路径，只记日志
         print(f"⚠️  注册接口出错: {e}")
@@ -2510,18 +2658,43 @@ def login():
             return jsonify({'success': False, 'error': 'Accounts are not available'}), 503
         
         auth_manager = AuthManager()
-        data = request.get_json()
+        data = request.get_json(silent=True)
+        if not isinstance(data, dict):
+            return jsonify({'success': False, 'error': 'Please enter a username and password'}), 400
         username = data.get('username')
         password = data.get('password')
         remember_me = data.get('remember_me', False)
-        
-        if not username or not password:
+
+        if not isinstance(username, str) or not isinstance(password, str) or not username.strip() or not password:
             return jsonify({'success': False, 'error': 'Please enter a username and password'}), 400
-        
-        # 执行登录
-        result = auth_manager.login(username, password)
-        
+        # 用户名最长 30、邮箱最长 254（注册时的规定）；超长的输入不去查库、算哈希
+        if len(username) > 254 or len(password) > 1024:
+            return jsonify({'success': False, 'error': 'Wrong username or password'}), 401
+
+        # 输错太多次先拒绝一阵：同一个账号、同一个 IP 各数各的。账号按登录名实际对上的 user_id 数
+        # （用户名和邮箱登的是同一个账号就算一份；大小写不同的两个账号各算各的），对不上任何账号的按输入本身数。
+        # 先占名额再核对密码：并发打进来的一批请求不会一起越过上限；拒绝期间密码对了也不放行，不然挡不住猜密码
+        matched = auth_manager.matching_user_ids(username)
+        account_keys = [_limit_key('login-user', uid) for uid in matched] or [_limit_key('login-unknown', username)]
+        ip_key = _limit_key('login-ip', _client_ip())
+        all_keys = account_keys + [ip_key]
+        wait, stamp = _reserve_attempt(
+            [(key, LOGIN_FAILURES_PER_ACCOUNT) for key in account_keys] + [(ip_key, LOGIN_FAILURES_PER_IP)],
+            LOGIN_WINDOW_SECONDS)
+        if wait:
+            return _too_many_attempts(wait, 'sign-in attempts')
+
+        # 执行登录。服务器出错不算这次（退还名额）；密码不对的就留着，算一次输错
+        try:
+            result = auth_manager.login(username, password)
+        except Exception:
+            rate_limit.release(all_keys, stamp)
+            raise
+
         if result['success']:
+            # 登上了：这个账号的失败次数清零，这次也不算进 IP 的次数
+            rate_limit.release(all_keys, stamp)
+            rate_limit.clear(_limit_key('login-user', result['user_id']))
             # 创建响应
             response = make_response(jsonify({
                 'success': True,
@@ -2541,15 +2714,21 @@ def login():
                 result['session_token'],  # pyrefly: ignore  # 运行时必为 str
                 max_age=max_age,
                 httponly=True,
-                samesite='Lax'
+                samesite='Lax',
+                secure=_is_https_request(),
             )
-            
+
             return response
         else:
             return jsonify({'success': False, 'error': result['message']}), 401
-            
+
+    except sqlite3.Error as e:
+        print(f"⚠️  登录接口读写认证库出错: {e}")
+        return _auth_backend_unavailable(e)
     except Exception as e:
-        return jsonify({'success': False, 'error': str(e)}), 500
+        # 异常原文可能带表名、路径，只记日志
+        print(f"⚠️  登录接口出错: {e}")
+        return jsonify({'success': False, 'error': 'Sign-in failed. Please try again.'}), 500
 
 
 def _clear_session_cookie_unless_replaced(response, ended_token, auth_manager):
@@ -2563,7 +2742,7 @@ def _clear_session_cookie_unless_replaced(response, ended_token, auth_manager):
                 return
         except sqlite3.Error:
             return
-    response.set_cookie('session_token', '', max_age=0)
+    response.set_cookie('session_token', '', max_age=0, httponly=True, samesite='Lax', secure=_is_https_request())
 
 
 @app.route('/api/auth/logout', methods=['POST'])
@@ -2777,6 +2956,8 @@ def ensure_user_profile_columns(db_path=None):
         'current_recommendation_id': 'INTEGER',
         'hsk_level': 'INTEGER',
         'learning_state_updated_at': 'DATETIME',
+        'learning_state_client': 'VARCHAR(64)',
+        'learning_state_seq': 'INTEGER',
     }
     try:
         conn = sqlite3.connect(db_path or _db_path, timeout=30, isolation_level=None)

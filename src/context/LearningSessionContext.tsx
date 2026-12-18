@@ -174,6 +174,12 @@ export const LearningSessionProvider: React.FC<React.PropsWithChildren<{}>> = ({
   const serverMergedRef = useRef<{ state: LearningSessionState; guardId: number } | null>(null);
   const serverStateLoaded = Boolean(userId) && serverStateFor === userId;
   const saveTimerRef = useRef<TimerRef>(null);
+  // 防抖中、还没发出的那次保存（见 syncToBackend）：页面切到后台时立刻发出
+  const pendingSaveRef = useRef<(() => void) | null>(null);
+  // 这个页面是哪个来源、记下了第几次保存：服务器按顺序号定同一来源的先后（见 saveLearningState）
+  const clientIdRef = useRef('');
+  if (!clientIdRef.current) clientIdRef.current = `${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 12)}`;
+  const saveSeqRef = useRef(0);
   // 学习状态的 PUT 逐个发：已发出的旧请求晚到时不能覆盖之后的新状态
   const saveChainRef = useRef<Promise<void>>(Promise.resolve());
   const userIdRef = useRef(userId);
@@ -183,7 +189,8 @@ export const LearningSessionProvider: React.FC<React.PropsWithChildren<{}>> = ({
   const studyingRef = useRef<{ owner: object | null; wordId: number; keepWhenHidden?: () => boolean; until: number } | null>(null);
   // 因为用户正在学而暂不采用的服务器位置：用户离开学习页（交接时间过了没人接手）以后再按时间比较一次。
   // 学的过程中本机记了新位置，本地的时间就比它新，不会再用；只是练了默认词、什么都没记的，离开后用回服务器上的
-  const pendingServerRef = useRef<{ userId: string; state: ServerLearningState } | null>(null);
+  // away：页面在后台超过宽限时间时取到、先存着的（见取位置的 effect）
+  const pendingServerRef = useRef<{ userId: string; state: ServerLearningState; away?: boolean } | null>(null);
   const releaseTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   // 页面从什么时候起在后台（在前台时为 null）。切走不久的还算在学，见 HIDDEN_GRACE_MS
   const hiddenAtRef = useRef<number | null>(null);
@@ -199,6 +206,8 @@ export const LearningSessionProvider: React.FC<React.PropsWithChildren<{}>> = ({
   const guardIdRef = useRef(0);
   // 挂着的「不在学」页面数（首页、看板、复习列表）。离开学习页回到这些页面时，交接时间不用再等
   const notStudyingPagesRef = useRef(0);
+  // 离开超过宽限时间再回来时重取服务器位置（由取位置的 effect 提供，见下）
+  const resyncRef = useRef<(() => void) | null>(null);
 
   // 此刻算不算有人在本机学：交接时间过了不算；页面不在前台不算（切走以后，另一台设备上学的才是新的），
   // 练习页有作答没存上时例外（换词会把它们丢掉）
@@ -224,7 +233,8 @@ export const LearningSessionProvider: React.FC<React.PropsWithChildren<{}>> = ({
 
   // 把取回的服务器位置并进这个身份的学习位置：与「当前」会话比较，而不是请求发出时的快照：请求较慢时用户可能已经
   // 开始了新的学习或复习，旧响应不能把它覆盖回去
-  const applyServerState = useCallback((uid: string, serverState: ServerLearningState, retried: boolean) => {
+  // fromFetch：这是刚取回来的（false 是早先暂存、现在才拿出来比较的那份）
+  const applyServerState = useCallback((uid: string, serverState: ServerLearningState, retried: boolean, fromFetch = true) => {
     const serverTime = serverState.lastUpdated ? new Date(serverState.lastUpdated).getTime() : 0;
     // 下面这些不看 prev，在更新函数外先定下来（更新函数可能被执行不止一次，里面写了存储，再读会读到自己写的）
     // 本机的时间也看共用存储里的：同一账号的另一个标签页可能刚记了更新的位置（这一页的内存里还是旧的）
@@ -236,8 +246,9 @@ export const LearningSessionProvider: React.FC<React.PropsWithChildren<{}>> = ({
     // 不然这一页随后补记的步骤按补记那一刻算时间，会盖过那台设备更晚的进度
     const hiddenAt = typeof document !== 'undefined' && document.visibilityState !== 'visible' ? hiddenAtRef.current : null;
     if (studying && !studying.keepWhenHidden?.() && hiddenAt !== null && serverTime > hiddenAt) studying = null;
-    // 回来以后等的就是这一次取到的：用过就结束（之后到的按平常算）
-    resumedUntilRef.current = 0;
+    // 回来以后等的就是这一次取到的：用过就结束（之后到的按平常算）。回来那一刻拿出来比较的暂存旧位置不算：
+    // 它关了窗口的话，随后重取到的另一台设备的新位置就被当成「正在学」而存起来，不采用
+    if (fromFetch) resumedUntilRef.current = 0;
     setSession(prev => {
       const localTime = prev.lastUpdated ? new Date(prev.lastUpdated).getTime() : 0;
       if (serverTime <= Math.max(localTime, storedTime)) {
@@ -295,6 +306,7 @@ export const LearningSessionProvider: React.FC<React.PropsWithChildren<{}>> = ({
       clearTimeout(saveTimerRef.current);
       saveTimerRef.current = null;
     }
+    pendingSaveRef.current = null;
   }, [userId]);
 
   // Load from localStorage on user switch, then async-fetch from backend
@@ -343,15 +355,28 @@ export const LearningSessionProvider: React.FC<React.PropsWithChildren<{}>> = ({
     let loading = false;
     // 请求在途时又该取了（联网、回到前台）：等它结束，失败的话马上再取一次，不等退避
     let again = false;
+    // 取到过以后，离开超过宽限时间又回来而再取的（见 resync）
+    let resyncing = false;
+    // 取到了就不再取，除非离开一阵回来（resync）。监听一直挂着：重取失败以后，联网、回前台照样立刻再取
+    let loaded = false;
+    // 这一次回前台已经发过请求了（切到后台时复位）：同一次回前台的另一个触发（两个 visibilitychange 监听各触发一次）
+    // 不再发，也不算「又该取了」，不然那个请求一失败就马上连发第二次、退避还跳一级（同 App）
+    let returnFetched = false;
+    // 离开一阵回来时，在途的是离开前发出的请求：它取到的可能是离开期间的旧位置，成功了也要再取一次（见 resync）
+    let refetchAfter = false;
+    // 回前台时有请求在途（离开前发出的），这次回来就等它：它结束后马上再取的那一次算这次回来发的（切到后台时复位）
+    let returnWaiting = false;
 
     const scheduleRetry = () => {
       failures += 1;
-      retryTimer = setTimeout(load, Math.min(60_000, 5_000 * 2 ** (failures - 1)));
+      retryTimer = setTimeout(() => load(), Math.min(60_000, 5_000 * 2 ** (failures - 1)));
     };
-    const load = () => {
-      if (cancelled) return;
+    const load = (fromReturn = false) => {
+      if (cancelled || loaded) return;
+      if (fromReturn && returnFetched) return;
       if (loading) {
         again = true;
+        if (fromReturn) returnWaiting = true;
         return;
       }
       // 共用凭证代表的已经不是这个身份（别的标签页换了号，本页盖着提示层）：请求会带着别人的凭证，后端只会拒绝。
@@ -362,28 +387,54 @@ export const LearningSessionProvider: React.FC<React.PropsWithChildren<{}>> = ({
         return;
       }
       loading = true;
-      // 失败过以后重取到的：这时可能已经过了好一阵，用户在本机学着本地的那个词
-      const retried = failures > 0;
+      if (fromReturn) returnFetched = true;
+      // 失败过以后重取到的、离开一阵回来再取的：这时可能已经过了好一阵，用户在本机学着本地的那个词
+      const retried = failures > 0 || resyncing;
       if (retryTimer) {
         clearTimeout(retryTimer);
         retryTimer = null;
       }
       let failed = false;
+      let refetch = false;
       fetchLearningState(userId)
         .then(serverState => {
           // 请求期间换了身份或这一轮已作废：这是别人的、或上一轮的数据，丢弃
           if (cancelled || userIdRef.current !== userId) return;
+          // 离开前发出、回来以后才到的：是离开期间的旧快照，不用，接着再取一次（同 App）。用了的话可能先把页面带走，
+          // 随后取到的新位置反而跟不过去；还没取到过的，也不能凭它就当作取到了（见下）
+          const stale = refetchAfter;
+          refetchAfter = false;
           again = false;
+          resyncing = stale;
+          loaded = !stale;
+          refetch = stale;
+          // 退避从头算：之后离开一阵回来再取失败时，等 5 秒而不是接着上次的 40、60 秒
+          failures = 0;
+          // 各页要等取到了才记学习位置：旧的这份不算，提前放开的话，页面按「现在」记下本机这一步，随后重取到的
+          // 另一台设备的位置反而显得旧、被丢掉
+          if (stale) return;
+          // 先前暂存的服务器位置作废：服务器上的位置只往前走，刚取到的不会比它旧（这一份是否暂存，下面重新判断）
+          if (pendingServerRef.current?.userId === userId) pendingServerRef.current = null;
           setServerStateFor(userId);
-          window.removeEventListener('online', load);
-          document.removeEventListener('visibilitychange', loadWhenVisible);
           if (!serverState || (!serverState.wordId && !serverState.module)) {
             return; // Server has no data, keep local
+          }
+          // 页面在后台已经超过宽限时间（退避重试、联网时取到的）：回来时一定会重取（见回前台的处理），这一份先存着、
+          // 不并进来。并进来会在后台就把页面带走（例如带去看板），回来以后重取到的最新位置反而跟不过去（跟随只从
+          // 学习步骤页发生；同宽限定时器、同 App）。重取到了以新的为准；没取到就留着，离开学习页时照旧再比较。
+          // 这期间这一页自动补记的步骤只记本机（见 updateSession）。页面上有会丢的东西的照旧（下面也是先存着、不跳）；
+          // 停在首页、看板这类不在学的页面上的也照旧并进来（这些页面不跟着跳，见 useFollowServerMove）
+          const hiddenAt = document.visibilityState !== 'visible' ? hiddenAtRef.current : null;
+          if (hiddenAt !== null && Date.now() - hiddenAt > HIDDEN_GRACE_MS && notStudyingPagesRef.current === 0 && !protectedStudy()) {
+            pendingServerRef.current = { userId, state: serverState, away: true };
+            return;
           }
           applyServerState(userId, serverState, retried);
         })
         .catch(err => {
           if (cancelled) return;
+          // 失败了：下面马上再取或按退避再取，取到的都是回来以后的
+          refetchAfter = false;
           console.warn('Failed to fetch learning state from server:', err);
           failed = true;
         })
@@ -391,42 +442,83 @@ export const LearningSessionProvider: React.FC<React.PropsWithChildren<{}>> = ({
           loading = false;
           clearTimeout(restoreTimer);
           finishRestore();
-          if (!failed || cancelled) return;
+          if (cancelled) return;
+          // 马上再取的：这次回来等的就是它的话，算这次回来发的（同一次回来的另一个触发不再发）
+          const asReturn = returnWaiting;
+          returnWaiting = false;
+          if (refetch) {
+            load(asReturn);
+            return;
+          }
+          if (!failed) return;
           if (again) {
             again = false;
             failures += 1;
-            load();
+            load(asReturn);
           } else {
             scheduleRetry();
           }
         });
     };
-    // 回到前台也立刻再取（同 App 回前台）：离开的这段时间里另一台设备可能学了别的，不等退避的定时器
+    // 联网、回到前台都立刻再取（没取到时；同 App 回前台）：不等退避的定时器
+    const loadWhenOnline = () => load();
     const loadWhenVisible = () => {
-      if (document.visibilityState === 'visible') load();
+      if (document.visibilityState === 'visible') load(true);
+      // 又切走了：下一次回前台是另一回事
+      else {
+        returnFetched = false;
+        returnWaiting = false;
+      }
     };
-    window.addEventListener('online', load);
+    window.addEventListener('online', loadWhenOnline);
     document.addEventListener('visibilitychange', loadWhenVisible);
+    // 已经取到过的，离开超过宽限时间再回来也再取一次：离开的这段时间里另一台设备可能学了别的。按重取处理：
+    // 页面上有会丢的东西就先存着，其余按时间比较（同 App）。取到就停；失败了照常退避重试
+    const resync = () => {
+      if (cancelled) return;
+      // 在途的是离开前发出的（这次回来还没发过）：它结束后再取一次
+      if (loading && !returnFetched) refetchAfter = true;
+      if (loaded) {
+        loaded = false;
+        resyncing = true;
+      }
+      load(true);
+    };
+    resyncRef.current = resync;
     load();
     return () => {
       cancelled = true;
       clearTimeout(restoreTimer);
       if (retryTimer) clearTimeout(retryTimer);
-      window.removeEventListener('online', load);
+      window.removeEventListener('online', loadWhenOnline);
       document.removeEventListener('visibilitychange', loadWhenVisible);
+      if (resyncRef.current === resync) resyncRef.current = null;
     };
-  }, [userId, applyServerState]);
+  }, [userId, applyServerState, protectedStudy]);
 
   // Debounced save to backend
   const syncToBackend = useCallback((state: LearningSessionState) => {
     if (saveTimerRef.current) {
       clearTimeout(saveTimerRef.current);
+      saveTimerRef.current = null;
     }
     // 入队时就定下身份：若等到触发时再读，1 秒内切换了身份，旧身份的学习位置
     // 就会写到新身份名下
     const uid = userIdRef.current;
     if (!uid) return;
-    saveTimerRef.current = setTimeout(() => {
+    // 这个位置记下的时刻和顺序号：真正发出时告诉服务器它是多久以前、第几次记下的。排在慢请求后面、或手机挂起后才发出的，
+    // 服务器上已经有另一台设备更晚记下的位置就不写，免得旧位置盖掉新进度
+    const recordedAt = Date.now();
+    saveSeqRef.current += 1;
+    const origin = { recordedAt, clientId: clientIdRef.current, seq: saveSeqRef.current };
+    const send = () => {
+      // 已经发过，或被之后的保存取代了
+      if (pendingSaveRef.current !== send) return;
+      pendingSaveRef.current = null;
+      if (saveTimerRef.current) {
+        clearTimeout(saveTimerRef.current);
+        saveTimerRef.current = null;
+      }
       // 共用凭证代表的已经不是这个身份（别的标签页换了账号）：请求会带着那个账号的凭证，后端也会拒绝，不发。
       // 排在前一个保存后面的，真正发出前再核对一次：排队期间也可能换了
       if (!isIdentityCurrent(uid)) return;
@@ -438,12 +530,20 @@ export const LearningSessionProvider: React.FC<React.PropsWithChildren<{}>> = ({
           module: state.module,
           vksLevel: state.vksLevel,
           recommendationId: state.recommendationId ?? null
-        });
+        }, origin);
         console.log('📤 学习进度已同步到服务器');
       }).catch(err => {
         console.warn('Failed to save learning state to server:', err);
       });
-    }, 1000); // Debounce 1 second
+    };
+    pendingSaveRef.current = send;
+    // 页面在后台就不等：手机浏览器会冻结后台页面的定时器，要等回来才跑。那时才发的这份旧位置会盖掉这期间
+    // 另一台设备记下的新位置（同 App）
+    if (typeof document !== 'undefined' && document.visibilityState !== 'visible') {
+      send();
+      return;
+    }
+    saveTimerRef.current = setTimeout(send, 1000); // Debounce 1 second
   }, []);
 
   const updateSession = useCallback((partial: Partial<LearningSessionState>) => {
@@ -502,8 +602,12 @@ export const LearningSessionProvider: React.FC<React.PropsWithChildren<{}>> = ({
       const pending = pendingServerRef.current;
       const hiddenAt = typeof document !== 'undefined' && document.visibilityState !== 'visible' ? hiddenAtRef.current : null;
       const pendingTime = pending?.state.lastUpdated ? new Date(pending.state.lastUpdated).getTime() : 0;
+      // 在后台超过宽限时间时取到、先存着的那份（见取位置的 effect）比本机这份新：也一样。它可能是切走以前记下的（例如
+      // 一直没取到、切走以后才第一次取到，这一页这时才补记自己的步骤），按「现在」上传就会把它盖掉
+      const prevTime = prev.lastUpdated ? new Date(prev.lastUpdated).getTime() : 0;
       const deferred = !localOnly && partial.lastUpdated === undefined && hiddenAt !== null &&
-        pending !== null && pending.userId === userIdRef.current && pendingTime > hiddenAt;
+        pending !== null && pending.userId === userIdRef.current &&
+        (pendingTime > hiddenAt || (pending.away === true && pendingTime > prevTime));
       const next: LearningSessionState = {
         ...prev,
         ...defined,
@@ -545,7 +649,7 @@ export const LearningSessionProvider: React.FC<React.PropsWithChildren<{}>> = ({
     const pending = pendingServerRef.current;
     if (!pending || studyingNow()) return;
     pendingServerRef.current = null;
-    if (pending.userId === userIdRef.current && isIdentityCurrent(pending.userId)) applyServerState(pending.userId, pending.state, true);
+    if (pending.userId === userIdRef.current && isIdentityCurrent(pending.userId)) applyServerState(pending.userId, pending.state, true, false);
   }, [studyingNow, applyServerState]);
 
   // 交接时间提前结束：已经确定离开了学习页（回到了首页、看板等）
@@ -561,11 +665,13 @@ export const LearningSessionProvider: React.FC<React.PropsWithChildren<{}>> = ({
 
   const enterNotStudyingPage = useCallback(() => {
     notStudyingPagesRef.current += 1;
-    finishHandover();
+    // 没有交接中的学习页（例如从自评页过来）：在后台时先存着、回来又没重取到的那份，这时拿出来比较（见取位置的 effect）
+    if (!studyingRef.current) tryApplyPending();
+    else finishHandover();
     return () => {
       notStudyingPagesRef.current = Math.max(0, notStudyingPagesRef.current - 1);
     };
-  }, [finishHandover]);
+  }, [finishHandover, tryApplyPending]);
 
   // 回来以后用户动了（点、触摸、按键、滚动、后退前进）：在接着学，回来的窗口结束，迟到的服务器位置不再把人带走
   useEffect(() => {
@@ -608,7 +714,16 @@ export const LearningSessionProvider: React.FC<React.PropsWithChildren<{}>> = ({
         if (hiddenAt !== null && Date.now() - hiddenAt > HIDDEN_GRACE_MS) {
           // 页面上有会丢的东西就不开这个窗口：回来以后交完这道题，迟到的位置也不该把练习换掉
           if (!studyingRef.current?.keepWhenHidden?.()) resumedUntilRef.current = Date.now() + RESUME_SYNC_MS;
-          tryApplyPending();
+          // 离开得久，另一台设备可能接着学了：重取一次。后台只记在本机的步骤也不再按「现在」补传：和没有这种步骤的
+          // 受保护页面一样不刷时间，留着它原来的时间和重取到的那份比（离开不满宽限时间的才按「人回来接着用」补传，同 App）。
+          // 暂存的服务器位置是离开前取到的，这时先不拿出来：它可能先把页面带走，随后重取到的最新位置反而跟不过去。
+          // 重取到了就以新的为准（见取位置的 effect）；没取到就留着，离开学习页时照旧再比较
+          if (resyncRef.current) {
+            deferredSyncRef.current = false;
+            resyncRef.current();
+          } else {
+            tryApplyPending();
+          }
         }
         // 后台时只记在本机的步骤：人回来了、暂存的那份也没换过来（这一页还在用），以这台设备此刻为准补传
         if (deferredSyncRef.current) {
@@ -617,12 +732,16 @@ export const LearningSessionProvider: React.FC<React.PropsWithChildren<{}>> = ({
         }
         return;
       }
+      // 切走：防抖中的保存立刻发出，不等回来（见 syncToBackend）
+      pendingSaveRef.current?.();
       // 又切走了：上一次回来的窗口作废，这一次按宽限时间算
       resumedUntilRef.current = 0;
       hiddenAtRef.current = Date.now();
       graceTimerRef.current = setTimeout(() => {
         graceTimerRef.current = null;
-        tryApplyPending();
+        // 回来时会重取（见上）：暂存的那份是离开前取到的，这时拿出来可能先把页面带走，回来以后取到的最新位置反而
+        // 跟不过去。留给回来以后的重取决定（同 App）
+        if (!resyncRef.current) tryApplyPending();
       }, HIDDEN_GRACE_MS + 100);
     };
     if (document.visibilityState !== 'visible') hiddenAtRef.current = Date.now();
@@ -667,6 +786,7 @@ export const LearningSessionProvider: React.FC<React.PropsWithChildren<{}>> = ({
       if (saveTimerRef.current) {
         clearTimeout(saveTimerRef.current);
       }
+      pendingSaveRef.current = null;
       if (releaseTimerRef.current) {
         clearTimeout(releaseTimerRef.current);
       }

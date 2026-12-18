@@ -68,7 +68,8 @@ const LearningDashboard = () => {
 
   const fetchDashboardData = async () => {
     try {
-      const response = await authenticatedFetch(`/api/analytics/user/${userId}/dashboard`);
+      // 带上本地时区偏移：「今天」的数字按用户的本地日期算（后端默认按 UTC）
+      const response = await authenticatedFetch(`/api/analytics/user/${userId}/dashboard?tzOffset=${new Date().getTimezoneOffset()}`);
       const result = await response.json();
 
       if (response.ok && result.success) {
