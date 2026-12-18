@@ -1,5 +1,6 @@
 """scripts/pm2_switch_helper.py：切换 PM2 后端启动方式时取旧进程信息、验收（scripts/pm2_switch_backend.sh 调用）"""
 import json
+import os
 import subprocess
 import sys
 import threading
@@ -168,17 +169,44 @@ class TestValidateAndStart:
         assert helper.main(['h', 'runnable', str(tmp_path), str(pm2), 'env-only']) == 0
         pm2.write_text('#!/usr/bin/env sh\nexit 1\n')
         assert helper.main(['h', 'runnable', str(tmp_path), str(pm2)]) == 1
+        # 旧程序被信号杀掉（或超时）：说不准，不能当成「旧程序没了」去放弃回退
+        pm2.write_text('#!/usr/bin/env sh\n')
+        (tmp_path / 'app_phase.py').write_text('')
+        python.write_text('#!/bin/sh\nkill -TERM $$\n')
+        assert helper.main(['h', 'runnable', str(tmp_path), str(pm2)]) == 1
+        python.write_text('#!/bin/sh\nexit 3\n')  # 出错退出：确定不行
+        assert helper.main(['h', 'runnable', str(tmp_path), str(pm2)]) == helper.OLD_GONE
 
     def test_new_program_runs_with_the_saved_environment(self, tmp_path, monkeypatch):
-        self.write_state(tmp_path)  # 保存的 PATH 是 /usr/bin:/bin
+        """新程序用旧进程的环境变量跑（新进程实际拿到的），不是当前 shell 的"""
+        self.write_state(tmp_path)  # 保存的 PATH 是 /usr/bin:/bin、SECRET_KEY 是 SECRET
         monkeypatch.setenv('PM2_HOME', '/root/.pm2')
+        monkeypatch.setenv('SECRET_KEY', 'cd' * 32)
         prog = tmp_path / 'gunicorn'
-        prog.write_text('#!/usr/bin/env sh\n')
+        prog.write_text(f'#!/bin/sh\n[ "$SECRET_KEY" = {SECRET} ] && [ "$PATH" = /usr/bin:/bin ]\n')
         prog.chmod(0o755)
         helper.newprog(str(tmp_path), str(prog))
-        prog.write_text('#!/usr/bin/env no-such-python\n')  # 登录 shell 的 PATH 里有、保存的环境里没有之类
+        # 解释器只在当前 shell 的 PATH 里有、保存的 PATH 里没有：要报出来
+        only_here = tmp_path / 'login-bin'
+        only_here.mkdir()
+        interp = only_here / 'login-only-sh'
+        interp.write_text('#!/bin/sh\nexit 0\n')
+        interp.chmod(0o755)
+        monkeypatch.setenv('PATH', f'{only_here}:' + os.environ['PATH'])
+        prog.write_text('#!/usr/bin/env login-only-sh\n')
+        assert subprocess.run([str(prog), '--version']).returncode == 0  # 用当前 shell 的环境跑得了
         with pytest.raises(helper.Problem, match='--version'):
             helper.newprog(str(tmp_path), str(prog))
+
+    def test_checks_run_with_a_time_limit(self, monkeypatch):
+        seen = {}
+
+        def fake_run(argv, **kw):
+            seen.update(kw)
+            return subprocess.CompletedProcess(argv, 0)
+        monkeypatch.setattr(helper.subprocess, 'run', fake_run)
+        assert helper.run_result(['x'], {}) == 'ok'
+        assert seen['timeout'] == 30
 
     def test_same_ignores_status_but_not_command_or_env(self, tmp_path):
         expected = helper.app_env(proc(tmp_path)['pm2_env'], NAME)
@@ -190,6 +218,13 @@ class TestValidateAndStart:
             helper.same([proc(tmp_path)], NAME, command, dict(expected, SECRET_KEY='ef' * 32))
         with pytest.raises(helper.Problem, match='0 个'):
             helper.same([], NAME, command, expected)
+        # 执行的程序、工作目录也要对（同名进程被别的操作重建成另一份项目之类）
+        helper.same([proc(tmp_path)], NAME, command, expected, '/usr/bin/bash', str(tmp_path))
+        with pytest.raises(helper.Problem, match='执行的程序'):
+            helper.same([proc(tmp_path, pm_exec_path='/bin/sh')], NAME, command, expected, '/usr/bin/bash', str(tmp_path))
+        with pytest.raises(helper.Problem, match='工作目录'):
+            helper.check_pm2([proc(tmp_path, pm_cwd='/elsewhere')], NAME, command, expected,
+                             '/usr/bin/bash', str(tmp_path))
 
     def test_env_only_still_checks_bash(self, tmp_path, monkeypatch):
         """应急切换不查旧命令里的程序，但 bash 新命令也要用"""
@@ -276,6 +311,13 @@ class TestCheckPm2:
             helper.check_pm2([proc(tmp_path)], NAME, 'exec gunicorn', expected)
         with pytest.raises(helper.Problem, match='errored'):
             helper.check_pm2([proc(tmp_path, status='errored')], NAME, self.COMMAND, expected)
+
+    def test_online_without_pid_is_not_ready(self, tmp_path):
+        """pid 为 0 时拿去查子进程会查到系统进程"""
+        p = proc(tmp_path)
+        p['pid'] = 0
+        with pytest.raises(helper.NotReady, match='pid'):
+            helper.check_pm2([p], NAME, self.COMMAND, self.expected(tmp_path))
 
 
 class FakeBackend(BaseHTTPRequestHandler):

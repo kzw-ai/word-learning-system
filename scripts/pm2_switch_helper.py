@@ -9,13 +9,14 @@
     validate STATE_DIR                   恢复信息齐全、格式对（删旧进程之前、restore 删进程之前查）
     runnable STATE_DIR PM2 [env-only]    恢复信息里的旧命令现在还能启动：bash、命令里的程序（用保存的环境跑 --version）、
                                          工作目录和入口文件都在，用保存的环境运行得了 pm2（ping，连切换时的 PM2 目录）。
-                                         只有旧命令自己的程序、入口文件不行时退出码 7（应急切换可以照样切、不回退）。
+                                         只有旧命令自己的程序、入口文件确定不行（不在、不能执行、出错退出）时退出码 7
+                                         （应急切换可以照样切、不回退）；超时、被信号杀掉这类说不准的是 1。
                                          env-only：不查旧命令里的程序和入口文件（旧进程本来就坏了，不会退回它）
     newprog STATE_DIR PROGRAM            用旧进程的环境变量运行得了 PROGRAM --version（30 秒内）
     knowncmd COMMAND CHILDREN            新命令是认得的写法、子进程数对（下次还能用本脚本切换）
     absent NAME                          （stdin 是 pm2 jlist）PM2 里已经没有名为 NAME 的进程
-    same NAME COMMAND ENV_JSON           （stdin 是 pm2 jlist）PM2 里正好一个 NAME，是 bash -c COMMAND、环境变量和
-                                         ENV_JSON 一样（不管状态；pm2 start 报错时看进程到底建好没有）
+    same NAME COMMAND ENV_JSON EXEC CWD  （stdin 是 pm2 jlist）PM2 里正好一个 NAME，是 EXEC -c COMMAND、工作目录 CWD、
+                                         环境变量和 ENV_JSON 一样（不管状态；pm2 start 报错时看进程到底建好没有）
     start PM2 NAME EXEC CWD ENV_JSON -- ARGS...
         用 ENV_JSON 里的环境变量（只用它们，不带当前 shell 的；另加当前的 PM2_HOME）执行 pm2 start；
         值不出现在任何命令行参数里
@@ -24,11 +25,12 @@
     check BASE BASELINE SECONDS          按基线验收（基线为空就只做固定的检查），总共最多 SECONDS 秒；
                                          退出码 0 正常，6 接口不对，4 没有响应
 其他出错（参数不对、本程序自己的错）退出码 1 或别的值，不会是 4、6。
-    pm2 NAME COMMAND ENV_JSON            （stdin 是 pm2 jlist）进程在线、没重启过、启动参数是 bash -c COMMAND、
+    pm2 NAME COMMAND ENV_JSON EXEC CWD   （stdin 是 pm2 jlist）进程在线、没重启过、是 EXEC -c COMMAND、工作目录 CWD、
                                          环境变量和 ENV_JSON 一样；打印「状态 pid 重启次数」。还在启动时退出码 4
 """
 from __future__ import annotations
 
+import errno
 import hashlib
 import http.client
 import json
@@ -185,17 +187,34 @@ def validate(state_dir):
     return fields
 
 
-def runs(argv, env, new_session=False):
-    """用给定的环境运行一下，30 秒内正常退出才算能用"""
+def run_result(argv, env, new_session=False):
+    """用给定的环境运行一下（30 秒为限）：'ok' 正常退出；'broken' 程序或解释器不在、不能执行、出错退出；
+    'unknown' 超时、被信号杀掉、资源不够这类说不准的"""
     try:
-        return subprocess.run(argv, env=env, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
-                              timeout=30, start_new_session=new_session).returncode == 0
-    except (OSError, subprocess.TimeoutExpired):
-        return False
+        code = subprocess.run(argv, env=env, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
+                              timeout=30, start_new_session=new_session).returncode
+    except subprocess.TimeoutExpired:
+        return 'unknown'
+    except OSError as err:
+        return 'broken' if err.errno in (errno.ENOENT, errno.EACCES, errno.ENOEXEC, errno.ENOTDIR) else 'unknown'
+    if code == 0:
+        return 'ok'
+    return 'unknown' if code < 0 else 'broken'
+
+
+def runs(argv, env, new_session=False):
+    return run_result(argv, env, new_session) == 'ok'
+
+
+def program_state(path, env):
+    """程序是普通文件、能执行、用给定的环境跑得了 --version：返回 run_result 那三种之一"""
+    if not (os.path.isfile(path) and os.access(path, os.X_OK)):
+        return 'broken'
+    return run_result([path, '--version'], env)
 
 
 def runs_ok(path, env):
-    return os.path.isfile(path) and os.access(path, os.X_OK) and runs([path, '--version'], env)
+    return program_state(path, env) == 'ok'
 
 
 def runnable(state_dir, pm2, env_only=False):
@@ -217,7 +236,10 @@ def runnable(state_dir, pm2, env_only=False):
     if env_only:
         return
     program, _, files = parse_command(fields['OLD_ARGS'][1])
-    problems = [] if runs_ok(program, env) else [program]
+    state = program_state(program, env)
+    if state == 'unknown':  # 不能据此认定旧程序没了（那样会放弃回退）
+        raise Problem(f'{program} --version 没有正常结束（超时或被信号打断），说不准旧命令还能不能启动')
+    problems = [] if state == 'ok' else [program]
     problems += [name for name in files if not os.path.isfile(os.path.join(fields['OLD_CWD'], name))]
     if problems:
         raise OldGone(f'旧命令现在启动不了，这些不在或运行不了：{problems}')
@@ -272,10 +294,14 @@ def start(pm2, name, exec_path, cwd, env_path, args):
         raise Problem(f'pm2 start 失败（退出码 {run.returncode}）')
 
 
-def mismatches(p, name, command, expected_env):
-    """进程的启动参数、环境变量和预期不一样的地方（只列变量名）"""
+def mismatches(p, name, command, expected_env, exec_path=None, cwd=None):
+    """进程的执行程序、工作目录、启动参数、环境变量和预期不一样的地方（只列变量名）"""
     e = p['pm2_env']
     problems = []
+    if exec_path is not None and e.get('pm_exec_path') != exec_path:
+        problems.append(f'执行的程序是 {e.get("pm_exec_path")}，不是 {exec_path}')
+    if cwd is not None and os.path.realpath(e.get('pm_cwd') or '') != os.path.realpath(cwd):
+        problems.append(f'工作目录是 {e.get("pm_cwd")}，不是 {cwd}')
     if e.get('args') != ['-c', command]:
         problems.append('启动参数不是预期的')
     env = app_env(e, name)
@@ -288,13 +314,13 @@ def mismatches(p, name, command, expected_env):
     return problems
 
 
-def same(procs, name, command, expected_env):
-    problems = mismatches(process(procs, name), name, command, expected_env)
+def same(procs, name, command, expected_env, exec_path=None, cwd=None):
+    problems = mismatches(process(procs, name), name, command, expected_env, exec_path, cwd)
     if problems:
         raise Problem('PM2 里的进程不是预期的：' + '；'.join(problems))
 
 
-def check_pm2(procs, name, command, expected_env):
+def check_pm2(procs, name, command, expected_env, exec_path=None, cwd=None):
     """返回「状态 pid 重启次数」；还在启动抛 NotReady，不对时抛 Problem（只列变量名）"""
     p = process(procs, name)
     e = p['pm2_env']
@@ -303,12 +329,15 @@ def check_pm2(procs, name, command, expected_env):
         problems.append(f'状态是 {e.get("status")}')
     if e.get('restart_time'):
         problems.append(f'重启过 {e.get("restart_time")} 次')
-    problems += mismatches(p, name, command, expected_env)
+    problems += mismatches(p, name, command, expected_env, exec_path, cwd)
     if problems:
         raise Problem('PM2 里的进程不对：' + '；'.join(problems))
     if e.get('status') == 'launching':
         raise NotReady(f'{name} 还在启动')
-    return f'{e.get("status")} {p.get("pid")} {e.get("restart_time")}'
+    pid = p.get('pid')
+    if type(pid) is not int or pid <= 0:  # 状态刚切换的一瞬间可能还没有 pid；拿 0 去查子进程会查到系统进程
+        raise NotReady(f'{name} 还没有 pid（{pid!r}）')
+    return f'{e.get("status")} {pid} {e.get("restart_time")}'
 
 
 # 不走代理：shell 里设了 http_proxy 时，urllib 默认会把 127.0.0.1 的请求也交给代理
@@ -470,9 +499,9 @@ def run_command(cmd, args):
         elif cmd == 'absent':
             absent(json.load(sys.stdin), args[0])
         elif cmd == 'same':
-            name, command, env_path = args
+            name, command, env_path, exec_path, cwd = args
             with open(env_path, encoding='utf-8') as f:
-                same(json.load(sys.stdin), name, command, json.load(f))
+                same(json.load(sys.stdin), name, command, json.load(f), exec_path, cwd)
         elif cmd == 'newprog':
             newprog(*args)
         elif cmd == 'start':
@@ -502,9 +531,9 @@ def run_command(cmd, args):
             if note:
                 print(f'[切换] 注意：{note}', file=sys.stderr)
         elif cmd == 'pm2':
-            name, command, env_path = args
+            name, command, env_path, exec_path, cwd = args
             with open(env_path, encoding='utf-8') as f:
-                print(check_pm2(json.load(sys.stdin), name, command, json.load(f)))
+                print(check_pm2(json.load(sys.stdin), name, command, json.load(f), exec_path, cwd))
         else:
             raise SystemExit(f'不认识的命令 {cmd}')
     except NotReady as err:

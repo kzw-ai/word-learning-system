@@ -27,7 +27,7 @@
   scripts/pm2_switch_backend.sh gunicorn   # 换成 gunicorn；换成 Flask 自带服务器：scripts/pm2_switch_backend.sh flask
   # 外网冒烟、普通 pm2 restart learn-backend 都通过后：
   pm2 save && scripts/pm2_switch_backend.sh done
-  # 在 done 之前要退回切换前的启动方式（新进程挂了也行），退回后同样要 pm2 save：
+  # 在 done 之前要退回切换前的启动方式（新进程挂了也行），退回后同样要 pm2 save（应急切换没有可退的，restore 会拒绝）：
   scripts/pm2_switch_backend.sh restore
   ```
   - 脚本把旧进程的启动命令和环境变量（原样，不混进当前 shell 的，不打印值）存进 `~/.learn-backend-switch`
@@ -35,7 +35,7 @@
     旧进程要是 `bash -c` 直接运行 python 或 gunicorn（命令里不改环境变量、不换目录），否则不处理。
   - 新进程验收：两个引擎启用、词数和词库内容不变、出题正常、PM2 里的命令和环境变量对、没重启过、gunicorn 正好一个工作进程，
     再观察 20 秒。不过、或者被 Ctrl-C / kill 打断，就自动用旧命令重建（恢复期间不理会 Ctrl-C / kill）。
-  - 它**不执行 `pm2 save`**。退出码 0 成功；1 失败但已恢复旧命令；2 失败且没恢复成功（排除故障后运行 `restore`）；
+  - 它**不执行 `pm2 save`**。退出码 0 成功；1 失败但已恢复旧命令；2 失败且没恢复成功（排除故障后运行 `restore`；应急切换没有可退的时候按日志提示处理）；
     3 动手前的检查没过，什么都没改。同一时间只能跑一个（锁 `~/.learn-backend-switch.lock`）；
     上次切换还没 `done` / `restore` 时不会开始新的切换。
   - 当前进程已经坏了（`done` 之后 gunicorn 起不来之类）要应急换回：`ALLOW_UNHEALTHY=1 scripts/pm2_switch_backend.sh flask`
