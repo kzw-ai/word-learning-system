@@ -450,7 +450,7 @@ describe('LearningSessionProvider: restoring the learning position from the serv
     expect(value.session.module).toBe('collocation');
   });
 
-  it('App 切到后台：30 秒宽限内还算正在学，过了就换成服务器上的；有作答没存上时一直算', async () => {
+  it('App 切到后台：在后台不拿出暂存的服务器位置（回来以后重取再定）；回来时没有会丢的东西就换成服务器上的，有作答没存上时一直算在学', async () => {
     for (const unsaved of [false, true]) {
       mockReactState.slots = [];
       mockReactState.pendingEffects = [];
@@ -473,6 +473,11 @@ describe('LearningSessionProvider: restoring the learning position from the serv
       expect(value.serverStateLoaded).toBe(true);
       expect(value.session.wordId).toBe(20); // 刚切走：宽限时间里，不换
       jest.advanceTimersByTime(26_000);
+      await settle();
+      expect(value.session.wordId).toBe(20); // 过了宽限也不在后台换：暂存的可能已经旧了
+      mockFetchLearningState.mockResolvedValueOnce({ ...SERVER_STATE, wordId: 50, word: '气候', module: 'sentence', lastUpdated: '2026-12-10T00:00:00.000Z' });
+      Object.defineProperty(AppState, 'currentState', { value: 'active', configurable: true, writable: true });
+      appStateHandler!('active'); // 回来：重取
       await settle();
       expect(value.session.wordId).toBe(unsaved ? 20 : 50);
       for (const slot of mockReactState.slots) {
@@ -644,19 +649,20 @@ describe('LearningSessionProvider: restoring the learning position from the serv
     }
   });
 
-  it('在后台待了一分钟、定时器没跑（iOS 挂起）：回前台时补用暂存的服务器位置', async () => {
+  it('在后台待了一分钟、定时器没跑（iOS 挂起）：回前台以重取到的最新位置为准，不先拿出离开前暂存的那份（不先跳去旧的）', async () => {
     (getLocal as jest.Mock).mockResolvedValueOnce(JSON.stringify({
       wordId: 20, word: '学习', module: 'word', lastUpdated: '2026-12-01T00:00:00.000Z',
     }));
     mockFetchLearningState
       .mockRejectedValueOnce(new Error('offline'))
-      .mockResolvedValueOnce({ ...SERVER_STATE, wordId: 50, word: '气候', module: 'sentence', lastUpdated: '2026-12-10T00:00:00.000Z' });
+      .mockResolvedValueOnce({ ...SERVER_STATE, wordId: 40, word: '天气', module: 'collocation', lastUpdated: '2026-12-10T00:00:00.000Z' })
+      .mockResolvedValueOnce({ ...SERVER_STATE, wordId: 50, word: '气候', module: 'sentence', lastUpdated: '2026-12-17T20:00:30.000Z' });
     render();
     await settle();
     value.markStudying({}, 20);
     jest.advanceTimersByTime(5000);
     await settle();
-    expect(value.session.wordId).toBe(20); // 正在学：先存着
+    expect(value.session.wordId).toBe(20); // 正在学：词 40 先存着
     Object.defineProperty(AppState, 'currentState', { value: 'background', configurable: true, writable: true });
     appStateHandler!('background');
     jest.setSystemTime(Date.now() + 60_000); // 时钟走了一分钟，定时器一个都没跑
@@ -664,7 +670,62 @@ describe('LearningSessionProvider: restoring the learning position from the serv
     appStateHandler!('active');
     await settle();
     expect(value.session.wordId).toBe(50);
-    expect(value.serverMove).toMatchObject({ seq: 1, module: 'sentence' });
+    expect(value.serverMove).toMatchObject({ seq: 1, module: 'sentence' }); // 只跟了一次，没先跳去词 40
+  });
+
+  it('回来重取到的是空位置（服务器上清空了）：离开前暂存的那份作废，离开学习页以后不再被拿出来', async () => {
+    (getLocal as jest.Mock).mockResolvedValueOnce(JSON.stringify({
+      wordId: 20, word: '学习', module: 'word', lastUpdated: '2026-12-01T00:00:00.000Z',
+    }));
+    mockFetchLearningState
+      .mockRejectedValueOnce(new Error('offline'))
+      .mockResolvedValueOnce({ ...SERVER_STATE, wordId: 40, word: '天气', module: 'collocation', lastUpdated: '2026-12-10T00:00:00.000Z' })
+      .mockResolvedValueOnce({ wordId: null, word: null, module: null, vksLevel: null, recommendationId: null, lastUpdated: '2026-12-17T20:00:30.000Z' });
+    render();
+    await settle();
+    const page = {};
+    value.markStudying(page, 20);
+    jest.advanceTimersByTime(5000);
+    await settle();
+    Object.defineProperty(AppState, 'currentState', { value: 'background', configurable: true, writable: true });
+    appStateHandler!('background');
+    jest.setSystemTime(Date.now() + 60_000);
+    Object.defineProperty(AppState, 'currentState', { value: 'active', configurable: true, writable: true });
+    appStateHandler!('active');
+    await settle();
+    expect(mockFetchLearningState).toHaveBeenCalledTimes(3);
+    value.markStudying(page, null);
+    jest.advanceTimersByTime(15_100);
+    await settle();
+    expect(value.session.wordId).toBe(20);
+  });
+
+  it('在后台待了一分钟、回来重取失败：离开前暂存的那份还在，离开学习页以后照旧采用', async () => {
+    (getLocal as jest.Mock).mockResolvedValueOnce(JSON.stringify({
+      wordId: 20, word: '学习', module: 'word', lastUpdated: '2026-12-01T00:00:00.000Z',
+    }));
+    mockFetchLearningState
+      .mockRejectedValueOnce(new Error('offline'))
+      .mockResolvedValueOnce({ ...SERVER_STATE, wordId: 40, word: '天气', module: 'collocation', lastUpdated: '2026-12-10T00:00:00.000Z' })
+      .mockRejectedValue(new Error('offline')); // 回来以后一直断网
+    render();
+    await settle();
+    const page = {};
+    value.markStudying(page, 20);
+    jest.advanceTimersByTime(5000);
+    await settle();
+    Object.defineProperty(AppState, 'currentState', { value: 'background', configurable: true, writable: true });
+    appStateHandler!('background');
+    jest.setSystemTime(Date.now() + 60_000);
+    Object.defineProperty(AppState, 'currentState', { value: 'active', configurable: true, writable: true });
+    appStateHandler!('active');
+    await settle();
+    expect(value.session.wordId).toBe(20);
+    value.noteUserActivity(); // 回来以后接着学
+    value.markStudying(page, null); // 离开学习页
+    jest.advanceTimersByTime(15_100);
+    await settle();
+    expect(value.session.wordId).toBe(40);
   });
 
   it('在后台待了一分钟，回前台立刻重取：取回的服务器位置照常采用；回来时有作答会丢的仍保留', async () => {
@@ -837,7 +898,7 @@ describe('LearningSessionProvider: restoring the learning position from the serv
     expect(value.session.lastUpdated).not.toBe('2026-12-01T00:00:00.000Z');
   });
 
-  it('后台只记在本机的步骤：之后保护解除、宽限到期换成了另一台设备的位置，回到前台不再补传本机的', async () => {
+  it('后台只记在本机的步骤：之后保护解除，回来重取换成了另一台设备的位置，不再补传本机的', async () => {
     const { saveLearningState } = jest.requireMock('@/lib/apiClient');
     (getLocal as jest.Mock).mockResolvedValueOnce(JSON.stringify({
       wordId: 20, word: '学习', module: 'sentence', lastUpdated: '2026-12-01T00:00:00.000Z',
@@ -861,14 +922,14 @@ describe('LearningSessionProvider: restoring the learning position from the serv
     await settle();
     expect(saveLearningState).not.toHaveBeenCalled();
     keep = false; // 作答在后台存好了，没有会丢的了
-    jest.advanceTimersByTime(30_000); // 宽限到期
+    jest.advanceTimersByTime(30_000); // 宽限到期：在后台不拿出暂存的（回来以后重取再定）
     await settle();
-    expect(value.session.wordId).toBe(50); // 换成了另一台设备的
-    const adopted = value.session.lastUpdated;
+    expect(value.session.wordId).toBe(20);
     jest.advanceTimersByTime(2000);
     await settle();
     (saveLearningState as jest.Mock).mockClear();
-    // 人回来了：本机后台记的那一步已经不算数，不补传，也不刷新时间
+    // 人回来了：重取到另一台设备的位置，采用；本机后台记的那一步已经不算数，不补传，也不刷新时间
+    mockFetchLearningState.mockResolvedValueOnce({ ...SERVER_STATE, wordId: 50, word: '气候', module: 'sentence', lastUpdated: '2026-12-17T20:00:02.000Z' });
     Object.defineProperty(AppState, 'currentState', { value: 'active', configurable: true, writable: true });
     appStateHandler!('active');
     await settle();
@@ -876,7 +937,7 @@ describe('LearningSessionProvider: restoring the learning position from the serv
     await settle();
     expect(saveLearningState).not.toHaveBeenCalled();
     expect(value.session.wordId).toBe(50);
-    expect(value.session.lastUpdated).toBe(adopted);
+    expect(value.session.lastUpdated).toBe('2026-12-17T20:00:02.000Z');
   });
 
   it('守卫一直没被跟随组件解除：到点自己解除，并让各页重新看', async () => {
@@ -924,5 +985,605 @@ describe('LearningSessionProvider: restoring the learning position from the serv
     await settle();
     expect(value.session.wordId).toBe(50);
     expect(value.session.module).toBe('sentence');
+  });
+
+  // 取到过以后：App 一直开着（在后台挂着），人去另一台设备学了一阵再回来，也要知道那边学到了哪
+  const loadOnceThenStudy = async (keep: () => boolean) => {
+    (getLocal as jest.Mock).mockResolvedValueOnce(JSON.stringify({
+      wordId: 20, word: '学习', module: 'word', lastUpdated: '2026-12-17T19:00:00.000Z',
+    }));
+    mockFetchLearningState.mockResolvedValueOnce(null); // 第一次取到：服务器上没有更新的
+    render();
+    await settle();
+    expect(value.serverStateLoaded).toBe(true);
+    expect(mockFetchLearningState).toHaveBeenCalledTimes(1);
+    const page = {};
+    value.markStudying(page, 20, keep);
+    return page;
+  };
+  const leaveFor = async (ms: number, advanceTimers: boolean) => {
+    Object.defineProperty(AppState, 'currentState', { value: 'background', configurable: true, writable: true });
+    appStateHandler!('background');
+    if (advanceTimers) jest.advanceTimersByTime(ms);
+    else jest.setSystemTime(Date.now() + ms); // iOS 挂起：时钟走了，定时器没跑
+    Object.defineProperty(AppState, 'currentState', { value: 'active', configurable: true, writable: true });
+    appStateHandler!('active');
+    await settle();
+  };
+
+  it('取到过以后：离开不满 30 秒回来不再取；离开一分钟回来再取，另一台设备更新的位置照常采用并跟过去', async () => {
+    await loadOnceThenStudy(() => false);
+    await leaveFor(10_000, true);
+    expect(mockFetchLearningState).toHaveBeenCalledTimes(1);
+    expect(value.session.wordId).toBe(20);
+
+    // 切走以后另一台设备记下的
+    mockFetchLearningState.mockResolvedValueOnce({ ...SERVER_STATE, wordId: 50, word: '气候', module: 'sentence', lastUpdated: '2026-12-17T20:00:40.000Z' });
+    await leaveFor(60_000, false);
+    expect(mockFetchLearningState).toHaveBeenCalledTimes(2);
+    expect(value.session.wordId).toBe(50);
+    expect(value.session.module).toBe('sentence');
+    expect(value.serverMove).toMatchObject({ seq: 1, module: 'sentence' });
+  });
+
+  it('取到过以后离开一分钟、回来时页面上有会丢的东西：再取，但先存着；离开学习页以后再按时间比较', async () => {
+    const page = await loadOnceThenStudy(() => true);
+    mockFetchLearningState.mockResolvedValueOnce({ ...SERVER_STATE, wordId: 50, word: '气候', module: 'sentence', lastUpdated: '2026-12-17T20:00:40.000Z' });
+    await leaveFor(60_000, false);
+    expect(mockFetchLearningState).toHaveBeenCalledTimes(2);
+    expect(value.session.wordId).toBe(20);
+    expect(value.serverMove).toBeNull();
+    value.markStudying(page, null); // 离开学习页
+    jest.advanceTimersByTime(15_100); // 交接时间过了没人接手
+    await settle();
+    expect(value.session.wordId).toBe(50);
+  });
+
+  it('取到过以后离开一分钟、回来再取失败：照常隔 5 秒再取，取到就用', async () => {
+    await loadOnceThenStudy(() => false);
+    mockFetchLearningState
+      .mockRejectedValueOnce(new Error('offline'))
+      .mockResolvedValueOnce({ ...SERVER_STATE, wordId: 50, word: '气候', module: 'sentence', lastUpdated: '2026-12-17T20:00:40.000Z' });
+    await leaveFor(60_000, false);
+    expect(mockFetchLearningState).toHaveBeenCalledTimes(2);
+    expect(value.session.wordId).toBe(20);
+    expect(value.serverStateLoaded).toBe(true); // 已经取到过：各页照常记学习位置
+    jest.advanceTimersByTime(5000);
+    await settle();
+    expect(mockFetchLearningState).toHaveBeenCalledTimes(3);
+    expect(value.session.wordId).toBe(50);
+  });
+
+  it('回来重取失败、又切到后台：在后台超过 30 秒时重试取到的先存着（不在后台把页面带去看板），回来重取到最新的再跟过去', async () => {
+    await loadOnceThenStudy(() => false);
+    mockFetchLearningState
+      .mockRejectedValueOnce(new Error('offline')) // 回来重取失败
+      .mockRejectedValueOnce(new Error('offline')) // 后台第 5 秒
+      .mockRejectedValueOnce(new Error('offline')) // 后台第 15 秒
+      // 后台第 35 秒联网了：另一台设备练完到了看板
+      .mockResolvedValueOnce({ ...SERVER_STATE, wordId: 40, word: '天气', module: 'dashboard', lastUpdated: '2026-12-17T20:01:20.000Z' })
+      // 回来重取：那边接着学到了词 50 的例句
+      .mockResolvedValueOnce({ ...SERVER_STATE, wordId: 50, word: '气候', module: 'sentence', lastUpdated: '2026-12-17T20:02:20.000Z' });
+    await leaveFor(60_000, false);
+    expect(mockFetchLearningState).toHaveBeenCalledTimes(2);
+    expect(value.session.wordId).toBe(20);
+    Object.defineProperty(AppState, 'currentState', { value: 'background', configurable: true, writable: true });
+    appStateHandler!('background'); // 又切走
+    for (const ms of [5000, 10_000, 20_000]) {
+      jest.advanceTimersByTime(ms);
+      await settle();
+    }
+    expect(mockFetchLearningState).toHaveBeenCalledTimes(5);
+    expect(value.session.wordId).toBe(20); // 在后台不并进来
+    expect(value.serverMove).toBeNull(); // 页面没被带去看板
+    jest.advanceTimersByTime(60_000);
+    await settle();
+    Object.defineProperty(AppState, 'currentState', { value: 'active', configurable: true, writable: true });
+    appStateHandler!('active');
+    await settle();
+    expect(mockFetchLearningState).toHaveBeenCalledTimes(6);
+    expect(value.session.wordId).toBe(50);
+    expect(value.serverMove).toMatchObject({ seq: 1, module: 'sentence' }); // 只跟了这一次
+  });
+
+  it('回来重取失败、又切到后台，在后台重试取到了、回来重取又失败：存着的那份不丢，离开学习页以后照旧按时间比较', async () => {
+    const page = await loadOnceThenStudy(() => false);
+    mockFetchLearningState
+      .mockRejectedValueOnce(new Error('offline'))
+      .mockRejectedValueOnce(new Error('offline'))
+      .mockRejectedValueOnce(new Error('offline'))
+      .mockResolvedValueOnce({ ...SERVER_STATE, wordId: 40, word: '天气', module: 'collocation', lastUpdated: '2026-12-17T20:01:20.000Z' })
+      .mockRejectedValue(new Error('offline')); // 回来以后一直断网
+    await leaveFor(60_000, false);
+    Object.defineProperty(AppState, 'currentState', { value: 'background', configurable: true, writable: true });
+    appStateHandler!('background');
+    for (const ms of [5000, 10_000, 20_000]) {
+      jest.advanceTimersByTime(ms);
+      await settle();
+    }
+    expect(value.session.wordId).toBe(20);
+    jest.advanceTimersByTime(60_000);
+    await settle();
+    Object.defineProperty(AppState, 'currentState', { value: 'active', configurable: true, writable: true });
+    appStateHandler!('active');
+    await settle();
+    expect(value.session.wordId).toBe(20); // 回来重取失败，人在学习页上：不换
+    value.noteUserActivity(); // 回来以后接着学
+    value.markStudying(page, null); // 离开学习页
+    jest.advanceTimersByTime(15_100);
+    await settle();
+    expect(value.session.wordId).toBe(40);
+  });
+
+  it('一直没取到、切到后台超过 30 秒才第一次取到（另一台设备切走以前记的）：先存着；这时补记的步骤只记本机、不上传，回来重取后采用', async () => {
+    const { saveLearningState } = jest.requireMock('@/lib/apiClient');
+    (getLocal as jest.Mock).mockResolvedValueOnce(JSON.stringify({
+      wordId: 20, word: '学习', module: 'word', lastUpdated: '2026-12-17T19:00:00.000Z',
+    }));
+    const other = { ...SERVER_STATE, wordId: 50, word: '气候', module: 'collocation', lastUpdated: '2026-12-17T20:00:30.000Z' };
+    mockFetchLearningState
+      .mockRejectedValueOnce(new Error('offline')) // 第 0 秒
+      .mockRejectedValueOnce(new Error('offline')) // 第 5 秒
+      .mockRejectedValueOnce(new Error('offline')) // 第 15 秒
+      .mockRejectedValueOnce(new Error('offline')) // 第 35 秒
+      .mockResolvedValueOnce(other) // 第 75 秒：在后台 39 秒了，第一次取到
+      .mockResolvedValueOnce(other); // 回来重取
+    render();
+    await settle();
+    value.markStudying({}, 20); // 翻到了例句页（还没取到，例句页不记步骤）
+    for (const ms of [5000, 10_000, 20_000]) {
+      jest.advanceTimersByTime(ms);
+      await settle();
+    }
+    expect(mockFetchLearningState).toHaveBeenCalledTimes(4);
+    jest.advanceTimersByTime(1000); // 第 36 秒切走：另一台设备第 30 秒记的在这之前
+    Object.defineProperty(AppState, 'currentState', { value: 'background', configurable: true, writable: true });
+    appStateHandler!('background');
+    jest.advanceTimersByTime(39_000);
+    await settle();
+    expect(mockFetchLearningState).toHaveBeenCalledTimes(5);
+    expect(value.serverStateLoaded).toBe(true);
+    expect(value.session.wordId).toBe(20); // 在后台不并进来
+    (saveLearningState as jest.Mock).mockClear();
+    value.updateSession({ module: 'sentence' }); // 取到了：例句页补记自己的步骤
+    await settle();
+    jest.advanceTimersByTime(2000);
+    await settle();
+    expect(saveLearningState).not.toHaveBeenCalled(); // 不按「现在」上传、盖掉另一台设备的
+    expect(value.session.lastUpdated).toBe('2026-12-17T19:00:00.000Z');
+    jest.advanceTimersByTime(60_000);
+    await settle();
+    Object.defineProperty(AppState, 'currentState', { value: 'active', configurable: true, writable: true });
+    appStateHandler!('active');
+    await settle();
+    jest.advanceTimersByTime(2000);
+    await settle();
+    expect(mockFetchLearningState).toHaveBeenCalledTimes(6);
+    expect(saveLearningState).not.toHaveBeenCalled(); // 回来也不补传本机那一步
+    expect(value.session.wordId).toBe(50);
+    expect(value.serverMove).toMatchObject({ seq: 1, module: 'collocation' });
+  });
+
+  it('页面上有会丢的东西、切到后台超过 30 秒才取到另一台设备切走以前记的：照旧（先存着、不跳），这时补记的步骤照常上传（人在那之后才离开这台设备）', async () => {
+    const { saveLearningState } = jest.requireMock('@/lib/apiClient');
+    (getLocal as jest.Mock).mockResolvedValueOnce(JSON.stringify({
+      wordId: 20, word: '学习', module: 'exercise', lastUpdated: '2026-12-17T19:00:00.000Z',
+    }));
+    mockFetchLearningState
+      .mockRejectedValueOnce(new Error('offline'))
+      .mockRejectedValueOnce(new Error('offline'))
+      .mockRejectedValueOnce(new Error('offline'))
+      .mockRejectedValueOnce(new Error('offline'))
+      .mockResolvedValueOnce({ ...SERVER_STATE, wordId: 50, word: '气候', module: 'collocation', lastUpdated: '2026-12-17T20:00:30.000Z' });
+    render();
+    await settle();
+    value.markStudying({}, 20, () => true); // 练习页，题上填着答案
+    for (const ms of [5000, 10_000, 20_000]) {
+      jest.advanceTimersByTime(ms);
+      await settle();
+    }
+    jest.advanceTimersByTime(1000);
+    Object.defineProperty(AppState, 'currentState', { value: 'background', configurable: true, writable: true });
+    appStateHandler!('background');
+    jest.advanceTimersByTime(39_000);
+    await settle();
+    expect(value.serverStateLoaded).toBe(true);
+    expect(value.session.wordId).toBe(20);
+    expect(value.serverMove).toBeNull();
+    (saveLearningState as jest.Mock).mockClear();
+    value.updateSession({ module: 'dashboard' }); // 练习在后台收尾了
+    await settle();
+    jest.advanceTimersByTime(2000);
+    await settle();
+    expect(saveLearningState).toHaveBeenCalledTimes(1);
+  });
+
+  // 一直没取到：第 0、5、15、35 秒都失败，第 36 秒切到后台，第 75 秒（在后台 39 秒）第一次取到
+  const firstFetchAfterAway = async (server: object, page: () => void) => {
+    (getLocal as jest.Mock).mockResolvedValueOnce(JSON.stringify({
+      wordId: 20, word: '学习', module: 'word', lastUpdated: '2026-12-17T19:00:00.000Z',
+    }));
+    mockFetchLearningState
+      .mockRejectedValueOnce(new Error('offline'))
+      .mockRejectedValueOnce(new Error('offline'))
+      .mockRejectedValueOnce(new Error('offline'))
+      .mockRejectedValueOnce(new Error('offline'))
+      .mockResolvedValueOnce(server);
+    render();
+    await settle();
+    page();
+    for (const ms of [5000, 10_000, 20_000]) {
+      jest.advanceTimersByTime(ms);
+      await settle();
+    }
+    jest.advanceTimersByTime(1000);
+    Object.defineProperty(AppState, 'currentState', { value: 'background', configurable: true, writable: true });
+    appStateHandler!('background');
+    jest.advanceTimersByTime(39_000);
+    await settle();
+    expect(mockFetchLearningState).toHaveBeenCalledTimes(5);
+  };
+
+  it('停在首页、看板这类不在学的页面：后台超过 30 秒时取到的照旧并进来（这些页面不跟着跳）', async () => {
+    await firstFetchAfterAway(
+      { ...SERVER_STATE, wordId: 40, word: '天气', module: 'dashboard', lastUpdated: '2026-12-17T20:00:30.000Z' },
+      () => { value.enterNotStudyingPage(); },
+    );
+    expect(value.session.wordId).toBe(40);
+    expect(value.session.module).toBe('dashboard');
+  });
+
+  it('停在自评页这类页面：后台超过 30 秒时取到的先存着；回来重取失败，进了首页就拿出来采用', async () => {
+    await firstFetchAfterAway(
+      { ...SERVER_STATE, wordId: 40, word: '天气', module: 'entrance', lastUpdated: '2026-12-17T20:00:30.000Z' },
+      () => undefined,
+    );
+    expect(value.session.wordId).toBe(20);
+    mockFetchLearningState.mockRejectedValue(new Error('offline')); // 回来以后一直断网
+    jest.advanceTimersByTime(60_000);
+    await settle();
+    Object.defineProperty(AppState, 'currentState', { value: 'active', configurable: true, writable: true });
+    appStateHandler!('active');
+    await settle();
+    expect(mockFetchLearningState).toHaveBeenCalledTimes(6);
+    expect(value.session.wordId).toBe(20);
+    value.enterNotStudyingPage(); // 回到首页
+    await settle();
+    expect(value.session.wordId).toBe(40);
+  });
+
+  it('后台超过 30 秒时取到的比本机旧：先存着也不影响本机，这时补记的步骤照常上传', async () => {
+    const { saveLearningState } = jest.requireMock('@/lib/apiClient');
+    (getLocal as jest.Mock).mockResolvedValueOnce(JSON.stringify({
+      wordId: 20, word: '学习', module: 'word', lastUpdated: '2026-12-17T19:00:00.000Z',
+    }));
+    mockFetchLearningState
+      .mockRejectedValueOnce(new Error('offline'))
+      .mockRejectedValueOnce(new Error('offline'))
+      .mockRejectedValueOnce(new Error('offline'))
+      .mockRejectedValueOnce(new Error('offline'))
+      .mockResolvedValueOnce({ ...SERVER_STATE, wordId: 50, word: '气候', module: 'collocation', lastUpdated: '2026-12-17T18:00:00.000Z' });
+    render();
+    await settle();
+    value.markStudying({}, 20);
+    for (const ms of [5000, 10_000, 20_000]) {
+      jest.advanceTimersByTime(ms);
+      await settle();
+    }
+    jest.advanceTimersByTime(1000);
+    Object.defineProperty(AppState, 'currentState', { value: 'background', configurable: true, writable: true });
+    appStateHandler!('background');
+    jest.advanceTimersByTime(39_000);
+    await settle();
+    expect(value.serverStateLoaded).toBe(true);
+    (saveLearningState as jest.Mock).mockClear();
+    value.updateSession({ module: 'sentence' });
+    await settle();
+    jest.advanceTimersByTime(2000);
+    await settle();
+    expect(saveLearningState).toHaveBeenCalledTimes(1);
+    expect(value.session.wordId).toBe(20);
+    expect(value.session.module).toBe('sentence');
+  });
+
+  it('回来那一刻拿出来比较的暂存旧位置被丢弃：不关回来的窗口，随后重取到的另一台设备的新位置照常采用', async () => {
+    (getLocal as jest.Mock).mockResolvedValueOnce(JSON.stringify({
+      wordId: 20, word: '学习', module: 'word', lastUpdated: '2026-12-17T19:00:00.000Z',
+    }));
+    mockFetchLearningState
+      .mockRejectedValueOnce(new Error('offline'))
+      .mockResolvedValueOnce({ ...SERVER_STATE, wordId: 30, word: '天气', module: 'word', lastUpdated: '2026-12-17T19:30:00.000Z' });
+    render();
+    await settle();
+    value.markStudying({}, 20);
+    jest.advanceTimersByTime(5000);
+    await settle();
+    expect(value.session.wordId).toBe(20); // 正在学：先存着
+    value.updateSession({ module: 'collocation' }); // 本机接着学，记下的位置比暂存的那份新
+    await settle();
+    mockFetchLearningState.mockResolvedValueOnce({ ...SERVER_STATE, wordId: 50, word: '气候', module: 'sentence', lastUpdated: '2026-12-17T20:01:30.000Z' });
+    await leaveFor(60_000, false);
+    expect(mockFetchLearningState).toHaveBeenCalledTimes(3);
+    expect(value.session.wordId).toBe(50);
+    expect(value.session.module).toBe('sentence');
+  });
+
+  it('取成功后退避从头算：之后离开一阵回来再取失败，隔 5 秒就再取（不接着上次的 40 秒）', async () => {
+    mockFetchLearningState
+      .mockRejectedValueOnce(new Error('offline'))
+      .mockRejectedValueOnce(new Error('offline'))
+      .mockRejectedValueOnce(new Error('offline'))
+      .mockResolvedValueOnce(null);
+    render();
+    await settle();
+    for (const ms of [5000, 10_000, 20_000]) {
+      jest.advanceTimersByTime(ms);
+      await settle();
+    }
+    expect(mockFetchLearningState).toHaveBeenCalledTimes(4);
+    expect(value.serverStateLoaded).toBe(true);
+    mockFetchLearningState.mockRejectedValueOnce(new Error('offline')).mockResolvedValueOnce(null);
+    await leaveFor(60_000, false);
+    expect(mockFetchLearningState).toHaveBeenCalledTimes(5);
+    jest.advanceTimersByTime(5000);
+    await settle();
+    expect(mockFetchLearningState).toHaveBeenCalledTimes(6);
+  });
+
+  it('iOS 回来时先 inactive 再 active：同一次回前台只发一个请求，它失败了照常等 5 秒再取', async () => {
+    await loadOnceThenStudy(() => false);
+    const resync = deferred<any>();
+    mockFetchLearningState.mockReturnValueOnce(resync.promise).mockResolvedValueOnce(null);
+    Object.defineProperty(AppState, 'currentState', { value: 'background', configurable: true, writable: true });
+    appStateHandler!('background');
+    jest.setSystemTime(Date.now() + 60_000);
+    Object.defineProperty(AppState, 'currentState', { value: 'inactive', configurable: true, writable: true });
+    appStateHandler!('inactive');
+    Object.defineProperty(AppState, 'currentState', { value: 'active', configurable: true, writable: true });
+    appStateHandler!('active');
+    await settle();
+    expect(mockFetchLearningState).toHaveBeenCalledTimes(2);
+    resync.reject(new Error('offline'));
+    await settle();
+    await settle();
+    expect(mockFetchLearningState).toHaveBeenCalledTimes(2); // 没有马上连发第二次
+    jest.advanceTimersByTime(5000);
+    await settle();
+    expect(mockFetchLearningState).toHaveBeenCalledTimes(3);
+  });
+
+  it('后台只记在本机的步骤，离开超过 30 秒才回来：不按「现在」补传，重取到的新位置也先存着（受保护），离开后再按时间比', async () => {
+    const { saveLearningState } = jest.requireMock('@/lib/apiClient');
+    (getLocal as jest.Mock).mockResolvedValueOnce(JSON.stringify({
+      wordId: 20, word: '学习', module: 'sentence', lastUpdated: '2026-12-01T00:00:00.000Z',
+    }));
+    mockFetchLearningState
+      .mockRejectedValueOnce(new Error('offline'))
+      .mockResolvedValueOnce({ ...SERVER_STATE, wordId: 50, word: '气候', module: 'sentence', lastUpdated: '2026-12-17T20:00:02.000Z' });
+    render();
+    await settle();
+    const page = {};
+    let typed = true;
+    value.markStudying(page, 20, () => typed); // 练习页填着答案
+    Object.defineProperty(AppState, 'currentState', { value: 'background', configurable: true, writable: true });
+    appStateHandler!('background');
+    jest.advanceTimersByTime(5000);
+    await settle();
+    expect(value.session.wordId).toBe(20); // 受保护：暂存
+    (saveLearningState as jest.Mock).mockClear();
+    value.updateSession({ module: 'exercise' }); // 「已取到」后练习页自动记自己的步骤：只记本机
+    await settle();
+    // 另一台设备接着学到了词 80；这边一分钟后才回来（定时器没跑）
+    mockFetchLearningState.mockResolvedValueOnce({ ...SERVER_STATE, wordId: 80, word: '而', module: 'word', lastUpdated: '2026-12-17T20:00:50.000Z' });
+    jest.setSystemTime(Date.now() + 60_000);
+    Object.defineProperty(AppState, 'currentState', { value: 'active', configurable: true, writable: true });
+    appStateHandler!('active');
+    await settle();
+    jest.advanceTimersByTime(1500);
+    await settle();
+    expect(saveLearningState).not.toHaveBeenCalled();
+    expect(value.session.lastUpdated).toBe('2026-12-01T00:00:00.000Z');
+    expect(value.session.wordId).toBe(20); // 还受保护：先存着
+    typed = false;
+    value.markStudying(page, null); // 交完题离开练习页
+    jest.advanceTimersByTime(15_100);
+    await settle();
+    expect(value.session.wordId).toBe(80);
+  });
+
+  it('切走时防抖中的保存立刻发出（不等回来才发、盖掉另一台设备的新进度），之后不重发；在后台记下的也不等防抖', async () => {
+    const { saveLearningState } = jest.requireMock('@/lib/apiClient');
+    mockFetchLearningState.mockResolvedValueOnce(null);
+    render();
+    await settle();
+    (saveLearningState as jest.Mock).mockClear();
+    value.updateSession({ wordId: 20, word: '学习', module: 'word' });
+    await settle();
+    expect(saveLearningState).not.toHaveBeenCalled(); // 还在 1 秒防抖里
+    Object.defineProperty(AppState, 'currentState', { value: 'inactive', configurable: true, writable: true });
+    appStateHandler!('inactive'); // iOS 切走先到 inactive
+    await settle();
+    expect(saveLearningState).toHaveBeenCalledTimes(1);
+    expect(saveLearningState).toHaveBeenLastCalledWith('guest_1', expect.objectContaining({ wordId: 20, module: 'word' }), expect.objectContaining({ seq: expect.any(Number) }));
+    Object.defineProperty(AppState, 'currentState', { value: 'background', configurable: true, writable: true });
+    appStateHandler!('background');
+    jest.advanceTimersByTime(1500);
+    await settle();
+    expect(saveLearningState).toHaveBeenCalledTimes(1); // 防抖定时器已撤，不再发第二次
+    value.updateSession({ module: 'collocation' }); // 后台里记下的（没有暂存的服务器位置，照常上传）
+    await settle();
+    expect(saveLearningState).toHaveBeenCalledTimes(2);
+    expect(saveLearningState).toHaveBeenLastCalledWith('guest_1', expect.objectContaining({ wordId: 20, module: 'collocation' }), expect.objectContaining({ seq: expect.any(Number) }));
+  });
+
+  it('保存带上「记下以来过了多久」：排在慢请求后面、挂起一分钟才发出的，服务器据此知道它是旧的', async () => {
+    const { saveLearningState } = jest.requireMock('@/lib/apiClient');
+    mockFetchLearningState.mockResolvedValueOnce(null);
+    render();
+    await settle();
+    const slow = deferred<void>();
+    (saveLearningState as jest.Mock).mockClear().mockReturnValueOnce(slow.promise);
+    const t0 = Date.now();
+    value.updateSession({ wordId: 20, word: '学习', module: 'word' });
+    jest.advanceTimersByTime(1000);
+    await settle();
+    expect(saveLearningState).toHaveBeenCalledTimes(1);
+    const first = (saveLearningState as jest.Mock).mock.calls[0][2];
+    expect(first.recordedAt).toBe(t0); // 记下的时刻，不是防抖到点的时刻
+    expect(typeof first.clientId).toBe('string');
+    value.updateSession({ module: 'collocation' });
+    Object.defineProperty(AppState, 'currentState', { value: 'background', configurable: true, writable: true });
+    appStateHandler!('background'); // 切走：立刻发出，但排在还没回来的那个后面
+    await settle();
+    expect(saveLearningState).toHaveBeenCalledTimes(1);
+    jest.setSystemTime(Date.now() + 60_000); // 挂起一分钟
+    slow.resolve();
+    await settle();
+    expect(saveLearningState).toHaveBeenCalledTimes(2);
+    const [, body, origin] = (saveLearningState as jest.Mock).mock.calls[1];
+    expect(body.module).toBe('collocation');
+    expect(Date.now() - origin.recordedAt).toBeGreaterThanOrEqual(60_000); // 发出时算出的「多久以前」包括挂起的一分钟
+    // 同一个来源、顺序号往后排：服务器按顺序号定同一来源的先后
+    expect(origin.clientId).toBe(first.clientId);
+    expect(origin.seq).toBeGreaterThan(first.seq);
+  });
+
+  it('iOS 回来时 inactive 发出的重取在 active 之前就失败了：同一次回前台不再发第二个，照常等 5 秒', async () => {
+    await loadOnceThenStudy(() => false);
+    mockFetchLearningState.mockRejectedValueOnce(new Error('offline')).mockResolvedValueOnce(null);
+    Object.defineProperty(AppState, 'currentState', { value: 'background', configurable: true, writable: true });
+    appStateHandler!('background');
+    jest.setSystemTime(Date.now() + 60_000);
+    Object.defineProperty(AppState, 'currentState', { value: 'inactive', configurable: true, writable: true });
+    appStateHandler!('inactive');
+    await settle();
+    await settle(); // 断网，很快就失败了
+    expect(mockFetchLearningState).toHaveBeenCalledTimes(2);
+    Object.defineProperty(AppState, 'currentState', { value: 'active', configurable: true, writable: true });
+    appStateHandler!('active');
+    await settle();
+    expect(mockFetchLearningState).toHaveBeenCalledTimes(2);
+    jest.advanceTimersByTime(4900);
+    await settle();
+    expect(mockFetchLearningState).toHaveBeenCalledTimes(2);
+    jest.advanceTimersByTime(200); // 退避没跳级：还是 5 秒
+    await settle();
+    expect(mockFetchLearningState).toHaveBeenCalledTimes(3);
+  });
+
+  it('离开期间发出、回来以后才成功的旧请求：不用（不把页面带走），接着再取一次，另一台设备在这期间记下的位置照常采用并跟过去', async () => {
+    (getLocal as jest.Mock).mockResolvedValueOnce(JSON.stringify({
+      wordId: 20, word: '学习', module: 'word', lastUpdated: '2026-12-17T19:00:00.000Z',
+    }));
+    const stale = deferred<any>();
+    mockFetchLearningState
+      .mockRejectedValueOnce(new Error('offline'))
+      .mockReturnValueOnce(stale.promise)
+      .mockResolvedValueOnce({ ...SERVER_STATE, wordId: 50, word: '气候', module: 'sentence', lastUpdated: '2026-12-17T20:01:00.000Z' });
+    render();
+    await settle();
+    expect(mockFetchLearningState).toHaveBeenCalledTimes(1); // 没取到，5 秒后再取
+    value.markStudying({}, 20, () => false); // 在学本机的词 20（没有会丢的东西）
+    Object.defineProperty(AppState, 'currentState', { value: 'background', configurable: true, writable: true });
+    appStateHandler!('background');
+    jest.advanceTimersByTime(5000); // 在后台时退避到点，发出第二个请求，迟迟不回
+    await settle();
+    expect(mockFetchLearningState).toHaveBeenCalledTimes(2);
+    jest.setSystemTime(Date.now() + 60_000);
+    Object.defineProperty(AppState, 'currentState', { value: 'active', configurable: true, writable: true });
+    appStateHandler!('active');
+    await settle();
+    expect(mockFetchLearningState).toHaveBeenCalledTimes(2); // 在途：不并发
+    // 它读到的是离开期间的服务器：比本机新的词 40，但另一台设备随后又学到了词 50
+    const third = deferred<any>();
+    mockFetchLearningState.mockReset().mockReturnValueOnce(third.promise);
+    stale.resolve({ ...SERVER_STATE, wordId: 40, word: '天气', module: 'word', lastUpdated: '2026-12-17T20:00:30.000Z' });
+    await settle();
+    await settle();
+    expect(mockFetchLearningState).toHaveBeenCalledTimes(1); // 接着再取
+    expect(value.session.wordId).toBe(20); // 旧快照不用：页面不被带去词 40
+    expect(value.serverMove).toBeNull();
+    third.resolve({ ...SERVER_STATE, wordId: 50, word: '气候', module: 'sentence', lastUpdated: '2026-12-17T20:01:00.000Z' });
+    await settle();
+    expect(value.serverStateLoaded).toBe(true);
+    expect(value.session.wordId).toBe(50);
+    expect(value.serverMove).toMatchObject({ module: 'sentence' });
+  });
+
+  it('从没取到过时，离开前发出的旧请求回来以后才到：不算取到（各页还不记学习位置），等回来以后的那次取到才算', async () => {
+    const stale = deferred<any>();
+    const fresh = deferred<any>();
+    mockFetchLearningState
+      .mockRejectedValueOnce(new Error('offline'))
+      .mockReturnValueOnce(stale.promise)
+      .mockReturnValueOnce(fresh.promise);
+    render();
+    await settle();
+    Object.defineProperty(AppState, 'currentState', { value: 'background', configurable: true, writable: true });
+    appStateHandler!('background');
+    jest.advanceTimersByTime(5000);
+    await settle();
+    jest.setSystemTime(Date.now() + 60_000);
+    Object.defineProperty(AppState, 'currentState', { value: 'active', configurable: true, writable: true });
+    appStateHandler!('active');
+    await settle();
+    stale.resolve(null);
+    await settle();
+    await settle();
+    expect(mockFetchLearningState).toHaveBeenCalledTimes(3);
+    expect(value.serverStateLoaded).toBe(false);
+    fresh.resolve({ ...SERVER_STATE, wordId: 50, word: '气候', module: 'sentence', lastUpdated: '2026-12-17T20:01:00.000Z' });
+    await settle();
+    expect(value.serverStateLoaded).toBe(true);
+    expect(value.session.wordId).toBe(50);
+  });
+
+  it('iOS 回来时 inactive 撞上离开前的在途请求、它在 active 之前就结束：随后马上再取的那次算这次回来发的，active 不再发', async () => {
+    const stale = deferred<any>();
+    const refetch = deferred<any>();
+    mockFetchLearningState
+      .mockRejectedValueOnce(new Error('offline'))
+      .mockReturnValueOnce(stale.promise)
+      .mockReturnValueOnce(refetch.promise)
+      .mockResolvedValueOnce(null);
+    render();
+    await settle();
+    Object.defineProperty(AppState, 'currentState', { value: 'background', configurable: true, writable: true });
+    appStateHandler!('background');
+    jest.advanceTimersByTime(5000); // 退避到点，在后台发出第二个请求
+    await settle();
+    jest.setSystemTime(Date.now() + 60_000);
+    Object.defineProperty(AppState, 'currentState', { value: 'inactive', configurable: true, writable: true });
+    appStateHandler!('inactive'); // 回来：先 inactive，重取撞上在途的那个
+    await settle();
+    stale.resolve(null); // 它在 active 之前结束，马上再取一次
+    await settle();
+    await settle();
+    expect(mockFetchLearningState).toHaveBeenCalledTimes(3);
+    Object.defineProperty(AppState, 'currentState', { value: 'active', configurable: true, writable: true });
+    appStateHandler!('active');
+    await settle();
+    expect(mockFetchLearningState).toHaveBeenCalledTimes(3);
+    refetch.reject(new Error('offline')); // 再取的那次失败：照常等 5 秒，不马上连发
+    await settle();
+    await settle();
+    expect(mockFetchLearningState).toHaveBeenCalledTimes(3);
+    jest.advanceTimersByTime(5000);
+    await settle();
+    expect(mockFetchLearningState).toHaveBeenCalledTimes(4);
+  });
+
+  it('回来重取还在途时又切走、再回来：这是另一次回前台，在途的那个失败了马上再取', async () => {
+    await loadOnceThenStudy(() => false);
+    const resync = deferred<any>();
+    mockFetchLearningState.mockReturnValueOnce(resync.promise).mockResolvedValueOnce(null);
+    await leaveFor(60_000, false); // 第一次回来：重取，在途
+    expect(mockFetchLearningState).toHaveBeenCalledTimes(2);
+    await leaveFor(5_000, false); // 又切走一下再回来
+    expect(mockFetchLearningState).toHaveBeenCalledTimes(2); // 在途：不并发第二个
+    resync.reject(new Error('offline'));
+    await settle();
+    await settle();
+    expect(mockFetchLearningState).toHaveBeenCalledTimes(3); // 没推进定时器就又取了
   });
 });

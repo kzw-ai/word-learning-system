@@ -60,7 +60,8 @@ export default function LearningDashboard() {
   const fetchDashboardData = async (requestUser = userId) => {
     if (!requestUser) return;
     try {
-      const response = await authenticatedFetch(`/api/analytics/user/${requestUser}/dashboard`);
+      // 带上本地时区偏移：「今天」的数字按用户的本地日期算（后端默认按 UTC，同网页）
+      const response = await authenticatedFetch(`/api/analytics/user/${requestUser}/dashboard?tzOffset=${new Date().getTimezoneOffset()}`);
       const result = await response.json();
       if (currentUserRef.current !== requestUser) return;
       if (response.ok && result.success) {

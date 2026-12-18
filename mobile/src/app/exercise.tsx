@@ -433,7 +433,8 @@ export default function Exercise() {
           setHandwritingHint(null);
         }
         setIsCorrect(correct);
-        setStreak(prev => (correct ? prev + 1 : 0));
+        // 连对只算第一次就答对的：划掉一项后改选对的、再考一次答对的都不加（也不清零），和进度条的颜色一致
+        setStreak(prev => (correct ? (attemptCount === 1 ? prev + 1 : prev) : 0));
         setResults(prev => {
           const next = [...prev];
           // 原轮按首次结果标红/绿；Once more 轮答对后，把对应的红条修成绿条（答错维持红条）
@@ -1104,7 +1105,7 @@ function FeedbackHead({ correct, streak, retrySuccess = false }: { correct: bool
         <Icon name={correct ? 'correct' : 'wrong'} size={28} color={correct ? ios.green : ios.red} />
       </Animated.View>
       <Text style={styles.feedbackTitle}>{correct ? (retrySuccess ? 'That’s it!' : 'Excellent!') : 'Incorrect'}</Text>
-      {correct && streak >= 2 && (
+      {correct && !retrySuccess && streak >= 2 && (
         <View style={styles.streak} accessibilityLabel={`${streak} correct in a row`}>
           <Icon name="flame" size={15} color={warm.icon} />
           <Text style={styles.streakText}>{streak} in a row</Text>

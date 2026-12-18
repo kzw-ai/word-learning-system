@@ -42,7 +42,8 @@ export const buildApiUrl = (path: string) => {
   return `${baseUrl}${normalized}`;
 };
 
-export const fetchJson = async <T>(path: string, init?: RequestInit): Promise<T> => {
+// makeBody：请求体在拿到请求头以后、发出前一刻才生成（见 saveLearningState）
+export const fetchJson = async <T>(path: string, init?: RequestInit, makeBody?: () => string): Promise<T> => {
   const headers: Record<string, string> = {
     ...(await getAuthHeaders()),
     ...(init?.headers as Record<string, string> | undefined),
@@ -50,6 +51,7 @@ export const fetchJson = async <T>(path: string, init?: RequestInit): Promise<T>
   // 不带 Cookie，身份只看请求头（原因见 authClient.ts 开头）
   const response = await fetchWithTimeout(buildApiUrl(path), {
     ...init,
+    ...(makeBody ? { body: makeBody() } : {}),
     headers,
     credentials: 'omit',
   });
@@ -131,14 +133,30 @@ export const fetchLearningState = async (userId: string): Promise<LearningStateD
   return result.data;
 };
 
-export const saveLearningState = async (userId: string, state: Partial<LearningStateData>): Promise<void> => {
+/** 这一次保存的来历：记下的时刻（本机 Date.now()）、发出它的来源（这次打开的 App）、它是这个来源的第几次保存 */
+export interface SaveOrigin {
+  recordedAt: number;
+  clientId: string;
+  seq: number;
+}
+
+/** 服务器据 origin 丢掉迟到的旧写入：比库里已存的位置记得还早就不写（不盖掉另一台设备更晚记下的位置）；
+ * 同一个来源的按顺序号定先后。不给 origin 的（清空学习位置）按「刚记下」处理 */
+export const saveLearningState = async (
+  userId: string,
+  state: Partial<LearningStateData>,
+  origin?: SaveOrigin
+): Promise<void> => {
   await fetchJson<{ success: boolean; error?: string }>(
     `/api/users/${userId}/learning-state`,
     {
       method: 'PUT',
       headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify(state),
-    }
+    },
+    // 「多久以前」在拿到请求头以后才算：读安全存储里的凭证是异步的，App 可能正好在这时被挂起
+    () => JSON.stringify(origin
+      ? { ...state, clientId: origin.clientId, seq: origin.seq, ageMs: Math.max(0, Date.now() - origin.recordedAt) }
+      : state)
   );
 };
 
