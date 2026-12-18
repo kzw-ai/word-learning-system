@@ -9,9 +9,13 @@
     validate STATE_DIR                   恢复信息齐全、格式对（删旧进程之前、restore 删进程之前查）
     runnable STATE_DIR PM2 [env-only]    恢复信息里的旧命令现在还能启动：bash、命令里的程序（用保存的环境跑 --version）、
                                          工作目录和入口文件都在，用保存的环境运行得了 pm2（ping，连切换时的 PM2 目录）。
-                                         env-only：不查旧命令里的程序和入口文件（应急切换时旧程序可能已经没了）
+                                         只有旧命令自己的程序、入口文件不行时退出码 7（应急切换可以照样切、不回退）。
+                                         env-only：不查旧命令里的程序和入口文件（旧进程本来就坏了，不会退回它）
+    newprog STATE_DIR PROGRAM            用旧进程的环境变量运行得了 PROGRAM --version（30 秒内）
     knowncmd COMMAND CHILDREN            新命令是认得的写法、子进程数对（下次还能用本脚本切换）
     absent NAME                          （stdin 是 pm2 jlist）PM2 里已经没有名为 NAME 的进程
+    same NAME COMMAND ENV_JSON           （stdin 是 pm2 jlist）PM2 里正好一个 NAME，是 bash -c COMMAND、环境变量和
+                                         ENV_JSON 一样（不管状态；pm2 start 报错时看进程到底建好没有）
     start PM2 NAME EXEC CWD ENV_JSON -- ARGS...
         用 ENV_JSON 里的环境变量（只用它们，不带当前 shell 的；另加当前的 PM2_HOME）执行 pm2 start；
         值不出现在任何命令行参数里
@@ -58,6 +62,7 @@ COMMANDS = (
 NOT_READY = 4
 WRITE_FAILED = 5
 BAD_RESPONSE = 6
+OLD_GONE = 7
 
 
 class Problem(Exception):
@@ -78,6 +83,10 @@ class WriteFailed(Exception):
 
 class BadResponse(Problem):
     """后端接口的回答不对（应急切换时只有它和「没有响应」才允许不要基线）"""
+
+
+class OldGone(Problem):
+    """旧命令自己的程序、入口文件不在或运行不了（bash、工作目录、pm2 这些新命令也要用的都没问题）"""
 
 
 def process(procs, name):
@@ -211,7 +220,14 @@ def runnable(state_dir, pm2, env_only=False):
     problems = [] if runs_ok(program, env) else [program]
     problems += [name for name in files if not os.path.isfile(os.path.join(fields['OLD_CWD'], name))]
     if problems:
-        raise Problem(f'旧命令现在启动不了，这些不在或运行不了：{problems}')
+        raise OldGone(f'旧命令现在启动不了，这些不在或运行不了：{problems}')
+
+
+def newprog(state_dir, program):
+    """新命令的程序用旧进程的环境变量（新进程实际拿到的）跑得起来"""
+    env = start_env(os.path.join(state_dir, 'env.json'), os.environ.get('PM2_HOME', ''))
+    if not runs_ok(program, env):
+        raise Problem(f'用旧进程的环境变量运行不了 {program} --version')
 
 
 def absent(procs, name):
@@ -256,15 +272,10 @@ def start(pm2, name, exec_path, cwd, env_path, args):
         raise Problem(f'pm2 start 失败（退出码 {run.returncode}）')
 
 
-def check_pm2(procs, name, command, expected_env):
-    """返回「状态 pid 重启次数」；还在启动抛 NotReady，不对时抛 Problem（只列变量名）"""
-    p = process(procs, name)
+def mismatches(p, name, command, expected_env):
+    """进程的启动参数、环境变量和预期不一样的地方（只列变量名）"""
     e = p['pm2_env']
     problems = []
-    if e.get('status') not in ('online', 'launching'):
-        problems.append(f'状态是 {e.get("status")}')
-    if e.get('restart_time'):
-        problems.append(f'重启过 {e.get("restart_time")} 次')
     if e.get('args') != ['-c', command]:
         problems.append('启动参数不是预期的')
     env = app_env(e, name)
@@ -274,6 +285,25 @@ def check_pm2(procs, name, command, expected_env):
         problems.append(f'这些环境变量和旧进程不一样或没有：{differ}')
     if extra:
         problems.append(f'多了这些环境变量：{extra}')
+    return problems
+
+
+def same(procs, name, command, expected_env):
+    problems = mismatches(process(procs, name), name, command, expected_env)
+    if problems:
+        raise Problem('PM2 里的进程不是预期的：' + '；'.join(problems))
+
+
+def check_pm2(procs, name, command, expected_env):
+    """返回「状态 pid 重启次数」；还在启动抛 NotReady，不对时抛 Problem（只列变量名）"""
+    p = process(procs, name)
+    e = p['pm2_env']
+    problems = []
+    if e.get('status') not in ('online', 'launching'):
+        problems.append(f'状态是 {e.get("status")}')
+    if e.get('restart_time'):
+        problems.append(f'重启过 {e.get("restart_time")} 次')
+    problems += mismatches(p, name, command, expected_env)
     if problems:
         raise Problem('PM2 里的进程不对：' + '；'.join(problems))
     if e.get('status') == 'launching':
@@ -309,49 +339,71 @@ def fetch(base, path, budget):
         raise NotResponding(f'{path}：{err!r}')
 
 
+def parse_json(raw, path):
+    try:
+        return json.loads(raw)
+    except ValueError as err:
+        raise BadResponse(f'{path} 返回的不是 JSON：{err}')
+
+
 def stats(base, budget):
-    d = json.loads(fetch(base, '/api/stats', budget))
-    if not d.get('success'):
+    d = parse_json(fetch(base, '/api/stats', budget), '/api/stats')
+    data = d.get('data') if isinstance(d, dict) and d.get('success') is True else None
+    if not isinstance(data, dict):
         raise BadResponse('/api/stats 没有成功')
-    data = d['data']
     off = [k for k in ('adaptiveEngine', 'spacedRepetition') if data.get(k) is not True]
     if off:
         raise BadResponse(f'没启用：{off}')
+    bad = [k for k in ('totalWords', 'totalUsers') if type(data.get(k)) is not int]
+    if bad:
+        raise BadResponse(f'/api/stats 的 {bad} 不是整数')
     return data
 
 
-def words_digest(raw):
+def word_list(base, budget):
+    words = parse_json(fetch(base, '/words', budget), '/words')
+    if not isinstance(words, list) or not all(isinstance(w, dict) and type(w.get('id')) is int for w in words):
+        raise BadResponse('/words 返回的不是带整数 id 的词列表')
+    return words
+
+
+def words_digest(words):
     """词库内容的摘要：按 id 排好、键排好再算，与接口返回的顺序和空白无关"""
-    words = sorted(json.loads(raw), key=lambda w: w['id'])
-    return hashlib.sha256(json.dumps(words, sort_keys=True, ensure_ascii=False).encode()).hexdigest()
+    ordered = sorted(words, key=lambda w: w['id'])
+    return hashlib.sha256(json.dumps(ordered, sort_keys=True, ensure_ascii=False).encode()).hexdigest()
 
 
 def has_questions(base, word_id, budget):
-    d = json.loads(fetch(base, f'/api/learning/word/{word_id}/exercises?limit=3', budget))
-    return bool(d.get('success') and d['data'].get('questions'))
+    path = f'/api/learning/word/{word_id}/exercises?limit=3'
+    d = parse_json(fetch(base, path, budget), path)
+    if not isinstance(d, dict):
+        raise BadResponse(f'{path} 返回的不是对象')
+    data = d.get('data')
+    questions = data.get('questions') if d.get('success') is True and isinstance(data, dict) else None
+    return isinstance(questions, list) and len(questions) > 0
 
 
 def baseline(base, budget):
     data = stats(base, budget)
-    raw = fetch(base, '/words', budget)
+    words = word_list(base, budget)
     test_word = None
-    for w in json.loads(raw)[:50]:
+    for w in words[:50]:
         if not w.get('hanzi'):
             continue
         try:
             if has_questions(base, w['id'], budget):
                 test_word = w['id']
                 break
-        except Problem:
+        except BadResponse:
             continue
     if test_word is None:
         raise BadResponse('/words 前 50 个词里没有能出题的')
     return {'totalWords': data['totalWords'], 'totalUsers': data['totalUsers'],
-            'words_sha256': words_digest(raw), 'test_word': test_word}
+            'words_sha256': words_digest(words), 'test_word': test_word}
 
 
 def check(base, base_line, budget):
-    """不对时抛 Problem；返回要提醒的话（用户数变少：有人注销账号也会这样，不算失败）"""
+    """不对时抛 BadResponse；返回要提醒的话（用户数变少：有人注销账号也会这样，不算失败）"""
     if not base_line:
         baseline(base, budget)  # 没有基线（应急退回）：引擎启用、有词能出题
         return None
@@ -359,7 +411,7 @@ def check(base, base_line, budget):
     problems = []
     if data['totalWords'] != base_line['totalWords']:
         problems.append(f'词数 {base_line["totalWords"]} -> {data["totalWords"]}')
-    if words_digest(fetch(base, '/words', budget)) != base_line['words_sha256']:
+    if words_digest(word_list(base, budget)) != base_line['words_sha256']:
         problems.append('/words 的内容和切换前不一样')
     if not has_questions(base, base_line['test_word'], budget):
         problems.append(f'词 {base_line["test_word"]} 出不了题')
@@ -368,14 +420,6 @@ def check(base, base_line, budget):
     if data['totalUsers'] < base_line['totalUsers']:
         return f'用户数 {base_line["totalUsers"]} -> {data["totalUsers"]}（有人注销账号也会这样，核对一下）'
     return None
-
-
-def answered(work):
-    """对后端的验收：回答的结构不对（不是 JSON、缺字段、类型不对）也算接口不对"""
-    try:
-        return work()
-    except (ValueError, KeyError, TypeError, AttributeError, IndexError) as err:
-        raise BadResponse(f'接口返回的内容不是预期的：{err!r}')
 
 
 def write_private(path, text):
@@ -395,7 +439,16 @@ def on_alarm(signum, frame):
 
 def main(argv):
     cmd, args = argv[1], argv[2:]
-    signal.signal(signal.SIGALRM, on_alarm)  # 验收的硬时限：接口一点点往外吐数据时，单次读取的超时管不住总时间
+    # 验收的硬时限：接口一点点往外吐数据时，单次读取的超时管不住总时间
+    previous = signal.signal(signal.SIGALRM, on_alarm)
+    try:
+        return run_command(cmd, args)
+    finally:  # 出错退出也取消闹钟（同一个进程里直接调用 main 时，不留给后面）
+        signal.alarm(0)
+        signal.signal(signal.SIGALRM, previous)
+
+
+def run_command(cmd, args):
     try:
         if cmd == 'capture':
             name, jlist, app_dir, out_dir, base = args[:5]
@@ -416,6 +469,12 @@ def main(argv):
                 raise Problem(f'新命令不是认得的写法：{command}')
         elif cmd == 'absent':
             absent(json.load(sys.stdin), args[0])
+        elif cmd == 'same':
+            name, command, env_path = args
+            with open(env_path, encoding='utf-8') as f:
+                same(json.load(sys.stdin), name, command, json.load(f))
+        elif cmd == 'newprog':
+            newprog(*args)
         elif cmd == 'start':
             pm2, name, exec_path, cwd, env_path, dashes, *rest = args
             if dashes != '--':
@@ -428,7 +487,7 @@ def main(argv):
         elif cmd == 'baseline':
             base, out = args
             signal.alarm(70)
-            b = answered(lambda: baseline(base, Budget(60)))
+            b = baseline(base, Budget(60))
             signal.alarm(0)
             write_private(out, json.dumps(b))
             print(f'基线：词 {b["totalWords"]}，用户 {b["totalUsers"]}，验收用词 {b["test_word"]}')
@@ -438,7 +497,7 @@ def main(argv):
                 base_line = json.load(f)
             seconds = int(seconds)
             signal.alarm(seconds + 2)
-            note = answered(lambda: check(base, base_line, Budget(seconds)))
+            note = check(base, base_line, Budget(seconds))
             signal.alarm(0)
             if note:
                 print(f'[切换] 注意：{note}', file=sys.stderr)
@@ -457,6 +516,9 @@ def main(argv):
     except BadResponse as err:
         print(f'[切换] ✗ {err}', file=sys.stderr)
         return BAD_RESPONSE
+    except OldGone as err:
+        print(f'[切换] ✗ {err}', file=sys.stderr)
+        return OLD_GONE
     except (Problem, OSError, ValueError, KeyError, TypeError) as err:
         print(f'[切换] ✗ {err}', file=sys.stderr)
         return 1

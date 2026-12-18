@@ -162,6 +162,34 @@ class TestValidateAndStart:
         pm2.write_text('#!/usr/bin/env sh\n[ "$PM2_HOME" = /root/.pm2 ]\n')
         monkeypatch.setenv('PM2_HOME', '/somewhere/else')
         helper.runnable(str(tmp_path), str(pm2))
+        # 退出码：只有旧命令自己的程序、入口文件不行是 7；pm2 之类新命令也要用的不行是 1
+        (tmp_path / 'app_phase.py').unlink()
+        assert helper.main(['h', 'runnable', str(tmp_path), str(pm2)]) == helper.OLD_GONE
+        assert helper.main(['h', 'runnable', str(tmp_path), str(pm2), 'env-only']) == 0
+        pm2.write_text('#!/usr/bin/env sh\nexit 1\n')
+        assert helper.main(['h', 'runnable', str(tmp_path), str(pm2)]) == 1
+
+    def test_new_program_runs_with_the_saved_environment(self, tmp_path, monkeypatch):
+        self.write_state(tmp_path)  # 保存的 PATH 是 /usr/bin:/bin
+        monkeypatch.setenv('PM2_HOME', '/root/.pm2')
+        prog = tmp_path / 'gunicorn'
+        prog.write_text('#!/usr/bin/env sh\n')
+        prog.chmod(0o755)
+        helper.newprog(str(tmp_path), str(prog))
+        prog.write_text('#!/usr/bin/env no-such-python\n')  # 登录 shell 的 PATH 里有、保存的环境里没有之类
+        with pytest.raises(helper.Problem, match='--version'):
+            helper.newprog(str(tmp_path), str(prog))
+
+    def test_same_ignores_status_but_not_command_or_env(self, tmp_path):
+        expected = helper.app_env(proc(tmp_path)['pm2_env'], NAME)
+        command = '/venv/bin/python app_phase.py'
+        helper.same([proc(tmp_path, status='errored', restart_time=5)], NAME, command, expected)
+        with pytest.raises(helper.Problem, match='启动参数'):
+            helper.same([proc(tmp_path)], NAME, 'exec other', expected)
+        with pytest.raises(helper.Problem, match='SECRET_KEY'):
+            helper.same([proc(tmp_path)], NAME, command, dict(expected, SECRET_KEY='ef' * 32))
+        with pytest.raises(helper.Problem, match='0 个'):
+            helper.same([], NAME, command, expected)
 
     def test_env_only_still_checks_bash(self, tmp_path, monkeypatch):
         """应急切换不查旧命令里的程序，但 bash 新命令也要用"""
@@ -255,6 +283,7 @@ class FakeBackend(BaseHTTPRequestHandler):
     stats = {'adaptiveEngine': True, 'spacedRepetition': True, 'totalWords': 3, 'totalUsers': 5}
     words = [{'id': 1, 'hanzi': None}, {'id': 2, 'hanzi': '发生'}, {'id': 3, 'hanzi': '方面'}]
     stats_raw = None  # 设了就原样返回这段（不是 JSON 之类）
+    questions = [{'id': 'q'}]  # 词 3 的题
     truncate = False  # 声明的长度比实际发的多，发一半就断开
 
     def do_GET(self):
@@ -274,7 +303,7 @@ class FakeBackend(BaseHTTPRequestHandler):
             if word_id == 1:
                 self.send_error(404)
                 return
-            body = {'success': True, 'data': {'questions': [{'id': 'q'}] if word_id == 3 else []}}
+            body = {'success': True, 'data': {'questions': self.questions if word_id == 3 else []}}
         else:
             self.send_error(404)
             return
@@ -300,6 +329,7 @@ def backend(monkeypatch):
     monkeypatch.setattr(FakeBackend, 'words', list(FakeBackend.words))
     monkeypatch.setattr(FakeBackend, 'stats_raw', None)
     monkeypatch.setattr(FakeBackend, 'truncate', False)
+    monkeypatch.setattr(FakeBackend, 'questions', [{'id': 'q'}])
     server = ThreadingHTTPServer(('127.0.0.1', 0), FakeBackend)
     threading.Thread(target=server.serve_forever, daemon=True).start()
     yield f'http://127.0.0.1:{server.server_address[1]}'
@@ -370,11 +400,37 @@ class TestHttp:
         assert helper.main(['helper', 'check', backend, str(tmp_path / 'empty.json'), '5']) == helper.BAD_RESPONSE
 
     def test_internal_error_is_not_a_bad_response(self, backend, tmp_path, monkeypatch):
+        out = str(tmp_path / 'baseline.json')
+
         def broken(*args):
             raise RuntimeError('bug')
         monkeypatch.setattr(helper, 'baseline', broken)
         with pytest.raises(RuntimeError):  # python 以退出码 1 结束，不是 4、6
-            helper.main(['helper', 'baseline', backend, str(tmp_path / 'baseline.json')])
+            helper.main(['helper', 'baseline', backend, out])
+
+        def type_bug(*args):
+            raise TypeError('bug')
+        monkeypatch.setattr(helper, 'baseline', type_bug)
+        assert helper.main(['helper', 'baseline', backend, out]) == 1
+
+    def test_answer_types_are_checked(self, backend, tmp_path):
+        out = str(tmp_path / 'baseline.json')
+        FakeBackend.stats = dict(FakeBackend.stats, totalWords='3')  # 写进基线就再也通不过 validate
+        assert helper.main(['helper', 'baseline', backend, out]) == helper.BAD_RESPONSE
+        FakeBackend.stats = dict(FakeBackend.stats, totalWords=3)
+        FakeBackend.questions = 'not a list'  # 非空字符串不算有题
+        assert helper.main(['helper', 'baseline', backend, out]) == helper.BAD_RESPONSE
+        FakeBackend.questions = [{'id': 'q'}]
+        FakeBackend.words = [{'id': '1', 'hanzi': '发生'}]
+        assert helper.main(['helper', 'baseline', backend, out]) == helper.BAD_RESPONSE
+
+    def test_alarm_is_cancelled_when_a_check_fails(self, backend, tmp_path):
+        import signal
+        FakeBackend.truncate = True
+        (tmp_path / 'empty.json').write_text('{}')
+        assert helper.main(['helper', 'check', backend, str(tmp_path / 'empty.json'), '5']) == helper.NOT_READY
+        assert signal.alarm(0) == 0
+        assert signal.getsignal(signal.SIGALRM) is not helper.on_alarm
 
     def test_truncated_answer_is_not_responding(self, backend, tmp_path):
         FakeBackend.truncate = True
