@@ -1,5 +1,6 @@
 import { buildApiUrl } from './apiClient';
 import { getAuthHeaders } from './authHeaders';
+import { fetchWithTimeout } from './fetchWithTimeout';
 
 /**
  * 带认证的fetch函数
@@ -15,7 +16,8 @@ export async function authenticatedFetch(
     ...((options.headers as Record<string, string>) || {}),
   };
 
-  return fetch(buildApiUrl(url), {
+  // 带超时（20 秒，含读响应体）：挂住的请求不能让页面一直等
+  return fetchWithTimeout(buildApiUrl(url), {
     ...options,
     headers,
     credentials: 'include', // 支持cookie

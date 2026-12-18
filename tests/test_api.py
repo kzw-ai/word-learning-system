@@ -10,6 +10,7 @@ Phase 2 API 集成测试（Flask test client，无需启动服务器）
 
 import os
 import sys
+import time
 from pathlib import Path
 
 import pytest
@@ -345,6 +346,42 @@ class TestAuthFlow:
         resp = client.post('/api/auth/register', json={'username': 'no_pw'})
         assert resp.status_code == 400
 
+    def test_register_rejects_at_sign_and_bad_length(self, client):
+        for name in ('someone@example.com', 'x', 'y' * 31):
+            resp = client.post('/api/auth/register', json={'username': name, 'password': 'secret123'})
+            assert resp.status_code == 400, name
+
+    def test_username_and_email_cannot_collide(self, client):
+        assert client.post('/api/auth/register', json={
+            'username': 'collide_a', 'password': 'secret123', 'email': 'collide_b_mail@example.com',
+        }).get_json()['success']
+        # 邮箱不能拿别人的用户名
+        resp = client.post('/api/auth/register', json={
+            'username': 'collide_c', 'password': 'secret123', 'email': 'collide_a'})
+        assert resp.status_code == 400
+
+    def test_login_checks_every_matching_account(self, app, client):
+        # 旧数据里「用户名 = 另一人的邮箱」的冲突：正主用邮箱仍能登录
+        import sqlite3
+        import app_phase as mod
+        assert client.post('/api/auth/register', json={
+            'username': 'real_owner', 'password': 'owner-pass1', 'email': 'owner@example.com',
+        }).get_json()['success']
+        conn = sqlite3.connect(mod._db_path)
+        try:
+            from werkzeug.security import generate_password_hash
+            conn.execute(
+                "INSERT INTO user_profile (user_id, username, password_hash, created_at, updated_at) "
+                "VALUES ('user_squatter001', 'owner@example.com', ?, datetime('now'), datetime('now'))",
+                (generate_password_hash('squat-pass1', method='pbkdf2:sha256'),))
+            conn.commit()
+        finally:
+            conn.close()
+        owner = client.post('/api/auth/login', json={'username': 'owner@example.com', 'password': 'owner-pass1'}).get_json()
+        assert owner['success'] and owner['data']['username'] == 'real_owner', owner
+        squat = client.post('/api/auth/login', json={'username': 'owner@example.com', 'password': 'squat-pass1'}).get_json()
+        assert squat['success'] and squat['data']['user_id'] == 'user_squatter001', squat
+
     def test_login_wrong_password(self, client, auth_session):
         resp = client.post('/api/auth/login', json={
             'username': 'pytest_user', 'password': 'wrong-password',
@@ -428,6 +465,77 @@ class TestGuestIdentity:
         assert anon_client.get(f'/api/users/{GUEST}/learning-state').status_code == 401
         assert anon_client.put(f'/api/users/{OTHER_GUEST}/learning-state', json={'wordId': 2},
                                headers=guest_headers()).status_code == 403
+
+    def test_learning_state_time_ignores_other_profile_changes(self, anon_client):
+        """改等级这类档案里别的字段，不刷新学习位置的时间：不然服务器上旧的位置看着新，会盖掉本机更新的进度"""
+        guest = 'guest_' + 'l5t1m3l5t1m3l5t1m3l5'
+        headers = guest_headers(guest)
+        # 没存过学习位置：没有时间
+        assert anon_client.get(f'/api/users/{guest}/learning-state', headers=headers).get_json()['data']['lastUpdated'] is None
+        assert anon_client.put(f'/api/users/{guest}/hsk-level', json={'level': 3}, headers=headers).get_json()['success']
+        assert anon_client.get(f'/api/users/{guest}/learning-state', headers=headers).get_json()['data']['lastUpdated'] is None
+        assert anon_client.put(f'/api/users/{guest}/learning-state', json={'wordId': 1, 'word': '发生', 'module': 'word'},
+                               headers=headers).get_json()['success']
+        saved = anon_client.get(f'/api/users/{guest}/learning-state', headers=headers).get_json()['data']['lastUpdated']
+        assert saved
+        time.sleep(1.1)
+        assert anon_client.put(f'/api/users/{guest}/hsk-level', json={'level': 4}, headers=headers).get_json()['success']
+        assert anon_client.get(f'/api/users/{guest}/learning-state', headers=headers).get_json()['data']['lastUpdated'] == saved
+        # 再存学习位置才更新
+        anon_client.put(f'/api/users/{guest}/learning-state', json={'wordId': 2, 'word': '气候', 'module': 'word'}, headers=headers)
+        assert anon_client.get(f'/api/users/{guest}/learning-state', headers=headers).get_json()['data']['lastUpdated'] > saved
+
+    def test_learning_state_time_column_migrates_old_databases(self, app, tmp_path):
+        """旧库启动时补上学习位置的时间列：有学习位置的照搬 updated_at；回填没做完的下次启动接着补；重复跑不出错"""
+        import sqlite3
+        import app_phase as mod
+        db = str(tmp_path / 'old.db')
+        conn = sqlite3.connect(db)
+        conn.execute("""CREATE TABLE user_profile (id INTEGER PRIMARY KEY, user_id VARCHAR(50) UNIQUE NOT NULL,
+                        current_word_id INTEGER, current_module VARCHAR(30), created_at DATETIME, updated_at DATETIME)""")
+        conn.execute("INSERT INTO user_profile (user_id, current_word_id, current_module, updated_at) "
+                     "VALUES ('a', 1, 'word', '2026-12-01 08:00:00')")
+        conn.execute("INSERT INTO user_profile (user_id, updated_at) VALUES ('b', '2026-12-02 08:00:00')")
+        conn.commit()
+        conn.close()
+
+        def times():
+            c = sqlite3.connect(db)
+            try:
+                return dict(c.execute("SELECT user_id, learning_state_updated_at FROM user_profile"))
+            finally:
+                c.close()
+
+        mod.ensure_user_profile_columns(db)
+        assert times() == {'a': '2026-12-01 08:00:00', 'b': None}
+        # 上次补了列、回填没做完：再启动时补上
+        c = sqlite3.connect(db)
+        c.execute("UPDATE user_profile SET learning_state_updated_at = NULL")
+        c.commit()
+        c.close()
+        mod.ensure_user_profile_columns(db)
+        mod.ensure_user_profile_columns(db)
+        assert times() == {'a': '2026-12-01 08:00:00', 'b': None}
+        # 之后改了等级之类（updated_at 变了）：已经有的学习位置时间不被再次覆盖
+        c = sqlite3.connect(db)
+        c.execute("UPDATE user_profile SET updated_at = '2026-12-09 08:00:00'")
+        c.commit()
+        c.close()
+        mod.ensure_user_profile_columns(db)
+        assert times() == {'a': '2026-12-01 08:00:00', 'b': None}
+
+    def test_startup_initialises_engine_even_if_a_migration_fails(self, app, monkeypatch):
+        """建表、迁移哪一步出错，启动时也照样初始化推荐引擎（以前同在一个 try 里，被连带跳过）"""
+        import app_phase as mod
+        calls = []
+
+        def broken(*args, **kwargs):
+            raise RuntimeError('simulated migration failure')
+
+        monkeypatch.setattr(mod, 'ensure_word_columns', broken)
+        monkeypatch.setattr(mod, 'init_recommendation_engine', lambda: calls.append(1))
+        mod.initialize_database()
+        assert calls == [1]
 
     def test_register_merges_guest_data(self, app):
         import sqlite3
@@ -652,6 +760,27 @@ class TestDeleteAccount:
 
     def test_delete_account_requires_login(self, anon_client):
         assert anon_client.post('/api/auth/account/delete').status_code == 401
+
+    def test_delete_account_refuses_other_account(self, anon_client):
+        # 网页上为账号甲打开的确认框，另一个标签页换登了账号乙：请求带着乙的凭证和甲的 ID，必须拒绝
+        tokens = {}
+        for name in ('tab_a_user', 'tab_b_user'):
+            reg = anon_client.post('/api/auth/register', json={'username': name, 'password': 'secret123'}).get_json()
+            assert reg['success'], reg
+            login = anon_client.post('/api/auth/login', json={'username': name, 'password': 'secret123'}).get_json()
+            tokens[name] = (reg['data']['user_id'], login['data']['session_token'])
+        a_id, _ = tokens['tab_a_user']
+        b_id, b_token = tokens['tab_b_user']
+        resp = anon_client.post('/api/auth/account/delete', json={'confirm_user_id': a_id},
+                                headers={'X-Session-Token': b_token})
+        assert resp.status_code == 409
+        assert resp.get_json()['code'] == 'ACCOUNT_MISMATCH'
+        # 乙仍可登录（没被删）
+        assert anon_client.get('/api/auth/validate', headers={'X-Session-Token': b_token}).get_json()['valid'] is True
+        # 对得上就照常删
+        resp = anon_client.post('/api/auth/account/delete', json={'confirm_user_id': b_id},
+                                headers={'X-Session-Token': b_token})
+        assert resp.status_code == 200, resp.get_json()
 
 
 class TestSessionBoundWrites:
@@ -2056,3 +2185,327 @@ class TestAudio:
         finally:
             conn.close()
         assert am.apply(db, manifest) == 0, '再执行不变'
+
+
+class TestFixes1217:
+    """2026-12-17 复核（Codex astra、agy neon）之后的修复"""
+
+    def test_session_start_is_idempotent(self, anon_client):
+        body = {'sessionId': 's-retry-1217', 'wordId': 1, 'sessionType': 'exercise',
+                'moduleType': 'exercise', 'startTime': '2026-01-01T10:00:00'}
+        first = anon_client.post('/api/learning/session/start', json=body, headers=guest_headers())
+        assert first.status_code == 200, first.get_json()
+        # 建成了但响应丢了，前端拿同一个会话 ID 重试：当已建好（以前撞唯一约束返回 500）
+        again = anon_client.post('/api/learning/session/start', json=body, headers=guest_headers())
+        assert again.status_code == 200 and again.get_json()['success'] is True
+        # 别人拿这个会话 ID、或同一个 ID 换了词：拒绝
+        other = anon_client.post('/api/learning/session/start', json=body, headers=guest_headers(OTHER_GUEST))
+        assert other.status_code == 403
+        other_word = anon_client.post('/api/learning/session/start', json={**body, 'wordId': 2},
+                                      headers=guest_headers())
+        assert other_word.status_code == 403
+
+    def test_logout_keeps_cookie_of_newer_login(self, anon_client):
+        tokens = []
+        for name in ('cookie_tab_a', 'cookie_tab_b'):
+            assert anon_client.post('/api/auth/register',
+                                    json={'username': name, 'password': 'secret123'}).get_json()['success']
+            login = anon_client.post('/api/auth/login', json={'username': name, 'password': 'secret123'})
+            tokens.append(login.get_json()['data']['session_token'])
+        a_token, b_token = tokens
+
+        def clears_cookie(resp):
+            return any(h.startswith('session_token=;') for h in resp.headers.getlist('Set-Cookie'))
+
+        # 标签页甲退出的请求途中，另一个标签页登录了乙，浏览器 cookie 已经是乙的：不清
+        anon_client.set_cookie('session_token', b_token)
+        resp = anon_client.post('/api/auth/logout', headers={'X-Session-Token': a_token})
+        assert resp.status_code == 200 and not clears_cookie(resp)
+        assert anon_client.get('/api/auth/validate').get_json()['valid'] is True
+        # cookie 就是被退出的那个：照清
+        resp = anon_client.post('/api/auth/logout', headers={'X-Session-Token': b_token})
+        assert resp.status_code == 200 and clears_cookie(resp)
+
+    def test_validate_returns_username(self, anon_client):
+        assert anon_client.post('/api/auth/register',
+                                json={'username': 'cookie_only_tab', 'password': 'secret123'}).get_json()['success']
+        token = anon_client.post('/api/auth/login', json={'username': 'cookie_only_tab', 'password': 'secret123'}
+                                 ).get_json()['data']['session_token']
+        result = anon_client.get('/api/auth/validate', headers={'X-Session-Token': token}).get_json()
+        assert result['valid'] is True and result['username'] == 'cookie_only_tab'
+
+    def test_register_rejects_bad_types_control_chars_and_email(self, anon_client):
+        for body in ({'username': 12345, 'password': 'secret123'},
+                     {'username': 'typed_user', 'password': ['secret123']},
+                     {'username': 'ab\x7fcd', 'password': 'secret123'},
+                     {'username': 'ab\x85cd', 'password': 'secret123'},
+                     {'username': 'mail_user', 'password': 'secret123', 'email': 'not-an-email'}):
+            resp = anon_client.post('/api/auth/register', json=body)
+            assert resp.status_code == 400, (body, resp.get_json())
+        resp = anon_client.post('/api/auth/register', data='[]', content_type='application/json')
+        assert resp.status_code == 400
+        # 带 @ 的邮箱照常
+        resp = anon_client.post('/api/auth/register',
+                                json={'username': 'mail_user', 'password': 'secret123', 'email': 'mail_user@example.com'})
+        assert resp.status_code == 200, resp.get_json()
+
+    def test_concurrent_same_username_is_rejected(self, app):
+        """两个人同时注册同一个用户名：查重时都没查到，后插入的撞唯一索引，答「已被占用」而不是建出第二个"""
+        import sqlite3
+        import auth
+
+        class RacingAuth(auth.AuthManager):
+            def get_connection(self):
+                conn = super().get_connection()
+                db_path = self.db_path
+
+                class Cur:
+                    def __init__(self):
+                        self._cur = conn.cursor()
+
+                    def execute(self, sql, params=()):
+                        if sql.lstrip().upper().startswith('INSERT INTO USER_PROFILE'):
+                            # 查重之后、插入之前，另一个注册请求抢先建好了同名账号
+                            other = sqlite3.connect(db_path)
+                            other.execute(
+                                "INSERT INTO user_profile (user_id, username, password_hash, created_at, updated_at) "
+                                "VALUES ('race_winner_1217', ?, 'x', datetime('now'), datetime('now'))", (params[1],))
+                            other.commit()
+                            other.close()
+                        return self._cur.execute(sql, params)
+
+                    def __getattr__(self, name):
+                        return getattr(self._cur, name)
+
+                class Conn:
+                    def cursor(self):
+                        return Cur()
+
+                    def __getattr__(self, name):
+                        return getattr(conn, name)
+
+                return Conn()
+
+        result = RacingAuth().register_user('race_user_1217', 'secret123')
+        assert result == {'success': False, 'message': 'That username is taken'}
+        import app_phase
+        conn = sqlite3.connect(app_phase._db_path)
+        count = conn.execute("SELECT COUNT(*) FROM user_profile WHERE username = 'race_user_1217'").fetchone()[0]
+        conn.close()
+        assert count == 1
+
+    def test_auth_db_error_is_503_not_guest(self, anon_client, monkeypatch):
+        """带着登录凭证、认证库却查不了：回 503，不能按同时带着的访客 ID 读写"""
+        import sqlite3
+        import auth
+
+        def locked(self, token):
+            raise sqlite3.OperationalError('database is locked')
+
+        monkeypatch.setattr(auth.AuthManager, 'validate_session', locked)
+        headers = {**guest_headers(), 'X-Session-Token': 'some-token'}
+        resp = anon_client.get(f'/api/review/user/{GUEST}/due', headers=headers)
+        assert resp.status_code == 503 and resp.get_json()['code'] == 'AUTH_UNAVAILABLE'
+
+        # 认证表还没建：不可能有有效登录，照常按访客处理
+        def no_table(self, token):
+            raise sqlite3.OperationalError('no such table: user_session')
+
+        monkeypatch.setattr(auth.AuthManager, 'validate_session', no_table)
+        resp = anon_client.get(f'/api/review/user/{GUEST}/due', headers=headers)
+        assert resp.status_code == 200
+
+    def test_exercise_retry_with_same_attempt_id_is_not_counted_twice(self, anon_client):
+        import sqlite3
+        import app_phase
+        sid = 's-attempt-1217'
+        assert anon_client.post('/api/learning/session/start', json={
+            'sessionId': sid, 'wordId': 1, 'sessionType': 'exercise', 'moduleType': 'exercise',
+            'startTime': '2026-01-01T10:00:00'}, headers=guest_headers()).status_code == 200
+        body = {'sessionId': sid, 'questionId': 'q1', 'questionType': 'definition',
+                'userAnswer': 'a', 'correctAnswer': 'a', 'isCorrect': True,
+                'startTime': '2026-01-01T10:00:00', 'endTime': '2026-01-01T10:00:05',
+                'attemptId': 'att-1'}
+        first = anon_client.post('/api/learning/exercise/record', json=body, headers=guest_headers())
+        assert first.status_code == 200 and not first.get_json().get('duplicate')
+        # 存好了、响应却丢了，前端拿同一个编号重传：答「存好了」，不多记一条
+        again = anon_client.post('/api/learning/exercise/record', json=body, headers=guest_headers())
+        assert again.status_code == 200 and again.get_json()['duplicate'] is True
+        # 同一道题的另一次作答（编号不同）照常记
+        second = anon_client.post('/api/learning/exercise/record',
+                                  json={**body, 'attemptId': 'att-2', 'userAnswer': 'b'}, headers=guest_headers())
+        assert second.status_code == 200 and not second.get_json().get('duplicate')
+        conn = sqlite3.connect(app_phase._db_path)
+        rows = conn.execute('SELECT attempt_id FROM exercise_record WHERE session_id = ? ORDER BY id', (sid,)).fetchall()
+        conn.close()
+        assert rows == [('att-1',), ('att-2',)]
+
+    def test_register_ignores_bad_native_language(self, anon_client):
+        resp = anon_client.post('/api/auth/register', json={
+            'username': 'lang_user_1217', 'password': 'secret123', 'native_language': ['English']})
+        assert resp.status_code == 200, resp.get_json()
+
+    def test_guest_header_is_not_overridden_by_shared_login_cookie(self, app):
+        """访客页面带着访客头，浏览器里却有别的标签页登的账号 cookie：按访客认，不按 cookie 认成那个账号"""
+        c = app.test_client()
+        assert c.post('/api/auth/register', json={'username': 'cookie_owner_1217', 'password': 'secret123'}
+                      ).get_json()['success']
+        login = c.post('/api/auth/login', json={'username': 'cookie_owner_1217', 'password': 'secret123'}).get_json()
+        user_id = login['data']['user_id']
+        c.set_cookie('session_token', login['data']['session_token'])
+        # 带访客头：是访客自己的数据，读账号的被拒
+        assert c.get(f'/api/review/user/{GUEST}/due', headers=guest_headers()).status_code == 200
+        assert c.get(f'/api/review/user/{user_id}/due', headers=guest_headers()).status_code == 403
+        # 只有 cookie（不带任何身份头的普通请求）：照旧按 cookie 认人
+        assert c.get(f'/api/review/user/{user_id}/due').status_code == 200
+
+    def test_other_integrity_error_is_not_reported_as_duplicate(self, anon_client):
+        """带着作答编号、却因为别的约束（必填字段为空）存不进去：不能答「已经存好」"""
+        sid = 's-notnull-1217'
+        assert anon_client.post('/api/learning/session/start', json={
+            'sessionId': sid, 'wordId': 1, 'sessionType': 'exercise', 'moduleType': 'exercise',
+            'startTime': '2026-01-01T10:00:00'}, headers=guest_headers()).status_code == 200
+        body = {'sessionId': sid, 'questionId': None, 'questionType': 'definition',
+                'userAnswer': 'a', 'correctAnswer': 'a', 'isCorrect': True,
+                'startTime': '2026-01-01T10:00:00', 'endTime': '2026-01-01T10:00:05',
+                'attemptId': 'att-null'}
+        resp = anon_client.post('/api/learning/exercise/record', json=body, headers=guest_headers())
+        result = resp.get_json()
+        assert resp.status_code != 200 and not result.get('success') and not result.get('duplicate')
+
+    def test_auth_db_error_is_503_on_question_and_auth_endpoints(self, anon_client, monkeypatch):
+        """出题、辨析、登录校验接口认身份时认证库出错：统一 503，不按全部题型出题、不带出数据库报错"""
+        import sqlite3
+        import auth
+
+        def locked(self, token):
+            raise sqlite3.OperationalError('database is locked')
+
+        monkeypatch.setattr(auth.AuthManager, 'validate_session', locked)
+        headers = {**guest_headers(), 'X-Session-Token': 'some-token'}
+        for path in ('/api/learning/word/1/exercises', '/api/confusable/for-word/1',
+                     '/api/auth/validate', '/api/auth/me'):
+            resp = anon_client.get(path, headers=headers)
+            assert resp.status_code == 503 and resp.get_json()['code'] == 'AUTH_UNAVAILABLE', path
+            assert 'locked' not in resp.get_data(as_text=True), path
+
+    def test_session_of_deleted_account_is_not_valid(self, app):
+        """删号和登录交错，留下一个属于已删账号的会话：不再认"""
+        import sqlite3
+        import app_phase
+        c = app.test_client()
+        assert c.post('/api/auth/register', json={'username': 'orphan_1217', 'password': 'secret123'}).get_json()['success']
+        login = c.post('/api/auth/login', json={'username': 'orphan_1217', 'password': 'secret123'}).get_json()['data']
+        conn = sqlite3.connect(app_phase._db_path)
+        conn.execute('DELETE FROM user_profile WHERE user_id = ?', (login['user_id'],))
+        conn.commit()
+        conn.close()
+        result = c.get('/api/auth/validate', headers={'X-Session-Token': login['session_token']}).get_json()
+        assert result['success'] is True and result['valid'] is False
+
+    def test_sign_out_and_delete_write_errors_are_503(self, app, monkeypatch):
+        """退出、删号在写库那一步遇到库被锁：回 503，不当成「退出失败」(400)，也不带出数据库报错原文；账号一条都没删"""
+        import sqlite3
+        import auth
+        import app_phase
+
+        class Failing:
+            """读照常，执行到指定的写语句时报「库被锁」"""
+            def __init__(self, real, bad):
+                self._real, self._bad = real, bad
+
+            def execute(self, sql, *args):
+                if ' '.join(sql.split()).startswith(self._bad):
+                    raise sqlite3.OperationalError('database is locked')
+                return self._real.execute(sql, *args)
+
+            def cursor(self):
+                return Failing(self._real.cursor(), self._bad)
+
+            def __getattr__(self, name):
+                return getattr(self._real, name)
+
+        c = app.test_client()
+        assert c.post('/api/auth/register', json={'username': 'locked_1217', 'password': 'secret123'}).get_json()['success']
+        login = c.post('/api/auth/login', json={'username': 'locked_1217', 'password': 'secret123'}).get_json()['data']
+        headers = {'X-Session-Token': login['session_token']}
+
+        real_conn = auth.AuthManager.get_connection
+        monkeypatch.setattr(auth.AuthManager, 'get_connection',
+                            lambda self: Failing(real_conn(self), 'UPDATE user_session SET is_active = 0'))
+        resp = c.post('/api/auth/logout', headers=headers)
+        assert resp.status_code == 503 and resp.get_json()['code'] == 'AUTH_UNAVAILABLE'
+        assert 'locked' not in resp.get_data(as_text=True)
+        monkeypatch.setattr(auth.AuthManager, 'get_connection', real_conn)
+
+        class FakeSqlite:
+            def __getattr__(self, name):
+                return getattr(sqlite3, name)
+
+            @staticmethod
+            def connect(*args, **kwargs):
+                return Failing(sqlite3.connect(*args, **kwargs), 'DELETE FROM user_profile')
+
+        monkeypatch.setattr(app_phase, 'sqlite3', FakeSqlite())
+        resp = c.post('/api/auth/account/delete', json={'confirm_user_id': login['user_id']}, headers=headers)
+        assert resp.status_code == 503 and resp.get_json()['code'] == 'AUTH_UNAVAILABLE'
+        assert 'locked' not in resp.get_data(as_text=True)
+        monkeypatch.setattr(app_phase, 'sqlite3', sqlite3)
+        # 回滚了：账号和登录都还在
+        assert c.get('/api/auth/validate', headers=headers).get_json()['valid'] is True
+
+    def test_event_batch_client_errors_are_400(self, anon_client):
+        """批量事件：请求体不是 JSON 对象、或请求体没收完客户端就断开（关页面时正在上传），是客户端的错，回 400（以前兜底成 500）"""
+        anon_client.post('/api/learning/session/start', json={
+            'sessionId': 's-batch-400', 'wordId': 1, 'sessionType': 'learning',
+            'moduleType': 'word', 'startTime': '2026-01-01T10:00:00'}, headers=guest_headers())
+        url = '/api/learning/events/batch'
+        bad_json = anon_client.post(url, data='{"sessionId": ', content_type='application/json',
+                                    headers=guest_headers())
+        assert bad_json.status_code == 400 and bad_json.get_json()['success'] is False
+        not_object = anon_client.post(url, json=['s-batch-400'], headers=guest_headers())
+        assert not_object.status_code == 400
+        # 声明 100 字节、只到了 20 字节就断了
+        cut = anon_client.post(url, data=b'{"sessionId": "s-bat', content_type='application/json',
+                               headers=guest_headers(), environ_overrides={'CONTENT_LENGTH': '100'})
+        assert cut.status_code == 400
+        # 字段类型不对：也是客户端的错
+        assert anon_client.post(url, json={'sessionId': ['s-batch-400']}, headers=guest_headers()).status_code == 400
+        assert anon_client.post(url, json={'sessionId': 's-batch-400', 'events': 123},
+                                headers=guest_headers()).status_code == 400
+        # 漏传整个 events：400，不回「成功，记了 0 条」
+        assert anon_client.post(url, json={'sessionId': 's-batch-400'}, headers=guest_headers()).status_code == 400
+        # 事件本身不对（不是对象、没有 type、type 不是字符串）：整批 400，不跳过后回「成功」，也不撞约束变 500
+        for bad in ([None], ['click'], [{'type': None}], [{'target': 'x'}], [{'type': 'click', 'pageUrl': 5}]):
+            resp = anon_client.post(url, json={'sessionId': 's-batch-400', 'events': bad}, headers=guest_headers())
+            assert resp.status_code == 400, (bad, resp.status_code)
+        ok = anon_client.post(url, json={'sessionId': 's-batch-400', 'events': [{'type': 'click'}]},
+                              headers=guest_headers())
+        assert ok.status_code == 200 and ok.get_json()['count'] == 1
+
+    def test_delete_account_rejects_non_object_body(self, app):
+        """删号的请求体是 JSON 却不是对象：回 400，账号不删（以前抛 AttributeError，500 并带出报错原文）"""
+        c = app.test_client()
+        assert c.post('/api/auth/register', json={'username': 'odd_body_1218', 'password': 'secret123'}).get_json()['success']
+        login = c.post('/api/auth/login', json={'username': 'odd_body_1218', 'password': 'secret123'}).get_json()['data']
+        headers = {'X-Session-Token': login['session_token']}
+        resp = c.post('/api/auth/account/delete', json=[login['user_id']], headers=headers)
+        assert resp.status_code == 400 and 'attribute' not in resp.get_data(as_text=True)
+        assert c.get('/api/auth/validate', headers=headers).get_json()['valid'] is True
+        # 带了请求体却解析不了（写坏的 JSON）：不能当成「没带确认」直接删
+        resp = c.post('/api/auth/account/delete', data='{"confirm_user_id":',
+                      headers={**headers, 'Content-Type': 'application/json'})
+        assert resp.status_code == 400
+        # 确认字段不是字符串
+        resp = c.post('/api/auth/account/delete', json={'confirm_user_id': ['x']}, headers=headers)
+        assert resp.status_code == 400
+        # 确认字段是空字符串：不能跳过核对
+        resp = c.post('/api/auth/account/delete', json={'confirm_user_id': ''}, headers=headers)
+        assert resp.status_code == 409
+        # 显式传 null：不能当成没带
+        resp = c.post('/api/auth/account/delete', json={'confirm_user_id': None}, headers=headers)
+        assert resp.status_code == 400
+        assert c.get('/api/auth/validate', headers=headers).get_json()['valid'] is True
+        # 不带请求体（App 的写法）照旧能删
+        resp = c.post('/api/auth/account/delete', headers=headers)
+        assert resp.status_code == 200 and resp.get_json()['success'] is True

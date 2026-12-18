@@ -1,7 +1,7 @@
 import React, { useEffect, useRef, useState } from 'react';
 import { useRouter } from 'next/router';
 import { Button } from '@/components/ui/button';
-import { ArrowLeft, ArrowRight, BookOpen, Lightbulb, PenLine, Search, Star } from 'lucide-react';
+import { ArrowLeft, ArrowRight, BookOpen, Lightbulb, ListChecks, PenLine, Search, Star } from 'lucide-react';
 import AudioPlayer from '@/components/AudioPlayer';
 import { authenticatedFetch, authenticatedPost } from '@/src/lib/authClient';
 import { afterWordRoute, useLearningSession } from '@/src/context/LearningSessionContext';
@@ -121,8 +121,8 @@ function ContrastQuiz({ pair }: { pair: ConfusablePair }) {
 
   return (
     <div className="glass-panel rounded-2xl p-4">
-      <h4 className="text-sm font-semibold text-gray-800 mb-1">✏️ Check yourself</h4>
-      <p className="text-sm text-gray-500 mb-3">Choose the word that fits each sentence.</p>
+      <h4 className="text-sm font-semibold text-slate-800 mb-1 flex items-center gap-1.5"><ListChecks size={15} aria-hidden="true" /> Check yourself</h4>
+      <p className="text-sm text-slate-600 mb-3">Choose the word that fits each sentence.</p>
       <div className="space-y-4">
         {questions.map((q, i) => {
           const choice = picked[i];
@@ -311,10 +311,10 @@ export default function ConfusableWordsPage() {
     if (error) {
       return (
         <div className="flex-1 flex flex-col items-center justify-center text-center px-6">
-          <p className="text-sm text-red-500 mb-4">{error}</p>
+          <p className="text-sm text-red-600 mb-4" role="alert">{error}</p>
           <Button
             onClick={loadConfusablePairs}
-            className="h-11 px-8 rounded-2xl border-none text-white font-bold text-sm bg-gradient-to-r from-indigo-500 to-purple-600 hover:shadow-lg hover:shadow-indigo-200 transition-all duration-300"
+            className="h-11 px-8 rounded-2xl border-none text-white font-bold text-sm bg-gradient-to-r from-indigo-600 to-violet-600 hover:from-indigo-500 hover:to-violet-500 shadow-md shadow-indigo-500/20 transition-all duration-300"
           >
             Retry
           </Button>

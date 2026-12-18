@@ -161,13 +161,13 @@ img {
 
 /* ==================== 触控友好的表单 ==================== */
 
-/* 输入框优化 */
-input,
+/* 输入框默认字号 16px：iOS Safari 聚焦小于 16px 的输入框会自动放大页面。
+   只管字号，内边距、圆角交给各输入框自己的 Tailwind 类（以前这里统一加了 12px 内边距、8px 圆角，连复选框也套上）。
+   :where() 让这条的优先级和单写 input 一样低，输入框自己写的 text-* 类照样生效 */
+input:where(:not([type="checkbox"]):not([type="radio"])),
 textarea,
 select {
-  font-size: 16px; /* 防止iOS自动缩放 */
-  padding: 12px;
-  border-radius: 8px;
+  font-size: 16px;
 }
 
 /* 聚焦时的样式 */

@@ -1,6 +1,7 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { useRouter } from 'next/router';
 import { Button } from "@/components/ui/button";
+import { AlertCircle } from 'lucide-react';
 import { RadioGroup, RadioGroupItem } from "@/components/ui/radio-group";
 import { Label } from "@/components/ui/label";
 import { useComprehensiveTracking } from '@/hooks/useTimeTracking';
@@ -8,18 +9,26 @@ import { fetchWordExercises } from '@/src/lib/apiClient';
 import { authenticatedGet } from '@/src/lib/authClient';
 import type { ExerciseQuestionPayload } from '@/src/lib/types';
 import { useLearningContext } from '@/src/context/LearningContext';
-import { afterWordRoute, reviewedToday, todayReviewKey, useLearningSession } from '@/src/context/LearningSessionContext';
+import { afterWordRoute, reviewedToday, todayReviewKey, useLearningSession, useStudyingMark } from '@/src/context/LearningSessionContext';
 import { isSingleCharacter, useLearningNavigation, resolveModuleLabel } from '@/src/hooks/useLearningNavigation';
 import { useWordData } from '@/hooks/useWordData';
 import AudioPlayer from '@/components/AudioPlayer';
 import StepProgress from '@/components/learning/StepProgress';
 import { completeSentence, parseFillHint } from '@/src/lib/fillHint';
 import { gradeHandwriting, loadCharacterData, type Stroke } from '@/src/lib/handwriting';
+import type { ExerciseData } from '@/utils/timeTracker';
 import HandwritingPad, { HandwritingThumb } from '@/components/learning/HandwritingPad';
 import StrokeOrderAnimation from '@/components/learning/StrokeOrderAnimation';
 
 const DEFAULT_WORD_ID = 1;
 const DEFAULT_WORD_NAME = '发生';
+const LEAVE_UNSAVED_PROMPT = 'Some of your answers haven’t been saved yet. Leave anyway? They will be lost.';
+
+/** 一次作答的编号：重传沿用同一个，服务器据此认出重复，不多记一条 */
+const newAttemptId = (): string =>
+  typeof crypto !== 'undefined' && typeof crypto.randomUUID === 'function'
+    ? crypto.randomUUID()
+    : `${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 12)}`;
 
 type ExerciseType = ExerciseQuestionPayload['type'];
 type ExerciseQuestion = ExerciseQuestionPayload;
@@ -50,7 +59,7 @@ const Exercise = () => {
   const isReviewMode = router.query.mode === 'review';
   const isTestMode = router.query.mode === 'test';
   const { userId } = useLearningContext();
-  const { session: learningSession, hydrated: sessionHydrated, restored: sessionRestored, updateSession: updateLearningSession } = useLearningSession();
+  const { session: learningSession, hydrated: sessionHydrated, restored: sessionRestored, serverStateLoaded, updateSession: updateLearningSession } = useLearningSession();
   const initialWordId = learningSession.wordId ?? DEFAULT_WORD_ID;
   const initialWordLabel = learningSession.word ?? DEFAULT_WORD_NAME;
   const { previous, next, goTo } = useLearningNavigation('exercise');
@@ -107,17 +116,70 @@ const Exercise = () => {
   const [eliminated, setEliminated] = useState<string[]>([]);
   const [copyMode, setCopyMode] = useState(false);
   const attemptsRef = useRef<Record<string, number>>({});
+  // 作答逐条串行上报；没存上的（断网、服务器出错）记下来，做完最后一题时重传。
+  // 记上身份和词：身份或词变了，就不能把这些作答发进新的会话
+  const pendingRecordRef = useRef<Promise<void>>(Promise.resolve());
+  const failedRecordsRef = useRef<{ userId: string; wordId: number; record: ExerciseData }[]>([]);
+  // 当前渲染的身份和词。排队的作答、收尾的重传每等一次都拿它核对：等的时候身份或词变了，
+  // 追踪器已经换成新的会话，旧作答发进去就记到了别人或别的词上
+  const ownerRef = useRef<{ userId: string; wordId: number }>({ userId: '', wordId: 0 });
+  const isCurrentOwner = (owner: { userId: string; wordId: number }) =>
+    ownerRef.current.userId === owner.userId && ownerRef.current.wordId === owner.wordId;
+  const ownerKey = (owner: { userId: string; wordId: number }) => `${owner.userId}:${owner.wordId}`;
+  // 排队中、在途的作答条数（按人和词分开记）：还没有结果的也算没存上（离开页面会丢），离开要提醒、会话不算做完
+  const inFlightRecordsRef = useRef<Map<string, number>>(new Map());
+  const changeInFlight = (owner: { userId: string; wordId: number }, delta: number) => {
+    const key = ownerKey(owner);
+    const count = (inFlightRecordsRef.current.get(key) ?? 0) + delta;
+    if (count > 0) inFlightRecordsRef.current.set(key, count);
+    else inFlightRecordsRef.current.delete(key);
+  };
+  // 正在判分的那次 CHECK 属于谁（手写要先取笔画数据）：判分期间不接受第二次 CHECK（连点会把同一份
+  // 手写记成两条作答）；这时作答还没进上报队列，离开也会丢
+  const gradingRef = useRef<string | null>(null);
+  // 同上，给界面用：判分期间（手写题第一次要等笔画数据）锁住作答区，判的是点 CHECK 时的那份答案，
+  // 这期间改了笔迹、清空或换成打字，反馈就对不上了
+  const [gradingKey, setGradingKey] = useState<string | null>(null);
+  // 只看这个人、这个词的：换了词以后，上一个词没存上的作答已经发不出去，不该让新词的离开也弹提醒
+  const hasUnsavedAnswers = (owner: { userId: string; wordId: number } = ownerRef.current) =>
+    (inFlightRecordsRef.current.get(ownerKey(owner)) ?? 0) > 0
+    || gradingRef.current === ownerKey(owner)
+    || failedRecordsRef.current.some(f => f.userId === owner.userId && f.wordId === owner.wordId);
+  // 页面还在不在：收尾等待期间用户离开了，旧的收尾不能再改状态、再跳转
+  const mountedRef = useRef(true);
+  // 已经开始离开本页（用户点了别处、确认了离开，跳转正在进行）：旧的收尾不能再结束会话、再跳一次。
+  // 跳转失败或被取消（routeChangeError）时复位
+  const leavingRef = useRef(false);
+  // 用户已经在顶栏、步骤条上确认离开：跳转时不再问第二遍
+  const leaveConfirmedRef = useRef(false);
+  // 每加载一次题目加一：手写判分等异步结果回来时题目已经换了，就不再用它
+  const roundRef = useRef(0);
+  const finishingRef = useRef(false);
+  const [finishing, setFinishing] = useState(false);
+  const [saveError, setSaveError] = useState<string | null>(null);
   const repeatQueueRef = useRef<ExerciseQuestion[]>([]);
   const isRepeat = questionIndex >= baseCount && baseCount > 0;
   const [sessionStartTime] = useState(new Date());
   const [wordId, setWordId] = useState(initialWordId);
+  const grading = gradingKey !== null && gradingKey === ownerKey({ userId, wordId });
   const [wordLabel, setWordLabel] = useState(initialWordLabel);
+  // 手上这套题是替哪个身份取到的。身份变了（登录失效退回访客）、新题还没取到时，旧题还在 exerciseQuestions 里：
+  // 不能拿它给新身份开练习会话、记学习位置（这时的词形还是取题前的占位，可能是兜底的「发生」）
+  const [questionsOwner, setQuestionsOwner] = useState<string | null>(null);
+  // 也要是现在要练的那个词的：学习位置刚换了词、新词的题还没回来时，手上是上一个词的题
+  const questionsReady = exerciseQuestions.length > 0 && questionsOwner === userId && wordId === (learningSession.wordId ?? DEFAULT_WORD_ID);
   const [wordDefinition, setWordDefinition] = useState('');
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
-  
+  ownerRef.current = { userId, wordId };
+
   // Need the full word data to render the detailed feedback (character breakdown, pinyin, etc)
   const { word } = useWordData({ initialWordId: wordId });
+  // 题目显示出来了：登记「正在学」。没有学习词时练的是兜底的默认词，也算：服务器位置重试才到、又是另一个词时，
+  // 不能把做到一半的练习换掉。切到后台久了也还算的：正在收尾、有作答没存上、这道题已经填了答案还没判（换词都会丢掉）
+  useStudyingMark(questionsReady ? wordId : null, () =>
+    finishingRef.current || hasUnsavedAnswers()
+    || (!showFeedback && (selectedOption !== '' || fillInAnswer.trim() !== '' || handStrokes.length > 0)));
 
   const {
     pageTracking,
@@ -139,7 +201,9 @@ const Exercise = () => {
     recommendationId: learningSession.wordId === wordId ? learningSession.recommendationId ?? undefined : undefined,
     // wordId 首帧是默认词（会话状态还没读出），题目加载完才是真正要练的词。
     // 提前建追踪器会先给默认词写一条 0 秒的幽灵会话
-    ready: sessionHydrated && sessionRestored && exerciseQuestions.length > 0
+    ready: sessionHydrated && sessionRestored && questionsReady,
+    // 有作答没存上（含还在排队、在途的）就离开了：会话不算做完
+    isComplete: (owner) => !hasUnsavedAnswers(owner)
   });
   const { trackPageEnter, trackPageLeave } = pageTracking;
   const { trackButtonClick, trackSelectionChange, trackAudioPlay } = interactionTracking;
@@ -153,15 +217,19 @@ const Exercise = () => {
 
   // 只采纳最近一次请求的结果：较早发出的请求晚返回时，不能用它覆盖当前的词
   const loadRequestRef = useRef(0);
+  // 当前这套题是哪个身份取的
+  const questionsForRef = useRef<string | null>(null);
 
   const loadExercises = useCallback(async (targetWordId: number, overrideLabel?: string | null) => {
     const requestId = ++loadRequestRef.current;
+    const owner = ownerRef.current.userId;
     setLoading(true);
     setError(null);
 
     try {
       const data = await fetchWordExercises(targetWordId, { limit: 5, options: 4 });
-      if (requestId !== loadRequestRef.current) return;
+      // 已经离开练习页：不能再把学习位置写回「练习」
+      if (requestId !== loadRequestRef.current || !mountedRef.current) return;
       const normalizedQuestions: ExerciseQuestion[] = data.questions;
 
       if (!normalizedQuestions.length) {
@@ -169,13 +237,16 @@ const Exercise = () => {
       }
 
       setWordId(data.wordId);
-      const effectiveWordLabel = overrideLabel ?? data.word ?? DEFAULT_WORD_NAME;
+      // 接口按这个词的字拼出的词形为准；学习位置里记的可能是空的，或是别的词留下的
+      const effectiveWordLabel = data.word ?? overrideLabel ?? DEFAULT_WORD_NAME;
       setWordLabel(effectiveWordLabel);
       setWordDefinition(data.definition ?? '');
       setExerciseQuestions(normalizedQuestions);
+      setQuestionsOwner(owner);
       setBaseCount(normalizedQuestions.length);
       attemptsRef.current = {};
       repeatQueueRef.current = [];
+      setSaveError(null);
       setQuestionIndex(0);
       setCurrentQuestion(normalizedQuestions[0]);
       setSelectedOption('');
@@ -183,15 +254,16 @@ const Exercise = () => {
       setHandStrokes([]);
       setShowFeedback(false);
       setIsCorrect(false);
-      updateConfig({ wordId: data.wordId });
-      updateLearningSession({ wordId: data.wordId, word: effectiveWordLabel, module: 'exercise' });
+      roundRef.current += 1;
+      // 不在这里 updateConfig({ wordId })：追踪器随 wordId 重建，提前改旧追踪器的词，它重建会话时
+      // 会拿旧会话号配新词，把上一个词的作答记到这个词上。学习位置也不在这里写，见下面「取到题以后记学习位置」
 
       trackEvent('exercise_data_loaded', 'exercise', {
         wordId: data.wordId,
         questionCount: normalizedQuestions.length
       });
     } catch (err) {
-      if (requestId !== loadRequestRef.current) return;
+      if (requestId !== loadRequestRef.current || !mountedRef.current) return;
       const message = err instanceof Error ? err.message : 'Failed to load the exercises';
       trackEvent('exercise_load_failed', 'exercise', {
         wordId: targetWordId,
@@ -208,7 +280,14 @@ const Exercise = () => {
         setLoading(false);
       }
     }
-  }, [trackEvent, updateConfig, updateLearningSession]);
+  }, [trackEvent]);
+
+  // 取到题以后记学习位置（练习这一步）。等服务器上的位置取到了再记：提前记会把本地旧位置的时间刷成现在，
+  // 另一台设备上的新进度随后到了会被丢掉。只记学习位置里的那个词：没有学习词时取的是兜底的默认词，不记
+  useEffect(() => {
+    if (!serverStateLoaded || !learningSession.wordId || learningSession.wordId !== wordId || !questionsReady) return;
+    updateLearningSession({ wordId, word: wordLabel, module: 'exercise' });
+  }, [serverStateLoaded, learningSession.wordId, wordId, wordLabel, questionsReady, updateLearningSession]);
 
   const desiredWordId = useMemo(() => learningSession.wordId ?? DEFAULT_WORD_ID, [learningSession.wordId]);
   const desiredWordLabel = useMemo(() => learningSession.word ?? DEFAULT_WORD_NAME, [learningSession.word]);
@@ -217,11 +296,17 @@ const Exercise = () => {
     // 等会话从 localStorage 恢复后再加载：恢复前 desiredWordId 是默认词 1，
     // 提前请求会先拿到「发生」并写回会话
     if (!sessionHydrated) return;
-    setWordLabel(desiredWordLabel);
-    if (desiredWordId !== wordId || exerciseQuestions.length === 0) {
-      loadExercises(desiredWordId, desiredWordLabel);
+    // 这套题是给谁取的也要对上：登录失效退回访客时词可能相同，旧身份下选的、写的答案不能留给新身份提交
+    if (desiredWordId !== wordId || exerciseQuestions.length === 0 || questionsForRef.current !== userId) {
+      questionsForRef.current = userId;
+      // 取题之前先拿学习位置里的词形占位，取到题以后以接口返回的为准。不能每次都拿学习位置里的覆盖：
+      // 上面「取到题以后记学习位置」把这里的词形写进学习位置，两边不一致时（学习位置里没有词形，
+      // 或是别的词留下的）就你写我、我写你，每一帧都在改，一直停不下来
+      setWordLabel(desiredWordLabel);
+      // 只传学习位置里真有的词形作后备：传兜底的「发生」会把它当成这个词的词形记下来
+      loadExercises(desiredWordId, learningSession.word);
     }
-  }, [sessionHydrated, desiredWordId, desiredWordLabel, wordId, exerciseQuestions.length, loadExercises]);
+  }, [sessionHydrated, desiredWordId, desiredWordLabel, learningSession.word, wordId, exerciseQuestions.length, loadExercises, userId]);
 
   useEffect(() => {
     updateConfig({ userId });
@@ -306,9 +391,31 @@ const Exercise = () => {
   };
 
   const handleSubmit = async () => {
+    // 上一次 CHECK 还在判分：连点不重复记。按身份和词判断：旧词还在等笔画数据时换到了新词，
+    // 新词的 CHECK 不能被旧词卡住（旧词的结果回来时 stillHere() 不成立，会被丢掉）
+    const key = ownerKey({ userId, wordId });
+    if (gradingRef.current === key) return;
+    gradingRef.current = key;
+    setGradingKey(key);
+    let submitted: { saved: Promise<void> } | undefined;
+    try {
+      submitted = await gradeAndQueue();
+    } finally {
+      if (gradingRef.current === key) gradingRef.current = null;
+      if (mountedRef.current) setGradingKey(current => (current === key ? null : current));
+    }
+    await submitted?.saved;
+  };
+
+  /** 判分、排进上报队列。返回存完以后的那一步（包在对象里，免得被 await 一起等掉） */
+  const gradeAndQueue = async (): Promise<{ saved: Promise<void> } | undefined> => {
     if (!currentQuestion || !questionStartTime) {
       return;
     }
+    // 下面要等（手写判分取笔画数据、存作答）：等完先确认还是这一轮、这个人、这个词，页面也还在
+    const owner = { userId, wordId };
+    const round = roundRef.current;
+    const stillHere = () => mountedRef.current && round === roundRef.current && isCurrentOwner(owner);
 
     // 检查用户是否已作答
     const writing = currentQuestion.type === 'fill_word' && fillMode === 'write';
@@ -323,6 +430,7 @@ const Exercise = () => {
     let writtenAs = currentQuestion.correctAnswer;
     if (writing) {
       const data = await loadCharacterData(currentQuestion.correctAnswer).catch(() => null);
+      if (!stillHere()) return;
       if (!data) {
         chooseFillMode('type');
         return;
@@ -331,6 +439,7 @@ const Exercise = () => {
       for (const alt of alsoCorrect) {
         if (handwriting.correct) break;
         const altData = await loadCharacterData(alt).catch(() => null);
+        if (!stillHere()) return;
         const altResult = altData && gradeHandwriting(handStrokes, altData);
         if (altResult?.correct) {
           handwriting = altResult;
@@ -391,7 +500,7 @@ const Exercise = () => {
 
     const confidenceLevel = currentHesitations === 0 ? 5 : Math.max(1, 5 - currentHesitations);
 
-    await trackExercise({
+    const record: ExerciseData = {
       questionId: currentQuestion.id,
       questionType: currentQuestion.type,
       questionContent: currentQuestion.question,
@@ -402,27 +511,52 @@ const Exercise = () => {
       endTime,
       hesitationCount: currentHesitations,
       confidenceLevel,
-      attemptCount
-    });
-
-    const responseTime = (endTime.getTime() - questionStartTime.getTime()) / 1000;
-
-    trackEvent('exercise_submit', 'submit-button', {
-      questionId: currentQuestion.id,
-      questionType: currentQuestion.type,
-      isCorrect: correct,
-      responseTime,
-      hesitationCount: currentHesitations,
-      selectedAnswer: userAnswer,
-      correctAnswer: currentQuestion.correctAnswer,
       attemptCount,
-      copy: copyMode,
-      repeat: isRepeat
+      attemptId: newAttemptId()
+    };
+    const recordOwner = owner;
+    changeInFlight(recordOwner, 1);
+    const recordTask = pendingRecordRef.current.then(async () => {
+      // 排在前面的作答还没存完时身份或词变了（登录失效退回访客等）：这条不再发
+      if (!isCurrentOwner(recordOwner)) return;
+      // 前面有没存上的作答：先按顺序重传；还传不上，这条也排到它们后面，不抢先入库。
+      // 后端按到达顺序认一道题的第一次作答，抢先入库会把第二次当成第一次，掌握度和复习日程都算错
+      if (!(await flushFailedRecords(recordOwner))) {
+        if (isCurrentOwner(recordOwner)) failedRecordsRef.current.push({ ...recordOwner, record });
+        return;
+      }
+      const saved = await trackExercise(record).catch(() => false);
+      if (!saved && isCurrentOwner(recordOwner)) failedRecordsRef.current.push({ ...recordOwner, record });
+    }).finally(() => {
+      changeInFlight(recordOwner, -1);
     });
+    pendingRecordRef.current = recordTask;
+    const question = currentQuestion;
+    const responseTime = (endTime.getTime() - questionStartTime.getTime()) / 1000;
+    return {
+      saved: recordTask.then(() => {
+        // 存的时候换了人或词、离开了页面：事件也别记进新会话
+        if (!stillHere()) return;
+        trackEvent('exercise_submit', 'submit-button', {
+          questionId: question.id,
+          questionType: question.type,
+          isCorrect: correct,
+          responseTime,
+          hesitationCount: currentHesitations,
+          selectedAnswer: userAnswer,
+          correctAnswer: question.correctAnswer,
+          attemptCount,
+          copy: copyMode,
+          repeat: isRepeat
+        });
+      })
+    };
   };
 
   // 填字题答错后照着再写（打）一遍：收起反馈，答案字放在题目卡里对照
   const handleCopyAgain = () => {
+    // 收尾（存作答、结束会话、跳转）进行中：再进入作答，几百毫秒后页面会突然跳走
+    if (finishingRef.current) return;
     trackButtonClick('copy-again-button', fillMode === 'write' ? 'Write it again' : 'Type it again', {
       questionId: currentQuestion?.id
     });
@@ -459,6 +593,52 @@ const Exercise = () => {
       return;
     }
 
+    if (finishingRef.current) return;
+    finishingRef.current = true;
+    setFinishing(true);
+    setSaveError(null);
+    let navigating = false;
+    try {
+      navigating = await finishWord();
+    } finally {
+      // 跳走了：按钮一直锁到页面卸载，不让「再写一次」在跳走前又能点
+      if (!navigating && mountedRef.current) {
+        finishingRef.current = false;
+        setFinishing(false);
+      }
+    }
+  };
+
+  /**
+   * 把没存上的作答按作答顺序逐条重传，遇到传不上的就停（后面的不越过它）。
+   * 全部传上返回 true。只传这个人、这个词的：别的已经发不出去了（追踪器换成了新会话）
+   */
+  const flushFailedRecords = async (owner: { userId: string; wordId: number }): Promise<boolean> => {
+    failedRecordsRef.current = failedRecordsRef.current.filter(f => f.userId === owner.userId && f.wordId === owner.wordId);
+    for (const item of [...failedRecordsRef.current]) {
+      const saved = await trackExercise(item.record).catch(() => false);
+      if (!isCurrentOwner(owner) || !saved) return false;
+      failedRecordsRef.current = failedRecordsRef.current.filter(f => f !== item);
+    }
+    return true;
+  };
+
+  /** 收尾。返回是否已经跳转离开本页（没跳成、被取消都是 false，按钮要解开） */
+  const finishWord = async (): Promise<boolean> => {
+    // 先等在途的作答存完，再把没存上的逐条重传；仍有没存上的就停在这里，
+    // 不结束会话、不记成今天已复习：作答丢了，复习日程和掌握度都会算错。
+    // 每等一次都核对页面还在、身份和词没变：变了就到此为止，不往新会话里重传、不结束新会话、不跳转
+    const owner = { userId, wordId };
+    const alive = () => mountedRef.current && !leavingRef.current && isCurrentOwner(owner);
+    await pendingRecordRef.current;
+    if (!alive()) return false;
+    const flushed = await flushFailedRecords(owner);
+    if (!alive()) return false;
+    if (!flushed) {
+      setSaveError('Couldn’t save your answers. Check your connection and tap Continue to try again.');
+      return false;
+    }
+
     trackEvent('exercise_complete', 'exercise-end', {
       totalQuestions: exerciseQuestions.length,
       totalTime: Date.now() - sessionStartTime.getTime(),
@@ -474,6 +654,7 @@ const Exercise = () => {
       // 带上身份：后端只在两个词分别掌握到一定程度、这一对还没练过关时才带出（论文 2.2.4）
       const resp = await authenticatedGet(`/api/confusable/for-word/${wordId}`);
       const result = await resp.json();
+      if (!alive()) return false;
       if (result.success && result.pair_id) {
         confusablePairId = result.pair_id;
         confusableAttempted = result.attempted === true;
@@ -482,8 +663,11 @@ const Exercise = () => {
     } catch {
       // 查询失败不阻塞主流程
     }
+    if (!alive()) return false;
 
-    await endSession(true);
+    // 结束会话没得到确认就再试一次；还不行也往下走（作答都存好了），页面卸载时追踪器会再结束一次
+    if (!(await endSession(true)) && alive()) await endSession(true);
+    if (!alive()) return false;
 
     // 复习模式下这个词的练习做完了：今天的复习列表不再显示它（作答万一没记下，也不会一直重复同一个词）。
     // 只在做完时记，点开始复习时不记：中途退出的词还要留在列表里
@@ -494,31 +678,111 @@ const Exercise = () => {
       });
     }
 
+    // 等跳转的结果：没跳成（页面代码加载失败、被别的跳转取消）时按钮要解开，不能一直停在 SAVING
     if (confusablePairId) {
       // 以前做过这一对的辨析题、没全对才再带出：辨析页直接展开讲解
-      router.push(`/confusable-words?pair=${confusablePairId}&from=exercise${confusableAttempted ? '&revisit=1' : ''}`);
-      return;
+      return router.push(`/confusable-words?pair=${confusablePairId}&from=exercise${confusableAttempted ? '&revisit=1' : ''}`)
+        .catch(() => false);
     }
 
     // 复习模式先回复习列表：练习的 next 恒为 dashboard，不能交给它
     if (learningSession.reviewMode) {
-      router.push(afterWordRoute(learningSession));
-    } else if (next) {
-      goTo(next.key);
-    } else {
-      router.push(afterWordRoute(learningSession));
+      return router.push(afterWordRoute(learningSession)).catch(() => false);
     }
+    if (next) return goTo(next.key);
+    return router.push(afterWordRoute(learningSession)).catch(() => false);
+  };
+
+  // 有作答没存上时离开（顶栏、步骤条、返回、关页面）：先问一句。留下来点 Continue 还能重传；
+  // 执意离开，这些作答就丢了，会话也按没做完结束（见下面追踪器配置里的 isComplete）
+  useEffect(() => {
+    mountedRef.current = true;
+    return () => {
+      mountedRef.current = false;
+    };
+  }, []);
+
+  useEffect(() => {
+    const onBeforeUnload = (e: BeforeUnloadEvent) => {
+      if (!hasUnsavedAnswers()) return;
+      e.preventDefault();
+      e.returnValue = '';
+    };
+    const leaveCancels = new WeakSet<Error>();
+    const onRouteChangeStart = () => {
+      if (leaveConfirmedRef.current || !hasUnsavedAnswers() || window.confirm(LEAVE_UNSAVED_PROMPT)) {
+        leavingRef.current = true;
+        return;
+      }
+      // pages router 没有取消跳转的接口：在 routeChangeStart 里抛错就停在本页（地址、页面都还没动）。
+      // 这个错误不会被路由当成「取消」吞掉，router.push 会带着它拒绝：本页自己的跳转都先问过（confirmLeave），
+      // 走到这里的是别处发起的跳转（如 Link），没人接这个拒绝，由下面的 unhandledrejection 认领
+      const cancel = new Error('Navigation cancelled: unsaved answers');
+      leaveCancels.add(cancel);
+      throw cancel;
+    };
+    // 只认领上面抛出的那几个错误，别的没人接的报错照常报
+    const onUnhandledRejection = (e: PromiseRejectionEvent) => {
+      if (e.reason instanceof Error && leaveCancels.has(e.reason)) e.preventDefault();
+    };
+    const onRouteChangeError = () => {
+      leaveConfirmedRef.current = false;
+      leavingRef.current = false;
+    };
+    // 浏览器的返回、前进键：地址先变了才轮到 routeChangeStart，抛错拦下后地址和页面对不上。
+    // 在 beforePopState 里先问；选留下时浏览器已经移到了别的历史记录（后退还是前进、一次跳了几格都不知道），
+    // 不猜方向，把本页这条记录重新推回去，地址栏和页面一致（历史里多一条本页记录）
+    const ownEntry = {
+      state: window.history.state,
+      url: window.location.pathname + window.location.search + window.location.hash
+    };
+    router.beforePopState(() => {
+      if (leaveConfirmedRef.current || !hasUnsavedAnswers()) return true;
+      if (window.confirm(LEAVE_UNSAVED_PROMPT)) {
+        leaveConfirmedRef.current = true;
+        return true;
+      }
+      window.history.pushState(ownEntry.state, '', ownEntry.url);
+      return false;
+    });
+    window.addEventListener('beforeunload', onBeforeUnload);
+    window.addEventListener('unhandledrejection', onUnhandledRejection);
+    router.events.on('routeChangeStart', onRouteChangeStart);
+    router.events.on('routeChangeError', onRouteChangeError);
+    return () => {
+      window.removeEventListener('beforeunload', onBeforeUnload);
+      window.removeEventListener('unhandledrejection', onUnhandledRejection);
+      router.events.off('routeChangeStart', onRouteChangeStart);
+      router.events.off('routeChangeError', onRouteChangeError);
+      router.beforePopState(() => true);
+    };
+  }, [router]);
+
+  /** 有作答没存上时先问；用户确认离开（或本来就没有）返回 true，之后的跳转不再问第二遍 */
+  const confirmLeave = (): boolean => {
+    if (!hasUnsavedAnswers()) return true;
+    if (!window.confirm(LEAVE_UNSAVED_PROMPT)) return false;
+    leaveConfirmedRef.current = true;
+    return true;
+  };
+
+  /**
+   * 顶栏、步骤条离开本页。先问再走：等到 routeChangeStart 再拦的话，router.push 会带着取消的错误拒绝，
+   * 收尾、按钮都得另外处理这个拒绝
+   */
+  const leaveTo = (targetKey: string) => {
+    if (confirmLeave()) goTo(targetKey);
   };
 
   const handleRetry = () => {
     trackButtonClick('retry-button', 'Reload');
     // 用会话里的目标词：加载失败时本地 wordId 没有更新，可能还是初始值 1
-    loadExercises(desiredWordId, desiredWordLabel);
+    loadExercises(desiredWordId, learningSession.word);
   };
 
   const handleLeave = () => {
     trackButtonClick('leave-button', 'Back to dashboard');
-    router.push(afterWordRoute(learningSession));
+    if (confirmLeave()) router.push(afterWordRoute(learningSession));
   };
 
   const getQuestionTypeTitle = (type: ExerciseType) => {
@@ -550,7 +814,7 @@ const Exercise = () => {
     return (
       <div className="min-h-[100dvh] flex items-center justify-center bg-gray-50">
         <div className="w-full max-w-[430px] h-[100dvh] modern-gradient-bg flex flex-col items-center justify-center space-y-4 px-5 pt-[env(safe-area-inset-top)] pb-[env(safe-area-inset-bottom)] text-center">
-        <p className="text-red-600">❌ {error}</p>
+        <p className="text-red-600 flex items-start gap-2" role="alert"><AlertCircle size={20} className="shrink-0 mt-0.5" aria-hidden="true" /><span>{error}</span></p>
         <div className="flex gap-3">
           <Button onClick={handleRetry}>Reload</Button>
           <Button variant="outline" onClick={handleLeave}>{learningSession.reviewMode ? 'Back to reviews' : 'Back to dashboard'}</Button>
@@ -589,7 +853,7 @@ const Exercise = () => {
                 onClick={() => {
                   if (!previous) return;
                   trackEvent('nav_previous', 'navigation', { targetModule: previous.key });
-                  goTo(previous.key);
+                  leaveTo(previous.key);
                 }}
               >
                 ← {previous ? previous.label : 'Back'}
@@ -606,12 +870,12 @@ const Exercise = () => {
                   // 复习模式下这个出口回复习列表，否则会绕过剩下的到期词
                   if (learningSession.reviewMode) {
                     trackEvent('nav_next', 'navigation', { targetModule: 'today-review' });
-                    router.push(afterWordRoute(learningSession));
+                    if (confirmLeave()) router.push(afterWordRoute(learningSession));
                     return;
                   }
                   if (!next) return;
                   trackEvent('nav_next', 'navigation', { targetModule: next.key });
-                  goTo(next.key);
+                  leaveTo(next.key);
                 }}
               >
                 {learningSession.reviewMode ? 'Reviews' : (next ? next.label : 'Finish')} →
@@ -622,17 +886,18 @@ const Exercise = () => {
                 current="exercise"
                 entry={learningSession.entryModule}
                 skipCharacter={isSingleCharacter(word)}
+                ready={Boolean(word)}
                 // 练习中点回学习页：这一节练习照常算（做了几道算几道）
                 onSelect={key => {
                   trackButtonClick('step-progress', key);
                   trackEvent('module_navigate', 'exercise', { direction: 'step', to: key });
-                  goTo(key);
+                  leaveTo(key);
                 }}
               />
             </div>
           </div>
           
-          <div className="flex-1 px-5 flex flex-col justify-between overflow-y-auto custom-scrollbar relative z-20">
+          <div className="flex-1 min-h-0 px-5 overflow-y-auto custom-scrollbar scroll-fade relative z-20">
                 <div className="space-y-3">
                   
                 {/* 题目卡：上面一行小字是题型说明和题号，题干放大，拼音提示跟在题干下面 */}
@@ -692,20 +957,20 @@ const Exercise = () => {
                     <HandwritingPad
                       strokes={handStrokes}
                       onChange={setHandStrokes}
-                      disabled={showFeedback}
+                      disabled={showFeedback || grading}
                       result={showFeedback ? (isCorrect ? 'correct' : 'wrong') : null}
                     />
                     {!showFeedback && (
                       <div className="flex gap-2">
-                        <Button variant="ghost" className="h-9 px-3.5 rounded-xl bg-white border border-slate-200 shadow-sm text-sm font-medium text-slate-700 hover:bg-slate-50 disabled:opacity-40" disabled={handStrokes.length === 0}
+                        <Button variant="ghost" className="h-9 px-3.5 rounded-xl bg-white border border-slate-200 shadow-sm text-sm font-medium text-slate-700 hover:bg-slate-50 disabled:opacity-40" disabled={grading || handStrokes.length === 0}
                           onClick={() => setHandStrokes(handStrokes.slice(0, -1))}>
                           Undo
                         </Button>
-                        <Button variant="ghost" className="h-9 px-3.5 rounded-xl bg-white border border-slate-200 shadow-sm text-sm font-medium text-slate-700 hover:bg-slate-50 disabled:opacity-40" disabled={handStrokes.length === 0}
+                        <Button variant="ghost" className="h-9 px-3.5 rounded-xl bg-white border border-slate-200 shadow-sm text-sm font-medium text-slate-700 hover:bg-slate-50 disabled:opacity-40" disabled={grading || handStrokes.length === 0}
                           onClick={() => setHandStrokes([])}>
                           Clear
                         </Button>
-                        <Button variant="ghost" className="h-9 px-3.5 rounded-xl bg-indigo-50 border border-indigo-100 text-sm font-semibold text-indigo-700 hover:bg-indigo-100" onClick={() => chooseFillMode('type')}>
+                        <Button variant="ghost" className="h-9 px-3.5 rounded-xl bg-indigo-50 border border-indigo-100 text-sm font-semibold text-indigo-700 hover:bg-indigo-100 disabled:opacity-40" disabled={grading} onClick={() => chooseFillMode('type')}>
                           Type instead
                         </Button>
                       </div>
@@ -723,15 +988,17 @@ const Exercise = () => {
                         value={fillInAnswer}
                         onChange={(e) => setFillInAnswer(e.target.value)}
                         onKeyDown={(e) => {
-                          if (e.key === 'Enter' && fillInAnswer.trim() && !showFeedback) handleSubmit();
+                          // 拼音输入法用回车确认候选词时不算提交（Safari 上这次回车 isComposing 为真，或 keyCode 是 229）
+                          if (e.nativeEvent.isComposing || e.keyCode === 229) return;
+                          if (e.key === 'Enter' && fillInAnswer.trim() && !showFeedback && !grading) handleSubmit();
                         }}
-                        disabled={showFeedback}
+                        disabled={showFeedback || grading}
                         autoComplete="off"
                         enterKeyHint="go"
                         aria-label="Type the missing character"
                         placeholder="Type here"
                         data-fill-input
-                        className={`w-full h-16 text-center text-3xl font-bold rounded-2xl border-2 outline-none transition-colors placeholder:text-base placeholder:font-normal placeholder:text-gray-400 ${
+                        className={`w-full h-16 p-3 text-center text-3xl font-bold rounded-2xl border-2 outline-none transition-colors placeholder:text-base placeholder:font-normal placeholder:text-gray-400 ${
                           showFeedback
                             ? isCorrect ? 'border-emerald-600 bg-emerald-50 text-emerald-800' : 'border-red-500 bg-red-50 text-red-800'
                             : 'border-indigo-200 bg-white/80 text-gray-900 focus:border-indigo-500'
@@ -762,7 +1029,8 @@ const Exercise = () => {
                       const isEliminated = !showFeedback && eliminated.includes(option);
 
                       if (isEliminated) {
-                        btnClass += "bg-rose-50/70 border border-rose-200 text-rose-900/70 font-semibold line-through decoration-rose-400";
+                        // 删除线只加在选项文字上：加在按钮上会穿透到字母和右边的 ✗（子元素去不掉祖先的删除线）
+                        btnClass += "bg-rose-50/70 border border-rose-200 text-rose-900/70 font-semibold";
                       } else if (showFeedback) {
                         if (option === currentQuestion.correctAnswer) {
                           btnClass += "bg-emerald-700 border border-emerald-700 shadow-sm z-10 text-white font-bold";
@@ -793,10 +1061,10 @@ const Exercise = () => {
                           >
                             <span className="text-base leading-snug break-words flex items-center">
                               <span className={`mr-3 ${showFeedback && isCorrectOption ? 'text-white' : 'text-indigo-600'}`}>{letter}.</span>
-                              <span>{option}</span>
+                              <span className={isEliminated ? 'line-through decoration-rose-400' : undefined}>{option}</span>
                             </span>
                             {isEliminated && (
-                              <span className="text-lg font-bold text-rose-700 no-underline" aria-hidden="true">✗</span>
+                              <span className="text-lg font-bold text-rose-700" aria-hidden="true">✗</span>
                             )}
                             {showFeedback && (isCorrectOption || isSelected) && (
                               <span className="text-lg font-bold" aria-label={isCorrectOption ? 'Correct answer' : 'Your answer'}>
@@ -924,11 +1192,15 @@ const Exercise = () => {
                          </div>
                        )}
 
+                       {saveError && (
+                         <p role="alert" className="text-sm font-semibold text-rose-800 text-center">{saveError}</p>
+                       )}
                        {/* 填字题答错：先照着再写一遍（主按钮），也可以直接往下 */}
                        {!isCorrect && currentQuestion.type === 'fill_word' ? (
                          <div className="flex flex-col gap-2">
                            <Button
                              onClick={handleCopyAgain}
+                             disabled={finishing}
                              data-copy-again
                              className="w-full h-12 short:h-11 rounded-2xl border-none font-bold text-base text-white shadow-md bg-rose-600 hover:bg-rose-700 shadow-rose-600/20 active:scale-[0.99]"
                            >
@@ -936,45 +1208,47 @@ const Exercise = () => {
                            </Button>
                            <Button
                              onClick={handleContinue}
+                             disabled={finishing}
                              data-feedback-continue
                              variant="ghost"
                              className="w-full h-11 rounded-2xl bg-white border border-rose-200 text-rose-800 font-bold tracking-wider text-base hover:bg-rose-50"
                            >
-                             CONTINUE
+                             {finishing ? 'SAVING…' : 'CONTINUE'}
                            </Button>
                          </div>
                        ) : (
                          <Button
                            onClick={handleContinue}
+                           disabled={finishing}
                            data-feedback-continue
                            className={`w-full h-12 short:h-11 rounded-2xl border-none font-bold tracking-wider text-base transition-all duration-200 text-white shadow-md active:scale-[0.99] ${
                               isCorrect ? 'bg-emerald-700 hover:bg-emerald-800 shadow-emerald-700/20' : 'bg-rose-600 hover:bg-rose-700 shadow-rose-600/20'
                            }`}
                          >
-                           CONTINUE
+                           {finishing ? 'SAVING…' : 'CONTINUE'}
                          </Button>
                        )}
                     </div>
                 )}
               </div>
               
-              {/* 反馈卡和底部安全区之间留点空，滚到底时卡片不贴屏幕边 */}
-              <div className="h-[calc(env(safe-area-inset-bottom)+1rem)] w-full shrink-0"></div>
+              {/* 滚到底时留点空：判题后没有底栏，要让出底部安全区；判题前底栏自己带安全区内边距 */}
+              <div className={`${showFeedback ? 'h-[calc(env(safe-area-inset-bottom)+1rem)]' : 'h-4'} w-full shrink-0`}></div>
 
+            </div>
 
-              {/* 仅在未反馈时才在底部显示唯一的SUBMIT类提交按钮 */}
+              {/* 未判题时底部只有 CHECK；贴底栏在滚动区外面（同学习页、今日复习页），按钮和卡片左右对齐 */}
               {!showFeedback && (
-                <div className="sticky bottom-0 bg-slate-100/95 backdrop-blur-sm border-t border-slate-200/70 shadow-[0_-8px_16px_-12px_rgba(15,23,42,0.25)] pt-3 w-full z-30 px-5 pb-[calc(env(safe-area-inset-bottom)+1rem)] short:pb-[calc(env(safe-area-inset-bottom)+0.75rem)]">
+                <div className="shrink-0 relative bg-slate-100/95 backdrop-blur-sm border-t border-slate-200/70 shadow-[0_-8px_16px_-12px_rgba(15,23,42,0.25)] pt-3 z-30 px-5 pb-[calc(env(safe-area-inset-bottom)+1rem)] short:pb-[calc(env(safe-area-inset-bottom)+0.75rem)]">
                   <Button 
                     onClick={handleSubmit}
-                    disabled={currentQuestion.type === 'fill_word' ? (fillMode === 'write' ? handStrokes.length === 0 : !fillInAnswer.trim()) : !selectedOption}
+                    disabled={grading || (currentQuestion.type === 'fill_word' ? (fillMode === 'write' ? handStrokes.length === 0 : !fillInAnswer.trim()) : !selectedOption)}
                     className="w-full h-12 rounded-2xl border-none shadow-md shadow-indigo-500/20 bg-gradient-to-r from-indigo-600 to-violet-600 hover:from-indigo-500 hover:to-violet-500 active:scale-[0.99] disabled:opacity-100 disabled:from-slate-200 disabled:to-slate-200 disabled:text-slate-500 disabled:shadow-none text-white font-bold tracking-wider text-base transition-all duration-200"
                   >
-                    CHECK
+                    {grading ? 'CHECKING…' : 'CHECK'}
                   </Button>
                 </div>
               )}
-            </div>
 
             {/* Decorative blurs */}
             <div className="absolute top-1/4 -right-12 w-48 h-48 bg-indigo-300 rounded-full mix-blend-multiply filter blur-3xl opacity-20 pointer-events-none z-10"></div>

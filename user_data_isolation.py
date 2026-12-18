@@ -23,6 +23,14 @@ def get_auth_manager():
 GUEST_ID_PATTERN = re.compile(r'^guest_[A-Za-z0-9]{16,64}$')
 
 
+class AuthBackendUnavailable(Exception):
+    """请求带了登录凭证，但认证库这会儿查不了（如库被锁）。
+
+    不能当成「没登录」：请求要是同时带着访客 ID，登录用户的作答会写进访客档案；
+    App 收到 401 还会把用户退出登录。由 app_phase 的错误处理统一回 503，客户端稍后重试。
+    """
+
+
 def user_id_param_allowed():
     """是否允许把请求里的 user_id（URL / query / body）当作身份。
 
@@ -55,13 +63,21 @@ def get_current_user_from_request():
     auth_manager = get_auth_manager()
 
     if auth_manager:
-        session_token = request.headers.get('X-Session-Token') or request.cookies.get('session_token')
+        # 请求头里明说自己是访客（X-Guest-Id）、又没带登录 token 的，不按 cookie 认人：登录 cookie 是
+        # 整个浏览器共用的，可能是别的标签页刚登的账号，按它认人，访客页面的作答就写进了那个账号
+        session_token = request.headers.get('X-Session-Token')
+        if not session_token and not request.headers.get('X-Guest-Id'):
+            session_token = request.cookies.get('session_token')
         if session_token:
             try:
                 validation = auth_manager.validate_session(session_token)
-            except sqlite3.Error:
-                # 认证表缺失等数据库问题：按未登录处理，而不是让整个请求 500
+            except sqlite3.OperationalError as e:
+                if 'no such table' not in str(e):
+                    raise AuthBackendUnavailable() from e
+                # 认证表还没建：不可能有有效的登录，按未登录处理
                 validation = {'valid': False}
+            except sqlite3.Error as e:
+                raise AuthBackendUnavailable() from e
             if validation['valid']:
                 return validation['user_id'], True
 

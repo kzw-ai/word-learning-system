@@ -11,7 +11,7 @@ import re
 from flask import jsonify, request
 from sqlalchemy import text
 
-from user_data_isolation import get_current_user_from_request
+from user_data_isolation import AuthBackendUnavailable, get_current_user_from_request
 
 # 无 character 行的词，pinyin 列里混写了汉字，形如 '突然 tūrán'
 HANZI_PREFIX = re.compile(r'^([\u4e00-\u9fff]+)\s+(.+)$')
@@ -148,6 +148,9 @@ def register_confusable_apis(app, db, require_authentication, check_ownership, p
                 WHERE user_id = :user_id AND pair_id = :pair_id AND question_index IS NOT NULL LIMIT 1
             """), {'user_id': str(viewer_id), 'pair_id': due}).first() is not None
             return jsonify({'success': True, 'pair_id': due, 'attempted': attempted})
+        except AuthBackendUnavailable:
+            # 认证库出错：交给统一的 503，不当成服务器内部错误
+            raise
         except Exception as e:
             return jsonify({'success': False, 'error': str(e)}), 500
 

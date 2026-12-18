@@ -212,3 +212,8 @@ const LearningStats = () => {
 };
 
 export default LearningStats;
+
+// 开发用页面：线上返回 404。它以当前真实身份发请求（演示页还会写模拟的学习会话和作答），
+// 首页的入口在线上本来就隐藏了，直接输网址也不该打得开
+export const getStaticProps = () =>
+  process.env.NODE_ENV === 'production' ? { notFound: true } : { props: {} };

@@ -3,7 +3,7 @@ import { WordHero, ExampleList, DefinitionBlock, CollocationList, RecapSection }
 import StepProgress from "@/components/learning/StepProgress";
 import { Button } from "@/components/ui/button";
 import { useWordData } from '@/hooks/useWordData';
-import { useLearningSession } from '@/src/context/LearningSessionContext';
+import { useLearningSession, useStudyingMark } from '@/src/context/LearningSessionContext';
 import { isSingleCharacter, useLearningNavigation } from '@/src/hooks/useLearningNavigation';
 import { useSlideIn, useSwipeNavigation } from '@/src/hooks/useSwipeNavigation';
 import SwipeHint from '@/components/learning/SwipeHint';
@@ -11,8 +11,10 @@ import { useLearningContext } from '@/src/context/LearningContext';
 import { useComprehensiveTracking } from '@/hooks/useTimeTracking';
 
 export default function Component() {
-  const { session: learningSession, hydrated: sessionHydrated, restored: sessionRestored, updateSession: updateLearningSession } = useLearningSession();
+  const { session: learningSession, hydrated: sessionHydrated, restored: sessionRestored, serverStateLoaded, updateSession: updateLearningSession } = useLearningSession();
   const { word, loading, error } = useWordData({ initialWordId: learningSession.wordId ?? undefined });
+  // 词显示出来了、就是学习位置里的那个：登记「正在学」（服务器位置重试才到、又是另一个词时不打断）
+  useStudyingMark(word && word.id === learningSession.wordId ? word.id : null);
   // 单字词跳过字页（字页和词页内容一样）
   const singleChar = isSingleCharacter(word);
   const { previous, next, goTo } = useLearningNavigation('sentence', { skipCharacter: singleChar });
@@ -38,15 +40,20 @@ export default function Component() {
     };
   }, [pageTracking]);
 
+  // 等服务器上的学习位置真的取到了再记（serverStateLoaded）：提前记会把本地旧位置的时间刷成现在，另一台设备上的
+  // 新进度随后到了会因为「比本地旧」被丢掉。没有学习词（页面显示的是兜底的默认词）不记
+  // 页面上的词也要就是学习位置里的那个：学习位置刚换了词、新词还在加载（或加载失败）时，用户并没有看到它的这一步
   useEffect(() => {
+    if (!sessionHydrated || !serverStateLoaded || !learningSession.wordId || word?.id !== learningSession.wordId) return;
     updateLearningSession({ module: 'sentence' });
-  }, [updateLearningSession]);
+  }, [sessionHydrated, serverStateLoaded, learningSession.wordId, word?.id, updateLearningSession]);
 
+  // 只给学习位置里的那个词补写词形：换了身份或位置以后，旧请求取回的词、兜底的默认词都不能写进学习位置
   useEffect(() => {
-    if (word) {
+    if (serverStateLoaded && word && learningSession.wordId === word.id) {
       updateLearningSession({ wordId: word.id, word: word.hanzi });
     }
-  }, [word, updateLearningSession]);
+  }, [serverStateLoaded, word, learningSession.wordId, updateLearningSession]);
 
   const handleNavigate = (direction: 'previous' | 'next') => {
     const target = direction === 'previous' ? previous : next;
@@ -85,8 +92,9 @@ export default function Component() {
     }
 
     return (
-      <div className={`flex-1 px-5 flex flex-col overflow-y-auto custom-scrollbar relative z-20 ${slideIn}`}>
-        <div className="flex-1 space-y-4">
+      <>
+      <div className={`flex-1 min-h-0 px-5 overflow-y-auto custom-scrollbar scroll-fade relative z-20 ${slideIn}`}>
+        <div className="flex-1 space-y-4 pb-6">
           <div className="glass-panel p-6 short:p-4 rounded-3xl shadow-lg border border-white/60 relative overflow-hidden">
             <div className="absolute top-0 right-0 w-32 h-32 bg-indigo-100 rounded-full mix-blend-multiply filter blur-2xl opacity-50 pointer-events-none -mr-10 -mt-10"></div>
             <div className="relative z-10 space-y-6 short:space-y-4">
@@ -99,12 +107,12 @@ export default function Component() {
             <DefinitionBlock word={word} />
             <CollocationList word={word} />
           </RecapSection>
-          <div className="h-6 w-full shrink-0"></div>
         </div>
+      </div>
 
         {/* 底部按钮区域保持为单大绿色 CONTINUE 按钮以符合原型图 */}
-        {/* 固定在屏幕底部：小屏手机上内容比屏幕高时，按钮也一直看得到（内容在它后面滚动） */}
-        <div className="sticky bottom-0 bg-slate-100/95 backdrop-blur-sm border-t border-slate-200/70 shadow-[0_-8px_16px_-12px_rgba(15,23,42,0.25)] pt-3 w-full z-30 px-5 pb-[calc(env(safe-area-inset-bottom)+1rem)] short:pb-[calc(env(safe-area-inset-bottom)+0.75rem)]">
+        {/* 贴底栏在滚动区外面（同今日复习页）：全宽贴住屏幕底边，按钮和上面的卡片左右对齐，内容在它上面滚动 */}
+        <div className="shrink-0 relative bg-slate-100/95 backdrop-blur-sm border-t border-slate-200/70 shadow-[0_-8px_16px_-12px_rgba(15,23,42,0.25)] pt-3 z-30 px-5 pb-[calc(env(safe-area-inset-bottom)+1rem)] short:pb-[calc(env(safe-area-inset-bottom)+0.75rem)]">
           <SwipeHint />
           <Button
               className="w-full h-12 rounded-2xl border-none shadow-md shadow-indigo-500/20 bg-gradient-to-r from-indigo-600 to-violet-600 hover:from-indigo-500 hover:to-violet-500 active:scale-[0.99] text-white font-bold tracking-wider text-base transition-all duration-200"
@@ -113,14 +121,14 @@ export default function Component() {
               CONTINUE
           </Button>
         </div>
-      </div>
+      </>
     );
   };
 
   return (
     <div className="flex items-center justify-center min-h-[100dvh] bg-gray-50">
       <div className="w-full max-w-[430px] h-[100dvh] overflow-hidden modern-gradient-bg relative">
-        <div className="h-full pt-[calc(env(safe-area-inset-top)+1rem)] pb-4 flex flex-col relative z-20">
+        <div className="h-full pt-[calc(env(safe-area-inset-top)+1rem)] flex flex-col relative z-20">
           <div className="px-5 mb-3">
             <div className="flex justify-between items-center">
               <Button
@@ -142,7 +150,7 @@ export default function Component() {
               </Button>
             </div>
             <div className="mt-3">
-              <StepProgress current="sentence" entry={learningSession.entryModule} skipCharacter={singleChar} onSelect={handleStepSelect} />
+              <StepProgress current="sentence" entry={learningSession.entryModule} skipCharacter={singleChar} ready={Boolean(word)} onSelect={handleStepSelect} />
             </div>
           </div>
           

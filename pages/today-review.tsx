@@ -4,7 +4,7 @@ import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { Button } from "@/components/ui/button";
 import { authenticatedFetch } from "@/src/lib/authClient";
 import { useLearningContext } from '@/src/context/LearningContext';
-import { reviewedToday, useLearningSession } from '@/src/context/LearningSessionContext';
+import { reviewedToday, useLearningSession, useNotStudyingPage } from '@/src/context/LearningSessionContext';
 import { Clock, BookOpen, CheckCircle2 } from 'lucide-react';
 
 interface ReviewItem {
@@ -33,6 +33,8 @@ const TodayReview = () => {
   const router = useRouter();
   const { userId } = useLearningContext();
   const { session, hydrated, updateSession } = useLearningSession();
+  // 不在学的页面：刚离开的学习页不用等交接时间，暂存的服务器位置马上按时间比较
+  useNotStudyingPage();
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
   const [dueReviews, setReviews] = useState<ReviewItem[]>([]);

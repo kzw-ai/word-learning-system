@@ -2,7 +2,7 @@ import React, { useState } from 'react';
 import { useRouter } from 'next/router';
 import { Button } from "@/components/ui/button";
 import { Label } from "@/components/ui/label";
-import { Eye, EyeOff, UserPlus } from 'lucide-react';
+import { AlertCircle, CheckCircle2, ChevronDown, Eye, EyeOff, UserPlus } from 'lucide-react';
 import { authenticatedFetch } from "@/src/lib/authClient";
 
 const Register = () => {
@@ -64,7 +64,8 @@ const Register = () => {
         setError(result.error || 'Sign-up failed');
       }
     } catch (err) {
-      setError('Network error. Please try again later.');
+      // 超时、断网：请求可能已经到了服务器、账号已经建好（只是响应没回来），再点注册会说用户名已被占用
+      setError('We couldn’t confirm your sign-up. Check your connection. If the account was created, sign in with this username and password.');
     } finally {
       setLoading(false);
     }
@@ -72,7 +73,8 @@ const Register = () => {
 
   const inputClass =
     // 浅灰底加细边框，放在白卡片上也看得出是输入框
-    'w-full px-4 py-3 text-sm bg-slate-50 border border-slate-200 rounded-xl ' +
+    // 手机上 16px（text-base）：iOS Safari 聚焦小于 16px 的输入框会放大页面，这个类会盖过 mobile.css 的全局 16px
+    'w-full px-4 py-3 text-base md:text-sm bg-slate-50 border border-slate-200 rounded-xl ' +
     'placeholder:text-slate-500 focus:outline-none focus:bg-white focus:border-indigo-400 focus:ring-2 focus:ring-indigo-200 ' +
     'transition-all';
 
@@ -82,15 +84,17 @@ const Register = () => {
         <div className="w-full max-w-[430px] h-[100dvh] overflow-hidden modern-gradient-bg relative">
           <div className="h-full flex flex-col items-center justify-center px-8">
             <div className="glass-panel rounded-3xl p-8 text-center w-full">
-              <div className="text-6xl mb-4">🎉</div>
-              <h2 className="text-2xl font-bold bg-clip-text text-transparent bg-gradient-to-r from-indigo-600 to-purple-600 mb-2">
+              <div className="w-14 h-14 rounded-full bg-emerald-50 border border-emerald-100 flex items-center justify-center mx-auto mb-4">
+                <CheckCircle2 size={30} className="text-emerald-700" aria-hidden="true" />
+              </div>
+              <h2 className="text-2xl font-bold text-slate-900 mb-2">
                 You’re signed up!
               </h2>
-              <p className="text-sm text-gray-600 mb-1">Your account is ready</p>
-              <p className="text-sm text-gray-400 mb-6">Taking you to sign in…</p>
+              <p className="text-sm text-slate-600 mb-1">Your account is ready</p>
+              <p className="text-sm text-slate-600 mb-6">Taking you to sign in…</p>
               <Button
                 onClick={() => router.push('/login')}
-                className="w-full h-12 rounded-2xl border-none text-white font-bold tracking-wide text-sm bg-gradient-to-r from-indigo-500 to-purple-600 hover:shadow-lg hover:shadow-indigo-200 transition-all duration-300"
+                className="w-full h-12 rounded-2xl border-none text-white font-bold tracking-wide text-sm bg-gradient-to-r from-indigo-600 to-violet-600 hover:from-indigo-500 hover:to-violet-500 shadow-md shadow-indigo-500/20 transition-all duration-300"
               >
                 Sign in now
               </Button>
@@ -107,10 +111,10 @@ const Register = () => {
         <div className="h-full pt-[calc(env(safe-area-inset-top)+1rem)] pb-[calc(env(safe-area-inset-bottom)+1rem)] px-5 flex flex-col relative z-20 overflow-y-auto">
           {/* Header */}
           <div className="mt-6 mb-6">
-            <div className="w-14 h-14 rounded-2xl bg-gradient-to-br from-indigo-500 to-purple-600 flex items-center justify-center shadow-lg shadow-indigo-200 mb-4">
+            <div className="w-14 h-14 rounded-2xl bg-gradient-to-tr from-indigo-500 to-violet-600 flex items-center justify-center shadow-sm shadow-indigo-200 mb-4">
               <UserPlus size={26} className="text-white" strokeWidth={2.2} />
             </div>
-            <h1 className="text-2xl font-bold bg-clip-text text-transparent bg-gradient-to-r from-gray-900 to-gray-600 tracking-tight">
+            <h1 className="text-2xl font-bold text-slate-900 tracking-tight">
               Sign up
             </h1>
             <p className="text-sm text-slate-600 mt-1 font-medium">Create an account to keep your progress on any device</p>
@@ -120,7 +124,7 @@ const Register = () => {
           <form onSubmit={handleSubmit} className="space-y-4">
             {error && (
               <div className="glass-panel rounded-2xl p-4 border-red-200 bg-red-50/80">
-                <p className="text-sm text-red-600">❌ {error}</p>
+                <p className="text-sm text-red-600 flex items-start gap-2" role="alert"><AlertCircle size={18} className="shrink-0 mt-px" aria-hidden="true" /><span>{error}</span></p>
               </div>
             )}
 
@@ -198,11 +202,13 @@ const Register = () => {
                 <Label htmlFor="native_language" className="text-sm font-medium text-gray-700">
                   Native language
                 </Label>
+                {/* 去掉了浏览器自带的下拉样式，自己补一个箭头，看得出是下拉框 */}
+                <div className="relative">
                 <select
                   id="native_language"
                   value={formData.native_language}
                   onChange={(e) => setFormData({ ...formData, native_language: e.target.value })}
-                  className={`${inputClass} appearance-none`}
+                  className={`${inputClass} appearance-none pr-10`}
                 >
                   <option value="English">English</option>
                   <option value="Spanish">Español</option>
@@ -211,13 +217,15 @@ const Register = () => {
                   <option value="Japanese">日本語</option>
                   <option value="Korean">한국어</option>
                 </select>
+                <ChevronDown size={18} className="absolute right-3 top-1/2 -translate-y-1/2 text-slate-500 pointer-events-none" aria-hidden="true" />
+                </div>
               </div>
             </div>
 
             <Button
               type="submit"
               disabled={loading}
-              className="w-full h-12 rounded-2xl border-none text-white font-bold tracking-wide text-sm bg-gradient-to-r from-indigo-500 to-purple-600 hover:shadow-lg hover:shadow-indigo-200 disabled:from-gray-300 disabled:to-gray-300 disabled:shadow-none transition-all duration-300"
+              className="w-full h-12 rounded-2xl border-none text-white font-bold tracking-wide text-sm bg-gradient-to-r from-indigo-600 to-violet-600 hover:from-indigo-500 hover:to-violet-500 shadow-md shadow-indigo-500/20 disabled:from-gray-300 disabled:to-gray-300 disabled:shadow-none transition-all duration-300"
             >
               {loading ? 'Signing up…' : 'Sign up'}
             </Button>

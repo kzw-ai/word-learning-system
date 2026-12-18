@@ -4,7 +4,7 @@ import { WordHero, CharacterBreakdown } from "@/components/learning/WordBlocks";
 import StepProgress from "@/components/learning/StepProgress";
 import { Button } from "@/components/ui/button";
 import { useWordData } from "@/hooks/useWordData";
-import { useLearningSession } from "@/src/context/LearningSessionContext";
+import { useFollowingAway, useLearningSession, useStudyingMark } from "@/src/context/LearningSessionContext";
 import { isSingleCharacter, useLearningNavigation } from "@/src/hooks/useLearningNavigation";
 import { useSlideIn, useSwipeNavigation } from "@/src/hooks/useSwipeNavigation";
 import SwipeHint from "@/components/learning/SwipeHint";
@@ -12,13 +12,16 @@ import { useLearningContext } from "@/src/context/LearningContext";
 import { useComprehensiveTracking } from "@/hooks/useTimeTracking";
 
 export default function Component() {
-  const { session: learningSession, hydrated: sessionHydrated, restored: sessionRestored, updateSession: updateLearningSession } =
+  const { session: learningSession, hydrated: sessionHydrated, restored: sessionRestored, serverStateLoaded, updateSession: updateLearningSession } =
     useLearningSession();
   const { word, loading, error } = useWordData({
     initialWordId: learningSession.wordId ?? undefined,
   });
-  // 单字词跳过字页（字页和词页内容一样）
-  const singleChar = isSingleCharacter(word);
+  // 单字词跳过字页（字页和词页内容一样）。只看学习位置里的那个词：学习位置刚恢复成另一个词的那一帧，
+  // 取回的还是上一个词，不能按它判断
+  const singleChar = Boolean(word && word.id === learningSession.wordId && isSingleCharacter(word));
+  // 词显示出来了、就是学习位置里的那个（单字词要转去词页，不算在这里学）：登记「正在学」
+  useStudyingMark(word && word.id === learningSession.wordId && !singleChar ? word.id : null);
   const { previous, next, goTo } = useLearningNavigation("character", { skipCharacter: singleChar });
   const { userId } = useLearningContext();
   const router = useRouter();
@@ -43,26 +46,32 @@ export default function Component() {
     };
   }, [pageTracking]);
 
+  // 等服务器上的学习位置真的取到了再记（serverStateLoaded）：提前记会把本地旧位置的时间刷成现在，另一台设备上的
+  // 新进度随后到了会因为「比本地旧」被丢掉。没有学习词（页面显示的是兜底的默认词）不记
+  // 这个词的数据取到了才知道是不是单字词：单字词转去词页，不记字页
   useEffect(() => {
+    if (!sessionHydrated || !serverStateLoaded || !learningSession.wordId || word?.id !== learningSession.wordId || singleChar) return;
     updateLearningSession({ module: "character" });
-  }, [updateLearningSession]);
+  }, [sessionHydrated, serverStateLoaded, learningSession.wordId, word?.id, singleChar, updateLearningSession]);
 
+  // 只给学习位置里的那个词补写词形：换了身份或位置以后，旧请求取回的词、兜底的默认词都不能写进学习位置
   useEffect(() => {
-    if (word) {
+    if (serverStateLoaded && word && learningSession.wordId === word.id) {
       updateLearningSession({ wordId: word.id, word: word.hanzi });
     }
-  }, [word, updateLearningSession]);
+  }, [serverStateLoaded, word, learningSession.wordId, updateLearningSession]);
 
   // 单字词没有可拆的字，字页和词页内容一样：直接转到词页（入口页已经这样分流，这里接住推荐、复习等其他入口）。
-  // 这一轮本来从字页开始的，改记为从词页开始，进度条不显示被跳过的字页
+  // 只跳不记：词页取到词的数据后自己记上 word，并把这一轮的入口从字页改成词页（进度条不显示被跳过的字页）。
+  // 在这里先记的话，词页没打开成功时学习位置也已经变了
+  // 服务器位置刚并进来、正要把这一页带去另一步时不跳：两次跳转会互相抢，可能停在词页而不是服务器记的那一步
+  const followingAway = useFollowingAway(word?.id, 'character');
   useEffect(() => {
-    if (!singleChar) return;
-    updateLearningSession({
-      module: 'word',
-      ...(learningSession.entryModule === 'character' ? { entryModule: 'word' } : {})
-    });
+    // 等服务器位置恢复完（取到、失败或超时）再判断：本地旧的是单字词时提前跳走，服务器随后恢复出另一台设备上
+    // 正在学的多字词，字页就被跳过了（同 App 字页）
+    if (!singleChar || !sessionRestored || followingAway) return;
     router.replace('/word-learning');
-  }, [singleChar, learningSession.entryModule, router, updateLearningSession]);
+  }, [singleChar, sessionRestored, followingAway, router]);
 
   const handleNavigate = (direction: "previous" | "next") => {
     const target = direction === "previous" ? previous : next;
@@ -102,8 +111,9 @@ export default function Component() {
     }
 
     return (
-      <div className={`flex-1 px-5 flex flex-col justify-between overflow-y-auto custom-scrollbar relative z-20 ${slideIn}`}>
-        <div className="space-y-4">
+      <>
+      <div className={`flex-1 min-h-0 px-5 overflow-y-auto custom-scrollbar scroll-fade relative z-20 ${slideIn}`}>
+        <div className="space-y-4 pb-6">
           <div className="glass-panel p-6 short:p-4 rounded-3xl shadow-lg border border-white/60 relative overflow-hidden">
             <div className="absolute top-0 right-0 w-32 h-32 bg-indigo-100 rounded-full mix-blend-multiply filter blur-2xl opacity-50 pointer-events-none -mr-10 -mt-10"></div>
             <div className="relative z-10 space-y-6 short:space-y-4">
@@ -111,12 +121,12 @@ export default function Component() {
               <CharacterBreakdown word={word} />
             </div>
           </div>
-          <div className="h-6 w-full shrink-0"></div>
         </div>
+      </div>
 
         {/* 底部 CONTINUE 按钮，与全站主色（indigo-purple 渐变）统一 */}
-        {/* 固定在屏幕底部：小屏手机上内容比屏幕高时，按钮也一直看得到（内容在它后面滚动） */}
-        <div className="sticky bottom-0 bg-slate-100/95 backdrop-blur-sm border-t border-slate-200/70 shadow-[0_-8px_16px_-12px_rgba(15,23,42,0.25)] pt-3 w-full z-30 px-5 pb-[calc(env(safe-area-inset-bottom)+1rem)] short:pb-[calc(env(safe-area-inset-bottom)+0.75rem)]">
+        {/* 贴底栏在滚动区外面（同今日复习页）：全宽贴住屏幕底边，按钮和上面的卡片左右对齐，内容在它上面滚动 */}
+        <div className="shrink-0 relative bg-slate-100/95 backdrop-blur-sm border-t border-slate-200/70 shadow-[0_-8px_16px_-12px_rgba(15,23,42,0.25)] pt-3 z-30 px-5 pb-[calc(env(safe-area-inset-bottom)+1rem)] short:pb-[calc(env(safe-area-inset-bottom)+0.75rem)]">
           <SwipeHint />
           <Button
               className="w-full h-12 rounded-2xl border-none shadow-md shadow-indigo-500/20 bg-gradient-to-r from-indigo-600 to-violet-600 hover:from-indigo-500 hover:to-violet-500 active:scale-[0.99] text-white font-bold tracking-wider text-base transition-all duration-200"
@@ -125,14 +135,14 @@ export default function Component() {
               CONTINUE
           </Button>
         </div>
-      </div>
+      </>
     );
   };
 
   return (
     <div className="flex items-center justify-center min-h-[100dvh] bg-gray-50">
       <div className="w-full max-w-[430px] h-[100dvh] overflow-hidden modern-gradient-bg relative">
-        <div className="h-full pt-[calc(env(safe-area-inset-top)+1rem)] pb-4 flex flex-col relative z-20">
+        <div className="h-full pt-[calc(env(safe-area-inset-top)+1rem)] flex flex-col relative z-20">
           <div className="px-5 mb-3">
             <div className="flex justify-between items-center">
               <Button
@@ -158,7 +168,7 @@ export default function Component() {
               </Button>
             </div>
             <div className="mt-3">
-              <StepProgress current="character" entry={learningSession.entryModule} skipCharacter={singleChar} onSelect={handleStepSelect} />
+              <StepProgress current="character" entry={learningSession.entryModule} skipCharacter={singleChar} ready={Boolean(word)} onSelect={handleStepSelect} />
             </div>
           </div>
 

@@ -5,7 +5,7 @@ import { Button } from "@/components/ui/button";
 import { Progress } from "@/components/ui/progress";
 import { authenticatedFetch, sendRecommendationFeedback } from "@/src/lib/authClient";
 import { useLearningContext } from '@/src/context/LearningContext';
-import { useLearningSession } from '@/src/context/LearningSessionContext';
+import { useLearningSession, useNotStudyingPage } from '@/src/context/LearningSessionContext';
 import { formatReviewTime } from '@/src/lib/reviewTime';
 import { 
   TrendingUp, BookOpen, 
@@ -53,6 +53,8 @@ const LearningDashboard = () => {
   const router = useRouter();
   const { userId } = useLearningContext();
   const { updateSession } = useLearningSession();
+  // 不在学的页面：刚离开的学习页不用等交接时间，暂存的服务器位置马上按时间比较
+  useNotStudyingPage();
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
   const [dashboardData, setDashboardData] = useState<DashboardData | null>(null);
@@ -316,7 +318,7 @@ const LearningDashboard = () => {
                     </div>
                     <Progress 
                       value={levelWords ? (levelStudied / levelWords) * 100 : 0} 
-                      className="h-2 bg-white/50 [&>div]:bg-gradient-to-r [&>div]:from-blue-400 [&>div]:to-indigo-500"
+                      className="h-2 bg-slate-200 [&>div]:bg-gradient-to-r [&>div]:from-blue-400 [&>div]:to-indigo-500"
                     />
                   </div>
                   
@@ -329,7 +331,7 @@ const LearningDashboard = () => {
                     </div>
                     <Progress 
                       value={dashboardData.overallProgress.averageMastery * 100} 
-                      className="h-2 bg-white/50 [&>div]:bg-gradient-to-r [&>div]:from-emerald-400 [&>div]:to-teal-500"
+                      className="h-2 bg-slate-200 [&>div]:bg-gradient-to-r [&>div]:from-emerald-400 [&>div]:to-teal-500"
                     />
                   </div>
                 </div>

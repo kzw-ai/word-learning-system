@@ -5,6 +5,7 @@
 import { getApiBaseUrl } from '@/src/lib/apiClient';
 import { authenticatedFetch } from '@/src/lib/authClient';
 import { getAuthHeaders } from '@/src/lib/authHeaders';
+import { fetchWithTimeout } from '@/src/lib/fetchWithTimeout';
 import { DEFAULT_IDLE_CAP_SECONDS, splitGap } from '@/utils/activeTime';
 
 export interface TimeTrackingConfig {
@@ -25,6 +26,12 @@ export interface TimeTrackingConfig {
    * 追踪器——提前创建会先写出 initial_level 为 NULL 的幽灵会话。
    */
   ready?: boolean;
+  /**
+   * 页面卸载（或追踪器随身份、词重建）时这个会话算不算做完，不传就算。
+   * owner 是这个会话的身份和词（追踪器重建时页面上已经换成新的了）。练习页有作答没存上时返回 false
+   */
+  // eslint-disable-next-line no-unused-vars -- 类型签名里的参数名
+  isComplete?: (owner: { userId: string; wordId: number }) => boolean;
   /**
    * 两次操作之间最多算多少秒有效时长（见 utils/activeTime.ts），默认 DEFAULT_IDLE_CAP_SECONDS。
    * 内容多的页面（辨析页的英文讲解）设大一些。
@@ -57,6 +64,8 @@ export interface ExerciseData {
   confidenceLevel?: number;
   /** 同一道题的第几次作答（答错后再选、照着再写、一轮最后再考都算再一次）；复习日程只看第一次 */
   attemptCount?: number;
+  /** 这次作答的编号，重传沿用同一个：服务器存好了、响应却丢了时，重传不会多记一条 */
+  attemptId?: string;
 }
 
 export class TimeTracker {
@@ -71,8 +80,16 @@ export class TimeTracker {
   private readonly boundUserActivity = this.handleUserActivity.bind(this);
   private readonly boundPageUnload = this.handlePageUnload.bind(this);
 
-  /** 会话是否已结束，防止同一 sessionId 被 end 两次 */
+  /** 已开始结束（停止累计时长）；结束请求没得到确认时会复位 */
   private ended: boolean = false;
+  /** 服务器已确认结束：之后再调 endSession 直接返回，不会把做完的会话改写成未完成 */
+  private endConfirmed: boolean = false;
+  /** 在途的结束请求：这期间再调 endSession 等它的结果，不抢先答「结束了」 */
+  private ending: Promise<boolean> | null = null;
+  private endBody: string | null = null;
+  private endKeepalive: boolean = false;
+  /** 已随身份、词的变化被换下：不再重建会话、不再发作答（等待中的旧作答到这里就停） */
+  private disposed: boolean = false;
 
   private sessionId: string;
   private startTime: Date;
@@ -86,6 +103,16 @@ export class TimeTracker {
   private disabled: boolean = false; // 未登录时停用网络上报，避免 401
   /** 会话是否已在后端建好；补写档位要等它，否则后端还查不到这个会话 */
   private sessionStarted: Promise<boolean> = Promise.resolve(false);
+
+  /**
+   * 交作答前确保会话建好了：上次没建成（断网、服务器出错，或建成了但响应丢了）就再建一次。
+   * 以前只建一次，失败后每条作答都被后端以「会话不存在」拒绝，练习页的重传永远不成功。
+   * 串在同一个 Promise 上，同时来的几条作答只重建一次；后端对同一会话的重复建立返回成功
+   */
+  private ensureSessionStarted(): Promise<boolean> {
+    this.sessionStarted = this.sessionStarted.then(ok => ok || (!this.disposed && this.startSession()));
+    return this.sessionStarted;
+  }
 
   constructor(config: TimeTrackingConfig, apiBaseUrl: string = getApiBaseUrl()) {
     this.config = config;
@@ -121,8 +148,9 @@ export class TimeTracker {
         document.addEventListener(event, this.boundUserActivity, true);
       });
 
-      // 页面卸载监听
-      window.addEventListener('beforeunload', this.boundPageUnload);
+      // 页面真正离开时结束会话。不用 beforeunload：练习页有作答没存上时会在 beforeunload 里
+      // 请用户确认，用户选留下，会话却已经按「没做完」结束了，之后真做完也改不回来
+      window.addEventListener('pagehide', this.boundPageUnload);
     }
 
     // 开始学习会话
@@ -141,12 +169,13 @@ export class TimeTracker {
    * 并会在 beforeunload 时把已正常结束的会话重新改写成 completed=false。
    */
   dispose() {
+    this.disposed = true;
     if (typeof document !== 'undefined') {
       document.removeEventListener('visibilitychange', this.boundVisibilityChange);
       TimeTracker.ACTIVITY_EVENTS.forEach(event => {
         document.removeEventListener(event, this.boundUserActivity, true);
       });
-      window.removeEventListener('beforeunload', this.boundPageUnload);
+      window.removeEventListener('pagehide', this.boundPageUnload);
     }
 
     if (this.batchEventTimer) {
@@ -232,13 +261,16 @@ export class TimeTracker {
   }
 
   /**
-   * 记录练习数据
+   * 记录练习数据。返回是否确实存进了服务器：失败时练习页要留着这条作答，收尾时重传，
+   * 不能当作已经存好（以前只打一行日志，断网时作答就这样丢了，页面还显示做完）
    */
-  public async trackExercise(exerciseData: ExerciseData) {
-    if (this.disabled) return;
-    // 会话在后端建好之前提交的作答会被拒（会话不存在）：先等 startSession 结束。
+  public async trackExercise(exerciseData: ExerciseData): Promise<boolean> {
+    if (this.disabled) return false;
+    // 会话在后端建好之前提交的作答会被拒（会话不存在）：先确保会话建好，没建成就重建。
     // 不论成败都照发：响应丢了不等于会话没建成，真没建成时后端会拒绝
-    await this.sessionStarted;
+    await this.ensureSessionStarted();
+    // 等会话的时候追踪器已经换下（身份或词变了）：这条作答属于旧的词，不能发
+    if (this.disposed) return false;
     try {
       const response = await authenticatedFetch('/api/learning/exercise/record', {
         method: 'POST',
@@ -257,23 +289,26 @@ export class TimeTracker {
           hesitationCount: exerciseData.hesitationCount || 0,
           confidenceLevel: exerciseData.confidenceLevel,
           attemptCount: exerciseData.attemptCount ?? 1,
-          isFirstAttempt: (exerciseData.attemptCount ?? 1) === 1
+          isFirstAttempt: (exerciseData.attemptCount ?? 1) === 1,
+          attemptId: exerciseData.attemptId
         })
       });
 
       const result = await response.json();
-      if (result.success) {
+      if (response.ok && result.success) {
         console.log('✅ Exercise tracked:', exerciseData.questionId);
         this.trackEvent('exercise_recorded', 'exercise', {
           questionId: exerciseData.questionId,
           isCorrect: exerciseData.isCorrect,
           responseTime: (exerciseData.endTime.getTime() - exerciseData.startTime.getTime()) / 1000
         });
-      } else {
-        console.error('❌ Failed to track exercise:', result.error);
+        return true;
       }
+      console.error('❌ Failed to track exercise:', result.error);
+      return false;
     } catch (error) {
       console.error('❌ Failed to track exercise:', error);
+      return false;
     }
   }
 
@@ -316,16 +351,24 @@ export class TimeTracker {
   }
 
   private handlePageUnload() {
-    this.endSession(false); // 页面卸载时标记为未完成
+    // 页面卸载时标记为未完成；keepalive：页面关掉后请求还能发完
+    this.endSession(false, { keepalive: true });
   }
 
   /**
-   * 结束学习会话
+   * 结束学习会话。返回服务器是否确认结束了；没确认（断网、服务器出错）时可以再调一次重试
    */
-  public async endSession(completed: boolean = true) {
-    // 幂等：僵尸实例的 beforeunload 会重复调用，把已结束的会话改写成未完成
-    if (this.ended) {
-      return;
+  public async endSession(completed: boolean = true, { keepalive = false }: { keepalive?: boolean } = {}): Promise<boolean> {
+    // 已确认结束：幂等（僵尸实例的 pagehide 会重复调用，不能把做完的会话改写成未完成）
+    if (this.endConfirmed) return true;
+    // 结束请求还在路上：跟着那一次的结果走，不能抢先答「结束了」。这时页面要关了（pagehide），
+    // 浏览器会掐掉在途的普通请求：补发一份同样内容的 keepalive 请求（后端重复结束只是写成同样的值）
+    if (this.ending) {
+      if (keepalive && !this.endKeepalive && this.endBody) {
+        this.endKeepalive = true;
+        void this.postEnd(this.endBody, true).catch(() => false);
+      }
+      return this.ending;
     }
     this.ended = true;
 
@@ -347,41 +390,53 @@ export class TimeTracker {
         clearInterval(this.batchEventTimer);
         this.batchEventTimer = null;
       }
-      return;
+      this.endConfirmed = true;
+      return true;
     }
-    try {
-      const response = await authenticatedFetch('/api/learning/session/end', {
-        method: 'POST',
-        body: JSON.stringify({
-          sessionId: this.sessionId,
-          userId: this.config.userId,
-          endTime: endTime.toISOString(),
-          durationSeconds: totalDuration,
-          activeTimeSeconds: activeDuration,
-          completed,
-          eventCount: this.events.length
-        })
+    this.endBody = JSON.stringify({
+      sessionId: this.sessionId,
+      userId: this.config.userId,
+      endTime: endTime.toISOString(),
+      durationSeconds: totalDuration,
+      activeTimeSeconds: activeDuration,
+      completed,
+      eventCount: this.events.length
+    });
+    this.endKeepalive = keepalive;
+    this.ending = this.postEnd(this.endBody, keepalive)
+      .catch(error => {
+        console.error('❌ Failed to end session:', error);
+        return false;
+      })
+      .then(confirmed => {
+        this.ending = null;
+        if (!confirmed) {
+          // 服务器没确认结束：留着再结束一次的机会（练习页收尾再试一次，页面卸载时还会再调一次）。
+          // 以前不论成败都记成已结束，结束请求失败的会话就永远没有结束时间和时长
+          this.ended = false;
+          return false;
+        }
+        this.endConfirmed = true;
+        if (this.batchEventTimer) {
+          clearInterval(this.batchEventTimer);
+          this.batchEventTimer = null;
+        }
+        return true;
       });
+    // 剩下的事件另外发，不等它：它挂住时练习页收尾会一直停在 SAVING
+    void this.sendBatchEvents({ keepalive });
+    return this.ending;
+  }
 
-      const result = await response.json();
-      if (result.success) {
-        console.log('✅ Session ended successfully:', this.sessionId);
-      } else {
-        console.error('❌ Failed to end session:', result.error);
-      }
-
-      // 发送剩余的批量事件
-      await this.sendBatchEvents();
-
-    } catch (error) {
-      console.error('❌ Failed to end session:', error);
+  private async postEnd(body: string, keepalive: boolean): Promise<boolean> {
+    const response = await authenticatedFetch('/api/learning/session/end', { method: 'POST', keepalive, body });
+    const result = await response.json().catch(() => null);
+    if (response.ok && result?.success) {
+      console.log('✅ Session ended successfully:', this.sessionId);
+      return true;
     }
-
-    // 清理定时器
-    if (this.batchEventTimer) {
-      clearInterval(this.batchEventTimer);
-      this.batchEventTimer = null;
-    }
+    console.error('❌ Failed to end session:', result?.error);
+    return false;
   }
 
   private async sendEvent(event: LearningEvent) {
@@ -393,7 +448,7 @@ export class TimeTracker {
     }
   }
 
-  private async sendBatchEvents() {
+  private async sendBatchEvents({ keepalive = false }: { keepalive?: boolean } = {}) {
     if (this.events.length === 0) return;
 
     const eventsToSend = [...this.events];
@@ -402,8 +457,10 @@ export class TimeTracker {
     try {
       console.log('📦 Sending batch events:', eventsToSend.length);
       
-      const response = await fetch(`${this.apiBaseUrl}/api/learning/events/batch`, {
+      // 带超时：挂住的请求不会一直占着（见 fetchWithTimeout）
+      const response = await fetchWithTimeout(`${this.apiBaseUrl}/api/learning/events/batch`, {
         method: 'POST',
+        keepalive,
         headers: { 'Content-Type': 'application/json', ...getAuthHeaders() },
         body: JSON.stringify({
           sessionId: this.sessionId,
