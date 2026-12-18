@@ -15,6 +15,7 @@ import json
 import random
 import sqlite3
 import rate_limit
+from api_errors import INTERNAL_ERROR_MESSAGE, error_summary as _error_summary, internal_error as _internal_error
 import hashlib
 from sqlalchemy import and_, case, func, or_, text
 from sqlalchemy.exc import IntegrityError
@@ -1064,7 +1065,7 @@ def start_learning_session(current_user_id=None, **kwargs):
         
     except Exception as e:
         db.session.rollback()
-        return jsonify({'success': False, 'error': str(e)}), 500
+        return _internal_error('session/start', e)
 
 @app.route('/api/learning/session/end', methods=['POST'])
 @require_authentication(allow_url_param=True)
@@ -1099,7 +1100,7 @@ def end_learning_session(current_user_id=None, **kwargs):
         
     except Exception as e:
         db.session.rollback()
-        return jsonify({'success': False, 'error': str(e)}), 500
+        return _internal_error('session/end', e)
 
 @app.route('/api/learning/session/initial-level', methods=['POST'])
 @require_authentication(allow_url_param=True)
@@ -1133,7 +1134,7 @@ def set_session_initial_level(current_user_id=None, **kwargs):
         db.session.commit()
     except Exception as e:
         db.session.rollback()
-        return jsonify({'success': False, 'error': str(e)}), 500
+        return _internal_error('session/initial-level', e)
     return jsonify({'success': True, 'updated': bool(updated)})
 
 
@@ -1235,7 +1236,7 @@ def record_exercise_result(current_user_id=None, **kwargs):
                 score_recommendation_from_session(session)
             except Exception as e:
                 db.session.rollback()
-                print(f"⚠️  用户进度或间隔重复更新失败: {str(e)}")
+                print(f"⚠️  用户进度或间隔重复更新失败: {_error_summary(e)}")
 
         # 进度或调度出错（含 get_or_create_user_progress 的回滚）不能连累作答本身：
         # 回滚撤掉了这次的进度改动，作答本身重新写入
@@ -1256,14 +1257,10 @@ def record_exercise_result(current_user_id=None, **kwargs):
         
     except Exception as e:
         db.session.rollback()
-        return jsonify({'success': False, 'error': str(e)}), 500
+        return _internal_error('exercise/record', e)
 
 
-def _error_summary(e):
-    """写日志用的异常摘要：异常类型，数据库错误再加驱动给的原因（如 database is locked）。
-    不直接打印异常字符串：SQLAlchemy 的异常会带上 SQL 参数，里面有会话 ID，会话 ID 又含访客 ID（访客的凭证）"""
-    orig = getattr(e, 'orig', None)
-    return f"{type(e).__name__} ({type(orig).__name__}: {orig})" if orig is not None else type(e).__name__
+# 异常摘要 _error_summary、通用错误响应 _internal_error：见 api_errors.py
 
 
 @app.route('/api/learning/events/batch', methods=['POST'])
@@ -1324,7 +1321,7 @@ def record_batch_events(current_user_id=None, **kwargs):
                 db.session.add(learning_event)
                 recorded_count += 1
             except Exception as e:
-                print(f"⚠️  跳过无效事件: {str(e)}")
+                print(f"⚠️  跳过无效事件: {_error_summary(e)}")
                 continue
         
         db.session.commit()
@@ -1390,7 +1387,7 @@ def get_word_exercises(word_id):
         # 认证库出错时认不出是谁：不能当成「没有复习计划」出全部题型，交给统一的 503
         raise
     except Exception as e:
-        print(f"⚠️  读取复习计划失败: {e}")
+        print(f"⚠️  读取复习计划失败: {_error_summary(e)}")
 
     # 优先使用论文课件里的人工命题：干扰项经过教学设计，
     # 填词题挖的也是词中一个字。查不到才回落到下面的程序生成逻辑。
@@ -1676,7 +1673,7 @@ def get_users():
 
         return jsonify({'success': True, 'data': data})
     except Exception as exc:
-        return jsonify({'success': False, 'error': str(exc)}), 500
+        return _internal_error('users', exc)
 
 
 @app.route('/api/users/<user_id>/sessions/recent', methods=['GET'])
@@ -1731,7 +1728,7 @@ def get_recent_sessions(user_id, current_user_id=None, **kwargs):
 
         return jsonify({'success': True, 'data': data})
     except Exception as exc:
-        return jsonify({'success': False, 'error': str(exc)}), 500
+        return _internal_error('sessions/recent', exc)
 
 
 # ================================================
@@ -1766,7 +1763,7 @@ def save_hsk_level(user_id, current_user_id=None, **kwargs):
         return jsonify({'success': True, 'data': {'hskLevel': level}})
     except Exception as exc:
         db.session.rollback()
-        return jsonify({'success': False, 'error': str(exc)}), 500
+        return _internal_error('hsk-level', exc)
 
 
 # ================================================
@@ -1803,7 +1800,7 @@ def get_learning_state(user_id, current_user_id=None, **kwargs):
             }
         })
     except Exception as exc:
-        return jsonify({'success': False, 'error': str(exc)}), 500
+        return _internal_error('learning-state GET', exc)
 
 
 # 学习位置写入带的「多久以前记下的」最多认 30 天（再久的按 30 天算）
@@ -1902,7 +1899,7 @@ def save_learning_state(user_id, current_user_id=None, **kwargs):
         })
     except Exception as exc:
         db.session.rollback()
-        return jsonify({'success': False, 'error': str(exc)}), 500
+        return _internal_error('learning-state PUT', exc)
 
 
 # ================================================
@@ -1977,7 +1974,7 @@ def get_adaptive_recommendation(user_id, current_user_id=None, **kwargs):
         })
         
     except Exception as e:
-        return jsonify({'success': False, 'error': str(e)}), 500
+        return _internal_error('adaptive/recommendation', e)
 
 @app.route('/api/adaptive/feedback', methods=['POST'])
 @require_authentication(allow_url_param=True)
@@ -2020,7 +2017,7 @@ def record_recommendation_feedback(current_user_id=None, **kwargs):
         db.session.commit()
     except Exception as e:
         db.session.rollback()
-        return jsonify({'success': False, 'error': str(e)}), 500
+        return _internal_error('adaptive/feedback', e)
     return jsonify({'success': True, 'updated': bool(updated)})
 
 @app.route('/api/review/user/<user_id>/due', methods=['GET'])
@@ -2057,7 +2054,7 @@ def get_due_reviews(user_id, current_user_id=None, **kwargs):
         })
         
     except Exception as e:
-        return jsonify({'success': False, 'error': str(e)}), 500
+        return _internal_error('review/due', e)
 
 @app.route('/api/analytics/user/<user_id>/dashboard', methods=['GET'])
 @require_authentication(allow_url_param=True)
@@ -2090,7 +2087,7 @@ def get_user_dashboard(user_id, current_user_id=None, **kwargs):
         })
         
     except Exception as e:
-        return jsonify({'success': False, 'error': str(e)}), 500
+        return _internal_error('analytics/dashboard', e)
 
 @app.route('/api/analytics/user/<user_id>/progress', methods=['GET'])
 @require_authentication(allow_url_param=True)
@@ -2146,7 +2143,7 @@ def get_user_detailed_progress(user_id, current_user_id=None, **kwargs):
         })
         
     except Exception as e:
-        return jsonify({'success': False, 'error': str(e)}), 500
+        return _internal_error('analytics/progress', e)
 
 @app.route('/api/stats', methods=['GET'])
 def get_system_stats():
@@ -2206,7 +2203,7 @@ def get_system_stats():
         })
         
     except Exception as e:
-        return jsonify({'success': False, 'error': str(e)}), 500
+        return _internal_error('stats', e)
 
 # ================================================
 # 简化版推荐函数（fallback）
@@ -2646,7 +2643,7 @@ def register():
         return _auth_backend_unavailable(e)
     except Exception as e:
         # 异常原文可能带表名、路径，只记日志
-        print(f"⚠️  注册接口出错: {e}")
+        print(f"⚠️  注册接口出错: {_error_summary(e)}")
         return jsonify({'success': False, 'error': 'Sign-up failed. Please try again.'}), 500
 
 
@@ -2727,7 +2724,7 @@ def login():
         return _auth_backend_unavailable(e)
     except Exception as e:
         # 异常原文可能带表名、路径，只记日志
-        print(f"⚠️  登录接口出错: {e}")
+        print(f"⚠️  登录接口出错: {_error_summary(e)}")
         return jsonify({'success': False, 'error': 'Sign-in failed. Please try again.'}), 500
 
 
@@ -2899,7 +2896,7 @@ def get_current_user():
         # 认证库读写出错（锁住、损坏）：统一回 503「服务器忙」，不带出数据库报错原文
         raise AuthBackendUnavailable() from e
     except Exception as e:
-        return jsonify({'success': False, 'error': str(e)}), 500
+        return _internal_error('auth/me', e)
 
 
 @app.route('/api/auth/validate', methods=['GET'])

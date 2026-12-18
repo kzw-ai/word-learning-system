@@ -11,6 +11,7 @@ import re
 from flask import jsonify, request
 from sqlalchemy import text
 
+from api_errors import internal_error as _internal_error
 from user_data_isolation import AuthBackendUnavailable, get_current_user_from_request
 
 # 无 character 行的词，pinyin 列里混写了汉字，形如 '突然 tūrán'
@@ -122,7 +123,7 @@ def register_confusable_apis(app, db, require_authentication, check_ownership, p
             })
             
         except Exception as e:
-            return jsonify({'success': False, 'error': str(e)}), 500
+            return _internal_error('confusable/pairs', e)
 
     @app.route('/api/confusable/for-word/<int:word_id>', methods=['GET'])
     def get_confusable_for_word(word_id):
@@ -152,7 +153,7 @@ def register_confusable_apis(app, db, require_authentication, check_ownership, p
             # 认证库出错：交给统一的 503，不当成服务器内部错误
             raise
         except Exception as e:
-            return jsonify({'success': False, 'error': str(e)}), 500
+            return _internal_error('confusable/for-word', e)
 
     @app.route('/api/confusable/pair/<int:pair_id>', methods=['GET'])
     def get_confusable_pair(pair_id):
@@ -202,7 +203,7 @@ def register_confusable_apis(app, db, require_authentication, check_ownership, p
             })
             
         except Exception as e:
-            return jsonify({'success': False, 'error': str(e)}), 500
+            return _internal_error('confusable/pair', e)
 
     @app.route('/api/confusable/exercise/record', methods=['POST'])
     @require_authentication()
@@ -298,7 +299,7 @@ def register_confusable_apis(app, db, require_authentication, check_ownership, p
             
         except Exception as e:
             db.session.rollback()
-            return jsonify({'success': False, 'error': str(e)}), 500
+            return _internal_error('confusable/exercise/record', e)
 
     @app.route('/api/confusable/user/<user_id>/statistics', methods=['GET'])
     @require_authentication()
@@ -332,7 +333,7 @@ def register_confusable_apis(app, db, require_authentication, check_ownership, p
             })
             
         except Exception as e:
-            return jsonify({'success': False, 'error': str(e)}), 500
+            return _internal_error('confusable/statistics', e)
     
     print("✅ 易混淆词辨析API已注册")
 
