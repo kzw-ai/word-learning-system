@@ -1,4 +1,4 @@
-import React, { useState, useEffect, useMemo } from 'react';
+import React, { useState, useEffect, useMemo, useRef } from 'react';
 import { RadioGroup, RadioGroupItem } from "@/components/ui/radio-group";
 import { Label } from "@/components/ui/label";
 import { Button } from "@/components/ui/button";
@@ -8,6 +8,7 @@ import { useComprehensiveTracking } from '@/hooks/useTimeTracking';
 import { authenticatedFetch, sendRecommendationFeedback } from '@/src/lib/authClient';
 import { useLearningContext } from '@/src/context/LearningContext';
 import { guestDisplayName, isGuestId, safeGetItem } from '@/src/lib/guestIdentity';
+import { getLoginItem } from '@/src/lib/loginStore';
 import { reviewedToday, todayReviewKey, useLearningSession } from '@/src/context/LearningSessionContext';
 import { formatReviewTime } from '@/src/lib/reviewTime';
 
@@ -49,8 +50,15 @@ const resolveModuleRoute = (moduleName: string | undefined, fallbackPath: string
   return { path: fallbackPath, label: fallbackLabel, moduleKey: fallbackKey ?? 'word' };
 };
 
+// 换了身份（登录失效退回访客等）整页重建：推荐的词、页面上的选择、「用户手选过」都是上一个身份的，
+// 不能带着它们以新身份点「继续」（同首页 HomeBody key={userId}）
 export default function Component() {
-  const { session: learningSession, updateSession: updateLearningSession } = useLearningSession();
+  const { userId } = useLearningContext();
+  return <EntranceBody key={userId} />;
+}
+
+function EntranceBody() {
+  const { session: learningSession, hydrated: sessionHydrated, updateSession: updateLearningSession } = useLearningSession();
 
   const [selectedOption, setSelectedOption] = useState(learningSession.vksLevel ?? '');
   const [pageStartTime] = useState(new Date());
@@ -83,7 +91,7 @@ export default function Component() {
     if (!userId) return null;
     if (currentUser?.username) return currentUser.username;
     if (isGuest) return guestDisplayName(userId);
-    return safeGetItem('username');
+    return getLoginItem('username');
   }, [currentUser, isGuest, userId]);
 
   const lastModuleLabel = useMemo(() => {
@@ -110,7 +118,12 @@ export default function Component() {
   // 自评是对页面上问的这个词的。只有会话里正是这个词时才预选它已有的档位；
   // 推荐的词晚到、换掉了页面上的词时，之前的选择作废，要重新选
   const askedWordId = targetWord?.id ?? DEFAULT_WORD_ID;
+  // 用户已经在这个词上手动选过：学习位置随后变了（服务器上的学习位置晚到）也不动这个选择，换了要问的词才重新预选
+  const pickedForRef = useRef<number | null>(null);
   useEffect(() => {
+    // 手选的是别的词（要问的词换过了）：那个选择对这个词不算
+    if (pickedForRef.current !== null && pickedForRef.current !== askedWordId) pickedForRef.current = null;
+    if (pickedForRef.current === askedWordId) return;
     setSelectedOption(learningSession.wordId === askedWordId ? learningSession.vksLevel ?? '' : '');
   }, [askedWordId, learningSession.wordId, learningSession.vksLevel]);
 
@@ -118,7 +131,8 @@ export default function Component() {
   // 地址里带着 wordId：直接问这个词，不再请求一次（否则多一条推荐记录，采纳记到另一条上）
   const passedWordId = Number(router.query.wordId) || null;
   useEffect(() => {
-    if (!userId || !router.isReady) return;
+    // 本机的学习位置读出来以前不判断：还没读出时会话是空的，地址里带的 wordId 对不上，会白要一条新推荐（同 App）
+    if (!userId || !router.isReady || !sessionHydrated) return;
     if (passedWordId && learningSession.wordId === passedWordId && learningSession.word) {
       setTargetWord({ id: passedWordId, word: learningSession.word, recommendationId: learningSession.recommendationId ?? undefined });
       setRecommendationSettled(true);
@@ -149,7 +163,7 @@ export default function Component() {
     };
     // 会话里的词只在进页时读一次：之后点「继续」写会话，不能因此重新取推荐
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [userId, router.isReady, passedWordId]);
+  }, [userId, router.isReady, passedWordId, sessionHydrated]);
 
   useEffect(() => {
     if (!userId) return;
@@ -236,6 +250,7 @@ export default function Component() {
 
     // 只改页面上的选择；点「继续」时连同词一起写进会话。此前选择时就写，
     // 会话里还是上一个词，档位就先记到了上一个词上
+    pickedForRef.current = askedWordId;
     setSelectedOption(value);
     setRecommendationMessage(null);
     setRecommendationError(null);

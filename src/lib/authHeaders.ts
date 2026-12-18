@@ -1,16 +1,8 @@
 import { storedGuestId } from './guestIdentity';
+import { getLoginItem } from './loginStore';
 
-const TOKEN_STORAGE_KEY = 'session_token';
-
-/** 登录用户的 session token；没有则为 null（读 localStorage，容错） */
-export const getSessionToken = (): string | null => {
-  if (typeof window === 'undefined') return null;
-  try {
-    return window.localStorage.getItem(TOKEN_STORAGE_KEY);
-  } catch {
-    return null;
-  }
-};
+/** 登录用户的 session token；没有则为 null（没勾保持登录时在 sessionStorage，见 loginStore） */
+export const getSessionToken = (): string | null => getLoginItem('session_token');
 
 /** 未登录访客的 guest id；没有则为 null（复用 guestIdentity 的本地存储逻辑） */
 export const getGuestId = (): string | null => {

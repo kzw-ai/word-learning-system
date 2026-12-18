@@ -36,7 +36,12 @@ export const useSwipeNavigation = (onNavigate: (direction: SwipeDirection) => vo
     if (!enabled) return;
     let start: { x: number; y: number; time: number } | null = null;
 
-    const go = (direction: SwipeDirection) => handler.current(direction);
+    // 页面被盖住、设成 inert 时（别的标签页换了账号，见 LearningContext 的提示层）不翻页：
+    // inert 拦不住挂在 window 上的监听，焦点在提示层按钮上按左右键、在遮罩上滑动都会到这里
+    const go = (direction: SwipeDirection) => {
+      if (document.getElementById('__next')?.hasAttribute('inert')) return;
+      handler.current(direction);
+    };
 
     const onTouchStart = (event: TouchEvent) => {
       start = null;

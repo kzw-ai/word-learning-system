@@ -28,6 +28,12 @@ interface StepProgressProps {
   skipCharacter?: boolean;
   /** 点一格跳到那一步（不必按顺序左右滑）；不传时只显示位置。当前这一步和单字词的「Chars」（没有这一页）不能点 */
   onSelect?: (key: string) => void;
+  /**
+   * 词的数据到了没有。没到时还不知道是不是单字词（skipCharacter 先是 false），会把「Chars」误算成跳过：
+   * 「跳过了哪几步」的提示要等数据到了再决定，否则单字词会先亮出提示、再变成「Skipped this time: .」，
+   * 还把只出现一次的提示用掉了
+   */
+  ready?: boolean;
 }
 
 /**
@@ -41,7 +47,7 @@ interface StepProgressProps {
  * 跳过的步骤用细字、浅色横条，不划线：划线读起来像「错了、作废」，练习页答错的选项也是划线。
  * 跳过的在当前步骤左边、还没到的在右边，靠位置就分得开；还没到的用深一档的灰，字色都不低于对比度 4.5。
  */
-export default function StepProgress({ current, entry, skipCharacter = false, onSelect }: StepProgressProps) {
+export default function StepProgress({ current, entry, skipCharacter = false, onSelect, ready = true }: StepProgressProps) {
   const currentIndex = STEPS.findIndex(step => step.key === current);
   const entryIndex = Math.max(0, STEPS.findIndex(step => step.key === entry));
   // 当前步骤在入口之前（例如从后面的步骤点了「上一步」）时，按当前步骤为起点
@@ -55,11 +61,11 @@ export default function StepProgress({ current, entry, skipCharacter = false, on
 
   const [showHint, setShowHint] = useState(false);
   useEffect(() => {
-    if (!hasSkipped || hintSeenInMemory || safeGetItem(HINT_SEEN_KEY) === '1') return;
+    if (!ready || !hasSkipped || hintSeenInMemory || safeGetItem(HINT_SEEN_KEY) === '1') return;
     hintSeenInMemory = true;
     safeSetItem(HINT_SEEN_KEY, '1');
     setShowHint(true);
-  }, [hasSkipped]);
+  }, [ready, hasSkipped]);
 
   return (
     <>
@@ -120,7 +126,7 @@ export default function StepProgress({ current, entry, skipCharacter = false, on
         );
       })}
     </ol>
-    {showHint && (
+    {showHint && hasSkipped && (
       <p className="mt-1 text-center text-sm text-slate-600 text-balance">
         Skipped this time: {skippedLabels.join(', ')}. Tap {skippedLabels.length === 1 ? 'it' : 'one'} to look anyway.
       </p>

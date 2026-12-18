@@ -1,6 +1,7 @@
-import { useMemo, useCallback } from 'react';
+import { useMemo, useCallback, useEffect, useRef } from 'react';
 import { useRouter } from 'next/router';
 import { useLearningSession } from '@/src/context/LearningSessionContext';
+import { useLearningContext } from '@/src/context/LearningContext';
 import { rememberSlideDirection } from '@/src/hooks/useSwipeNavigation';
 
 export const moduleOrder = ['entrance', 'character', 'word', 'collocation', 'sentence', 'exercise', 'dashboard'] as const;
@@ -14,6 +15,10 @@ export const moduleRouteMap: Record<string, string> = {
   exercise: '/exercise',
   dashboard: '/learning-dashboard'
 };
+
+/** 这几步的页面取到数据后自己记学习位置，导航时不替它们记 */
+const SELF_RECORDING_MODULES = new Set(['character', 'word', 'collocation', 'sentence', 'exercise']);
+const STEP_ROUTES = new Set(Array.from(SELF_RECORDING_MODULES, key => moduleRouteMap[key]));
 
 export const moduleLabelMap: Record<string, string> = {
   entrance: 'Self-check',
@@ -60,7 +65,11 @@ export interface NavigationTarget {
 
 export const useLearningNavigation = (currentModule: string, { skipCharacter = false }: NavigationOptions = {}) => {
   const router = useRouter();
-  const { updateSession } = useLearningSession();
+  const { session, serverStateLoaded, updateSession } = useLearningSession();
+  const { userId } = useLearningContext();
+  // 跳转完成时再核对一遍：跳转途中身份变了（例如登录失效退回访客），不能把目标模块记到新身份的学习位置里
+  const latestRef = useRef({ userId, serverStateLoaded, wordId: session.wordId });
+  latestRef.current = { userId, serverStateLoaded, wordId: session.wordId };
 
   const canonical = normaliseModule(currentModule);
   const order: readonly string[] = useMemo(
@@ -91,13 +100,23 @@ export const useLearningNavigation = (currentModule: string, { skipCharacter = f
   }, [canonical, order]);
 
   const goTo = useCallback((targetKey: string) => {
+    const path = moduleRouteMap[targetKey];
+    // 交回跳转结果：练习页收尾要知道跳转有没有成功，没成功（被取消、页面代码加载失败）就解开按钮
+    if (!path) return Promise.resolve(false);
     // 往后翻还是往回翻：下一页据此从右侧或左侧滑入（按钮和滑动都一样）
     rememberSlideDirection(moduleOrder.indexOf(targetKey as typeof moduleOrder[number]) >= moduleOrder.indexOf(canonical as typeof moduleOrder[number]) ? 'next' : 'previous');
-    updateSession({ module: targetKey });
-    const path = moduleRouteMap[targetKey];
-    if (path) {
-      router.push(path);
-    }
+    // 跳成了才记学习位置：没跳成时按钮解开、人还在本页，位置却已经是目标模块的话，刷新或换设备会到错的地方。
+    // 服务器上的位置还没取到、或者没有学习词时不记（同各学习页）；跳转途中换了身份或换了词也不记
+    const before = latestRef.current;
+    return router.push(path).then(ok => {
+      const now = latestRef.current;
+      // 学习的五步不在这里记：目标页取到词的数据（练习页是题）、确认能学了以后自己记。在这里记的话，目标页的数据
+      // 没取到（加载失败、单字词其实不学字页）时学习位置也已经变了。只有自评页、看板这种不自己记的才在这里记
+      if (ok && !SELF_RECORDING_MODULES.has(targetKey) && now.userId === before.userId && now.serverStateLoaded && now.wordId && now.wordId === before.wordId) {
+        updateSession({ module: targetKey });
+      }
+      return ok;
+    }).catch(() => false);
   }, [canonical, router, updateSession]);
 
   return {
@@ -108,3 +127,30 @@ export const useLearningNavigation = (currentModule: string, { skipCharacter = f
   };
 };
 
+/**
+ * 服务器上更新的学习位置并了进来（另一台设备上学到了别处）：停在学习步骤页上的，跳到服务器记的那一步。
+ * 不跳的话，这一页取到新词的数据后会按自己的步骤记位置并上传，把另一台设备上的进度退回去
+ * （例如那边学到了例句，这边挂着的词页把它记回「词」）。自评页、首页、看板等不跟：它们不自己记步骤
+ */
+export const useFollowServerMove = () => {
+  const router = useRouter();
+  const { serverMove, settleServerMove } = useLearningSession();
+  const handledRef = useRef(0);
+  useEffect(() => {
+    if (!serverMove || serverMove.seq === handledRef.current) return;
+    handledRef.current = serverMove.seq;
+    const { guardId } = serverMove;
+    const path = serverMove.module ? moduleRouteMap[normaliseModule(serverMove.module)] : undefined;
+    if (!STEP_ROUTES.has(router.pathname) || !path || path === router.pathname) {
+      settleServerMove(guardId);
+      return;
+    }
+    // 跳完再让各页照常记步骤；跳不成（练习页有作答没存上、用户选了留下，或页面代码加载失败）就留在本页
+    router.replace(path).catch(() => undefined).finally(() => settleServerMove(guardId));
+  }, [serverMove, router, settleServerMove]);
+};
+
+export const FollowServerMove = () => {
+  useFollowServerMove();
+  return null;
+};

@@ -1,5 +1,6 @@
 import type { ExerciseSetResponse, RecentSessionSummary, UserProfileSummary, WordResponse, WordSummary } from './types';
 import { getAuthHeaders } from './authHeaders';
+import { fetchWithTimeout } from './fetchWithTimeout';
 
 const getDefaultBase = () => {
   const envBase = process.env.NEXT_PUBLIC_API_BASE_URL ?? process.env.API_BASE_URL;
@@ -25,10 +26,15 @@ export const getDefaultApiBaseUrl = () => DEFAULT_BASE;
 export const setApiBaseUrlOverride = (value: string | null) => {
   runtimeOverride = value ? sanitizeBaseUrl(value) : null;
   if (typeof window !== 'undefined') {
-    if (runtimeOverride) {
-      window.localStorage.setItem(STORAGE_KEY, runtimeOverride);
-    } else {
-      window.localStorage.removeItem(STORAGE_KEY);
+    // 浏览器禁用了网站存储时 localStorage 一访问就抛错：开发用的地址覆盖存不下就算了，不能让页面跟着崩
+    try {
+      if (runtimeOverride) {
+        window.localStorage.setItem(STORAGE_KEY, runtimeOverride);
+      } else {
+        window.localStorage.removeItem(STORAGE_KEY);
+      }
+    } catch {
+      // 忽略
     }
   }
 };
@@ -42,7 +48,12 @@ const readStoredBaseUrl = () => {
     return runtimeOverride;
   }
 
-  const stored = window.localStorage.getItem(STORAGE_KEY);
+  let stored: string | null = null;
+  try {
+    stored = window.localStorage.getItem(STORAGE_KEY);
+  } catch {
+    stored = null;
+  }
   if (stored) {
     runtimeOverride = sanitizeBaseUrl(stored);
     return runtimeOverride;
@@ -66,7 +77,8 @@ export const buildApiUrl = (path: string) => {
 };
 
 export const fetchJson = async <T>(path: string, init?: RequestInit): Promise<T> => {
-  const response = await fetch(buildApiUrl(path), {
+  // 带超时：取题、到期列表、学习位置这些请求挂住时，页面会一直停在加载或「检查中」
+  const response = await fetchWithTimeout(buildApiUrl(path), {
     ...init,
     headers: {
       ...getAuthHeaders(),

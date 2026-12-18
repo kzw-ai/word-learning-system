@@ -9,12 +9,14 @@ from flask_cors import CORS
 from flask_sqlalchemy import SQLAlchemy
 from datetime import datetime, timedelta, timezone
 import os
+import unicodedata
 import re
 import json
 import random
 import sqlite3
 from sqlalchemy import func, text
 from sqlalchemy.exc import IntegrityError
+from werkzeug.exceptions import HTTPException
 
 # 导入自适应引擎
 try:
@@ -39,9 +41,12 @@ try:
         check_data_ownership,
         get_current_user_from_request,
         get_guest_id,
-        user_id_param_allowed
+        user_id_param_allowed,
+        AuthBackendUnavailable,
     )
 except ImportError:
+    class AuthBackendUnavailable(Exception):  # 模块缺失时不会被抛出，只为下面的错误处理有名字可挂
+        pass
     print("⚠️  数据隔离模块未找到，将使用基础功能")
     require_authentication = lambda allow_url_param=True: lambda f: f
     check_data_ownership = lambda: lambda f: f
@@ -73,6 +78,17 @@ CORS(  # pyrefly: ignore
     resources={r"/*": {"origins": CORS_ORIGINS}},
     max_age=86400,
 )
+
+
+@app.errorhandler(AuthBackendUnavailable)
+def _auth_backend_unavailable(_e):
+    # 带着登录凭证、但认证库暂时查不了：回 503 让客户端稍后重试，
+    # 不当成未登录（那样会按访客身份读写，App 还会把用户退出登录）
+    return jsonify({
+        'success': False,
+        'error': 'The server is busy. Please try again in a moment.',
+        'code': 'AUTH_UNAVAILABLE'
+    }), 503
 
 # 配置Session
 app.config['SECRET_KEY'] = os.environ.get('SECRET_KEY', 'dev-secret-key-change-in-production')
@@ -163,6 +179,9 @@ class UserProfile(db.Model):
     current_recommendation_id = db.Column(db.Integer)
     # 学习者选的等级：3（三级词）或 4（四级词），没选过为空，按 4。推荐新词、首页进度只看这一级
     hsk_level = db.Column(db.Integer)
+    # 学习位置最后一次保存的时间（不带时区的 UTC）。两台设备比谁的位置新就看它；不能用 updated_at：
+    # 改等级、用户名等档案里的别的字段也会刷新 updated_at，服务器上旧的位置就被当成新的，盖掉本机更新的进度
+    learning_state_updated_at = db.Column(db.DateTime)
     created_at = db.Column(db.DateTime, default=datetime.utcnow)
     updated_at = db.Column(db.DateTime, default=datetime.utcnow, onupdate=datetime.utcnow)
 
@@ -207,6 +226,8 @@ class ExerciseRecord(db.Model):
     is_first_attempt = db.Column(db.Boolean, default=True)
     feedback_shown = db.Column(db.Boolean, default=False)
     feedback_view_time_seconds = db.Column(db.Float)
+    # 前端给每次作答起的编号，重传沿用同一个：服务器存好了、响应却丢了时，重传不再多记一条
+    attempt_id = db.Column(db.String(64))
     created_at = db.Column(db.DateTime, default=datetime.utcnow)
 
 class UserProgress(db.Model):
@@ -961,7 +982,30 @@ def start_learning_session(current_user_id=None, **kwargs):
                 'error': 'You can only create your own sessions',
                 'code': 'PERMISSION_DENIED'
             }), 403
-        
+
+        def already_started():
+            """同一个会话再建一次（前端建成了却没收到响应，或上次失败后重试）：自己的、同一个词的
+            就当已经建好，返回成功；别人的拒绝。以前重复插入撞上唯一约束返回 500，前端一直以为
+            没建成，之后的作答全被「会话不存在」拒绝"""
+            existing = LearningSession.query.filter_by(session_id=data['sessionId']).first()
+            if existing is None:
+                return None
+            if existing.user_id != current_user_id or existing.word_id != data['wordId']:
+                return jsonify({
+                    'success': False,
+                    'error': 'This session belongs to someone else',
+                    'code': 'PERMISSION_DENIED'
+                }), 403
+            return jsonify({
+                'success': True,
+                'sessionId': data['sessionId'],
+                'message': 'Session already started'
+            })
+
+        repeated = already_started()
+        if repeated is not None:
+            return repeated
+
         # 照推荐开始学的会话绑定那条推荐。只认自己的、针对这个词的推荐；
         # 对不上就当没有，不拒绝建会话
         recommendation = None
@@ -985,17 +1029,28 @@ def start_learning_session(current_user_id=None, **kwargs):
             recommendation_id=recommendation.id if recommendation else None,
         )
         
-        db.session.add(session)
-        # 照推荐建了会话就是采纳了：前端的反馈请求不等待，可能晚到或丢失，这里补上。
-        # 条件更新，已有结论（含同时到达的「没采纳」）不改，与反馈接口「第一次为准」一致
-        if recommendation is not None:
-            AdaptiveRecommendation.query.filter(
-                AdaptiveRecommendation.id == recommendation.id,
-                AdaptiveRecommendation.is_accepted.is_(None),
-            ).update({'is_accepted': True, 'actual_choice': f"{data['moduleType']}:{data['wordId']}"},
-                     synchronize_session=False)
-        db.session.commit()
-        
+        try:
+            db.session.add(session)
+            # 显式 flush：下面的 update 会触发自动 flush，同一会话的两次重试同时到达时，
+            # 唯一约束冲突可能在那里抛出，要落在这个 try 里
+            db.session.flush()
+            # 照推荐建了会话就是采纳了：前端的反馈请求不等待，可能晚到或丢失，这里补上。
+            # 条件更新，已有结论（含同时到达的「没采纳」）不改，与反馈接口「第一次为准」一致
+            if recommendation is not None:
+                AdaptiveRecommendation.query.filter(
+                    AdaptiveRecommendation.id == recommendation.id,
+                    AdaptiveRecommendation.is_accepted.is_(None),
+                ).update({'is_accepted': True, 'actual_choice': f"{data['moduleType']}:{data['wordId']}"},
+                         synchronize_session=False)
+            db.session.commit()
+        except IntegrityError:
+            # 两次重试同时到达，另一次先插进去了
+            db.session.rollback()
+            repeated = already_started()
+            if repeated is not None:
+                return repeated
+            raise
+
         return jsonify({
             'success': True,
             'sessionId': data['sessionId'],
@@ -1100,7 +1155,30 @@ def record_exercise_result(current_user_id=None, **kwargs):
                 'code': 'PERMISSION_DENIED'
             }), 403
         
+        # 作答编号：同一次作答的重传带同一个编号，已经记过就直接答「存好了」
+        attempt_id = data.get('attemptId')
+        if not (isinstance(attempt_id, str) and 0 < len(attempt_id) <= 64):
+            attempt_id = None
+
+        def already_recorded():
+            return jsonify({
+                'success': True,
+                'duplicate': True,
+                'message': 'Exercise already recorded'
+            })
+
+        def recorded_by_twin():
+            # 撞上唯一约束后确认真是同一次作答的另一个重传先插进去了；别的约束错误（必填字段为空等）
+            # 不能当成「已经存好」，否则作答没入库，前端却删掉了待重传的记录
+            return bool(attempt_id) and ExerciseRecord.query.filter_by(
+                session_id=data['sessionId'], attempt_id=attempt_id).first() is not None
+
+        if attempt_id and ExerciseRecord.query.filter_by(
+                session_id=data['sessionId'], attempt_id=attempt_id).first() is not None:
+            return already_recorded()
+
         record_fields = dict(
+            attempt_id=attempt_id,
             session_id=data['sessionId'],
             question_id=data['questionId'],
             question_type=data['questionType'],
@@ -1122,7 +1200,14 @@ def record_exercise_result(current_user_id=None, **kwargs):
         # SQLite 从这里起持有写锁直到提交，同一用户的并发提交只能排队，后到的请求
         # 读到的是先到者提交后的作答与进度，不会拿旧值覆盖新日程。
         db.session.add(exercise)
-        db.session.flush()
+        try:
+            db.session.flush()
+        except IntegrityError:
+            # 同一次作答的两个重传同时到达，另一个先插进去了
+            db.session.rollback()
+            if recorded_by_twin():
+                return already_recorded()
+            raise
 
         # 同一会话里这道题已经交过（双击、重放）：只留原始记录，不再累加进度、不重排日程
         is_replay = ExerciseRecord.query.filter(
@@ -1151,7 +1236,13 @@ def record_exercise_result(current_user_id=None, **kwargs):
         # 回滚撤掉了这次的进度改动，作答本身重新写入
         if exercise not in db.session:
             db.session.add(ExerciseRecord(**record_fields))
-        db.session.commit()
+        try:
+            db.session.commit()
+        except IntegrityError:
+            db.session.rollback()
+            if recorded_by_twin():
+                return already_recorded()
+            raise
         
         return jsonify({
             'success': True,
@@ -1163,17 +1254,36 @@ def record_exercise_result(current_user_id=None, **kwargs):
         return jsonify({'success': False, 'error': str(e)}), 500
 
 
+def _error_summary(e):
+    """写日志用的异常摘要：异常类型，数据库错误再加驱动给的原因（如 database is locked）。
+    不直接打印异常字符串：SQLAlchemy 的异常会带上 SQL 参数，里面有会话 ID，会话 ID 又含访客 ID（访客的凭证）"""
+    orig = getattr(e, 'orig', None)
+    return f"{type(e).__name__} ({type(orig).__name__}: {orig})" if orig is not None else type(e).__name__
+
+
 @app.route('/api/learning/events/batch', methods=['POST'])
 @require_authentication(allow_url_param=True)
 def record_batch_events(current_user_id=None, **kwargs):
     """批量记录学习事件（页面停留、点击、音频播放等）"""
     try:
-        data = request.get_json()
+        data = request.get_json(silent=True)
+        if not isinstance(data, dict):
+            return jsonify({'success': False, 'error': 'Request body must be a JSON object'}), 400
         session_id = data.get('sessionId')
-        events = data.get('events', [])
+        # 不给默认值：漏传整个 events 时回 400，不能回「成功，记了 0 条」让客户端以为送到了
+        events = data.get('events')
         
         if not session_id:
             return jsonify({'success': False, 'error': 'sessionId is required'}), 400
+        if not isinstance(session_id, str) or not isinstance(events, list):
+            return jsonify({'success': False, 'error': 'sessionId must be a string and events a list'}), 400
+        # 每条事件都要是对象、带字符串 type：不然到提交时才撞非空约束，整批回滚成 500；
+        # 或者被下面逐条跳过，客户端却收到「成功」
+        def valid_event(event):
+            return (isinstance(event, dict) and isinstance(event.get('type'), str) and bool(event['type'])
+                    and all(event.get(k) is None or isinstance(event.get(k), str) for k in ('target', 'pageUrl', 'timestamp')))
+        if not all(valid_event(event) for event in events):
+            return jsonify({'success': False, 'error': 'Each event must be an object with a string type'}), 400
 
         # 此前不认证也不查归属：知道 sessionId 就能往别人的会话里写伪造事件，
         # 编一个不存在的 sessionId 也能写进孤立事件
@@ -1220,9 +1330,15 @@ def record_batch_events(current_user_id=None, **kwargs):
             'count': recorded_count
         })
         
-    except Exception as e:
+    except HTTPException:
+        # 客户端的错：请求体没收完就断开（关页面、关浏览器时正在上传）会抛 ClientDisconnected。
+        # 原来被下面的兜底记成 500；它本是 400，照原样交给 Flask
         db.session.rollback()
-        return jsonify({'success': False, 'error': str(e)}), 500
+        raise
+    except Exception as e:
+        print(f"❌ 批量事件写入失败: {_error_summary(e)}")
+        db.session.rollback()
+        return jsonify({'success': False, 'error': 'Could not save events'}), 500
 
 
 @app.route('/api/learning/word/<int:word_id>/exercises', methods=['GET'])
@@ -1265,6 +1381,9 @@ def get_word_exercises(word_id):
         viewer_id, _ = get_current_user_from_request()
         if viewer_id:
             review_types = remaining_review_types(viewer_id, word.id)
+    except AuthBackendUnavailable:
+        # 认证库出错时认不出是谁：不能当成「没有复习计划」出全部题型，交给统一的 503
+        raise
     except Exception as e:
         print(f"⚠️  读取复习计划失败: {e}")
 
@@ -1672,9 +1791,10 @@ def get_learning_state(user_id, current_user_id=None, **kwargs):
                 'module': profile.current_module,
                 'vksLevel': profile.current_vks_level,
                 'recommendationId': profile.current_recommendation_id,
-                # updated_at 存的是不带时区的 UTC；不标时区的话浏览器按本地时间解析，
+                # 存的是不带时区的 UTC；不标时区的话浏览器按本地时间解析，
                 # 东八区会把服务器状态看早 8 小时，另一台设备 8 小时内的进度恢复不过来
-                'lastUpdated': profile.updated_at.replace(tzinfo=timezone.utc).isoformat() if profile.updated_at else None
+                'lastUpdated': profile.learning_state_updated_at.replace(tzinfo=timezone.utc).isoformat()
+                if profile.learning_state_updated_at else None
             }
         })
     except Exception as exc:
@@ -1712,7 +1832,7 @@ def save_learning_state(user_id, current_user_id=None, **kwargs):
         rec_id = data.get('recommendationId')
         profile.current_recommendation_id = rec_id if type(rec_id) is int else None
         
-        profile.updated_at = datetime.utcnow()
+        profile.learning_state_updated_at = datetime.utcnow()
         db.session.commit()
         
         return jsonify({
@@ -2295,6 +2415,7 @@ def merge_guest_into_user(guest_id, user_id):
                 current_module = (SELECT current_module FROM user_profile WHERE user_id = :g),
                 current_vks_level = (SELECT current_vks_level FROM user_profile WHERE user_id = :g),
                 current_recommendation_id = (SELECT current_recommendation_id FROM user_profile WHERE user_id = :g),
+                learning_state_updated_at = (SELECT learning_state_updated_at FROM user_profile WHERE user_id = :g),
                 hsk_level = COALESCE((SELECT hsk_level FROM user_profile WHERE user_id = :g), hsk_level)
             WHERE user_id = :u AND EXISTS (SELECT 1 FROM user_profile WHERE user_id = :g)
         """, {'g': guest_id, 'u': user_id})
@@ -2317,15 +2438,32 @@ def register():
             return jsonify({'success': False, 'error': 'Accounts are not available'}), 503
         
         auth_manager = AuthManager()
-        data = request.get_json()
-        username = data.get('username')
-        password = data.get('password')
-        email = data.get('email')
+        data = request.get_json(silent=True)
+        if not isinstance(data, dict):
+            return jsonify({'success': False, 'error': 'Please enter a username and password'}), 400
+        # 字段不是字符串（数字、数组）时以前在 .strip() 处抛错，返回 500 还带出异常原文
+        raw_username, raw_email, password = data.get('username'), data.get('email'), data.get('password')
+        if any(v is not None and not isinstance(v, str) for v in (raw_username, raw_email, password)):
+            return jsonify({'success': False, 'error': 'Please enter a username and password'}), 400
+        username = (raw_username or '').strip()
+        email = (raw_email or '').strip() or None
         native_language = data.get('native_language', 'English')
+        if not isinstance(native_language, str) or not native_language.strip() or len(native_language) > 50:
+            native_language = 'English'
         
         # 验证必填字段
         if not username or not password:
             return jsonify({'success': False, 'error': 'Please enter a username and password'}), 400
+
+        # 用户名：登录框里用户名和邮箱都能填，带 @ 的用户名会和别人的邮箱混在一起
+        if '@' in username:
+            return jsonify({'success': False, 'error': 'Usernames can’t contain @. To sign in with your email, add it in the email field.'}), 400
+        # 控制字符（含 0x7F 和 0x80 至 0x9F）显示不出来，看着一样的用户名其实不同
+        if not 2 <= len(username) <= 30 or any(unicodedata.category(ch) == 'Cc' for ch in username):
+            return jsonify({'success': False, 'error': 'Use 2 to 30 characters for the username'}), 400
+        # 邮箱至少要有 @：不然它和用户名分不开，交叉查重时能把别人想用的用户名占掉
+        if email and '@' not in email:
+            return jsonify({'success': False, 'error': 'Enter a valid email address, or leave it empty.'}), 400
         
         # 验证密码强度
         if len(password) < 6:
@@ -2359,7 +2497,9 @@ def register():
             return jsonify({'success': False, 'error': result['message']}), 400
             
     except Exception as e:
-        return jsonify({'success': False, 'error': str(e)}), 500
+        # 异常原文可能带表名、路径，只记日志
+        print(f"⚠️  注册接口出错: {e}")
+        return jsonify({'success': False, 'error': 'Sign-up failed. Please try again.'}), 500
 
 
 @app.route('/api/auth/login', methods=['POST'])
@@ -2412,6 +2552,20 @@ def login():
         return jsonify({'success': False, 'error': str(e)}), 500
 
 
+def _clear_session_cookie_unless_replaced(response, ended_token, auth_manager):
+    """退出、删号的响应清掉浏览器的 session_token cookie，除非它已经换成了另一个有效会话：
+    请求途中同一浏览器的另一个标签页登录了别的账号，cookie 是新账号的，清掉它新账号就掉线了。
+    cookie 还是被注销的那个、或已经失效（删号连带删掉的其他会话）时照清"""
+    cookie_token = request.cookies.get('session_token')
+    if cookie_token and cookie_token != ended_token:
+        try:
+            if auth_manager.validate_session(cookie_token)['valid']:
+                return
+        except sqlite3.Error:
+            return
+    response.set_cookie('session_token', '', max_age=0)
+
+
 @app.route('/api/auth/logout', methods=['POST'])
 def logout():
     """用户登出"""
@@ -2435,13 +2589,19 @@ def logout():
                 'success': True,
                 'message': result['message']
             }))
-            response.set_cookie('session_token', '', max_age=0)
+            _clear_session_cookie_unless_replaced(response, session_token, auth_manager)
             return response
         else:
             return jsonify({'success': False, 'error': result['message']}), 400
             
+    except sqlite3.Error as e:
+        # 认证库读写出错（锁住、损坏）：统一回 503「服务器忙」，不带出数据库报错原文
+        raise AuthBackendUnavailable() from e
+    except HTTPException:
+        raise
     except Exception as e:
-        return jsonify({'success': False, 'error': str(e)}), 500
+        print(f"❌ 退出登录失败: {_error_summary(e)}")
+        return jsonify({'success': False, 'error': 'Sign-out failed'}), 500
 
 
 @app.route('/api/auth/account/delete', methods=['POST'])
@@ -2464,6 +2624,26 @@ def delete_account():
             return jsonify({'success': False, 'error': 'Sign in required', 'code': 'INVALID_SESSION'}), 401
 
         user_id = validation['user_id']
+        # 网页上打开确认框时记下的账号：同一浏览器另一个标签页换登了别的账号，这个请求会带着
+        # 新账号的凭证发来。对不上就拒绝，不能删掉用户没确认过的账号。没带这个字段（旧版 App）照旧
+        # 没有请求体（旧版 App）照旧；有请求体就必须是能解析的 JSON 对象：解析失败时 get_json(silent=True)
+        # 也返回 None，不分开的话，带着确认信息却写坏了的请求会被当成「没带确认」直接删号
+        body = request.get_json(silent=True)
+        if body is None and request.get_data(cache=True):
+            return jsonify({'success': False, 'error': 'Request body must be a JSON object'}), 400
+        if body is not None and not isinstance(body, dict):
+            return jsonify({'success': False, 'error': 'Request body must be a JSON object'}), 400
+        # 按键在不在判断带没带：带了就必须是字符串（显式的 null 也不算没带），而且对得上（空字符串也要核对）
+        has_confirm = 'confirm_user_id' in (body or {})
+        confirm_user_id = (body or {}).get('confirm_user_id')
+        if has_confirm and not isinstance(confirm_user_id, str):
+            return jsonify({'success': False, 'error': 'confirm_user_id must be a string'}), 400
+        if has_confirm and confirm_user_id != user_id:
+            return jsonify({
+                'success': False,
+                'error': 'This page is signed in to a different account. Reload and try again.',
+                'code': 'ACCOUNT_MISMATCH'
+            }), 409
 
         # 删除顺序：先删挂在会话上的子表（exercise_record / learning_event 按 session_id 归属），
         # 再删会话和其余以 user_id 归属的表，最后删登录态与账号档案。
@@ -2485,17 +2665,24 @@ def delete_account():
             conn.execute("DELETE FROM user_profile WHERE user_id = ?", (user_id,))
             conn.commit()
         except sqlite3.Error:
+            # 库被锁、读写出错：回滚后交给外层统一回 503，客户端可以稍后重试（账号一条都没删）
             conn.rollback()
-            return jsonify({'success': False, 'error': 'Could not delete the account'}), 500
+            raise
         finally:
             conn.close()
 
         # 账号已删除：像退出登录一样清掉 session_token cookie，避免浏览器还带着已失效的会话
         response = make_response(jsonify({'success': True, 'message': 'Account deleted'}))
-        response.set_cookie('session_token', '', max_age=0)
+        _clear_session_cookie_unless_replaced(response, session_token, auth_manager)
         return response
+    except sqlite3.Error as e:
+        # 认证库读写出错（锁住、损坏）：统一回 503「服务器忙」，不带出数据库报错原文
+        raise AuthBackendUnavailable() from e
+    except HTTPException:
+        raise
     except Exception as e:
-        return jsonify({'success': False, 'error': str(e)}), 500
+        print(f"❌ 删除账号失败: {_error_summary(e)}")
+        return jsonify({'success': False, 'error': 'Could not delete the account'}), 500
 
 
 @app.route('/api/auth/me', methods=['GET'])
@@ -2529,6 +2716,9 @@ def get_current_user():
         else:
             return jsonify({'success': False, 'error': 'User not found'}), 404
             
+    except sqlite3.Error as e:
+        # 认证库读写出错（锁住、损坏）：统一回 503「服务器忙」，不带出数据库报错原文
+        raise AuthBackendUnavailable() from e
     except Exception as e:
         return jsonify({'success': False, 'error': str(e)}), 500
 
@@ -2547,27 +2737,38 @@ def validate_session():
             return jsonify({'success': True, 'valid': False, 'reason': 'no_token'})
         
         validation = auth_manager.validate_session(session_token)
-        
+        # 带上用户名：网页上不勾保持登录时，新开的标签页没有本地凭证，只靠 cookie 识别登录，
+        # 账号菜单要从这里拿到用户名
+        username = None
+        if validation['valid']:
+            user_info = auth_manager.get_user_info(validation['user_id'])
+            username = user_info['username'] if user_info else None
+
         return jsonify({
             'success': True,
             'valid': validation['valid'],
             'user_id': validation.get('user_id'),
+            'username': username,
             'reason': validation.get('message')
         })
         
+    except sqlite3.Error as e:
+        # 认证库读写出错（锁住、损坏）：统一回 503「服务器忙」，不带出数据库报错原文
+        raise AuthBackendUnavailable() from e
     except Exception as e:
-        return jsonify({'success': False, 'error': str(e)}), 500
+        print(f"❌ 校验登录失败: {_error_summary(e)}")
+        return jsonify({'success': False, 'error': 'Could not check the sign-in'}), 500
 
 # ================================================
 # 应用初始化
 # ================================================
 
-def ensure_user_profile_columns():
-    """为旧数据库补齐 user_profile 新增列（create_all 不会修改已存在的表）"""
-    conn = get_db_connection()
-    cursor = conn.cursor()
-    cursor.execute("PRAGMA table_info(user_profile)")
-    existing = {row[1] for row in cursor.fetchall()}
+def ensure_user_profile_columns(db_path=None):
+    """为旧数据库补齐 user_profile 新增列（create_all 不会修改已存在的表）。
+
+    整个过程在一个写事务里（BEGIN IMMEDIATE）：另一个进程同时启动时排队等它做完，再看列已经在了就不重复加；
+    加列和回填同成同败。出错只回滚并打印，不中断启动（下次启动会接着补，见下面的回填）。
+    """
     new_columns = {
         'current_word_id': 'INTEGER',
         'current_word': 'VARCHAR(50)',
@@ -2575,13 +2776,39 @@ def ensure_user_profile_columns():
         'current_vks_level': 'VARCHAR(5)',
         'current_recommendation_id': 'INTEGER',
         'hsk_level': 'INTEGER',
+        'learning_state_updated_at': 'DATETIME',
     }
-    for column, ddl in new_columns.items():
-        if existing and column not in existing:
-            cursor.execute(f"ALTER TABLE user_profile ADD COLUMN {column} {ddl}")
-            print(f"   ➕ 已为 user_profile 补齐 {column} 列")
-    conn.commit()
-    conn.close()
+    try:
+        conn = sqlite3.connect(db_path or _db_path, timeout=30, isolation_level=None)
+    except sqlite3.Error as e:
+        print(f"⚠️  user_profile 补列失败（下次启动再试）: {e}")
+        return
+    try:
+        conn.execute("BEGIN IMMEDIATE")
+        existing = {row[1] for row in conn.execute("PRAGMA table_info(user_profile)")}
+        if existing:
+            for column, ddl in new_columns.items():
+                if column not in existing:
+                    conn.execute(f"ALTER TABLE user_profile ADD COLUMN {column} {ddl}")
+                    print(f"   ➕ 已为 user_profile 补齐 {column} 列")
+            # 学习位置的时间以前就是 updated_at：有学习位置却没有这个时间的（刚补上这一列，或上次补列后回填没做完）照搬。
+            # 补列以后保存学习位置都会写它，所以每次启动都跑这一句也只会碰到这些旧行
+            filled = conn.execute(
+                "UPDATE user_profile SET learning_state_updated_at = updated_at "
+                "WHERE learning_state_updated_at IS NULL "
+                "AND (current_word_id IS NOT NULL OR current_module IS NOT NULL)"
+            ).rowcount
+            if filled:
+                print(f"   ➕ 已为 {filled} 条学习位置补上时间")
+        conn.execute("COMMIT")
+    except sqlite3.Error as e:
+        try:
+            conn.execute("ROLLBACK")
+        except sqlite3.Error:
+            pass
+        print(f"⚠️  user_profile 补列失败（下次启动再试）: {e}")
+    finally:
+        conn.close()
 
 
 def ensure_learning_session_columns():
@@ -2635,6 +2862,29 @@ def ensure_learning_event_columns():
         conn.close()
 
 
+def ensure_exercise_record_columns():
+    """给老库的 exercise_record 补 attempt_id 列和 (session_id, attempt_id) 唯一索引。
+    没带编号的旧客户端（attempt_id 为 NULL）不受索引约束，照旧逐条记录。"""
+    conn = sqlite3.connect(_db_path)
+    cursor = conn.cursor()
+    try:
+        cursor.execute("PRAGMA table_info(exercise_record)")
+        columns = {row[1] for row in cursor.fetchall()}
+        if columns and 'attempt_id' not in columns:
+            cursor.execute("ALTER TABLE exercise_record ADD COLUMN attempt_id VARCHAR(64)")
+            print("   ➕ 已为 exercise_record 添加 attempt_id 列")
+        if columns:
+            cursor.execute("""
+                CREATE UNIQUE INDEX IF NOT EXISTS uq_exercise_record_attempt
+                ON exercise_record (session_id, attempt_id) WHERE attempt_id IS NOT NULL
+            """)
+        conn.commit()
+    except sqlite3.Error as e:
+        print(f"⚠️  exercise_record 作答编号迁移失败: {e}")
+    finally:
+        conn.close()
+
+
 def ensure_user_progress_unique_index():
     """给已存在的 user_progress 表补 (user_id, word_id) 唯一索引。
 
@@ -2654,6 +2904,25 @@ def ensure_user_progress_unique_index():
         print("⚠️  user_progress 存在重复的 (user_id, word_id)，唯一索引未创建")
     except sqlite3.Error as e:
         print(f"⚠️  创建 user_progress 唯一索引失败: {e}")
+    finally:
+        conn.close()
+
+
+def ensure_username_unique_index():
+    """给 user_profile.username 补唯一索引。注册前虽然查重，但两个请求同时查都查不到，
+    就会建出两个同名账号，之后用这个名字登录只能对上其中一个。访客档案没有用户名（NULL），不受影响。"""
+    conn = sqlite3.connect(_db_path)
+    cursor = conn.cursor()
+    try:
+        cursor.execute("""
+            CREATE UNIQUE INDEX IF NOT EXISTS idx_user_username
+            ON user_profile (username) WHERE username IS NOT NULL
+        """)
+        conn.commit()
+    except sqlite3.IntegrityError:
+        print("⚠️  user_profile 存在重名用户，用户名唯一索引未创建")
+    except sqlite3.Error as e:
+        print(f"⚠️  创建用户名唯一索引失败: {e}")
     finally:
         conn.close()
 
@@ -2733,7 +3002,9 @@ def initialize_database():
             ensure_learning_session_columns()
             ensure_confusable_pair_columns()
             ensure_learning_event_columns()
+            ensure_exercise_record_columns()
             ensure_user_progress_unique_index()
+            ensure_username_unique_index()
             ensure_review_indexes()
             # 注册/登录依赖的列和 user_session 表此前只在测试里建过，部署后
             # 注册登录必然 500。幂等执行；不设测试密码（见 migrate_auth_system）
@@ -2866,8 +3137,9 @@ def initialize_database():
             except Exception as e:
                 print(f"⚠️  论文词库发音音频补入失败: {str(e)}")
 
-            # 检查是否有测试数据
-            if UserProfile.query.count() == 0:
+            # 检查是否有测试数据。只查一定存在的 id 列：某个新加的列没补上时（见 ensure_user_profile_columns），
+            # 整个实体的 count() 会带上那一列而报错，连带跳过后面的推荐引擎初始化
+            if db.session.query(UserProfile.id).first() is None:
                 print("📊 生成测试数据...")
                 try:
                     import sys
@@ -2877,11 +3149,14 @@ def initialize_database():
                 except Exception as e:
                     print(f"⚠️  测试数据生成失败: {str(e)}")
             
-        # 初始化推荐引擎
-        init_recommendation_engine()
-        
     except Exception as e:
         print(f"❌ 数据库初始化失败: {str(e)}")
+
+    # 推荐引擎和前面的建表、迁移相互独立：前面哪一步失败也照样初始化
+    try:
+        init_recommendation_engine()
+    except Exception as e:
+        print(f"❌ 推荐引擎初始化失败: {str(e)}")
 
 # 在module级别注册易混淆词API（gunicorn不走__main__）
 if register_confusable_apis:

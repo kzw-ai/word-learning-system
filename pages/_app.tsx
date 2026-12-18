@@ -6,6 +6,7 @@ import UserSwitcher from '@/components/UserSwitcher';
 import NetworkStatus from '@/components/NetworkStatus';
 import { LearningProvider } from '@/src/context/LearningContext';
 import { LearningSessionProvider } from '@/src/context/LearningSessionContext';
+import { FollowServerMove } from '@/src/hooks/useLearningNavigation';
 import { registerServiceWorker } from '@/src/lib/serviceWorker';
 import { useViewportHeight } from '@/src/hooks/useMobileOptimization';
 
@@ -32,6 +33,7 @@ function MyApp({ Component, pageProps }: AppProps) {
     <LearningProvider>
       <LearningSessionProvider>
         <Component {...pageProps} />
+        <FollowServerMove />
         {/* 切换测试用户的调试工具：生产环境不显示，它会悬浮遮住各页的主按钮 */}
         {process.env.NODE_ENV !== 'production' && <UserSwitcher />}
         <NetworkStatus />

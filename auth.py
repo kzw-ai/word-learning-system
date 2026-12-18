@@ -40,10 +40,11 @@ class AuthManager:
         cursor = conn.cursor()
         
         try:
-            # 检查用户名是否已存在
+            # 检查用户名是否已存在。登录框里用户名和邮箱都能填，所以也不能和别人的邮箱相同：
+            # 否则有人把别人的邮箱注册成用户名，那人以后用邮箱就登不进去
             cursor.execute("""
-                SELECT id FROM user_profile WHERE username = ?
-            """, (username,))
+                SELECT id FROM user_profile WHERE username = ? OR email = ?
+            """, (username, username))
             
             if cursor.fetchone():
                 return {
@@ -54,8 +55,8 @@ class AuthManager:
             # 检查邮箱是否已存在
             if email:
                 cursor.execute("""
-                    SELECT id FROM user_profile WHERE email = ?
-                """, (email,))
+                    SELECT id FROM user_profile WHERE email = ? OR username = ?
+                """, (email, email))
                 
                 if cursor.fetchone():
                     return {
@@ -92,15 +93,23 @@ class AuthManager:
                 'message': 'Signed up'
             }
             
+        except sqlite3.IntegrityError as e:
+            # 两个人同时注册同一个用户名或邮箱：查重时都没查到，后插入的撞上唯一索引
+            conn.rollback()
+            if 'email' in str(e):
+                return {'success': False, 'message': 'That email is already registered'}
+            return {'success': False, 'message': 'That username is taken'}
         except Exception as e:
             conn.rollback()
+            # 异常原文可能带表名、路径，只记日志，不回给客户端
+            print(f"⚠️  注册失败: {e}")
             return {
                 'success': False,
-                'message': f'Sign-up failed: {str(e)}'
+                'message': 'Sign-up failed. Please try again.'
             }
         finally:
             conn.close()
-    
+
     def login(self, username, password):
         """
         用户登录
@@ -123,22 +132,18 @@ class AuthManager:
                 WHERE username = ? OR email = ?
             """, (username, username))
             
-            user = cursor.fetchone()
-            
-            if not user:
+            # 旧数据里一个标识可能对上几个账号（某人的用户名恰好是另一人的邮箱）：
+            # 逐个核对密码，不只看查到的第一条，免得正主因为别人占了这个字符串而登不进去。
+            # 都对得上时用户名完全相同的优先
+            identifier = username
+            candidates = [row for row in cursor.fetchall() if row[3] and check_password_hash(row[3], password)]
+            if not candidates:
                 return {
                     'success': False,
                     'message': 'Wrong username or password'
                 }
-            
-            user_pk_id, user_id, username, password_hash, email = user
-            
-            # 验证密码
-            if not check_password_hash(password_hash, password):
-                return {
-                    'success': False,
-                    'message': 'Wrong username or password'
-                }
+            candidates.sort(key=lambda row: row[2] != identifier)
+            user_pk_id, user_id, username, password_hash, email = candidates[0]
             
             # 生成session token
             session_token = self.generate_session_token()
@@ -156,12 +161,13 @@ class AuthManager:
                 True
             ))
             
-            # 更新最后登录时间
+            # 更新最后登录时间。不动 updated_at：学习位置接口拿它当「学习位置最后更新时间」，
+            # 登录一次就改它，跨设备恢复时会误判哪边的进度更新
             cursor.execute("""
                 UPDATE user_profile
-                SET last_login = ?, updated_at = ?
+                SET last_login = ?
                 WHERE user_id = ?
-            """, (datetime.now(), datetime.now(), user_id))
+            """, (datetime.now(), user_id))
             
             conn.commit()
             
@@ -210,11 +216,15 @@ class AuthManager:
                 'message': 'Signed out'
             }
             
-        except Exception as e:
+        except sqlite3.Error:
+            # 认证库被锁、读写出错：交给路由统一回 503（服务器忙），不当成「退出失败」，也不带出报错原文
+            conn.rollback()
+            raise
+        except Exception:
             conn.rollback()
             return {
                 'success': False,
-                'message': f'Sign-out failed: {str(e)}'
+                'message': 'Sign-out failed'
             }
         finally:
             conn.close()
@@ -233,10 +243,13 @@ class AuthManager:
         cursor = conn.cursor()
         
         try:
+            # 联上账号档案：删号和登录交错时（登录核对完密码、删号提交、登录才插入会话），
+            # 会留下一个属于已删账号的会话，不能再认
             cursor.execute("""
-                SELECT user_id, expires_at, is_active
-                FROM user_session
-                WHERE session_token = ?
+                SELECT s.user_id, s.expires_at, s.is_active
+                FROM user_session s
+                JOIN user_profile p ON p.user_id = s.user_id
+                WHERE s.session_token = ?
             """, (session_token,))
             
             result = cursor.fetchone()

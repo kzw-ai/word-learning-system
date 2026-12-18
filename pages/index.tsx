@@ -1,10 +1,12 @@
 import React, { useEffect, useRef, useState } from 'react';
 import { useRouter } from 'next/router';
 import { Button } from "@/components/ui/button";
-import { BookOpen, ArrowRight, BarChart2, Gauge, CalendarClock, Scale, ChevronRight, ChevronDown, Check } from 'lucide-react';
+import { BookOpen, ArrowRight, BarChart2, Gauge, CalendarClock, Scale, ChevronRight, ChevronDown, Check, CircleUserRound, LogOut, Trash2 } from 'lucide-react';
 import { fetchJson, saveHskLevel } from '@/src/lib/apiClient';
 import { useLearningContext } from '@/src/context/LearningContext';
-import { reviewedToday, useLearningSession } from '@/src/context/LearningSessionContext';
+import { isGuestId } from '@/src/lib/guestIdentity';
+import { getLoginItem } from '@/src/lib/loginStore';
+import { reviewedToday, useLearningSession, useNotStudyingPage } from '@/src/context/LearningSessionContext';
 import { Onboarding, onboardingSeen } from '@/components/Onboarding';
 
 // 首页分两版：第一次来的人看到「这是什么、好在哪」（示例词卡和三条做法），先选学三级词还是四级词；
@@ -42,16 +44,60 @@ const LEVELS: { level: Level; words: number; example: { chars: string; pinyin: s
   { level: 4, words: 600, example: { chars: '师傅', pinyin: 'shīfu', meaning: 'master; qualified worker', sentence: '我师傅教我怎么用这个机器。' } },
 ];
 
-const Home = () => {
+const HomeBody = () => {
   const router = useRouter();
-  const { userId } = useLearningContext();
+  const { userId, signOut } = useLearningContext();
+  // 右上角：访客显示 Sign in；登录了显示账号按钮，菜单里有当前账号、登出和删除账号。
+  // 登录与否和全站的学习身份同一个来源（LearningContext），不另用 useAuth：两套各自判断时，
+  // 登录过期会出现首页显示 Sign in、请求却还以账号身份发出而被拒
+  const signedIn = Boolean(userId) && !isGuestId(userId);
+  const [accountName, setAccountName] = useState<string | null>(null);
+  useEffect(() => {
+    setAccountName(signedIn ? getLoginItem('username') : null);
+  }, [signedIn]);
+  const [accountMenuOpen, setAccountMenuOpen] = useState(false);
+  const [signingOut, setSigningOut] = useState(false);
+  const [signOutFailed, setSignOutFailed] = useState(false);
+  const accountButtonRef = useRef<HTMLButtonElement>(null);
+  const firstMenuItemRef = useRef<HTMLButtonElement>(null);
+  const closeAccountMenu = (restoreFocus: boolean) => {
+    setAccountMenuOpen(false);
+    setSignOutFailed(false);
+    if (restoreFocus) accountButtonRef.current?.focus();
+  };
+  // 菜单打开时把焦点放进去，键盘用户可以直接选
+  useEffect(() => {
+    if (accountMenuOpen) firstMenuItemRef.current?.focus();
+  }, [accountMenuOpen]);
+  const handleSignOut = async () => {
+    if (signingOut) return;
+    setSigningOut(true);
+    setSignOutFailed(false);
+    // 服务器确认退出才算退出；成功后身份换成访客，外层按 userId 重建首页，旧账号的等级、到期数都不会留下
+    const ok = await signOut();
+    setSigningOut(false);
+    // 成功时身份一般已变，外层会换一个新的首页；但等的时候别的标签页又登录了同一个账号，
+    // 身份没变、首页不重建，这里要把菜单复位，否则一直停在「Signing out…」
+    if (ok) {
+      setAccountMenuOpen(false);
+      return;
+    }
+    // 等待期间菜单可能被收起（点外面、Esc）：重新打开，失败提示才看得到
+    setAccountMenuOpen(true);
+    setSignOutFailed(true);
+  };
   const { session, hydrated, serverStateLoaded, updateSession } = useLearningSession();
+  // 不在学的页面：刚离开的学习页不用等交接时间，暂存的服务器位置马上按时间比较
+  useNotStudyingPage();
   // null = 加载中，加载失败按 0 处理（不阻塞主流程）
   const [dueIds, setDueIds] = useState<number[] | null>(null);
   // 到期列表是为哪个身份成功取回的（失败也会把 dueIds 置为空，不能据此判断是新用户；
   // 记身份而不是布尔，切换身份后不会沿用上一个身份的结果）
   const [dueLoadedFor, setDueLoadedFor] = useState<string | null>(null);
   const dueLoaded = Boolean(userId) && dueLoadedFor === userId;
+  // 到期列表没取到（断网、服务器出错）：和「确实没有到期」分开，不能说成复习都做完了
+  const [dueFailed, setDueFailed] = useState(false);
+  const [dueReload, setDueReload] = useState(0);
   const [stats, setStats] = useState<HomeStats | null>(null);
   // 等级：服务器上存的（没选过按四级）；还没取回时新访客页先按四级显示
   const level: Level = stats?.hskLevel ?? 4;
@@ -116,18 +162,31 @@ const Home = () => {
   useEffect(() => {
     if (!userId) return;
     let cancelled = false;
+    setDueFailed(false);
+    // 重试时回到「加载中」：上次失败留下的空列表会被当成没有到期，等待期间显示「All reviews done」
+    setDueIds(null);
     fetchJson<{ success: boolean; data: { word_id: number }[] }>(`/api/review/user/${userId}/due?limit=200`)
       .then(result => {
         if (cancelled) return;
         const ok = result.success && Array.isArray(result.data);
         setDueIds(ok ? result.data.map(r => r.word_id) : []);
         setDueLoadedFor(ok ? userId : null);
+        setDueFailed(!ok);
       })
       .catch(() => {
         if (cancelled) return;
         setDueIds([]);
         setDueLoadedFor(null);
+        setDueFailed(true);
       });
+    return () => {
+      cancelled = true;
+    };
+  }, [userId, dueReload]);
+
+  useEffect(() => {
+    if (!userId) return;
+    let cancelled = false;
     // 等级和进度（只读统计，取不到就不显示进度卡，等级按四级）
     fetchJson<{ success: boolean; data: { overallProgress: HomeStats } }>(`/api/analytics/user/${userId}/dashboard`)
       .then(result => {
@@ -156,7 +215,9 @@ const Home = () => {
         return; // 等级没存上：留在首页，提示已经显示出来
       }
     }
-    router.push(hasDue ? '/today-review' : '/word-learning-entrance');
+    // 没取到（或还在取）到期列表时先去复习页：那里会重新取，有到期的先复习，没有再学新词。
+    // 还在取的时候不能按「没有到期」直接去学新词，那会跳过到期的复习
+    router.push(hasDue || dueFailed || dueCount === null ? '/today-review' : '/word-learning-entrance');
   };
 
   const devLinks = process.env.NODE_ENV !== 'production' && (
@@ -238,13 +299,86 @@ const Home = () => {
                 </div>
               )}
             </div>
-            <Button
-              variant="ghost"
-              onClick={() => router.push('/login')}
-              className="h-9 px-3 rounded-xl text-sm font-semibold text-slate-600 hover:text-slate-800 hover:bg-white/60"
-            >
-              Sign in
-            </Button>
+            {!userId ? null : signedIn ? (
+              <div className="relative">
+                <button
+                  ref={accountButtonRef}
+                  type="button"
+                  onClick={() => (accountMenuOpen ? closeAccountMenu(false) : setAccountMenuOpen(true))}
+                  aria-haspopup="menu"
+                  aria-expanded={accountMenuOpen}
+                  aria-label={accountName ? `Account: ${accountName}` : 'Account'}
+                  className="w-9 h-9 inline-flex items-center justify-center rounded-xl text-slate-600 hover:text-slate-800 hover:bg-white/60"
+                >
+                  <CircleUserRound size={22} aria-hidden="true" />
+                </button>
+                {accountMenuOpen && (
+                  <>
+                    {/* 点菜单外面收起 */}
+                    <button type="button" aria-label="Close" tabIndex={-1} className="fixed inset-0 z-20 cursor-default" onClick={() => closeAccountMenu(false)} />
+                    <div
+                      role="menu"
+                      aria-label="Account"
+                      // Esc 收起并把焦点还给账号按钮；Tab 移出菜单也收起，不留一个展开的菜单在背后。
+                      // 焦点去向为空时不收：Safari 和 Mac 上的 Firefox 点按钮不给按钮焦点，按下时
+                      // 焦点先落到页面上（relatedTarget 为空），这时收起菜单，点击就落空了。
+                      // 点菜单外面由下面那层全屏按钮负责收起
+                      onKeyDown={e => {
+                        if (e.key === 'Escape') {
+                          e.preventDefault();
+                          closeAccountMenu(true);
+                        }
+                      }}
+                      onBlur={e => {
+                        if (e.relatedTarget && !e.currentTarget.contains(e.relatedTarget as Node)) closeAccountMenu(false);
+                      }}
+                      className="absolute right-0 top-11 z-30 w-60 glass-card rounded-2xl p-1.5 shadow-lg shadow-indigo-900/10"
+                    >
+                      <div className="px-3 py-2">
+                        <span className="block text-sm text-slate-600 leading-tight">Signed in as</span>
+                        <span className="block text-sm font-bold text-slate-900 leading-tight truncate">{accountName || 'your account'}</span>
+                      </div>
+                      {signOutFailed && (
+                        <p role="alert" className="px-3 pb-1 text-sm text-slate-700">
+                          Couldn’t sign out. Check your connection and try again.
+                        </p>
+                      )}
+                      <button
+                        ref={firstMenuItemRef}
+                        type="button"
+                        role="menuitem"
+                        onClick={handleSignOut}
+                        aria-busy={signingOut}
+                        className="w-full h-12 px-3 rounded-xl flex items-center gap-2 text-left text-sm font-semibold text-slate-700 hover:bg-slate-50"
+                      >
+                        <LogOut size={18} className="text-slate-500 shrink-0" aria-hidden="true" />
+                        {signingOut ? 'Signing out…' : 'Sign out'}
+                      </button>
+                      {/* 删除账号在登录页底部（上架要求能在应用里删号）；带上锚点直接打开确认框 */}
+                      <button
+                        type="button"
+                        role="menuitem"
+                        onClick={() => router.push('/login#delete-account')}
+                        // 退出请求还没回来时不让去删号：退出成功会清掉凭证，删号页拿不到登录状态
+                        disabled={signingOut}
+                        className="w-full h-12 px-3 rounded-xl flex items-center gap-2 text-left text-sm font-semibold text-rose-700 hover:bg-rose-50 disabled:opacity-50"
+                      >
+                        <Trash2 size={18} className="shrink-0" aria-hidden="true" />
+                        Delete account
+                      </button>
+                    </div>
+                  </>
+                )}
+              </div>
+            ) : (
+              <Button
+                variant="ghost"
+                onClick={() => router.push('/login')}
+                className="h-9 px-3 rounded-xl text-sm font-semibold text-slate-600 hover:text-slate-800 hover:bg-white/60"
+              >
+                Sign in
+              </Button>
+            )}
           </header>
 
           {!hydrated ? null : returning ? (
@@ -261,15 +395,28 @@ const Home = () => {
                 <div>
                 <p className="text-sm font-semibold text-indigo-700">Today</p>
                 <p className="mt-1 text-xl font-bold text-slate-900">
-                  {dueCount === null
-                    ? 'Planning today…'
-                    : hasDue
-                      ? `${dueCount} ${dueCount === 1 ? 'word' : 'words'} to review`
-                      : 'All reviews done'}
+                  {dueFailed
+                    ? 'Couldn’t check reviews'
+                    : dueCount === null
+                      ? 'Planning today…'
+                      : hasDue
+                        ? `${dueCount} ${dueCount === 1 ? 'word' : 'words'} to review`
+                        : 'All reviews done'}
                 </p>
-                <p className="text-sm text-slate-600">
-                  {hasDue ? 'Reviews first, then a new word.' : 'Time for a new word.'}
-                </p>
+                {dueFailed ? (
+                  <p className="text-sm text-slate-600">
+                    Check your connection.{' '}
+                    <button type="button" onClick={() => setDueReload(n => n + 1)} className="inline-block py-2 font-semibold text-indigo-700 underline underline-offset-2">
+                      Try again
+                    </button>
+                  </p>
+                ) : (
+                  <p className="text-sm text-slate-600">
+                    {dueCount === null
+                      ? 'Checking what’s due…'
+                      : hasDue ? 'Reviews first, then a new word.' : 'Time for a new word.'}
+                  </p>
+                )}
                 </div>
                 {/* 上次学的词：两个字以内放在田字格里，更长的词格子太宽、挤窄左边的文字，直接显示 */}
                 {session.word && (
@@ -289,7 +436,11 @@ const Home = () => {
                   onClick={handleStartLearning}
                   className="mt-4 w-full h-12 rounded-2xl bg-gradient-to-r from-indigo-600 to-violet-600 text-white text-base font-bold shadow-md shadow-indigo-500/20 active:scale-[0.99] transition-transform flex items-center justify-center gap-2"
                 >
-                  {hasDue ? `Review ${dueCount} ${dueCount === 1 ? 'word' : 'words'}` : 'Learn a new word'}
+                  {dueFailed
+                    ? 'Open today’s reviews'
+                    : dueCount === null
+                      ? 'Start studying'
+                      : hasDue ? `Review ${dueCount} ${dueCount === 1 ? 'word' : 'words'}` : 'Learn a new word'}
                   <ArrowRight size={18} />
                 </button>
               </section>
@@ -410,6 +561,12 @@ const Home = () => {
       </div>
     </div>
   );
+};
+
+/** 身份一变（登录、退出、登录过期）就按新身份重建首页：等级选择、到期数、统计这些状态都属于旧身份 */
+const Home = () => {
+  const { userId } = useLearningContext();
+  return <HomeBody key={userId || 'pending'} />;
 };
 
 export default Home;

@@ -52,6 +52,15 @@ export default function HandwritingPad({ strokes, onChange, disabled = false, re
     draw(strokes);
   }, [strokes, draw]);
 
+  // 禁用时（判分中、已作答）还没写完的那一笔作废：另一根手指点了 CHECK、这一笔之后才抬起的话，
+  // 反馈里显示的笔迹就和交上去判分的那份对不上了
+  useEffect(() => {
+    if (disabled && current.current) {
+      current.current = null;
+      draw(strokesRef.current);
+    }
+  }, [disabled, draw]);
+
   const point = (event: React.PointerEvent<HTMLCanvasElement>): [number, number] => {
     const rect = event.currentTarget.getBoundingClientRect();
     return [((event.clientX - rect.left) / rect.width) * SIZE, ((event.clientY - rect.top) / rect.height) * SIZE];
@@ -65,13 +74,13 @@ export default function HandwritingPad({ strokes, onChange, disabled = false, re
   };
 
   const onPointerMove = (event: React.PointerEvent<HTMLCanvasElement>) => {
-    if (!current.current) return;
+    if (!current.current || disabled) return;
     current.current.push(point(event));
     draw([...strokesRef.current, current.current]);
   };
 
   const finishStroke = () => {
-    if (!current.current) return;
+    if (!current.current || disabled) return;
     const stroke = current.current;
     current.current = null;
     onChange([...strokesRef.current, stroke]);
