@@ -234,6 +234,21 @@ export default function Exercise() {
     };
   }, []);
 
+  // 清掉这道题的作答和反馈。点 Continue 切题时和换题在同一次更新里做：只靠下面的 effect 的话，切题后的第一帧里
+  // 题已经是下一道、反馈还开着，下一题的答案（选项标绿、填字题的整句和释义）会闪一下（录屏看到过）
+  const clearAnswerState = useCallback(() => {
+    setSelected('');
+    setFillAnswer('');
+    setHandStrokes([]);
+    setWriting(false);
+    setShowFeedback(false);
+    setIsCorrect(false);
+    setEliminated([]);
+    setCopyMode(false);
+    setHandwritingHint(null);
+    setSaveError(null);
+  }, []);
+
   useEffect(() => {
     // 等服务器上的学习位置恢复完（最多 3 秒）再取题：先取会把本地旧位置的更新时间刷成现在，
     // 随后到达的另一台设备上的新进度就被当成旧的丢掉
@@ -242,6 +257,8 @@ export default function Exercise() {
     setStateOwner(`${userId}:${wordId ?? ''}`);
     setQuestions([]);
     setSummary(null);
+    // 停在反馈上时重新取题（另一台设备换了词、换了身份）：新题集出来的第一帧不能还开着反馈（会露出新题的答案）
+    clearAnswerState();
     if (!wordId) {
       // 没有学习词（新访客、401 退回访客）：小结和错误页也不能留着
       setError(null);
@@ -290,7 +307,7 @@ export default function Exercise() {
     return () => {
       cancelled = true;
     };
-  }, [hydrated, restored, userId, wordId, reloadKey]);
+  }, [hydrated, restored, userId, wordId, reloadKey, clearAnswerState]);
 
   // 取题时服务器的学习位置还没返回、当时没记的「练习」位置：返回后补记（已经是练习就什么也不改），
   // 连同取题接口给的词形一起补上
@@ -301,21 +318,17 @@ export default function Exercise() {
     updateSession({ module: 'exercise', ...(loadedLabel ? { word: loadedLabel } : {}) });
   }, [serverStateLoaded, stateIsCurrent, wordId, questions.length, loadedLabel, summary, updateSession]);
 
+  // 点了 Continue、切题还没生效：同一批送到的第二次点击还拿着旧的 index 和 showFeedback（闭包），不再往下走。
+  // 「再考一次」那一支第一次就把重考队列清空了，第二次会直接收尾、跳过整轮重考。切题生效后（下面的 effect）复位
+  const advancingRef = useRef(false);
+
   // 切题或换新题集（roundId 变更，哪怕题数和 index 相同）时重置作答状态并计时
   useEffect(() => {
+    advancingRef.current = false;
     if (!questions.length) return;
-    setSelected('');
-    setFillAnswer('');
-    setHandStrokes([]);
-    setWriting(false);
-    setShowFeedback(false);
-    setIsCorrect(false);
-    setEliminated([]);
-    setCopyMode(false);
-    setHandwritingHint(null);
-    setSaveError(null);
+    clearAnswerState();
     tracking.exerciseTimer.startTimer();
-  }, [roundId, index]);
+  }, [roundId, index, clearAnswerState]);
 
   const hasAnswer = isFill ? (isWriting ? handStrokes.length > 0 : fillAnswer.trim().length > 0) : selected.length > 0;
   // 要保护的是题上还留着的所有内容，不只是当前输入方式的：手写了几笔再切到打字（或反过来），切回去还在（同网页）
@@ -538,19 +551,24 @@ export default function Exercise() {
   };
 
   const handleContinue = async () => {
-    if (finishingRef.current) return;
+    // 还没判的题上没有 Continue：这次渲染以后才到的点击（连点）不再往下翻
+    if (finishingRef.current || advancingRef.current || !showFeedback) return;
 
     // 一轮做完：把第一次答错的题接在后面再考一次
     if (index === questions.length - 1 && repeatQueueRef.current.length > 0) {
       const repeats = repeatQueueRef.current;
       repeatQueueRef.current = [];
       tracking.trackEvent('repeat_round', 'exercise', { questionIds: repeats.map(q => q.id) });
+      advancingRef.current = true;
+      clearAnswerState();
       setQuestions([...questions, ...repeats]);
       setIndex(index + 1);
       return;
     }
 
     if (index < questions.length - 1) {
+      advancingRef.current = true;
+      clearAnswerState();
       setIndex(index + 1);
       return;
     }
@@ -563,6 +581,8 @@ export default function Exercise() {
     finishingRef.current = true;
     setFinishing(true);
     setSaveError(null);
+    // 跳去了辨析页：按钮一直锁到页面卸载，跳转途中再点不会把收尾再走一遍（同网页）
+    let navigated = false;
     try {
       // 1. 等待所有在途的做题记录落库完成
       await pendingRecordRef.current;
@@ -612,6 +632,7 @@ export default function Exercise() {
           pathname: '/confusable-words',
           params: { pair: String(confusablePairId), from: 'exercise', ...(confusableAttempted ? { revisit: '1' } : {}) },
         });
+        navigated = true;
         return;
       }
 
@@ -635,8 +656,12 @@ export default function Exercise() {
       hapticSuccess();
       setSummary({ correctFirstTry, totalBase, nextReviewAt });
     } finally {
-      finishingRef.current = false;
-      if (mountedRef.current) setFinishing(false);
+      // 换了人或换了一轮：新一轮开始时已经复位过这把锁，之后它自己的收尾可能正锁着，这里不替它解开
+      const otherRound = userIdRef.current !== startUserId || roundIdRef.current !== startRoundId;
+      if (!navigated && !otherRound) {
+        finishingRef.current = false;
+        if (mountedRef.current) setFinishing(false);
+      }
     }
   };
 

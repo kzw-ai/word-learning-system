@@ -1,9 +1,10 @@
 // 源文件：components/AudioPlayer.tsx（网页版）。RN 版：expo-audio 放音频文件，expo-speech 朗读。
 import { useCallback, useEffect, useRef, useState } from 'react';
-import { ActivityIndicator, Pressable, StyleSheet } from 'react-native';
+import { ActivityIndicator, AppState, Platform, Pressable, StyleSheet } from 'react-native';
 import { useAudioPlayer, useAudioPlayerStatus } from 'expo-audio';
 import * as Speech from 'expo-speech';
 import { buildApiUrl } from '@/lib/apiClient';
+import { androidSpeechOptions } from '@/lib/speechLanguage';
 import Icon from '@/components/Icon';
 import { ios } from '@/theme';
 import { useNoteUserActivity } from '@/context/LearningSessionContext';
@@ -25,9 +26,26 @@ const FILE_LOAD_TIMEOUT_MS = 3000;
 // 同屏互斥：任意一个发音按钮开始播放时，自动停掉上一个正在播放的按钮，避免重叠串音。
 let stopCurrentPlayer: (() => void) | null = null;
 
+// 安卓的系统朗读引擎第一次用时要初始化：初始化完成前交给它的句子排在它自己的队列里，之后 Speech.stop() 清不掉，
+// 初始化完了照读（已经点了停止、换了一句、离开了页面也一样）。所以先等初始化：getAvailableVoicesAsync 在初始化
+// 完成（成功或失败）后才返回。只缓存这个真正的等待，单次朗读等不到就作罢（见 speak），下次点击接着等同一个。
+// iOS 没有这个队列，不用等
+const SPEECH_INIT_WAIT_MS = 8000;
+let androidVoices: Promise<Speech.Voice[]> | null = null;
+const androidSpeechVoices = () => {
+  if (!androidVoices) {
+    androidVoices = Speech.getAvailableVoicesAsync().catch(() => []);
+  }
+  return androidVoices;
+};
+// 取到的列表是空的（没取到）或者一种中文语音也没有：丢掉这份，下次点击重新查询（例如这期间装了中文语音），不用重启 App
+const forgetAndroidVoices = (request: Promise<Speech.Voice[]>) => {
+  if (androidVoices === request) androidVoices = null;
+};
+
 /**
  * 发音按钮：先放后端音频文件；文件取不到（404/格式不支持）才用系统朗读（expo-speech，
- * zh-CN、rate 0.9）。一次播放最多回退一次；旧播放晚到的错误不打断新播放（attemptRef/fellBackRef）。
+ * 默认 zh-CN、rate 0.9；安卓的传法见 lib/speechLanguage）。一次播放最多回退一次；旧播放晚到的错误不打断新播放（attemptRef/fellBackRef）。
  * 文件播放的状态由 status.playing / didJustFinish / error 驱动。
  */
 export default function AudioPlayer({
@@ -75,6 +93,9 @@ export default function AudioPlayer({
     clearLoadTimer();
     try {
       player.pause();
+      // 音源也换成空的：iOS 系统暂停过的播放器（拔耳机、切后台）带着「回前台恢复」的标记，pause() 清不掉，
+      // 用户已经停了、甚至换了一句，下次回到前台旧的这句还会自己响起来。还在加载的文件也就此作罢
+      player.replace(null);
     } catch {
       /* 没在放文件或已卸载 */
     }
@@ -105,6 +126,18 @@ export default function AudioPlayer({
     };
   }, []);
 
+  // 切到后台：这个按钮这次的播放就停掉（文件还在加载、在放，在等朗读引擎、在朗读都算），不能在用户离开以后才出声。
+  // 系统只暂停正在放的文件，还在加载的、加载失败后改用朗读的、等引擎的它都不管
+  useEffect(() => {
+    const sub = AppState.addEventListener('change', state => {
+      if (state !== 'background') return;
+      if (stopCurrentPlayer !== stopSelfRef.current && !isSpeakingRef.current) return;
+      if (stopCurrentPlayer === stopSelfRef.current) stopCurrentPlayer = null;
+      stopSelfRef.current();
+    });
+    return () => sub.remove();
+  }, []);
+
   // 文本或音频地址变更（例如易混淆词切到下一对）时，停止旧音频并复位状态
   useEffect(() => {
     stopSelfRef.current();
@@ -115,45 +148,82 @@ export default function AudioPlayer({
     (attempt: number) => {
       clearLoadTimer();
       isSpeakingRef.current = true;
-      Speech.stop();
-      Speech.speak(text, {
-        language,
-        rate: 0.9,
-        onStart: () => {
-          if (!mountedRef.current || attempt !== attemptRef.current) return;
-          startedThisAttemptRef.current = true;
-          setIsPlaying(true);
-          setIsLoading(false);
-          setSpeechMode(true);
-          onPlayRef.current?.();
-        },
-        onDone: () => {
-          if (!mountedRef.current || attempt !== attemptRef.current) return;
-          isSpeakingRef.current = false;
-          setIsPlaying(false);
-          setIsLoading(false);
-          setSpeechMode(false);
-          if (stopCurrentPlayer === stopSelfRef.current) stopCurrentPlayer = null;
-          onEndRef.current?.();
-        },
-        onStopped: () => {
-          if (!mountedRef.current || attempt !== attemptRef.current) return;
-          isSpeakingRef.current = false;
-          setIsPlaying(false);
-          setIsLoading(false);
-          setSpeechMode(false);
-        },
-        onError: () => {
-          if (!mountedRef.current || attempt !== attemptRef.current) return;
-          isSpeakingRef.current = false;
-          setIsPlaying(false);
-          setIsLoading(false);
-          setSpeechMode(false);
-          setHasError(true);
-          if (stopCurrentPlayer === stopSelfRef.current) stopCurrentPlayer = null;
-          onErrorRef.current?.(new Error('Speech synthesis failed'));
-        },
-      });
+      // 等的这段时间里取消了（点了停止、换了一句、离开了页面）：不再读
+      const stillWanted = () => mountedRef.current && attempt === attemptRef.current;
+      const fail = () => {
+        isSpeakingRef.current = false;
+        startedThisAttemptRef.current = false;
+        setIsPlaying(false);
+        setIsLoading(false);
+        setSpeechMode(false);
+        setHasError(true);
+        if (stopCurrentPlayer === stopSelfRef.current) stopCurrentPlayer = null;
+        onErrorRef.current?.(new Error('Speech synthesis failed'));
+      };
+      void (async () => {
+        let languageOptions: Speech.SpeechOptions = { language };
+        if (Platform.OS === 'android') {
+          let timer: ReturnType<typeof setTimeout> | undefined;
+          const voicesRequest = androidSpeechVoices();
+          const voices = await Promise.race([
+            voicesRequest,
+            new Promise<null>(resolve => {
+              timer = setTimeout(() => resolve(null), SPEECH_INIT_WAIT_MS);
+            }),
+          ]);
+          clearTimeout(timer);
+          const options = voices === null ? null : androidSpeechOptions(voices, language);
+          if (voices !== null && (voices.length === 0 || !options)) forgetAndroidVoices(voicesRequest);
+          if (!stillWanted()) return;
+          // 引擎迟迟没初始化好：这次不读（交出去就进了它自己的队列，取消不了），按钮复位并提示出错
+          if (voices === null) {
+            fail();
+            return;
+          }
+          // 引擎一种中文语音也没有：交给它只会用别的语言读，这次不读、按钮提示出错
+          if (!options) {
+            fail();
+            return;
+          }
+          languageOptions = options;
+        }
+        await Speech.stop().catch(() => undefined);
+        if (!stillWanted()) return;
+        Speech.speak(text, {
+          ...languageOptions,
+          rate: 0.9,
+          onStart: () => {
+            if (!mountedRef.current || attempt !== attemptRef.current) return;
+            startedThisAttemptRef.current = true;
+            setIsPlaying(true);
+            setIsLoading(false);
+            setSpeechMode(true);
+            onPlayRef.current?.();
+          },
+          onDone: () => {
+            if (!mountedRef.current || attempt !== attemptRef.current) return;
+            isSpeakingRef.current = false;
+            startedThisAttemptRef.current = false;
+            setIsPlaying(false);
+            setIsLoading(false);
+            setSpeechMode(false);
+            if (stopCurrentPlayer === stopSelfRef.current) stopCurrentPlayer = null;
+            onEndRef.current?.();
+          },
+          onStopped: () => {
+            if (!mountedRef.current || attempt !== attemptRef.current) return;
+            isSpeakingRef.current = false;
+            startedThisAttemptRef.current = false;
+            setIsPlaying(false);
+            setIsLoading(false);
+            setSpeechMode(false);
+          },
+          onError: () => {
+            if (!mountedRef.current || attempt !== attemptRef.current) return;
+            fail();
+          },
+        });
+      })();
     },
     [clearLoadTimer, text, language]
   );
@@ -186,10 +256,18 @@ export default function AudioPlayer({
       setIsPlaying(false);
       setIsLoading(false);
       onPlayFiredRef.current = false;
+      // 这次已经放完：播完后补发的「没在放」状态不再当成系统暂停
+      startedThisAttemptRef.current = false;
       if (stopCurrentPlayer === stopSelfRef.current) stopCurrentPlayer = null;
       onEndRef.current?.();
+    } else if (startedThisAttemptRef.current && !status.isBuffering) {
+      // 放着放着被系统暂停了（拔耳机、来电、切后台），没有播完的事件：当成停止，音源一并清掉。
+      // 只把按钮改回播放图标不够：iOS 给系统暂停的播放器记着「回前台恢复」，用户以为已经停了，
+      // 下次回到前台这句会自己从扬声器接着响。中途卡住等数据不算：iOS 这时 playing 也是 false（安卓保持 true）
+      if (stopCurrentPlayer === stopSelfRef.current) stopCurrentPlayer = null;
+      stopSelfRef.current();
     }
-  }, [clearLoadTimer, status.playing, status.didJustFinish, speechMode]);
+  }, [clearLoadTimer, status.playing, status.didJustFinish, status.isBuffering, speechMode]);
 
   // 文件加载失败（status.error 有值）→ 停掉文件、回退朗读；跳过重试前残留的旧 error
   useEffect(() => {
