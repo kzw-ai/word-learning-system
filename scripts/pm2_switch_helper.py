@@ -16,7 +16,8 @@
     knowncmd COMMAND CHILDREN            新命令是认得的写法、子进程数对（下次还能用本脚本切换）
     absent NAME                          （stdin 是 pm2 jlist）PM2 里已经没有名为 NAME 的进程
     same NAME COMMAND ENV_JSON EXEC CWD  （stdin 是 pm2 jlist）PM2 里正好一个 NAME，是 EXEC -c COMMAND、工作目录 CWD、
-                                         环境变量和 ENV_JSON 一样（不管状态；pm2 start 报错时看进程到底建好没有）
+                                         环境变量和 ENV_JSON 一样（不管状态；pm2 start 报错时看进程到底建好没有）。
+                                         是 0，确定不是 1，查不清（jlist 解析不了、读不了 ENV_JSON）8
     start PM2 NAME EXEC CWD ENV_JSON -- ARGS...
         用 ENV_JSON 里的环境变量（只用它们，不带当前 shell 的；另加当前的 PM2_HOME）执行 pm2 start；
         值不出现在任何命令行参数里
@@ -39,6 +40,7 @@ import re
 import shlex
 import shutil
 import signal
+import stat
 import subprocess
 import sys
 import time
@@ -65,6 +67,9 @@ NOT_READY = 4
 WRITE_FAILED = 5
 BAD_RESPONSE = 6
 OLD_GONE = 7
+UNCLEAR = 8
+# 本机自己的资源问题：连不上后端不能怪后端
+LOCAL_TROUBLE = (errno.EMFILE, errno.ENFILE, errno.ENOMEM, errno.ENOBUFS)
 
 
 class Problem(Exception):
@@ -85,6 +90,10 @@ class WriteFailed(Exception):
 
 class BadResponse(Problem):
     """后端接口的回答不对（应急切换时只有它和「没有响应」才允许不要基线）"""
+
+
+class Unclear(Exception):
+    """查不清（不能据此做删除之类的决定）"""
 
 
 class OldGone(Problem):
@@ -131,7 +140,8 @@ def capture(procs, name, app_dir, base, pm2_home, unhealthy=False):
     children = expected_children(args[1])
     if children is None:
         raise Problem(f'{name} 的启动命令不是认得的写法（直接运行 python app_phase.py 或 gunicorn），不按这个脚本处理')
-    if os.path.realpath(e.get('pm_cwd') or '') != os.path.realpath(app_dir):
+    cwd = e.get('pm_cwd')
+    if not (isinstance(cwd, str) and os.path.isabs(cwd) and os.path.realpath(cwd) == os.path.realpath(app_dir)):
         raise Problem(f'{name} 的工作目录 {e.get("pm_cwd")} 不是这个项目 {app_dir}')
     env = app_env(e, name)
     bad = sorted(k for k in env if not re.fullmatch(r'[A-Za-z_][A-Za-z0-9_]*', k))
@@ -206,11 +216,22 @@ def runs(argv, env, new_session=False):
     return run_result(argv, env, new_session) == 'ok'
 
 
-def program_state(path, env):
-    """程序是普通文件、能执行、用给定的环境跑得了 --version：返回 run_result 那三种之一"""
-    if not (os.path.isfile(path) and os.access(path, os.X_OK)):
+def file_state(path):
+    """'ok' 是普通文件；'broken' 不在、不是普通文件；'unknown' 查不了（EIO 之类）"""
+    try:
+        st = os.stat(path)
+    except (FileNotFoundError, NotADirectoryError):
         return 'broken'
-    return run_result([path, '--version'], env)
+    except OSError:
+        return 'unknown'
+    return 'ok' if stat.S_ISREG(st.st_mode) else 'broken'
+
+
+def program_state(path, env):
+    """程序是普通文件、用给定的环境跑得了 --version：返回 run_result 那三种之一
+    （没有执行权限、解释器不在，由运行的结果判断）"""
+    state = file_state(path)
+    return state if state != 'ok' else run_result([path, '--version'], env)
 
 
 def runs_ok(path, env):
@@ -236,11 +257,12 @@ def runnable(state_dir, pm2, env_only=False):
     if env_only:
         return
     program, _, files = parse_command(fields['OLD_ARGS'][1])
-    state = program_state(program, env)
-    if state == 'unknown':  # 不能据此认定旧程序没了（那样会放弃回退）
-        raise Problem(f'{program} --version 没有正常结束（超时或被信号打断），说不准旧命令还能不能启动')
-    problems = [] if state == 'ok' else [program]
-    problems += [name for name in files if not os.path.isfile(os.path.join(fields['OLD_CWD'], name))]
+    states = {program: program_state(program, env)}
+    states.update({name: file_state(os.path.join(fields['OLD_CWD'], name)) for name in files})
+    unclear = [k for k, v in states.items() if v == 'unknown']
+    if unclear:  # 不能据此认定旧程序没了（那样会放弃回退）
+        raise Problem(f'这些查不清（超时、被信号打断、读不了）：{unclear}，说不准旧命令还能不能启动')
+    problems = [k for k, v in states.items() if v != 'ok']
     if problems:
         raise OldGone(f'旧命令现在启动不了，这些不在或运行不了：{problems}')
 
@@ -300,8 +322,10 @@ def mismatches(p, name, command, expected_env, exec_path=None, cwd=None):
     problems = []
     if exec_path is not None and e.get('pm_exec_path') != exec_path:
         problems.append(f'执行的程序是 {e.get("pm_exec_path")}，不是 {exec_path}')
-    if cwd is not None and os.path.realpath(e.get('pm_cwd') or '') != os.path.realpath(cwd):
-        problems.append(f'工作目录是 {e.get("pm_cwd")}，不是 {cwd}')
+    actual_cwd = e.get('pm_cwd')
+    if cwd is not None and not (isinstance(actual_cwd, str) and os.path.isabs(actual_cwd)
+                                and os.path.realpath(actual_cwd) == os.path.realpath(cwd)):
+        problems.append(f'工作目录是 {actual_cwd!r}，不是 {cwd}')
     if e.get('args') != ['-c', command]:
         problems.append('启动参数不是预期的')
     env = app_env(e, name)
@@ -365,6 +389,9 @@ def fetch(base, path, budget):
     except urllib.error.HTTPError as err:
         raise BadResponse(f'{path} 返回 {err.code}')
     except (OSError, http.client.HTTPException) as err:  # 连不上、超时、响应读到一半断了
+        reason = err.reason if isinstance(err, urllib.error.URLError) else err
+        if isinstance(reason, OSError) and reason.errno in LOCAL_TROUBLE:
+            raise Problem(f'本机资源不够，验收不了（不是后端的问题）：{reason!r}')
         raise NotResponding(f'{path}：{err!r}')
 
 
@@ -500,8 +527,16 @@ def run_command(cmd, args):
             absent(json.load(sys.stdin), args[0])
         elif cmd == 'same':
             name, command, env_path, exec_path, cwd = args
-            with open(env_path, encoding='utf-8') as f:
-                same(json.load(sys.stdin), name, command, json.load(f), exec_path, cwd)
+            try:
+                procs = json.load(sys.stdin)
+                with open(env_path, encoding='utf-8') as f:
+                    expected = json.load(f)
+            except (OSError, ValueError) as err:
+                raise Unclear(f'查不清：{err}')
+            if not (isinstance(procs, list) and all(isinstance(p, dict) and isinstance(p.get('pm2_env'), dict)
+                                                    for p in procs)):
+                raise Unclear('pm2 jlist 的内容不是预期的格式')
+            same(procs, name, command, expected, exec_path, cwd)
         elif cmd == 'newprog':
             newprog(*args)
         elif cmd == 'start':
@@ -548,6 +583,9 @@ def run_command(cmd, args):
     except OldGone as err:
         print(f'[切换] ✗ {err}', file=sys.stderr)
         return OLD_GONE
+    except Unclear as err:
+        print(f'[切换] ✗ {err}', file=sys.stderr)
+        return UNCLEAR
     except (Problem, OSError, ValueError, KeyError, TypeError) as err:
         print(f'[切换] ✗ {err}', file=sys.stderr)
         return 1

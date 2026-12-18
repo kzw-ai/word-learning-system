@@ -78,6 +78,12 @@ class TestCapture:
         with pytest.raises(helper.Problem, match='工作目录'):
             capture(tmp_path, [proc(tmp_path)], app_dir=other)
 
+    def test_refuses_missing_working_directory(self, tmp_path, monkeypatch):
+        monkeypatch.chdir(tmp_path)  # realpath('') 是当前目录：不能因此算对
+        for cwd in (None, ''):
+            with pytest.raises(helper.Problem, match='工作目录'):
+                capture(tmp_path, [proc(tmp_path, pm_cwd=cwd)])
+
     def test_needs_exactly_one_process(self, tmp_path):
         with pytest.raises(helper.Problem, match='2 个'):
             capture(tmp_path, [proc(tmp_path), proc(tmp_path)])
@@ -485,3 +491,69 @@ class TestHttp:
         port_without_server = 'http://127.0.0.1:9'
         with pytest.raises(helper.NotResponding):
             helper.baseline(port_without_server, helper.Budget(2))
+
+
+class TestUnclearIsNotBroken:
+    """查不清的情况不能当成「确定坏了 / 确定不是」：前者会放弃回退，后者会删掉可能已经建好的进程"""
+
+    def test_file_that_cannot_be_read_is_unknown(self, tmp_path, monkeypatch):
+        import errno
+        f = tmp_path / 'gunicorn'
+        f.write_text('#!/bin/sh\n')
+        assert helper.file_state(str(f)) == 'ok'
+        assert helper.file_state(str(tmp_path / 'missing')) == 'broken'
+        assert helper.file_state(str(tmp_path)) == 'broken'  # 不是普通文件
+
+        def eio(path):
+            raise OSError(errno.EIO, 'Input/output error')
+        monkeypatch.setattr(helper.os, 'stat', eio)
+        assert helper.file_state(str(f)) == 'unknown'
+        assert helper.program_state(str(f), {}) == 'unknown'
+
+    def test_program_without_execute_permission_is_broken(self, tmp_path):
+        f = tmp_path / 'gunicorn'
+        f.write_text('#!/bin/sh\n')
+        f.chmod(0o644)
+        assert helper.program_state(str(f), {'PATH': '/usr/bin:/bin'}) == 'broken'
+
+    def test_local_resource_trouble_is_not_a_dead_backend(self, monkeypatch):
+        import errno
+        import urllib.error
+
+        def emfile(*args, **kw):
+            raise urllib.error.URLError(OSError(errno.EMFILE, 'Too many open files'))
+        monkeypatch.setattr(helper.OPENER, 'open', emfile)
+        with pytest.raises(helper.Problem, match='本机资源'):
+            helper.fetch(BASE, '/api/stats', helper.Budget(5))
+
+        def refused(*args, **kw):
+            raise urllib.error.URLError(ConnectionRefusedError(errno.ECONNREFUSED, 'Connection refused'))
+        monkeypatch.setattr(helper.OPENER, 'open', refused)
+        with pytest.raises(helper.NotResponding):
+            helper.fetch(BASE, '/api/stats', helper.Budget(5))
+
+    @pytest.mark.parametrize('cwd', [None, '', 'relative/dir'])
+    def test_missing_working_directory_does_not_match(self, tmp_path, monkeypatch, cwd):
+        monkeypatch.chdir(tmp_path)  # realpath('') 会是当前目录：不能因此算对
+        expected = helper.app_env(proc(tmp_path)['pm2_env'], NAME)
+        with pytest.raises(helper.Problem, match='工作目录'):
+            helper.same([proc(tmp_path, pm_cwd=cwd)], NAME, '/venv/bin/python app_phase.py', expected,
+                        '/usr/bin/bash', str(tmp_path))
+
+    def test_same_exit_codes(self, tmp_path, monkeypatch):
+        import io
+        env_path = tmp_path / 'env.json'
+        env_path.write_text(json.dumps(helper.app_env(proc(tmp_path)['pm2_env'], NAME)))
+        argv = ['h', 'same', NAME, '/venv/bin/python app_phase.py', str(env_path), '/usr/bin/bash', str(tmp_path)]
+
+        def run(stdin):
+            monkeypatch.setattr(sys, 'stdin', io.StringIO(stdin))
+            return helper.main(argv)
+        assert run(json.dumps([proc(tmp_path)])) == 0
+        assert run(json.dumps([proc(tmp_path, args=['-c', 'exec other'])])) == 1
+        assert run(json.dumps([])) == 1  # 确定没有
+        assert run('') == helper.UNCLEAR
+        assert run('{"truncated": ') == helper.UNCLEAR
+        assert run('[1, 2]') == helper.UNCLEAR
+        env_path.unlink()
+        assert run(json.dumps([proc(tmp_path)])) == helper.UNCLEAR

@@ -116,7 +116,8 @@ pm2_absent() {  # PM2 里已经没有 ${NAME}（查不了也算没确认）
   pm2 jlist 2>/dev/null | helper absent "$NAME" 2>/dev/null
 }
 
-pm2_same() {  # PM2 里的 $NAME 是 bash -c $1、工作目录和环境变量和保存的一样（不管状态）；$2 = 已经取到的 pm2 jlist
+pm2_same() {  # PM2 里的 $NAME 是 bash -c $1、工作目录和环境变量和保存的一样（不管状态）：是 0，不是 1，查不清 8。
+  # $2 = 已经取到的 pm2 jlist
   if [ $# -ge 2 ]; then printf '%s' "$2"; else pm2 jlist 2>/dev/null; fi \
     | helper same "$NAME" "$1" "$STATE_DIR/env.json" "$OLD_EXEC" "$OLD_CWD" 2>/dev/null
 }
@@ -215,7 +216,7 @@ clean_state() {  # 删恢复信息目录：只删本脚本建的（有归属标�
 
 recreate() {  # 删掉 PM2 里的 ${NAME}、确认记录没了、等端口空出来，再用 bash -c "$2" 和保存的环境变量重建。
   # 哪步没成（偶发失败）就从删除重来，最多三次；pm2 start 报错但进程其实建好了，就不删它、接着验收
-  local attempt jl
+  local attempt jl rc
   for attempt in 1 2 3; do
     [ $attempt -eq 1 ] || say "删除或启动没成功，再来一次（第 $attempt 次）"
     pm2 delete "$NAME" >/dev/null 2>&1
@@ -224,7 +225,9 @@ recreate() {  # 删掉 PM2 里的 ${NAME}、确认记录没了、等端口空出
     helper start "$PM2_BIN" "$NAME" "$OLD_EXEC" "$OLD_CWD" "$STATE_DIR/env.json" -- "$@" && return 0
     # 进程可能其实建好了：查不清就不再删了重来（交给失败处理：有旧命令就退回，没有就保持现状）
     jl="$(pm2 jlist 2>/dev/null)" || { say "pm2 start 报错，PM2 也查不了，不再重来"; return 1; }
-    pm2_same "$2" "$jl" && { say "pm2 start 报错，但进程已经建好了，接着验收"; return 0; }
+    pm2_same "$2" "$jl"; rc=$?
+    [ $rc -eq 0 ] && { say "pm2 start 报错，但进程已经建好了，接着验收"; return 0; }
+    [ $rc -eq 1 ] || { say "pm2 start 报错，PM2 的状态查不清，不再重来"; return 1; }
   done
   return 1
 }
@@ -247,7 +250,11 @@ fail() {
     if pm2_same "$NEW_CMD"; then
       say "  PM2 里的 $NAME 已经是新命令、环境变量和切换前一样：排除故障后 pm2 restart ${NAME}，确认正常再 pm2 save、$0 done"
     else
-      say "  PM2 里的 $NAME 不在、或者命令和环境变量不是预期的：按 env.json 手工处理"
+      say "  PM2 里的 $NAME 不在、或者命令和环境变量不是预期的。排除故障、确认 PM2 里没有 $NAME（有就 pm2 delete）之后，"
+      say "  用保存的环境变量重建（密钥不经过命令行）："
+      say "    $(printf 'PM2_HOME=%q python3 %q start %q %q %q %q %q -- -c %q' "$PM2_HOME" "$HELPER" "$PM2_BIN" \
+        "$NAME" "$OLD_EXEC" "$OLD_CWD" "$STATE_DIR/env.json" "$NEW_CMD")"
+      say "  再看 pm2 list、${BASE}/api/stats，正常了 pm2 save、$0 done"
     fi
     exit 2
   fi
@@ -262,7 +269,7 @@ fail() {
 
 on_signal() {
   case "$PHASE" in
-    prep) say "✗ 被中断，还没动进程"; clean_state; exit 3 ;;
+    prep) trap '' INT TERM; say "✗ 被中断，还没动进程"; clean_state; exit 3 ;;  # 清理时不再理会信号（免得重入）
     switching) fail "被中断" ;;
     switched) exit 0 ;;
     *) ;;  # 恢复中：做完再说
@@ -278,8 +285,11 @@ if [ "$MODE" = done ]; then
 fi
 if [ "$MODE" = restore ]; then
   [ -f "$STATE_DIR/ready" ] || { echo "没有可用的恢复信息（$STATE_DIR/ready 不存在）" >&2; exit 3; }
-  if [ -e "$STATE_DIR/no_rollback" ]; then
-    echo "上次是应急切换，切换前的进程本来就坏了或程序已经没了（$(cat "$STATE_DIR/no_rollback" 2>/dev/null)），" \
+  reason="$(cat "$STATE_DIR/no_rollback" 2>/dev/null)"
+  # 没有基线（{}）只会出现在旧进程验收不过的应急切换里（以前版本的脚本没写 no_rollback）
+  [ -n "$reason" ] || [ "$(tr -d ' \n' < "$STATE_DIR/baseline.json" 2>/dev/null)" != '{}' ] || reason="切换前旧进程验收不过"
+  if [ -n "$reason" ]; then
+    echo "上次是应急切换，切换前的进程本来就坏了或程序已经没了（${reason}），" \
       "restore 退回它没有用，没有动进程。现在的进程确认正常后 pm2 save，再运行 $0 done" >&2
     exit 3
   fi
@@ -313,7 +323,7 @@ fi
 mkdir "$STATE_DIR" && echo "$OWNER_MARK" > "$STATE_DIR/.owner" || { echo "建不了 $STATE_DIR" >&2; exit 3; }
 LOG="$STATE_DIR/switch.log"
 trap on_signal INT TERM
-precheck_fail() { say "✗ $1（什么都没改）"; clean_state; exit 3; }
+precheck_fail() { trap '' INT TERM; say "✗ $1（什么都没改）"; clean_state; exit 3; }
 
 [ -f "$NEW_BIN" ] && [ -x "$NEW_BIN" ] || precheck_fail "找不到 $NEW_BIN"
 # 新命令也得是认得的写法：不然这次切过去，下次就没法再用本脚本切换
