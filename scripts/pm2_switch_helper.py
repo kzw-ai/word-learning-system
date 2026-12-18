@@ -15,12 +15,12 @@
     newprog STATE_DIR PROGRAM            用旧进程的环境变量运行得了 PROGRAM --version（30 秒内）
     knowncmd COMMAND CHILDREN            新命令是认得的写法、子进程数对（下次还能用本脚本切换）
     absent NAME                          （stdin 是 pm2 jlist）PM2 里已经没有名为 NAME 的进程（jlist 格式不对是 8）
-    exists PATH                          PATH 在 0，确定不在 1，查不了（EIO 之类）8
-    rollbackable STATE_DIR               restore 能退回旧命令 0；应急切换（有 no_rollback，或者没有基线）1；
+    exists PATH                          PATH 在 0，确定不在 9，查不了（EIO 之类）8
+    rollbackable STATE_DIR               restore 能退回旧命令 0；应急切换（有 no_rollback，或者没有基线）9；
                                          恢复信息查不清 8
-    same NAME COMMAND ENV_JSON EXEC CWD  （stdin 是 pm2 jlist）PM2 里正好一个 NAME，是 EXEC -c COMMAND、工作目录 CWD、
+「确定的否定回答」都用 9：本程序自己出错（含 python 没处理的异常）是 1 或别的值，调用方一律当成查不清。    same NAME COMMAND ENV_JSON EXEC CWD  （stdin 是 pm2 jlist）PM2 里正好一个 NAME，是 EXEC -c COMMAND、工作目录 CWD、
                                          环境变量和 ENV_JSON 一样（不管状态；pm2 start 报错时看进程到底建好没有）。
-                                         是 0，确定不是 1，查不清（jlist 解析不了、读不了 ENV_JSON）8
+                                         是 0，确定不是 9，查不清（jlist 解析不了、读不了 ENV_JSON）8
     start PM2 NAME EXEC CWD ENV_JSON -- ARGS...
         用 ENV_JSON 里的环境变量（只用它们，不带当前 shell 的；另加当前的 PM2_HOME）执行 pm2 start；
         值不出现在任何命令行参数里
@@ -71,6 +71,7 @@ WRITE_FAILED = 5
 BAD_RESPONSE = 6
 OLD_GONE = 7
 UNCLEAR = 8
+NO = 9
 # 本机自己的资源问题：连不上后端不能怪后端
 LOCAL_TROUBLE = (errno.EMFILE, errno.ENFILE, errno.ENOMEM, errno.ENOBUFS)
 
@@ -97,6 +98,10 @@ class BadResponse(Problem):
 
 class Unclear(Exception):
     """查不清（不能据此做删除之类的决定）"""
+
+
+class No(Exception):
+    """确定的否定回答（exists 不在、same 不是、rollbackable 不能退回），退出码 9"""
 
 
 class OldGone(Problem):
@@ -192,12 +197,17 @@ def validate(state_dir):
         raise Problem('env.json 不完整或不对')
     with open(os.path.join(state_dir, 'baseline.json'), encoding='utf-8') as f:
         b = json.load(f)
-    complete = (isinstance(b, dict) and set(b) == {'totalWords', 'totalUsers', 'words_sha256', 'test_word'}
-                and all(type(b[k]) is int for k in ('totalWords', 'totalUsers', 'test_word'))
-                and isinstance(b['words_sha256'], str) and re.fullmatch(r'[0-9a-f]{64}', b['words_sha256']))
-    if b != {} and not complete:
+    if not baseline_ok(b):
         raise Problem('baseline.json 不完整或不对')
     return fields
+
+
+def baseline_ok(b):
+    """{}（应急切换没有基线），或者四个字段齐全、类型对"""
+    return b == {} or bool(
+        isinstance(b, dict) and set(b) == {'totalWords', 'totalUsers', 'words_sha256', 'test_word'}
+        and all(type(b[k]) is int for k in ('totalWords', 'totalUsers', 'test_word'))
+        and isinstance(b['words_sha256'], str) and re.fullmatch(r'[0-9a-f]{64}', b['words_sha256']))
 
 
 def run_result(argv, env, new_session=False):
@@ -281,7 +291,7 @@ def proc_list(procs):
     """pm2 jlist 的内容：每项有字符串 name、对象 pm2_env（其中 env 是对象或没有）；不是这样就查不清"""
     ok = isinstance(procs, list) and all(
         isinstance(p, dict) and isinstance(p.get('name'), str) and isinstance(p.get('pm2_env'), dict)
-        and isinstance(p['pm2_env'].get('env') or {}, dict) for p in procs)
+        and (p['pm2_env'].get('env') is None or isinstance(p['pm2_env'].get('env'), dict)) for p in procs)
     if not ok:
         raise Unclear('pm2 jlist 的内容不是预期的格式')
     return procs
@@ -306,20 +316,24 @@ def exists(path):
 def rollbackable(state_dir):
     """restore 能不能退回旧命令：应急切换（切换前的进程本来就坏了或程序已经没了）不能；查不清也不能"""
     marker = os.path.join(state_dir, 'no_rollback')
-    if exists(marker):  # 看文件在不在，内容只用来说明原因
+    if exists(marker):  # 看文件在不在；内容只用来说明原因，只读普通文件（FIFO 会卡住、软链接会带出别的文件）
+        reason = ''
         try:
-            with open(marker, encoding='utf-8') as f:
-                reason = f.read().strip()
-        except OSError:
-            reason = ''
-        raise Problem(f'上次是应急切换，切换前的进程本来就坏了或程序已经没了（{reason or "原因没读出来"}）')
+            if stat.S_ISREG(os.lstat(marker).st_mode):
+                with open(marker, encoding='utf-8') as f:
+                    reason = f.read(200).strip()
+        except (OSError, ValueError):
+            pass
+        raise No(f'上次是应急切换，切换前的进程本来就坏了或程序已经没了（{reason or "原因没读出来"}）')
     try:
         with open(os.path.join(state_dir, 'baseline.json'), encoding='utf-8') as f:
             b = json.load(f)
     except (OSError, ValueError) as err:
         raise Unclear(f'读不了 baseline.json：{err}')
+    if not baseline_ok(b):
+        raise Unclear('baseline.json 不完整或不对')
     if b == {}:  # 只有旧进程验收不过的应急切换才没有基线（以前版本的脚本没写 no_rollback）
-        raise Problem('上次是应急切换，切换前旧进程验收不过（没有基线）')
+        raise No('上次是应急切换，切换前旧进程验收不过（没有基线）')
 
 
 def start_env(env_path, pm2_home):
@@ -574,7 +588,7 @@ def run_command(cmd, args):
             absent(procs, args[0])
         elif cmd == 'exists':
             if not exists(args[0]):
-                return 1
+                raise No(f'{args[0]} 不在')
         elif cmd == 'rollbackable':
             rollbackable(args[0])
         elif cmd == 'same':
@@ -591,6 +605,8 @@ def run_command(cmd, args):
                 same(procs, name, command, expected, exec_path, cwd)
             except (KeyError, TypeError, AttributeError) as err:  # 比较不下去：不能当成「确定不是」
                 raise Unclear(f'查不清：{err!r}')
+            except Problem as err:
+                raise No(str(err))
         elif cmd == 'newprog':
             newprog(*args)
         elif cmd == 'start':
@@ -640,6 +656,9 @@ def run_command(cmd, args):
     except Unclear as err:
         print(f'[切换] ✗ {err}', file=sys.stderr)
         return UNCLEAR
+    except No as err:
+        print(f'[切换] ✗ {err}', file=sys.stderr)
+        return NO
     except (Problem, OSError, ValueError, KeyError, TypeError) as err:
         print(f'[切换] ✗ {err}', file=sys.stderr)
         return 1

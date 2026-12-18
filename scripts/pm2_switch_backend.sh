@@ -116,10 +116,15 @@ pm2_absent() {  # PM2 里已经没有 ${NAME}（查不了也算没确认）
   pm2 jlist 2>/dev/null | helper absent "$NAME" 2>/dev/null
 }
 
-pm2_same() {  # PM2 里的 $NAME 是 bash -c $1、工作目录和环境变量和保存的一样（不管状态）：是 0，不是 1，查不清 8。
-  # $2 = 已经取到的 pm2 jlist
-  if [ $# -ge 2 ]; then printf '%s' "$2"; else pm2 jlist 2>/dev/null; fi \
-    | helper same "$NAME" "$1" "$STATE_DIR/env.json" "$OLD_EXEC" "$OLD_CWD" 2>/dev/null
+pm2_same() {  # PM2 里的 $NAME 是 bash -c $1、工作目录和环境变量和保存的一样（不管状态）：是 0，确定不是 9，
+  # 其他（查不清、辅助程序自己出错）都不能当成「不是」。$2 = 已经取到的 pm2 jlist
+  local jl
+  if [ $# -ge 2 ]; then jl="$2"; else jl="$(pm2 jlist 2>/dev/null)" || return 8; fi
+  printf '%s' "$jl" | helper same "$NAME" "$1" "$STATE_DIR/env.json" "$OLD_EXEC" "$OLD_CWD" 2>/dev/null
+}
+
+path_state() {  # $1 在 0、确定不在 9、查不了 8（辅助程序自己出错也算查不了）
+  helper exists "$1" 2>/dev/null; case $? in 0) return 0 ;; 9) return 9 ;; *) return 8 ;; esac
 }
 
 children() {  # 打印 $1 的子进程 pid；$1 已经不在了、pgrep 出错（不是「没有」）就返回 1
@@ -194,7 +199,11 @@ verify() {  # $1 = 期望的 bash -c 命令；$2 = 期望的子进程个数
 STATE_FILES="ready no_rollback state.sh env.json baseline.json jlist.json switch.log"
 clean_state() {  # 删恢复信息目录：只删本脚本建的（有归属标记、只有认得的文件），归属标记最后删
   local f name
-  [ -e "$STATE_DIR" ] || [ -L "$STATE_DIR" ] || return 0
+  path_state "$STATE_DIR"; case $? in
+    9) return 0 ;;
+    0) ;;
+    *) say "✗ 查不了 ${STATE_DIR}（读盘出错之类），不动它"; return 1 ;;
+  esac
   [ -d "$STATE_DIR" ] && [ ! -L "$STATE_DIR" ] || { say "✗ ${STATE_DIR} 不是目录（或是软链接），不动它"; return 1; }
   [ "$(cat "$STATE_DIR/.owner" 2>/dev/null)" = "$OWNER_MARK" ] \
     || { say "✗ ${STATE_DIR} 不是本脚本建的，不删"; return 1; }
@@ -227,7 +236,7 @@ recreate() {  # 删掉 PM2 里的 ${NAME}、确认记录没了、等端口空出
     jl="$(pm2 jlist 2>/dev/null)" || { say "pm2 start 报错，PM2 也查不了，不再重来"; return 1; }
     pm2_same "$2" "$jl"; rc=$?
     [ $rc -eq 0 ] && { say "pm2 start 报错，但进程已经建好了，接着验收"; return 0; }
-    [ $rc -eq 1 ] || { say "pm2 start 报错，PM2 的状态查不清，不再重来"; return 1; }
+    [ $rc -eq 9 ] || { say "pm2 start 报错，PM2 的状态查不清，不再重来"; return 1; }
   done
   return 1
 }
@@ -251,7 +260,7 @@ fail() {
     if [ $rc -eq 0 ]; then
       say "  PM2 里的 $NAME 已经是新命令、环境变量和切换前一样：排除故障后 pm2 restart ${NAME}，确认正常再 pm2 save、$0 done"
     else
-      if [ $rc -eq 1 ]; then
+      if [ $rc -eq 9 ]; then
         say "  PM2 里的 $NAME 不在、或者命令和环境变量不是预期的。"
       else
         say "  PM2 现在查不清。等 pm2 list 能用了先核对 ${NAME}：已经是新命令、环境变量也对，就排除故障后 pm2 restart ${NAME}，"
@@ -284,17 +293,21 @@ on_signal() {
 
 # ---- done / restore ----
 if [ "$MODE" = done ]; then
-  if [ ! -e "$STATE_DIR" ] && [ ! -L "$STATE_DIR" ]; then echo "[切换] 没有恢复信息，不用清理"; exit 0; fi
+  path_state "$STATE_DIR"; case $? in
+    9) echo "[切换] 没有恢复信息，不用清理"; exit 0 ;;
+    0) ;;
+    *) echo "查不了 ${STATE_DIR}（读盘出错之类），没有清理" >&2; exit 3 ;;
+  esac
   clean_state || exit 3
   echo "[切换] 已删除恢复信息 $STATE_DIR"
   exit 0
 fi
 if [ "$MODE" = restore ]; then
-  helper exists "$STATE_DIR/ready" 2>/dev/null; rc=$?
-  [ $rc -eq 0 ] || { echo "没有可用的恢复信息（$STATE_DIR/ready 不存在或查不了）" >&2; exit 3; }
+  path_state "$STATE_DIR/ready" && [ -f "$STATE_DIR/ready" ] && [ ! -L "$STATE_DIR/ready" ] \
+    || { echo "没有可用的恢复信息（$STATE_DIR/ready 不在、不是普通文件或者查不了）" >&2; exit 3; }
   # 应急切换（no_rollback，或者没有基线）退回旧命令没有用；恢复信息查不清也不动
   out="$(helper rollbackable "$STATE_DIR" 2>&1)"; rc=$?
-  if [ $rc -eq 1 ]; then
+  if [ $rc -eq 9 ]; then
     echo "${out#\[切换\] ✗ }：restore 退回它没有用，没有动进程。现在的进程确认正常后 pm2 save，再运行 $0 done" >&2
     exit 3
   elif [ $rc -ne 0 ]; then
@@ -304,7 +317,9 @@ if [ "$MODE" = restore ]; then
   # 删当前进程之前：恢复信息完整、旧命令现在还能启动
   out="$(helper runnable "$STATE_DIR" "$PM2_BIN" 2>&1)" || { echo "${out#\[切换\] }（没有动进程）" >&2; exit 3; }
   LOG="$STATE_DIR/switch.log"
-  . "$STATE_DIR/state.sh"   # 进程名、端口、PM2 目录都用切换时保存的
+  # 进程名、端口、PM2 目录都用切换时保存的（刚查过，这里再读不了就不动进程）
+  . "$STATE_DIR/state.sh" && [ -n "${SAVED_PM2_HOME:-}" ] && [ -n "${OLD_ARGS[1]:-}" ] \
+    || { echo "读不了 $STATE_DIR/state.sh（没有动进程）" >&2; exit 3; }
   export PM2_HOME="$SAVED_PM2_HOME"
   pm2 ping >/dev/null 2>&1 || { echo "PM2 守护进程连不上（${PM2_HOME}）" >&2; exit 3; }
   if restore_old; then
@@ -317,7 +332,7 @@ if [ "$MODE" = restore ]; then
 fi
 
 # ---- 切换 ----
-helper exists "$STATE_DIR/ready" 2>/dev/null; rc=$?
+path_state "$STATE_DIR/ready"; rc=$?
 if [ $rc -eq 0 ]; then
   if helper rollbackable "$STATE_DIR" >/dev/null 2>&1; then
     echo "$STATE_DIR 里有上次切换的恢复信息：先确认后运行 $0 done，或者用 $0 restore 退回" >&2
@@ -325,7 +340,7 @@ if [ $rc -eq 0 ]; then
     echo "$STATE_DIR 里有上次切换的恢复信息（应急切换没有可退的旧命令，或者查不清）：现在的进程确认正常、pm2 save 之后运行 $0 done" >&2
   fi
   exit 3
-elif [ $rc -ne 1 ]; then
+elif [ $rc -ne 9 ]; then
   echo "查不了 $STATE_DIR/ready（读盘出错之类），什么都没改" >&2
   exit 3
 fi
@@ -350,7 +365,7 @@ out="$(helper capture "$NAME" "$STATE_DIR/jlist.json" "$APP_DIR" "$STATE_DIR" "$
 rm -f "$STATE_DIR/jlist.json"
 [ $rc -eq 0 ] || precheck_fail "${out#\[切换\] ✗ }"
 say "$out"
-. "$STATE_DIR/state.sh"
+. "$STATE_DIR/state.sh" && [ -n "${OLD_EXEC:-}" ] && [ -n "${OLD_ARGS[1]:-}" ] || precheck_fail "读不了刚写的 $STATE_DIR/state.sh"
 say "旧命令：${OLD_ARGS[1]}"
 [ "${OLD_ARGS[1]}" != "$NEW_CMD" ] || precheck_fail "现在就是这个启动命令"
 pm2 ping >/dev/null 2>&1 || precheck_fail "PM2 守护进程连不上（${PM2_HOME}）"

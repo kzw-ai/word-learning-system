@@ -550,8 +550,8 @@ class TestUnclearIsNotBroken:
             monkeypatch.setattr(sys, 'stdin', io.StringIO(stdin))
             return helper.main(argv)
         assert run(json.dumps([proc(tmp_path)])) == 0
-        assert run(json.dumps([proc(tmp_path, args=['-c', 'exec other'])])) == 1
-        assert run(json.dumps([])) == 1  # 确定没有
+        assert run(json.dumps([proc(tmp_path, args=['-c', 'exec other'])])) == helper.NO
+        assert run(json.dumps([])) == helper.NO  # 确定没有
         assert run('') == helper.UNCLEAR
         assert run('{"truncated": ') == helper.UNCLEAR
         assert run('[1, 2]') == helper.UNCLEAR
@@ -572,9 +572,10 @@ class TestRound49:
             monkeypatch.setattr(sys, 'stdin', io.StringIO(stdin))
             return helper.main(argv)
         assert run(json.dumps([{'pm2_env': {}}])) == helper.UNCLEAR  # 没有 name
-        bad_env = proc(tmp_path)
-        bad_env['pm2_env']['env'] = ['not', 'a', 'dict']
-        assert run(json.dumps([bad_env])) == helper.UNCLEAR
+        for odd in (['not', 'a', 'dict'], [], '', 0, False):
+            bad_env = proc(tmp_path)
+            bad_env['pm2_env']['env'] = odd
+            assert run(json.dumps([bad_env])) == helper.UNCLEAR, odd
         env_path.write_text('[]')  # env.json 不是对象
         assert run(json.dumps([proc(tmp_path)])) == helper.UNCLEAR
 
@@ -587,6 +588,7 @@ class TestRound49:
         assert run('[]') == 0
         assert run('[{"name": "learn-frontend", "pm2_env": {}}]') == 0
         assert run('{}') == helper.UNCLEAR  # 不是列表：不能算「没有了」
+        assert run('[{"name": "learn-frontend", "pm2_env": {"env": []}}]') == helper.UNCLEAR
         assert run('[{}]') == helper.UNCLEAR
         assert run('') == helper.UNCLEAR
 
@@ -594,7 +596,7 @@ class TestRound49:
         import errno
         (tmp_path / 'ready').write_text('')
         assert helper.main(['h', 'exists', str(tmp_path / 'ready')]) == 0
-        assert helper.main(['h', 'exists', str(tmp_path / 'nope')]) == 1
+        assert helper.main(['h', 'exists', str(tmp_path / 'nope')]) == helper.NO
 
         def eio(path):
             raise OSError(errno.EIO, 'Input/output error')
@@ -606,9 +608,14 @@ class TestRound49:
         (tmp_path / 'baseline.json').write_text(json.dumps(base))
         assert helper.main(['h', 'rollbackable', str(tmp_path)]) == 0
         (tmp_path / 'no_rollback').write_text('')  # 空的也算：看在不在
-        assert helper.main(['h', 'rollbackable', str(tmp_path)]) == 1
+        assert helper.main(['h', 'rollbackable', str(tmp_path)]) == helper.NO
+        (tmp_path / 'no_rollback').unlink()
+        os.mkfifo(tmp_path / 'no_rollback')  # 不能去读（没有写入的一方会一直卡住）
+        assert helper.main(['h', 'rollbackable', str(tmp_path)]) == helper.NO
         (tmp_path / 'no_rollback').unlink()
         (tmp_path / 'baseline.json').write_text('{}')  # 以前版本应急切换留下的
-        assert helper.main(['h', 'rollbackable', str(tmp_path)]) == 1
+        assert helper.main(['h', 'rollbackable', str(tmp_path)]) == helper.NO
+        (tmp_path / 'baseline.json').write_text('[]')  # 格式不对：查不清，不说「能退回」
+        assert helper.main(['h', 'rollbackable', str(tmp_path)]) == helper.UNCLEAR
         (tmp_path / 'baseline.json').unlink()  # 查不清
         assert helper.main(['h', 'rollbackable', str(tmp_path)]) == helper.UNCLEAR
