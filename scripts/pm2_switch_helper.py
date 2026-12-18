@@ -7,8 +7,11 @@
         取出旧进程的启动命令和环境变量：OUT_DIR/state.sh（命令、进程名、端口等，不含密钥）、env.json（环境变量）。
         unhealthy：旧进程不在线也照取（应急退回）
     validate STATE_DIR                   恢复信息齐全、格式对（删旧进程之前、restore 删进程之前查）
-    runnable STATE_DIR PM2               恢复信息里的旧命令现在还能启动：bash、工作目录、命令里的程序和入口文件都在，
-                                         按保存的 PATH 找得到 PM2 要的解释器
+    runnable STATE_DIR PM2 [env-only]    恢复信息里的旧命令现在还能启动：bash、命令里的程序（用保存的环境跑 --version）、
+                                         工作目录和入口文件都在，用保存的环境运行得了 pm2（ping）。
+                                         env-only：只查恢复信息和 pm2（应急切换时旧程序可能已经没了）
+    knowncmd COMMAND CHILDREN            新命令是认得的写法、子进程数对（下次还能用本脚本切换）
+    absent NAME                          （stdin 是 pm2 jlist）PM2 里已经没有名为 NAME 的进程
     start PM2 NAME EXEC CWD ENV_JSON -- ARGS...
         用 ENV_JSON 里的环境变量（只用它们，不带当前 shell 的；另加当前的 PM2_HOME）执行 pm2 start；
         值不出现在任何命令行参数里
@@ -27,6 +30,7 @@ import os
 import re
 import shlex
 import shutil
+import signal
 import socket
 import subprocess
 import sys
@@ -159,24 +163,46 @@ def validate(state_dir):
     with open(os.path.join(state_dir, 'baseline.json'), encoding='utf-8') as f:
         b = json.load(f)
     complete = (isinstance(b, dict) and set(b) == {'totalWords', 'totalUsers', 'words_sha256', 'test_word'}
-                and all(isinstance(b[k], int) for k in ('totalWords', 'totalUsers', 'test_word'))
+                and all(type(b[k]) is int for k in ('totalWords', 'totalUsers', 'test_word'))
                 and isinstance(b['words_sha256'], str) and re.fullmatch(r'[0-9a-f]{64}', b['words_sha256']))
     if b != {} and not complete:
         raise Problem('baseline.json 不完整或不对')
     return fields
 
 
-def runnable(state_dir, pm2):
-    """恢复信息里的旧命令现在还能启动（restore 删进程之前、切换删旧进程之前都查）"""
+def runs(argv, env, new_session=False):
+    """用给定的环境运行一下，30 秒内正常退出才算能用"""
+    try:
+        return subprocess.run(argv, env=env, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
+                              timeout=30, start_new_session=new_session).returncode == 0
+    except (OSError, subprocess.TimeoutExpired):
+        return False
+
+
+def runnable(state_dir, pm2, env_only=False):
+    """恢复信息里的旧命令现在还能启动（restore 删进程之前、切换删旧进程之前都查）。
+    env_only：只查恢复信息和 pm2（应急切换时旧程序可能已经没了，失败时也就恢复不了）"""
     fields = validate(state_dir)
+    env_path = os.path.join(state_dir, 'env.json')
+    startable(pm2, env_path)
+    env = start_env(env_path)
+    if not runs([pm2, 'ping'], env, new_session=True):
+        raise Problem(f'用保存的环境运行不了 {pm2} ping')
+    if env_only:
+        return
     program, _, files = parse_command(fields['OLD_ARGS'][1])
-    problems = [path for path in (fields['OLD_EXEC'], program) if not os.access(path, os.X_OK)]
+    problems = [path for path in (fields['OLD_EXEC'], program)
+                if not (os.path.isfile(path) and os.access(path, os.X_OK) and runs([path, '--version'], env))]
     if not os.path.isdir(fields['OLD_CWD']):
         problems.append(fields['OLD_CWD'])
     problems += [name for name in files if not os.path.isfile(os.path.join(fields['OLD_CWD'], name))]
     if problems:
-        raise Problem(f'旧命令现在启动不了，找不到：{problems}')
-    startable(pm2, os.path.join(state_dir, 'env.json'))
+        raise Problem(f'旧命令现在启动不了，这些不在或运行不了：{problems}')
+
+
+def absent(procs, name):
+    if any(p.get('name') == name for p in procs):
+        raise Problem(f'PM2 里还有 {name}')
 
 
 def start_env(env_path):
@@ -205,8 +231,11 @@ def startable(pm2, env_path):
 def start(pm2, name, exec_path, cwd, env_path, args):
     env = start_env(env_path)
     # 新会话：pm2（Node）会把继承来的「忽略信号」重置，放在终端的前台进程组外面，Ctrl-C 打不断它
-    run = subprocess.run([pm2, 'start', exec_path, '--name', name, '--cwd', cwd, '--', *args],
-                         env=env, stdout=subprocess.DEVNULL, start_new_session=True)
+    try:
+        run = subprocess.run([pm2, 'start', exec_path, '--name', name, '--cwd', cwd, '--', *args],
+                             env=env, stdout=subprocess.DEVNULL, start_new_session=True, timeout=120)
+    except subprocess.TimeoutExpired:
+        raise Problem('pm2 start 两分钟没返回')
     if run.returncode != 0:
         raise Problem(f'pm2 start 失败（退出码 {run.returncode}）')
 
@@ -255,7 +284,9 @@ class Budget:
 def fetch(base, path, budget):
     try:
         with OPENER.open(base + path, timeout=budget.left()) as r:
-            return r.read()
+            body = r.read()
+        budget.left()  # 读完已经过了时限，也算没响应
+        return body
     except urllib.error.HTTPError as err:
         raise Problem(f'{path} 返回 {err.code}')
     except (urllib.error.URLError, socket.timeout, ConnectionError) as err:
@@ -334,8 +365,13 @@ def write_private(path, text):
         raise WriteFailed(f'写不了 {path}：{err}')
 
 
+def on_alarm(signum, frame):
+    raise NotResponding('整次验收超过时限')
+
+
 def main(argv):
     cmd, args = argv[1], argv[2:]
+    signal.signal(signal.SIGALRM, on_alarm)  # 验收的硬时限：接口一点点往外吐数据时，单次读取的超时管不住总时间
     try:
         if cmd == 'capture':
             name, jlist, app_dir, out_dir, base = args[:5]
@@ -348,7 +384,14 @@ def main(argv):
         elif cmd == 'validate':
             validate(args[0])
         elif cmd == 'runnable':
-            runnable(*args)
+            state_dir, pm2, *mode = args
+            runnable(state_dir, pm2, env_only=mode == ['env-only'])
+        elif cmd == 'knowncmd':
+            command, children = args
+            if expected_children(command) != int(children):
+                raise Problem(f'新命令不是认得的写法：{command}')
+        elif cmd == 'absent':
+            absent(json.load(sys.stdin), args[0])
         elif cmd == 'start':
             pm2, name, exec_path, cwd, env_path, dashes, *rest = args
             if dashes != '--':
@@ -356,13 +399,18 @@ def main(argv):
             start(pm2, name, exec_path, cwd, env_path, rest)
         elif cmd == 'baseline':
             base, out = args
+            signal.alarm(70)
             b = baseline(base, Budget(60))
+            signal.alarm(0)
             write_private(out, json.dumps(b))
             print(f'基线：词 {b["totalWords"]}，用户 {b["totalUsers"]}，验收用词 {b["test_word"]}')
         elif cmd == 'check':
             base, base_path, seconds = args
             with open(base_path, encoding='utf-8') as f:
-                note = check(base, json.load(f), Budget(int(seconds)))
+                base_line = json.load(f)
+            signal.alarm(int(seconds) + 2)
+            note = check(base, base_line, Budget(int(seconds)))
+            signal.alarm(0)
             if note:
                 print(f'[切换] 注意：{note}', file=sys.stderr)
         elif cmd == 'pm2':

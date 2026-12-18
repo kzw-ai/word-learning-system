@@ -118,6 +118,10 @@ class TestValidateAndStart:
         with pytest.raises(helper.Problem, match='baseline.json'):
             helper.validate(str(tmp_path))
         (tmp_path / 'baseline.json').write_text(json.dumps(
+            {'totalWords': 3, 'totalUsers': 5, 'words_sha256': 'a' * 64, 'test_word': True}))
+        with pytest.raises(helper.Problem, match='baseline.json'):
+            helper.validate(str(tmp_path))
+        (tmp_path / 'baseline.json').write_text(json.dumps(
             {'totalWords': 3, 'totalUsers': 5, 'words_sha256': 'a' * 64, 'test_word': 3}))
         helper.validate(str(tmp_path))
         state = (tmp_path / 'state.sh').read_text()
@@ -140,14 +144,28 @@ class TestValidateAndStart:
         monkeypatch.setenv('PM2_HOME', '/root/.pm2')
         pm2 = tmp_path / 'pm2'
         pm2.write_text('#!/usr/bin/env sh\n')
+        pm2.chmod(0o755)
         helper.runnable(str(tmp_path), str(pm2))
         (tmp_path / 'app_phase.py').unlink()
         with pytest.raises(helper.Problem, match='app_phase.py'):
             helper.runnable(str(tmp_path), str(pm2))
+        helper.runnable(str(tmp_path), str(pm2), env_only=True)  # 应急切换：旧程序不全也放行
         (tmp_path / 'app_phase.py').write_text('')
-        python.chmod(0o644)
+        python.write_text('#!/no/such/interpreter\n')  # 文件在、有执行权限，但运行不了
         with pytest.raises(helper.Problem, match='python'):
             helper.runnable(str(tmp_path), str(pm2))
+        python.write_text('#!/bin/sh\n')
+        pm2.write_text('#!/usr/bin/env sh\nexit 1\n')  # pm2 用保存的环境跑不起来
+        with pytest.raises(helper.Problem, match='ping'):
+            helper.runnable(str(tmp_path), str(pm2), env_only=True)
+
+    def test_absent_and_known_command(self, tmp_path):
+        helper.absent([proc(tmp_path)], 'other')
+        with pytest.raises(helper.Problem):
+            helper.absent([proc(tmp_path)], NAME)
+        assert helper.main(['h', 'knowncmd', 'exec /v/bin/gunicorn -c gunicorn.conf.py app_phase:app', '1']) == 0
+        assert helper.main(['h', 'knowncmd', 'exec /v w/bin/gunicorn -c gunicorn.conf.py app_phase:app', '1']) == 1
+        assert helper.main(['h', 'knowncmd', 'exec /v/bin/python app_phase.py', '1']) == 1
 
     def test_start_passes_exactly_the_saved_environment(self, tmp_path, monkeypatch):
         """pm2 拿到的环境变量只有保存的那些（加上 PM2_HOME），值不出现在命令行参数里"""
