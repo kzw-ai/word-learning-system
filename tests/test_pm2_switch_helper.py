@@ -557,3 +557,58 @@ class TestUnclearIsNotBroken:
         assert run('[1, 2]') == helper.UNCLEAR
         env_path.unlink()
         assert run(json.dumps([proc(tmp_path)])) == helper.UNCLEAR
+
+
+class TestRound49:
+    """jlist 结构不对、恢复信息查不清：都不能当成「确定」去删进程或退回"""
+
+    def test_same_with_odd_structures_is_unclear(self, tmp_path, monkeypatch):
+        import io
+        env_path = tmp_path / 'env.json'
+        env_path.write_text(json.dumps(helper.app_env(proc(tmp_path)['pm2_env'], NAME)))
+        argv = ['h', 'same', NAME, '/venv/bin/python app_phase.py', str(env_path), '/usr/bin/bash', str(tmp_path)]
+
+        def run(stdin):
+            monkeypatch.setattr(sys, 'stdin', io.StringIO(stdin))
+            return helper.main(argv)
+        assert run(json.dumps([{'pm2_env': {}}])) == helper.UNCLEAR  # 没有 name
+        bad_env = proc(tmp_path)
+        bad_env['pm2_env']['env'] = ['not', 'a', 'dict']
+        assert run(json.dumps([bad_env])) == helper.UNCLEAR
+        env_path.write_text('[]')  # env.json 不是对象
+        assert run(json.dumps([proc(tmp_path)])) == helper.UNCLEAR
+
+    def test_absent_needs_a_real_process_list(self, monkeypatch):
+        import io
+
+        def run(stdin):
+            monkeypatch.setattr(sys, 'stdin', io.StringIO(stdin))
+            return helper.main(['h', 'absent', NAME])
+        assert run('[]') == 0
+        assert run('[{"name": "learn-frontend", "pm2_env": {}}]') == 0
+        assert run('{}') == helper.UNCLEAR  # 不是列表：不能算「没有了」
+        assert run('[{}]') == helper.UNCLEAR
+        assert run('') == helper.UNCLEAR
+
+    def test_exists(self, tmp_path, monkeypatch):
+        import errno
+        (tmp_path / 'ready').write_text('')
+        assert helper.main(['h', 'exists', str(tmp_path / 'ready')]) == 0
+        assert helper.main(['h', 'exists', str(tmp_path / 'nope')]) == 1
+
+        def eio(path):
+            raise OSError(errno.EIO, 'Input/output error')
+        monkeypatch.setattr(helper.os, 'lstat', eio)
+        assert helper.main(['h', 'exists', str(tmp_path / 'ready')]) == helper.UNCLEAR
+
+    def test_rollbackable(self, tmp_path, monkeypatch):
+        base = {'totalWords': 3, 'totalUsers': 5, 'words_sha256': 'a' * 64, 'test_word': 3}
+        (tmp_path / 'baseline.json').write_text(json.dumps(base))
+        assert helper.main(['h', 'rollbackable', str(tmp_path)]) == 0
+        (tmp_path / 'no_rollback').write_text('')  # 空的也算：看在不在
+        assert helper.main(['h', 'rollbackable', str(tmp_path)]) == 1
+        (tmp_path / 'no_rollback').unlink()
+        (tmp_path / 'baseline.json').write_text('{}')  # 以前版本应急切换留下的
+        assert helper.main(['h', 'rollbackable', str(tmp_path)]) == 1
+        (tmp_path / 'baseline.json').unlink()  # 查不清
+        assert helper.main(['h', 'rollbackable', str(tmp_path)]) == helper.UNCLEAR

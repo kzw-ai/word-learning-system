@@ -14,7 +14,10 @@
                                          env-only：不查旧命令里的程序和入口文件（旧进程本来就坏了，不会退回它）
     newprog STATE_DIR PROGRAM            用旧进程的环境变量运行得了 PROGRAM --version（30 秒内）
     knowncmd COMMAND CHILDREN            新命令是认得的写法、子进程数对（下次还能用本脚本切换）
-    absent NAME                          （stdin 是 pm2 jlist）PM2 里已经没有名为 NAME 的进程
+    absent NAME                          （stdin 是 pm2 jlist）PM2 里已经没有名为 NAME 的进程（jlist 格式不对是 8）
+    exists PATH                          PATH 在 0，确定不在 1，查不了（EIO 之类）8
+    rollbackable STATE_DIR               restore 能退回旧命令 0；应急切换（有 no_rollback，或者没有基线）1；
+                                         恢复信息查不清 8
     same NAME COMMAND ENV_JSON EXEC CWD  （stdin 是 pm2 jlist）PM2 里正好一个 NAME，是 EXEC -c COMMAND、工作目录 CWD、
                                          环境变量和 ENV_JSON 一样（不管状态；pm2 start 报错时看进程到底建好没有）。
                                          是 0，确定不是 1，查不清（jlist 解析不了、读不了 ENV_JSON）8
@@ -274,9 +277,49 @@ def newprog(state_dir, program):
         raise Problem(f'用旧进程的环境变量运行不了 {program} --version')
 
 
+def proc_list(procs):
+    """pm2 jlist 的内容：每项有字符串 name、对象 pm2_env（其中 env 是对象或没有）；不是这样就查不清"""
+    ok = isinstance(procs, list) and all(
+        isinstance(p, dict) and isinstance(p.get('name'), str) and isinstance(p.get('pm2_env'), dict)
+        and isinstance(p['pm2_env'].get('env') or {}, dict) for p in procs)
+    if not ok:
+        raise Unclear('pm2 jlist 的内容不是预期的格式')
+    return procs
+
+
 def absent(procs, name):
-    if any(p.get('name') == name for p in procs):
+    if any(p.get('name') == name for p in proc_list(procs)):
         raise Problem(f'PM2 里还有 {name}')
+
+
+def exists(path):
+    """在返回 True、确定不在返回 False，查不了抛 Unclear"""
+    try:
+        os.lstat(path)
+        return True
+    except (FileNotFoundError, NotADirectoryError):
+        return False
+    except OSError as err:
+        raise Unclear(f'查不了 {path}：{err}')
+
+
+def rollbackable(state_dir):
+    """restore 能不能退回旧命令：应急切换（切换前的进程本来就坏了或程序已经没了）不能；查不清也不能"""
+    marker = os.path.join(state_dir, 'no_rollback')
+    if exists(marker):  # 看文件在不在，内容只用来说明原因
+        try:
+            with open(marker, encoding='utf-8') as f:
+                reason = f.read().strip()
+        except OSError:
+            reason = ''
+        raise Problem(f'上次是应急切换，切换前的进程本来就坏了或程序已经没了（{reason or "原因没读出来"}）')
+    try:
+        with open(os.path.join(state_dir, 'baseline.json'), encoding='utf-8') as f:
+            b = json.load(f)
+    except (OSError, ValueError) as err:
+        raise Unclear(f'读不了 baseline.json：{err}')
+    if b == {}:  # 只有旧进程验收不过的应急切换才没有基线（以前版本的脚本没写 no_rollback）
+        raise Problem('上次是应急切换，切换前旧进程验收不过（没有基线）')
 
 
 def start_env(env_path, pm2_home):
@@ -524,19 +567,30 @@ def run_command(cmd, args):
             if expected_children(command) != int(children):
                 raise Problem(f'新命令不是认得的写法：{command}')
         elif cmd == 'absent':
-            absent(json.load(sys.stdin), args[0])
+            try:
+                procs = json.load(sys.stdin)
+            except ValueError as err:
+                raise Unclear(f'pm2 jlist 解析不了：{err}')
+            absent(procs, args[0])
+        elif cmd == 'exists':
+            if not exists(args[0]):
+                return 1
+        elif cmd == 'rollbackable':
+            rollbackable(args[0])
         elif cmd == 'same':
             name, command, env_path, exec_path, cwd = args
             try:
-                procs = json.load(sys.stdin)
+                procs = proc_list(json.load(sys.stdin))
                 with open(env_path, encoding='utf-8') as f:
                     expected = json.load(f)
             except (OSError, ValueError) as err:
                 raise Unclear(f'查不清：{err}')
-            if not (isinstance(procs, list) and all(isinstance(p, dict) and isinstance(p.get('pm2_env'), dict)
-                                                    for p in procs)):
-                raise Unclear('pm2 jlist 的内容不是预期的格式')
-            same(procs, name, command, expected, exec_path, cwd)
+            if not (isinstance(expected, dict) and all(isinstance(v, str) for v in expected.values())):
+                raise Unclear(f'{env_path} 不是预期的格式')
+            try:
+                same(procs, name, command, expected, exec_path, cwd)
+            except (KeyError, TypeError, AttributeError) as err:  # 比较不下去：不能当成「确定不是」
+                raise Unclear(f'查不清：{err!r}')
         elif cmd == 'newprog':
             newprog(*args)
         elif cmd == 'start':

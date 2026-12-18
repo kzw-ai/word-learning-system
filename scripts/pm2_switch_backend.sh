@@ -247,11 +247,17 @@ fail() {
   if [ -n "$NO_ROLLBACK" ]; then
     say "✗ 没有可退的旧命令，不自动恢复，PM2 里的进程保持现在的样子（pm2 list、pm2 logs $NAME 查看）。"
     say "  恢复信息留在 ${STATE_DIR}（env.json 是切换前的环境变量，内含密钥），先别运行 done。"
-    if pm2_same "$NEW_CMD"; then
+    pm2_same "$NEW_CMD"; rc=$?
+    if [ $rc -eq 0 ]; then
       say "  PM2 里的 $NAME 已经是新命令、环境变量和切换前一样：排除故障后 pm2 restart ${NAME}，确认正常再 pm2 save、$0 done"
     else
-      say "  PM2 里的 $NAME 不在、或者命令和环境变量不是预期的。排除故障、确认 PM2 里没有 $NAME（有就 pm2 delete）之后，"
-      say "  用保存的环境变量重建（密钥不经过命令行）："
+      if [ $rc -eq 1 ]; then
+        say "  PM2 里的 $NAME 不在、或者命令和环境变量不是预期的。"
+      else
+        say "  PM2 现在查不清。等 pm2 list 能用了先核对 ${NAME}：已经是新命令、环境变量也对，就排除故障后 pm2 restart ${NAME}，"
+        say "  确认正常再 pm2 save、$0 done。不在或者不对的话："
+      fi
+      say "  排除故障、确认 PM2 里没有 $NAME（有就 pm2 delete）之后，用保存的环境变量重建（密钥不经过命令行）："
       say "    $(printf 'PM2_HOME=%q python3 %q start %q %q %q %q %q -- -c %q' "$PM2_HOME" "$HELPER" "$PM2_BIN" \
         "$NAME" "$OLD_EXEC" "$OLD_CWD" "$STATE_DIR/env.json" "$NEW_CMD")"
       say "  再看 pm2 list、${BASE}/api/stats，正常了 pm2 save、$0 done"
@@ -284,13 +290,15 @@ if [ "$MODE" = done ]; then
   exit 0
 fi
 if [ "$MODE" = restore ]; then
-  [ -f "$STATE_DIR/ready" ] || { echo "没有可用的恢复信息（$STATE_DIR/ready 不存在）" >&2; exit 3; }
-  reason="$(cat "$STATE_DIR/no_rollback" 2>/dev/null)"
-  # 没有基线（{}）只会出现在旧进程验收不过的应急切换里（以前版本的脚本没写 no_rollback）
-  [ -n "$reason" ] || [ "$(tr -d ' \n' < "$STATE_DIR/baseline.json" 2>/dev/null)" != '{}' ] || reason="切换前旧进程验收不过"
-  if [ -n "$reason" ]; then
-    echo "上次是应急切换，切换前的进程本来就坏了或程序已经没了（${reason}），" \
-      "restore 退回它没有用，没有动进程。现在的进程确认正常后 pm2 save，再运行 $0 done" >&2
+  helper exists "$STATE_DIR/ready" 2>/dev/null; rc=$?
+  [ $rc -eq 0 ] || { echo "没有可用的恢复信息（$STATE_DIR/ready 不存在或查不了）" >&2; exit 3; }
+  # 应急切换（no_rollback，或者没有基线）退回旧命令没有用；恢复信息查不清也不动
+  out="$(helper rollbackable "$STATE_DIR" 2>&1)"; rc=$?
+  if [ $rc -eq 1 ]; then
+    echo "${out#\[切换\] ✗ }：restore 退回它没有用，没有动进程。现在的进程确认正常后 pm2 save，再运行 $0 done" >&2
+    exit 3
+  elif [ $rc -ne 0 ]; then
+    echo "${out#\[切换\] ✗ }（没有动进程）" >&2
     exit 3
   fi
   # 删当前进程之前：恢复信息完整、旧命令现在还能启动
@@ -309,15 +317,19 @@ if [ "$MODE" = restore ]; then
 fi
 
 # ---- 切换 ----
-if [ -e "$STATE_DIR/ready" ]; then
-  if [ -e "$STATE_DIR/no_rollback" ]; then
-    echo "$STATE_DIR 里有上次应急切换的恢复信息（没有可退的旧命令）：现在的进程确认正常、pm2 save 之后运行 $0 done" >&2
-  else
+helper exists "$STATE_DIR/ready" 2>/dev/null; rc=$?
+if [ $rc -eq 0 ]; then
+  if helper rollbackable "$STATE_DIR" >/dev/null 2>&1; then
     echo "$STATE_DIR 里有上次切换的恢复信息：先确认后运行 $0 done，或者用 $0 restore 退回" >&2
+  else
+    echo "$STATE_DIR 里有上次切换的恢复信息（应急切换没有可退的旧命令，或者查不清）：现在的进程确认正常、pm2 save 之后运行 $0 done" >&2
   fi
   exit 3
+elif [ $rc -ne 1 ]; then
+  echo "查不了 $STATE_DIR/ready（读盘出错之类），什么都没改" >&2
+  exit 3
 fi
-if [ -e "$STATE_DIR" ]; then  # 没有 ready 标记：上次准备到一半就停了，还没动进程
+if [ -e "$STATE_DIR" ]; then  # ready 确定不在：上次准备到一半就停了，还没动进程
   clean_state 2>/dev/null || { echo "$STATE_DIR 已经存在、又不是本脚本留下的，换个 LEARN_BACKEND_SWITCH_STATE" >&2; exit 3; }
 fi
 mkdir "$STATE_DIR" && echo "$OWNER_MARK" > "$STATE_DIR/.owner" || { echo "建不了 $STATE_DIR" >&2; exit 3; }
