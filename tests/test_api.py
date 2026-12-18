@@ -19,36 +19,57 @@ PROJECT_ROOT = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(PROJECT_ROOT))
 
 
-@pytest.fixture(scope='session')
+@pytest.fixture(scope='session', autouse=True)
 def app(tmp_path_factory):
     """
     把数据库指向临时文件后再导入 app_phase。
 
     WORDS_DB_PATH 必须在导入前设置——SQLAlchemy 在模块导入时
-    就绑定了数据库 URI，事后改配置不会生效。
+    就绑定了数据库 URI，事后改配置不会生效。自动用于本文件的每项测试：
+    单独跑某一项（IDE 里点、-k 筛选）时它也先于测试里的 import app_phase 执行，
+    否则导入会对项目目录下的开发库跑一遍启动初始化。
     """
-    db_file = str(tmp_path_factory.mktemp('api-db') / 'words_extended.db')
-    os.environ['WORDS_DB_PATH'] = db_file
-    # 启动时会导入 data/learning_materials 下作者审核过的批次和音频清单：测试库不要它们
-    os.environ['HSK4_BATCH_DIR'] = str(tmp_path_factory.mktemp('hsk4-batches'))
-    os.environ['HSK3_BATCH_DIR'] = str(tmp_path_factory.mktemp('hsk3-batches'))
-    os.environ['AUDIO_MANIFEST'] = str(tmp_path_factory.mktemp('audio') / '论文词库.json')
+    # 调用 pytest 前的值：不管 fixture 中途失败还是正常结束都原样恢复（生成器在 yield 前出错不会走 yield 之后的代码）
+    path_keys = ('WORDS_DB_PATH', 'HSK4_BATCH_DIR', 'HSK3_BATCH_DIR', 'AUDIO_MANIFEST')
+    flask_keys = ('FLASK_DEBUG', 'FLASK_ENV')
+    saved = {key: os.environ.get(key) for key in path_keys + flask_keys}
 
-    # 导入即触发 initialize_database()：建表 + 种子词汇/易混淆词 + 测试数据
-    import app_phase as mod
+    def restore(keys):
+        for key in keys:
+            if saved[key] is None:
+                os.environ.pop(key, None)
+            else:
+                os.environ[key] = saved[key]
 
-    assert db_file in mod.app.config['SQLALCHEMY_DATABASE_URI'], \
-        'app_phase 在设置 WORDS_DB_PATH 之前已被导入，测试会污染真实数据库'
-    mod.app.config['TESTING'] = True
+    try:
+        db_file = str(tmp_path_factory.mktemp('api-db') / 'words_extended.db')
+        os.environ['WORDS_DB_PATH'] = db_file
+        # 启动时会导入 data/learning_materials 下作者审核过的批次和音频清单：测试库不要它们
+        os.environ['HSK4_BATCH_DIR'] = str(tmp_path_factory.mktemp('hsk4-batches'))
+        os.environ['HSK3_BATCH_DIR'] = str(tmp_path_factory.mktemp('hsk3-batches'))
+        os.environ['AUDIO_MANIFEST'] = str(tmp_path_factory.mktemp('audio') / '论文词库.json')
 
-    # 认证表（user_session 等）由迁移脚本创建，不在 SQLAlchemy 模型里
-    sys.path.insert(0, str(PROJECT_ROOT / 'scripts'))
-    from migrate_auth import migrate_auth_system  # pyrefly: ignore  # 运行时动态路径
-    assert migrate_auth_system(db_file)
+        # 终端里设的 FLASK_DEBUG / FLASK_ENV 不能带进来：Flask 建应用时会按它们打开调试模式。只在建应用时拿掉
+        for key in flask_keys:
+            os.environ.pop(key, None)
+        try:
+            # 导入即触发 initialize_database()：建表 + 种子词汇/易混淆词 + 测试数据
+            import app_phase as mod
+        finally:
+            restore(flask_keys)
 
-    yield mod.app
-    for key in ('WORDS_DB_PATH', 'HSK4_BATCH_DIR', 'HSK3_BATCH_DIR', 'AUDIO_MANIFEST'):
-        del os.environ[key]
+        assert db_file in mod.app.config['SQLALCHEMY_DATABASE_URI'], \
+            'app_phase 在设置 WORDS_DB_PATH 之前已被导入，测试会污染真实数据库'
+        mod.app.config['TESTING'] = True
+
+        # 认证表（user_session 等）由迁移脚本创建，不在 SQLAlchemy 模型里
+        sys.path.insert(0, str(PROJECT_ROOT / 'scripts'))
+        from migrate_auth import migrate_auth_system  # pyrefly: ignore  # 运行时动态路径
+        assert migrate_auth_system(db_file)
+
+        yield mod.app
+    finally:
+        restore(path_keys + flask_keys)
 
 
 @pytest.fixture(scope='session')
@@ -2945,3 +2966,68 @@ class TestInternalErrorsDoNotLeak:
             source = (PROJECT_ROOT / name).read_text(encoding='utf-8')
             assert not re.search(r"jsonify\([^\n]*str\(", source), name
             assert not re.search(r"['\"](error|message|details?)['\"]\s*:\s*(str|repr)\(", source), name
+
+    @pytest.mark.parametrize('value, expected', [
+        (None, False), ('', False), ('0', False), ('false', False), ('true', False), ('1', True),
+    ])
+    def test_debug_mode_is_off_unless_flask_debug_is_1(self, monkeypatch, value, expected):
+        import app_phase as mod
+        if value is None:
+            monkeypatch.delenv('FLASK_DEBUG', raising=False)
+        else:
+            monkeypatch.setenv('FLASK_DEBUG', value)
+        # 线上就是这样无参调用（读进程环境）
+        assert mod.debug_enabled() is expected
+
+    def test_server_starts_with_the_debug_switch(self):
+        """线上直接跑 python app_phase.py：调试模式只能经 debug_enabled() 打开（没捕获的异常会把调用栈和源码回给客户端）"""
+        import ast
+        tree = ast.parse((PROJECT_ROOT / 'app_phase.py').read_text(encoding='utf-8'))
+        runs = [n for n in ast.walk(tree)
+                if isinstance(n, ast.Call) and isinstance(n.func, ast.Attribute) and n.func.attr == 'run'
+                and isinstance(n.func.value, ast.Name) and n.func.value.id == 'app']
+        assert runs
+        for call in runs:
+            # 不许按位置传参（第三个就是 debug），也不许用 ** 展开
+            assert not call.args and all(k.arg is not None for k in call.keywords), ast.unparse(call)
+            debug = next((k.value for k in call.keywords if k.arg == 'debug'), None)
+            assert debug is not None and ast.unparse(debug) == 'debug_enabled()', ast.unparse(call)
+            assert not {'use_debugger', 'use_evalex'} & {k.arg for k in call.keywords}, ast.unparse(call)
+        # 也不能绕过 app.run 直接打开：app.debug = ...、app.config['DEBUG'] = ...、app.config.update(DEBUG=...)
+        def dict_keys(node):
+            """配置字面量里的键名：字典的键、键值对（列表、元组、集合里的二元组）的第一个元素；
+            字典、列表、元组、集合、* 和 ** 展开都往里拆。值不算（LOG_LEVEL='DEBUG' 不误报）"""
+            if isinstance(node, ast.Starred):
+                return dict_keys(node.value)
+            keys = set()
+            if isinstance(node, ast.Dict):
+                for key, value in zip(node.keys, node.values):
+                    if key is None:
+                        keys |= dict_keys(value)
+                    elif isinstance(key, ast.Constant):
+                        keys.add(key.value)
+            elif isinstance(node, (ast.List, ast.Tuple, ast.Set)):
+                for elt in node.elts:
+                    if isinstance(elt, (ast.Dict, ast.Starred)):
+                        keys |= dict_keys(elt)
+                    elif isinstance(elt, (ast.List, ast.Tuple)) and elt.elts and isinstance(elt.elts[0], ast.Constant):
+                        keys.add(elt.elts[0].value)
+                    elif isinstance(elt, (ast.List, ast.Tuple, ast.Set)):
+                        keys |= dict_keys(elt)
+            return keys
+
+        for node in ast.walk(tree):
+            targets = node.targets if isinstance(node, ast.Assign) else [node.target] if isinstance(node, (ast.AugAssign, ast.AnnAssign)) else []
+            for target in targets:
+                text = ast.unparse(target)
+                assert text != 'app.debug' and not text.startswith("app.config['DEBUG']"), text
+            if isinstance(node, ast.Call) and ast.unparse(node.func) == 'app.config.update':
+                keys = set()
+                for kw in node.keywords:
+                    keys |= dict_keys(kw.value) if kw.arg is None else {kw.arg}
+                for arg in node.args:
+                    keys |= dict_keys(arg)
+                assert 'DEBUG' not in keys, ast.unparse(node)
+
+    def test_app_is_not_in_debug_mode_after_import(self, app):
+        assert not app.debug and not app.config.get('DEBUG')
