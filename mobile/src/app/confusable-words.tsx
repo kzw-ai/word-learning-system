@@ -22,7 +22,8 @@ import { hanzi, ios, pinyinColor, spacing, textStyle, warm } from '@/theme';
 // 辨析页的英文讲解比学习页长，两次操作之间最多算 180 秒有效时长
 const CONTRAST_IDLE_CAP_SECONDS = 180;
 
-type SaveState = 'saving' | 'saved' | 'failed' | 'stale';
+// locked：两个词还没分别学到位（直接打开了辨析页），后端判了对错但不记这次作答（同网页）
+type SaveState = 'saving' | 'saved' | 'failed' | 'stale' | 'locked';
 
 // 每次作答一个编号，重试沿用同一个，后端据此去重
 const newAttemptId = () => Crypto.randomUUID();
@@ -78,9 +79,10 @@ function ContrastQuiz({ pair, onReload }: { pair: ConfusablePair; onReload: () =
         setSaved(prev => ({ ...prev, [index]: 'stale' }));
         return;
       }
+      const locked = resp.status === 403 && result?.code === 'CONTRAST_LOCKED';
       const ok = resp.ok && result?.success;
-      setSaved(prev => ({ ...prev, [index]: ok ? 'saved' : 'failed' }));
-      if (ok && typeof result.is_correct === 'boolean') {
+      setSaved(prev => ({ ...prev, [index]: locked ? 'locked' : ok ? 'saved' : 'failed' }));
+      if ((ok || locked) && typeof result.is_correct === 'boolean') {
         const answer = typeof result.correct_answer === 'string' ? result.correct_answer : questions[index].correct_answer;
         setJudged(prev => ({ ...prev, [index]: { ok: result.is_correct, answer } }));
       }
@@ -107,6 +109,7 @@ function ContrastQuiz({ pair, onReload }: { pair: ConfusablePair; onReload: () =
   const isRight = (i: number) => judged[i]?.ok ?? picked[i] === answerOf(i);
   const allSaved = questions.every((_, i) => saved[i] === 'saved');
   const anyStale = questions.some((_, i) => saved[i] === 'stale');
+  const anyLocked = questions.some((_, i) => saved[i] === 'locked');
   const correct = questions.filter((_, i) => isRight(i)).length;
 
   return (
@@ -179,6 +182,11 @@ function ContrastQuiz({ pair, onReload }: { pair: ConfusablePair; onReload: () =
               {correct < questions.length ? '. This pair will come back next time you practise these words.' : '. Well done!'}
             </Text>
           </View>
+        )}
+        {anyLocked && (
+          <Text style={styles.quizHint}>
+            These answers don’t count yet. This check opens after you finish reviewing both words.
+          </Text>
         )}
         {anyStale && (
           <View style={styles.quizFailRow}>
