@@ -158,6 +158,27 @@ class TestValidateAndStart:
         pm2.write_text('#!/usr/bin/env sh\nexit 1\n')  # pm2 用保存的环境跑不起来
         with pytest.raises(helper.Problem, match='ping'):
             helper.runnable(str(tmp_path), str(pm2), env_only=True)
+        # 连的是切换时保存的 PM2 目录，不是当前 shell 的（restore 可能在另一个会话里运行）
+        pm2.write_text('#!/usr/bin/env sh\n[ "$PM2_HOME" = /root/.pm2 ]\n')
+        monkeypatch.setenv('PM2_HOME', '/somewhere/else')
+        helper.runnable(str(tmp_path), str(pm2))
+
+    def test_env_only_still_checks_bash(self, tmp_path, monkeypatch):
+        """应急切换不查旧命令里的程序，但 bash 新命令也要用"""
+        bash = tmp_path / 'bin' / 'bash'
+        bash.parent.mkdir()
+        bash.write_text('#!/no/such/interpreter\n')
+        bash.chmod(0o755)
+        p = proc(tmp_path, pm_exec_path=str(bash), args=['-c', '/gone/bin/python app_phase.py'])
+        state, env = helper.capture([p], NAME, str(tmp_path), BASE, '/root/.pm2')
+        (tmp_path / 'state.sh').write_text(state)
+        (tmp_path / 'env.json').write_text(json.dumps(env))
+        (tmp_path / 'baseline.json').write_text('{}')
+        pm2 = tmp_path / 'pm2'
+        pm2.write_text('#!/usr/bin/env sh\n')
+        pm2.chmod(0o755)
+        with pytest.raises(helper.Problem, match='新旧命令都要用'):
+            helper.runnable(str(tmp_path), str(pm2), env_only=True)
 
     def test_absent_and_known_command(self, tmp_path):
         helper.absent([proc(tmp_path)], 'other')
@@ -188,10 +209,10 @@ class TestValidateAndStart:
         monkeypatch.setenv('PM2_HOME', '/root/.pm2')
         pm2 = tmp_path / 'pm2'
         pm2.write_text('#!/usr/bin/env sh\n')
-        helper.startable(str(pm2), str(tmp_path / 'env.json'))
+        helper.startable(str(pm2), str(tmp_path / 'env.json'), '/root/.pm2')
         pm2.write_text('#!/usr/bin/env no-such-node\n')
         with pytest.raises(helper.Problem, match='no-such-node'):
-            helper.startable(str(pm2), str(tmp_path / 'env.json'))
+            helper.startable(str(pm2), str(tmp_path / 'env.json'), '/root/.pm2')
 
 
 class TestCheckPm2:
@@ -233,8 +254,17 @@ class FakeBackend(BaseHTTPRequestHandler):
     """/api/stats、/words、出题接口。words 里第一个词没有汉字，第二个出不了题"""
     stats = {'adaptiveEngine': True, 'spacedRepetition': True, 'totalWords': 3, 'totalUsers': 5}
     words = [{'id': 1, 'hanzi': None}, {'id': 2, 'hanzi': '发生'}, {'id': 3, 'hanzi': '方面'}]
+    stats_raw = None  # 设了就原样返回这段（不是 JSON 之类）
+    truncate = False  # 声明的长度比实际发的多，发一半就断开
 
     def do_GET(self):
+        if self.path == '/api/stats' and (self.stats_raw is not None or self.truncate):
+            data = self.stats_raw or b'{"success": true, "data": {'
+            self.send_response(200)
+            self.send_header('Content-Length', str(len(data) + (100 if self.truncate else 0)))
+            self.end_headers()
+            self.wfile.write(data)
+            return
         if self.path == '/api/stats':
             body = {'success': True, 'data': self.stats}
         elif self.path == '/words':
@@ -268,6 +298,8 @@ def backend(monkeypatch):
     monkeypatch.delenv('NO_PROXY', raising=False)
     monkeypatch.setattr(FakeBackend, 'stats', dict(FakeBackend.stats))
     monkeypatch.setattr(FakeBackend, 'words', list(FakeBackend.words))
+    monkeypatch.setattr(FakeBackend, 'stats_raw', None)
+    monkeypatch.setattr(FakeBackend, 'truncate', False)
     server = ThreadingHTTPServer(('127.0.0.1', 0), FakeBackend)
     threading.Thread(target=server.serve_forever, daemon=True).start()
     yield f'http://127.0.0.1:{server.server_address[1]}'
@@ -320,11 +352,36 @@ class TestHttp:
             helper.check(backend, b, helper.Budget(1))
 
     def test_write_failure_is_not_an_unhealthy_backend(self, backend, tmp_path):
-        """基线写不进去（磁盘满之类）退出码 5，和接口验收不过（1）分开：前者不能当成「旧进程坏了」去应急切换"""
+        """基线写不进去（磁盘满之类）退出码 5，和接口验收不过（6）分开：前者不能当成「旧进程坏了」去应急切换"""
         missing_dir = tmp_path / 'no-such-dir' / 'baseline.json'
         assert helper.main(['helper', 'baseline', backend, str(missing_dir)]) == helper.WRITE_FAILED
         FakeBackend.stats = dict(FakeBackend.stats, adaptiveEngine=False)
-        assert helper.main(['helper', 'baseline', backend, str(tmp_path / 'baseline.json')]) == 1
+        assert helper.main(['helper', 'baseline', backend, str(tmp_path / 'baseline.json')]) == helper.BAD_RESPONSE
+
+    def test_malformed_answer_is_a_bad_response(self, backend, tmp_path):
+        """返回的不是 JSON、缺字段：接口不对（6）；本程序自己的错不能算成接口不对"""
+        out = str(tmp_path / 'baseline.json')
+        FakeBackend.stats_raw = b'<html>502 Bad Gateway</html>'
+        assert helper.main(['helper', 'baseline', backend, out]) == helper.BAD_RESPONSE
+        FakeBackend.stats_raw = b'{"success": true}'
+        assert helper.main(['helper', 'baseline', backend, out]) == helper.BAD_RESPONSE
+        assert helper.main(['helper', 'check', backend, out.replace('baseline.json', 'none.json'), '5']) == 1
+        (tmp_path / 'empty.json').write_text('{}')
+        assert helper.main(['helper', 'check', backend, str(tmp_path / 'empty.json'), '5']) == helper.BAD_RESPONSE
+
+    def test_internal_error_is_not_a_bad_response(self, backend, tmp_path, monkeypatch):
+        def broken(*args):
+            raise RuntimeError('bug')
+        monkeypatch.setattr(helper, 'baseline', broken)
+        with pytest.raises(RuntimeError):  # python 以退出码 1 结束，不是 4、6
+            helper.main(['helper', 'baseline', backend, str(tmp_path / 'baseline.json')])
+
+    def test_truncated_answer_is_not_responding(self, backend, tmp_path):
+        FakeBackend.truncate = True
+        with pytest.raises(helper.NotResponding):
+            helper.stats(backend, helper.Budget(5))
+        (tmp_path / 'empty.json').write_text('{}')
+        assert helper.main(['helper', 'check', backend, str(tmp_path / 'empty.json'), '5']) == helper.NOT_READY
 
     def test_not_responding(self, backend):
         port_without_server = 'http://127.0.0.1:9'

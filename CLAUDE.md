@@ -39,7 +39,9 @@
     3 动手前的检查没过，什么都没改。同一时间只能跑一个（锁 `~/.learn-backend-switch.lock`）；
     上次切换还没 `done` / `restore` 时不会开始新的切换。
   - 当前进程已经坏了（`done` 之后 gunicorn 起不来之类）要应急换回：`ALLOW_UNHEALTHY=1 scripts/pm2_switch_backend.sh flask`
-    （没有基线可比，只做固定的验收；PM2 里还得有这个进程的记录，errored / stopped 都行，被 `pm2 delete` 掉了就不行）。
+    （旧进程验收不过时没有基线可比，只做固定的验收；PM2 里还得有这个进程的记录，errored / stopped 都行，被 `pm2 delete` 掉了就不行）。
+    旧命令的程序已经没了（虚拟环境重建过之类）也能换，但失败了没有可退的：切换期间不理会 Ctrl-C / kill，
+    新命令验收不过就让它保持原样、退出码 2，按日志里的提示处理。
   - 在服务器上用 `setsid nohup` 跑，SSH 断了也不影响，退出码记进日志，看到 `EXIT=0` 才往下做：
     `(umask 077; setsid nohup bash -c 'scripts/pm2_switch_backend.sh gunicorn; echo "EXIT=$?"' > ~/switch-$(date +%m%d%H%M%S).log 2>&1 < /dev/null &)`
 - `pm2 restart` 会截断正在处理的请求（PM2 默认发 SIGINT，gunicorn 立即退出，以前的 Flask 自带服务器也一样），避开有人在学的时段。
