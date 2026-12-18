@@ -7,7 +7,7 @@ import os
 import re
 import sqlite3
 from functools import wraps
-from flask import request, jsonify
+from flask import g, request, jsonify
 
 def get_auth_manager():
     """动态获取认证管理器"""
@@ -80,6 +80,13 @@ def get_current_user_from_request():
                 raise AuthBackendUnavailable() from e
             if validation['valid']:
                 return validation['user_id'], True
+            if request.headers.get('X-Session-Token'):
+                # 页面明说自己登录着、凭证却已失效（过期、在别的设备上退出了）：下面会按访客认人，
+                # 要求登录身份的写入接口据此回 401，不能把作答记到浏览器里的访客档案上
+                g.rejected_session_token = True
+    elif request.headers.get('X-Session-Token'):
+        # 认证模块加载不了，带来的登录凭证验不了：同样不能让这类接口按访客认人（由它们回 503）
+        g.session_token_unverifiable = True
 
     if user_id_param_allowed():
         # view_args 在无路由匹配时为 None
@@ -100,18 +107,29 @@ def get_current_user_from_request():
     return None, False
 
 
-def require_authentication(allow_url_param=True):
+def require_authentication(allow_url_param=True, reject_stale_token=False):
     """
     装饰器：要求用户认证
-    
+
     Args:
         allow_url_param: 是否允许URL参数认证（向后兼容）
+        reject_stale_token: 请求头带着失效的登录凭证时回 401 SESSION_EXPIRED，不退回按访客认人。
+            给不绑定学习会话、只认当前身份的写入接口用（辨析作答）
     """
     def decorator(f):
         @wraps(f)
         def decorated_function(*args, **kwargs):
             user_id, is_authenticated = get_current_user_from_request()
-            
+
+            if reject_stale_token and g.get('session_token_unverifiable'):
+                raise AuthBackendUnavailable()
+            if reject_stale_token and g.get('rejected_session_token'):
+                return jsonify({
+                    'success': False,
+                    'error': 'Your sign-in has expired. Please sign in again.',
+                    'code': 'SESSION_EXPIRED'
+                }), 401
+
             if not user_id:
                 return jsonify({
                     'success': False,

@@ -4,7 +4,7 @@
 集成自适应推荐引擎、学习分析和复习调度功能
 """
 
-from flask import Flask, g, jsonify, request, make_response, send_from_directory
+from flask import Flask, g, has_request_context, jsonify, request, make_response, send_from_directory
 from flask_cors import CORS
 from flask_sqlalchemy import SQLAlchemy
 from datetime import datetime, timedelta, timezone
@@ -51,7 +51,7 @@ except ImportError:
     class AuthBackendUnavailable(Exception):  # 模块缺失时不会被抛出，只为下面的错误处理有名字可挂
         pass
     print("⚠️  数据隔离模块未找到，将使用基础功能")
-    require_authentication = lambda allow_url_param=True: lambda f: f
+    require_authentication = lambda allow_url_param=True, reject_stale_token=False: lambda f: f
     check_data_ownership = lambda: lambda f: f
     get_current_user_from_request = lambda: (None, False)
     get_guest_id = lambda: None
@@ -444,6 +444,9 @@ DEFAULT_BASE_REVIEWS = 5
 REVIEWS_AFTER_WRONG_FIRST_PRACTICE = 6
 # 学习期的复习间隔（天）：论文用 2 周完成 2–6 次复习，未规定间隔；6 次复习正好 14 天
 LEARNING_PHASE_INTERVALS = (1, 2, 2, 3, 3, 3)
+
+# 到期复习列表一次最多返回多少个词（首页、今日复习都要 200 条）
+DUE_LIST_MAX_LIMIT = 200
 # 复习前要看的学习材料：答错的题型对应的学习页
 REVIEW_MATERIAL_MODULE = {'definition': 'word', 'collocation': 'collocation', 'fill_word': 'sentence'}
 MODULE_ORDER = ('character', 'word', 'collocation', 'sentence', 'exercise')
@@ -465,23 +468,91 @@ def question_requirements(word_id):
     填词题要有包含这个词的例句（第一条）。搭配题按论文两道算一个整体，
     这个词不足两道时以实有的为准；其余题型一道。
     """
+    pre = g.get('review_prefetch') if has_request_context() else None
+    if pre is not None and word_id in pre['words']:
+        hanzi, authored = pre['hanzi'].get(word_id), dict(pre['authored'].get(word_id, {}))
+        collocation_count = lambda: pre['collocations'].get(word_id, 0)
+        first_example = lambda: pre['first_example'].get(word_id)
+    else:
+        hanzi, authored = get_word_hanzi(word_id), None
+        collocation_count = lambda: Collocation.query.filter_by(word_id=word_id).count()
+
+        def first_example():
+            example = Example.query.filter_by(word_id=word_id).order_by(Example.id.asc()).first()
+            return example.sentence if example else None
     # 没有单字记录的词出题接口直接不出题（见 get_word_exercises），一种题型也出不了
-    if Character.query.filter_by(word_id=word_id).first() is None:
+    if hanzi is None:
         return {}
-    authored = dict(db.session.query(ExerciseItem.question_type, func.count(ExerciseItem.id))
-                    .filter_by(word_id=word_id).group_by(ExerciseItem.question_type).all())
+    if authored is None:
+        authored = dict(db.session.query(ExerciseItem.question_type, func.count(ExerciseItem.id))
+                        .filter_by(word_id=word_id).group_by(ExerciseItem.question_type).all())
     if authored:
         counts = {t: n for t, n in authored.items() if t in REVIEW_QUESTION_TYPES}
     else:
         counts = {'definition': 1}
-        collocations = Collocation.query.filter_by(word_id=word_id).count()
+        collocations = collocation_count()
         if collocations:
             counts['collocation'] = collocations
-        example = Example.query.filter_by(word_id=word_id).order_by(Example.id.asc()).first()
-        hanzi = get_word_hanzi(word_id)
-        if example and hanzi and hanzi in example.sentence:
+        sentence = first_example()
+        if sentence is not None and hanzi and hanzi in sentence:
             counts['fill_word'] = 1
     return {t: (min(2, n) if t == 'collocation' else 1) for t, n in counts.items()}
+
+
+def prefetch_review_inputs(user_id, word_ids):
+    """到期复习列表一次要算几十上百个词的 review_state：把它和 question_requirements 逐词要查的数据
+    （会话与作答、最早带 VKS 档位的会话、按单字记录拼出的汉字、各题型的人工命题数，以及没有人工命题时
+    要看的搭配条数和第一条例句）一次查齐，放进这次请求的缓存。
+    两个函数先看缓存，取到的行和逐词查询的完全一样（同样的筛选和排序，按词分组），判定逻辑不变。
+    缓存只在这次请求里有效；只读的请求才用（写入以后缓存就旧了）。"""
+    word_ids = sorted(set(word_ids))
+    pre = {'user_id': user_id, 'words': set(word_ids), 'rows': {}, 'levels': {}, 'hanzi': {}, 'authored': {},
+           'collocations': {}, 'first_example': {}}
+    for start in range(0, len(word_ids), 500):  # 分批，避开 SQLite 变量个数上限
+        chunk = word_ids[start:start + 500]
+        for word_id, *row in (
+            db.session.query(LearningSession.word_id, LearningSession.id, ExerciseRecord.question_id,
+                             ExerciseRecord.question_type, ExerciseRecord.is_correct, ExerciseRecord.created_at)
+            .join(ExerciseRecord, ExerciseRecord.session_id == LearningSession.session_id)
+            .filter(LearningSession.user_id == user_id, LearningSession.word_id.in_(chunk))
+            .order_by(LearningSession.id, ExerciseRecord.id)
+            .all()
+        ):
+            pre['rows'].setdefault(word_id, []).append(tuple(row))
+        for word_id, level in (
+            db.session.query(LearningSession.word_id, LearningSession.initial_level)
+            .filter(LearningSession.user_id == user_id, LearningSession.word_id.in_(chunk),
+                    LearningSession.initial_level.isnot(None))
+            .order_by(LearningSession.id)
+            .all()
+        ):
+            pre['levels'].setdefault(word_id, level)
+        # 与 get_word_hanzi 相同：按单字记录的顺序拼；有记录的词才有这一项
+        for word_id, character in (
+            db.session.query(Character.word_id, Character.character)
+            .filter(Character.word_id.in_(chunk))
+            .order_by(Character.word_id, Character.id)
+            .all()
+        ):
+            pre['hanzi'][word_id] = pre['hanzi'].get(word_id, '') + character
+        pre['collocations'].update(
+            db.session.query(Collocation.word_id, func.count(Collocation.id))
+            .filter(Collocation.word_id.in_(chunk))
+            .group_by(Collocation.word_id)
+            .all())
+        first_ids = (db.session.query(func.min(Example.id))
+                     .filter(Example.word_id.in_(chunk))
+                     .group_by(Example.word_id))
+        pre['first_example'].update(
+            db.session.query(Example.word_id, Example.sentence).filter(Example.id.in_(first_ids)).all())
+        for word_id, question_type, count in (
+            db.session.query(ExerciseItem.word_id, ExerciseItem.question_type, func.count(ExerciseItem.id))
+            .filter(ExerciseItem.word_id.in_(chunk))
+            .group_by(ExerciseItem.word_id, ExerciseItem.question_type)
+            .all()
+        ):
+            pre['authored'].setdefault(word_id, {})[question_type] = count
+    g.review_prefetch = pre
 
 
 def review_state(user_id, word_id):
@@ -501,14 +572,20 @@ def review_state(user_id, word_id):
     之后才补写 VKS 档位时，这里推出的次数会变，已排的日程要等下一节练习才跟上；
     前端不会往旧会话补交，补写档位只会把次数调低（没有档位时按最严格的 5 次）。
     """
-    rows = (
-        db.session.query(LearningSession.id, ExerciseRecord.question_id,
-                         ExerciseRecord.question_type, ExerciseRecord.is_correct, ExerciseRecord.created_at)
-        .join(ExerciseRecord, ExerciseRecord.session_id == LearningSession.session_id)
-        .filter(LearningSession.user_id == user_id, LearningSession.word_id == word_id)
-        .order_by(LearningSession.id, ExerciseRecord.id)
-        .all()
-    )
+    pre = g.get('review_prefetch') if has_request_context() else None
+    if pre is not None and (pre['user_id'] != user_id or word_id not in pre['words']):
+        pre = None
+    if pre is not None:
+        rows = pre['rows'].get(word_id, [])
+    else:
+        rows = (
+            db.session.query(LearningSession.id, ExerciseRecord.question_id,
+                             ExerciseRecord.question_type, ExerciseRecord.is_correct, ExerciseRecord.created_at)
+            .join(ExerciseRecord, ExerciseRecord.session_id == LearningSession.session_id)
+            .filter(LearningSession.user_id == user_id, LearningSession.word_id == word_id)
+            .order_by(LearningSession.id, ExerciseRecord.id)
+            .all()
+        )
     if not rows:
         return None
     sessions = {}  # 会话 id → {题目 id: (题型, 对错)}，dict 保持插入顺序即会话先后
@@ -518,11 +595,14 @@ def review_state(user_id, word_id):
         first, _ = answered_at.get(session_pk, (created_at, None))
         answered_at[session_pk] = (first, created_at)
 
-    level_row = (LearningSession.query
-                 .filter(LearningSession.user_id == user_id, LearningSession.word_id == word_id,
-                         LearningSession.initial_level.isnot(None))
-                 .order_by(LearningSession.id).first())
-    vks_level = level_row.initial_level if level_row else None
+    if pre is not None:
+        vks_level = pre['levels'].get(word_id)
+    else:
+        level_row = (LearningSession.query
+                     .filter(LearningSession.user_id == user_id, LearningSession.word_id == word_id,
+                             LearningSession.initial_level.isnot(None))
+                     .order_by(LearningSession.id).first())
+        vks_level = level_row.initial_level if level_row else None
     required = question_requirements(word_id)
     available = set(required)
 
@@ -628,17 +708,22 @@ def contrast_passed(user_id, pair_id, questions):
     return all(latest.get(i) for i in range(len(questions)))
 
 
+def confusable_pair_unlocked(user_id, word1_id, word2_id, word2_level=None):
+    """这一对的辨析解锁了没有：两个词都 word_ready_for_contrast（word1 是三级或四级目标词、word2 是易混淆词，
+    批次导入的词对都是这个顺序；word2 和目标词同级时（word2_level 不低于目标词的等级）也按目标词要求）。
+    练习结束时带不带出（confusable_pair_due）和辨析题作答算不算数（作答接口）都看它。"""
+    target_level = db.session.query(Word.hsk_level).filter_by(id=word1_id).scalar() or 4
+    return (word_ready_for_contrast(user_id, word1_id, is_target=True)
+            and word_ready_for_contrast(user_id, word2_id,
+                                        is_target=word2_level is not None and word2_level >= target_level))
+
+
 def confusable_pair_due(user_id, pair_id, word1_id, word2_id, questions, word2_level=None):
-    """练习结束时要不要带出这一对的辨析：两个词都 word_ready_for_contrast（word1 是三级或四级目标词、word2 是易混淆词，
-    批次导入的词对都是这个顺序；word2 和目标词同级时（word2_level 不低于目标词的等级）也按目标词要求），
-    且这一对还没练过关（contrast_passed）；
+    """练习结束时要不要带出这一对的辨析：已经解锁（confusable_pair_unlocked），且这一对还没练过关（contrast_passed）；
     答错的下次练这两个词时再带出。
     没有辨析题的旧词对没有作答可看，解锁后都算到期，但 for-word 接口会优先带出有题、还没过关的词对。
     辨析题不计入论文表 4.2 的复习次数。"""
-    target_level = db.session.query(Word.hsk_level).filter_by(id=word1_id).scalar() or 4
-    if not (word_ready_for_contrast(user_id, word1_id, is_target=True)
-            and word_ready_for_contrast(user_id, word2_id,
-                                        is_target=word2_level is not None and word2_level >= target_level)):
+    if not confusable_pair_unlocked(user_id, word1_id, word2_id, word2_level):
         return False
     return not questions or not contrast_passed(user_id, pair_id, questions)
 
@@ -1138,12 +1223,94 @@ def set_session_initial_level(current_user_id=None, **kwargs):
     return jsonify({'success': True, 'updated': bool(updated)})
 
 
+# ---- 练习判分以后端为准 ----
+# 前端为了即时反馈自己判一遍，提交时也带着对错和答案；入库、累加进度、排复习只认后端按题号重判的结果，
+# 不然改一下请求就能把错题记成对、把没学完的词记成达标。题号由出题接口给出：
+# 人工命题 authored-<ExerciseItem.id>；程序生成 definition-<词>、collocation-<词>-<序号>、sentence-<词>-1（填词）
+
+# JS 的 String.prototype.trim 去掉的字符：与前端 normaliseAnswer 的去空白一致（Python 的 strip() 不去 U+FEFF，又多去几个控制符）
+_JS_TRIM_CHARS = ('\t\n\v\f\r \u00a0\u1680\u2000\u2001\u2002\u2003\u2004\u2005\u2006\u2007\u2008'
+                  '\u2009\u200a\u2028\u2029\u202f\u205f\u3000\ufeff')
+# 题号里的数字只认出题接口生成的写法：不带前导零的 ASCII 数字、不超过 SQLite 整数范围。
+# 同一道题不能换个写法（0123、全角数字）当成另一道题，绕过「同一题只算第一次」
+_QUESTION_NUMBER = r'[1-9][0-9]{0,17}'
+_AUTHORED_QUESTION_ID = re.compile(rf'authored-({_QUESTION_NUMBER})')
+_GENERATED_QUESTION_ID = re.compile(
+    rf'(definition|collocation|sentence)-({_QUESTION_NUMBER})(?:-({_QUESTION_NUMBER}))?')
+
+
+def normalise_answer(value):
+    """与前端 normaliseAnswer 相同：去首尾空白、全角转半角、全角空格转半角、英文统一小写。
+    只吸收输入法差异，不放宽判定"""
+    value = value.strip(_JS_TRIM_CHARS)
+    value = ''.join(chr(ord(ch) - 0xFEE0) if '\uff01' <= ch <= '\uff5e' else ch for ch in value)
+    return value.replace('\u3000', ' ').lower()
+
+
+def blanked_fill_char(word_id, base_hanzi):
+    """程序生成的填词题挖掉词的最后一个字（论文题型规格），返回 (保留的前缀, 挖掉的字)"""
+    word_chars = Character.query.filter_by(word_id=word_id).order_by(Character.id.asc()).all()
+    if word_chars:
+        return ''.join(c.character for c in word_chars[:-1]), word_chars[-1].character
+    return '', base_hanzi
+
+
+def grade_exercise_answer(word_id, question_id, user_answer):
+    """按出题时的答案判一次作答，返回 (题型, 正确答案, 对错)；题号认不出、或不是这个词的题时返回 None。
+
+    选择题和前端一样要与答案完全相同。填词题（打字或手写）按 normalise_answer 比，另一种也对的写法
+    （人工填词题的 options，如「师傅 / 师父」的「父」）也算对：手写在前端按笔画判，判对时提交的就是写成的字，
+    判错时提交的是笔画配对说明，同样按这条规则判。"""
+    match = _AUTHORED_QUESTION_ID.fullmatch(question_id)
+    if match:
+        item = db.session.get(ExerciseItem, int(match.group(1)))
+        if item is None or item.word_id != word_id:
+            return None
+        question_type, correct_answer = item.question_type, item.correct_answer
+        accepted = [correct_answer]
+        if question_type == 'fill_word' and item.options_json:
+            accepted += [o for o in json.loads(item.options_json) if isinstance(o, str)]
+    else:
+        match = _GENERATED_QUESTION_ID.fullmatch(question_id)
+        if not match or int(match.group(2)) != word_id:
+            return None
+        kind, index = match.group(1), match.group(3)
+        # 与出题接口的条件一致：没有单字记录的词不出题；搭配题按序号对应一条搭配；填词题要有包含这个词的例句
+        base_hanzi = get_word_hanzi(word_id)
+        if not base_hanzi:
+            return None
+        if kind == 'definition':
+            if index is not None:
+                return None
+            question_type, correct_answer = 'definition', base_hanzi
+        elif kind == 'collocation':
+            if index is None or not 1 <= int(index) <= Collocation.query.filter_by(word_id=word_id).count():
+                return None
+            question_type, correct_answer = 'collocation', base_hanzi
+        else:
+            example = Example.query.filter_by(word_id=word_id).order_by(Example.id.asc()).first()
+            if index != '1' or example is None or base_hanzi not in example.sentence:
+                return None
+            question_type, correct_answer = 'fill_word', blanked_fill_char(word_id, base_hanzi)[1]
+        accepted = [correct_answer]
+    if question_type == 'fill_word':
+        is_correct = normalise_answer(user_answer) in {normalise_answer(a) for a in accepted}
+    else:
+        is_correct = user_answer == correct_answer
+    return question_type, correct_answer, is_correct
+
+
 @app.route('/api/learning/exercise/record', methods=['POST'])
 @require_authentication(allow_url_param=True)
 def record_exercise_result(current_user_id=None, **kwargs):
     try:
-        data = request.get_json()
-        
+        data = request.get_json(silent=True)
+        if not isinstance(data, dict) or not isinstance(data.get('sessionId'), str):
+            return jsonify({'success': False, 'error': 'sessionId is required'}), 400
+        question_id, user_answer = data.get('questionId'), data.get('userAnswer')
+        if not (isinstance(question_id, str) and 0 < len(question_id) <= 50) or not isinstance(user_answer, str):
+            return jsonify({'success': False, 'error': 'questionId and userAnswer must be strings'}), 400
+
         # 验证权限：检查session是否属于当前用户
         session = LearningSession.query.filter_by(session_id=data['sessionId']).first()
         # 会话不存在不能当作「通过」：否则任何身份都能往编造的会话里写作答，
@@ -1183,15 +1350,44 @@ def record_exercise_result(current_user_id=None, **kwargs):
                 session_id=data['sessionId'], attempt_id=attempt_id).first() is not None:
             return already_recorded()
 
+        graded = grade_exercise_answer(session.word_id, question_id, user_answer)
+        if graded is None:
+            # 不是这节练习那个词的题（演示页的假题、题库改过以后排队重传的旧题号）：判不了分，不入库，
+            # 也就不算进度和复习。仍答成功：前端把没存上的作答按顺序排队重传，回错误会让这一条永远卡住后面的作答
+            print(f"⚠️  认不出的题号，作答不入库: {question_id!r}")
+            return jsonify({
+                'success': True,
+                'recorded': False,
+                'code': 'UNKNOWN_QUESTION',
+                'message': 'Not a question for this session; answer not recorded'
+            })
+        question_type, correct_answer, is_correct = graded
+        # 前端提交时带着出题时的答案：和库里现在的不同，说明出题以后题库改过这道题（部署了新素材），
+        # 学习者是照旧答案作答的，按新答案判会把对的记成错。这条不入库，同样答成功免得卡住重传队列。
+        # 这个字段只用来拒收、不会让作答变成「对」，改请求得不到好处；不带它就按现在的答案判。
+        # 题型也一样：素材更新时删掉的题，编号可能被新插入的另一种题型复用（SQLite 会复用最大编号），答案碰巧相同
+        claimed_answer, claimed_type = data.get('correctAnswer'), data.get('questionType')
+        if ((isinstance(claimed_answer, str) and claimed_answer != correct_answer)
+                or (isinstance(claimed_type, str) and claimed_type != question_type)):
+            print(f"⚠️  出题以后题目改过，作答不入库: {question_id!r}")
+            return jsonify({
+                'success': True,
+                'recorded': False,
+                'code': 'QUESTION_CHANGED',
+                'message': 'This question has changed since it was shown; answer not recorded'
+            })
+        if data.get('isCorrect') is not is_correct:
+            print(f"⚠️  前端判分与后端不一致，按后端记: {question_id!r}")
+
         record_fields = dict(
             attempt_id=attempt_id,
             session_id=data['sessionId'],
-            question_id=data['questionId'],
-            question_type=data['questionType'],
+            question_id=question_id,
+            question_type=question_type,
             question_content=data.get('questionContent'),
-            user_answer=data['userAnswer'],
-            correct_answer=data['correctAnswer'],
-            is_correct=data['isCorrect'],
+            user_answer=user_answer,
+            correct_answer=correct_answer,
+            is_correct=is_correct,
             confidence_level=data.get('confidenceLevel'),
             question_start_time=datetime.fromisoformat(data['startTime'].replace('Z', '+00:00')),
             question_end_time=datetime.fromisoformat(data['endTime'].replace('Z', '+00:00')),
@@ -1218,7 +1414,7 @@ def record_exercise_result(current_user_id=None, **kwargs):
         # 同一会话里这道题已经交过（双击、重放）：只留原始记录，不再累加进度、不重排日程
         is_replay = ExerciseRecord.query.filter(
             ExerciseRecord.session_id == data['sessionId'],
-            ExerciseRecord.question_id == data['questionId'],
+            ExerciseRecord.question_id == question_id,
             ExerciseRecord.id < exercise.id,
         ).first() is not None
 
@@ -1228,8 +1424,8 @@ def record_exercise_result(current_user_id=None, **kwargs):
                 progress = accumulate_exercise_into_progress(
                     session.user_id,
                     session.word_id,
-                    data['questionType'],
-                    bool(data['isCorrect']),
+                    question_type,
+                    is_correct,
                 )
                 if progress is not None and spaced_repetition:
                     schedule_review_from_session(session, progress)
@@ -1252,7 +1448,8 @@ def record_exercise_result(current_user_id=None, **kwargs):
         
         return jsonify({
             'success': True,
-            'message': 'Exercise recorded successfully'
+            'message': 'Exercise recorded successfully',
+            'isCorrect': is_correct
         })
         
     except Exception as e:
@@ -1523,18 +1720,8 @@ def get_word_exercises(word_id):
     if example:
         # 论文题型规格：填词题挖掉词中的「一个字」而非整词（对照 word 1 的原型题
         # '不愿意发 ( ) 的事情终于出现了。' -> 答案 '生'）。挖整词会把「单字填空」
-        # 退化成「整词书写」，与 §6.3 的填词题习得分析不符。
-        word_chars = (
-            Character.query.filter_by(word_id=word.id)
-            .order_by(Character.id.asc())
-            .all()
-        )
-        if word_chars:
-            blanked_char = word_chars[-1].character
-            kept_prefix = ''.join(c.character for c in word_chars[:-1])
-        else:
-            blanked_char = base_hanzi
-            kept_prefix = ''
+        # 退化成「整词书写」，与 §6.3 的填词题习得分析不符。作答时后端也按这个函数判分
+        kept_prefix, blanked_char = blanked_fill_char(word.id, base_hanzi)
 
         sentence_placeholder = example.sentence.replace(
             base_hanzi, f'{kept_prefix} ( ) ', 1
@@ -2033,14 +2220,21 @@ def get_due_reviews(user_id, current_user_id=None, **kwargs):
                 'code': 'PERMISSION_DENIED'
             }), 403
         
-        limit = int(request.args.get('limit', 10))
+        # 首页、今日复习都要 200 条；再多一次要算的词太多
+        try:
+            limit = int(request.args.get('limit', 10))
+        except ValueError:
+            return jsonify({'success': False, 'error': 'limit must be an integer'}), 400
+        limit = max(1, min(limit, DUE_LIST_MAX_LIMIT))
         
         if spaced_repetition:
             reviews = spaced_repetition.get_due_reviews(user_id, limit)
         else:
             reviews = get_simple_due_reviews(user_id, limit)
 
-        # 有复习计划的词按论文规则：上一节答错的题型先看对应学习材料，并带上还剩几次
+        # 有复习计划的词按论文规则：上一节答错的题型先看对应学习材料，并带上还剩几次。
+        # 逐词要查的数据先一次查齐（prefetch_review_inputs），结果与逐词查询相同
+        prefetch_review_inputs(user_id, [review['word_id'] for review in reviews])
         for review in reviews:
             state = review_state(user_id, review['word_id'])
             if state is None:
@@ -2253,13 +2447,22 @@ def get_simple_due_reviews(user_id, limit):
         
         results = cursor.fetchall()
         reviews = []
-        
+        # 汉字一次查齐（与 get_word_hanzi 同序），不逐词各查一次
+        hanzi_by_word = {}
+        word_ids = sorted({row[0] for row in results})
+        for start in range(0, len(word_ids), 500):
+            chunk = word_ids[start:start + 500]
+            cursor.execute(f"SELECT word_id, character FROM character WHERE word_id IN ({','.join('?' * len(chunk))}) "
+                           "ORDER BY word_id, id", chunk)
+            for word_id, character in cursor.fetchall():
+                hanzi_by_word[word_id] = hanzi_by_word.get(word_id, '') + character
+
         for result in results:
             word_id, pinyin, mastery_level, last_studied, review_count = result
             mastery_level = mastery_level or 0
             reviews.append({
                 'word_id': word_id,
-                'word': get_word_hanzi(word_id) or pinyin,
+                'word': hanzi_by_word.get(word_id) or pinyin,
                 'pinyin': pinyin,
                 'mastery_level': mastery_level,
                 'days_overdue': 3,
@@ -3340,7 +3543,8 @@ def initialize_database():
 if register_confusable_apis:
     try:
         register_confusable_apis(app, db, require_authentication, check_data_ownership,
-                                  pair_due=confusable_pair_due, schema_ready=lambda: CONTRAST_SCHEMA_READY)
+                                  pair_due=confusable_pair_due, pair_unlocked=confusable_pair_unlocked,
+                                  schema_ready=lambda: CONTRAST_SCHEMA_READY)
     except Exception as e:
         print(f"⚠️  易混淆词API模块级注册失败: {str(e)}")
 

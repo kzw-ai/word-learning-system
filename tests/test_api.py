@@ -449,6 +449,25 @@ def guest_headers(guest_id=GUEST):
     return {'X-Guest-Id': guest_id}
 
 
+# 作答按题号由后端判分：测试要用出题接口给的真实题号，答对交它的答案，答错交一个不是答案的字
+WRONG_ANSWER = '错'
+
+
+def _word_questions(word_id, limit=10):
+    """出题接口给这个词的题（不带身份，不按复习题型筛选）"""
+    import app_phase as mod
+    data = mod.app.test_client().get(f'/api/learning/word/{word_id}/exercises?limit={limit}').get_json()
+    assert data.get('success'), data
+    return data['data']['questions']
+
+
+def _answer_body(session_id, question, correct, **extra):
+    return {'sessionId': session_id, 'questionId': question['id'], 'questionType': question['type'],
+            'userAnswer': question['correctAnswer'] if correct else WRONG_ANSWER,
+            'correctAnswer': question['correctAnswer'], 'isCorrect': correct,
+            'startTime': '2026-01-01T10:00:00', 'endTime': '2026-01-01T10:00:05', **extra}
+
+
 class TestGuestIdentity:
     def test_user_id_in_url_is_not_an_identity(self, anon_client, auth_session):
         # 生产模式下，URL 里填别人的 user_id 不能读到对方的数据
@@ -810,12 +829,9 @@ class TestDeleteAccount:
             'startTime': '2026-01-01T10:00:00',
         }, headers=headers)
         assert r.status_code == 200, r.get_json()
-        r = client.post('/api/learning/exercise/record', json={
-            'sessionId': session_id, 'questionId': 'q1', 'questionType': 'definition',
-            'userAnswer': 'a', 'correctAnswer': 'b', 'isCorrect': False,
-            'startTime': '2026-01-01T10:00:00', 'endTime': '2026-01-01T10:00:05',
-        }, headers=headers)
-        assert r.status_code == 200, r.get_json()
+        question = _word_questions(1)[0]
+        r = client.post('/api/learning/exercise/record', json=_answer_body(session_id, question, False), headers=headers)
+        assert r.status_code == 200 and r.get_json().get('recorded', True), r.get_json()
         r = client.post('/api/learning/events/batch', json={
             'sessionId': session_id, 'events': [{'type': 'click'}]}, headers=headers)
         assert r.status_code == 200, r.get_json()
@@ -838,12 +854,9 @@ class TestDeleteAccount:
             'startTime': '2026-01-01T10:00:00',
         }, headers=guest_headers(bystander))
         assert r.status_code == 200, r.get_json()
-        r = other.post('/api/learning/exercise/record', json={
-            'sessionId': bystander_session, 'questionId': 'q1', 'questionType': 'definition',
-            'userAnswer': 'a', 'correctAnswer': 'a', 'isCorrect': True,
-            'startTime': '2026-01-01T10:00:00', 'endTime': '2026-01-01T10:00:05',
-        }, headers=guest_headers(bystander))
-        assert r.status_code == 200, r.get_json()
+        r = other.post('/api/learning/exercise/record', json=_answer_body(bystander_session, question, True),
+                       headers=guest_headers(bystander))
+        assert r.status_code == 200 and r.get_json().get('recorded', True), r.get_json()
         with app.app_context():
             mod.db.session.add(mod.ConfusableExerciseRecord(user_id=bystander, pair_id=1, is_correct=False))
             mod.db.session.commit()
@@ -1002,13 +1015,44 @@ class TestSessionReviewScheduling:
     这里测的正是巩固期按整节表现排日程。学习期的规则见 TestThesisReviewPlan
     """
 
-    WORD = 7  # 测试库里的「刚才」：只有释义题
-
     @pytest.fixture(autouse=True)
     def _engine(self):
         import app_phase as mod
         if mod.spaced_repetition is None:
             pytest.skip('自适应引擎未加载')
+
+    @pytest.fixture(autouse=True, scope='class')
+    def _word(self, request, app):
+        """「刚才」：只有释义题，10 道人工命题（q0..q9），测完连同作答一起删掉"""
+        import json
+        import app_phase as mod
+        with app.app_context():
+            word = mod.Word(pinyin='gāngcái', definition='just now')
+            mod.db.session.add(word)
+            mod.db.session.flush()
+            for char, pinyin in (('刚', 'gāng'), ('才', 'cái')):
+                mod.db.session.add(mod.Character(character=char, pinyin=pinyin, definition='', audio='', word_id=word.id))
+            items = [mod.ExerciseItem(word_id=word.id, question_type='definition', stem=f'just now ({i})',
+                                      options_json=json.dumps(['刚才', '以前', '后来', '马上'], ensure_ascii=False),
+                                      correct_answer='刚才', source_deck='pytest-sm2', source_slide=i)
+                     for i in range(10)]
+            mod.db.session.add_all(items)
+            mod.db.session.commit()
+            request.cls.WORD = word.id
+            request.cls.QUESTION_IDS = {f'q{i}': f'authored-{item.id}' for i, item in enumerate(items)}
+        yield
+        from sqlalchemy import text
+        with app.app_context():
+            params = {'w': request.cls.WORD}
+            for sql in ("DELETE FROM exercise_record WHERE session_id IN "
+                        "(SELECT session_id FROM learning_session WHERE word_id = :w)",
+                        "DELETE FROM learning_session WHERE word_id = :w",
+                        "DELETE FROM user_progress WHERE word_id = :w",
+                        "DELETE FROM exercise_item WHERE word_id = :w",
+                        "DELETE FROM character WHERE word_id = :w",
+                        "DELETE FROM word WHERE id = :w"):
+                mod.db.session.execute(text(sql), params)
+            mod.db.session.commit()
 
     def _session(self, client, learner, session_id):
         resp = client.post('/api/learning/session/start', json={
@@ -1019,13 +1063,12 @@ class TestSessionReviewScheduling:
         assert resp.get_json()['success'] is True, resp.get_json()
 
     def _answer(self, client, learner, session_id, question_id, correct):
-        resp = client.post('/api/learning/exercise/record', json={
-            'sessionId': session_id, 'questionId': question_id, 'questionType': 'definition',
-            'userAnswer': 'x', 'correctAnswer': 'x' if correct else 'y', 'isCorrect': correct,
-            'startTime': '2026-01-01T10:00:00', 'endTime': '2026-01-01T10:00:05',
-            'responseTimeSeconds': 5, 'hesitationCount': 0, 'confidenceLevel': 3,
-        }, headers=guest_headers(learner))
-        assert resp.get_json()['success'] is True, resp.get_json()
+        question = {'id': self.QUESTION_IDS[question_id], 'type': 'definition', 'correctAnswer': '刚才'}
+        resp = client.post('/api/learning/exercise/record', json=_answer_body(
+            session_id, question, correct, responseTimeSeconds=5, hesitationCount=0, confidenceLevel=3,
+        ), headers=guest_headers(learner))
+        result = resp.get_json()
+        assert result['success'] is True and result.get('recorded', True), result
 
     def _progress(self, app, learner):
         import app_phase as mod
@@ -1258,12 +1301,12 @@ class TestRecommendationFeedback:
         if rec_id is not None:
             body['recommendationId'] = rec_id
         client.post('/api/learning/session/start', json=body, headers=guest_headers(learner))
-        for i, ok in enumerate(answers):
-            client.post('/api/learning/exercise/record', json={
-                'sessionId': session_id, 'questionId': f'q{i}', 'questionType': 'definition',
-                'userAnswer': 'x', 'correctAnswer': 'x', 'isCorrect': ok,
-                'startTime': '2026-01-01T10:00:00', 'endTime': '2026-01-01T10:00:05',
-            }, headers=guest_headers(learner))
+        questions = _word_questions(word_id) if answers else []
+        assert len(questions) >= len(answers), questions
+        for question, ok in zip(questions, answers):
+            resp = client.post('/api/learning/exercise/record', json=_answer_body(session_id, question, ok),
+                               headers=guest_headers(learner))
+            assert resp.get_json().get('recorded', True), resp.get_json()
 
     def _bound(self, app, session_id):
         import app_phase as mod
@@ -1301,7 +1344,8 @@ class TestRecommendationFeedback:
         learner = _learner('recbinding')
         rec_id, word_id = self._recommend(anon_client, learner)
         other_word = word_id + 1 if word_id != 1 else 2
-        self._exercise_session(anon_client, learner, 's-recbind-word', other_word, [True], rec_id)
+        # 测试库里没有这个词，出不了题、也就没有作答；绑不绑定在建会话时就定了。未绑定的会话作答不计分由下面两节验证
+        self._exercise_session(anon_client, learner, 's-recbind-word', other_word, [], rec_id)
         self._exercise_session(anon_client, OTHER_GUEST, 's-recbind-user', word_id, [True], rec_id)
         self._exercise_session(anon_client, learner, 's-recbind-bool', word_id, [True], True)
         assert self._bound(app, 's-recbind-word') is None
@@ -1391,11 +1435,9 @@ class TestThesisReviewPlan:
             ok = not (q['type'] in wrong_types and q['type'] not in wrong_once)
             if not ok:
                 wrong_once.add(q['type'])
-            client.post('/api/learning/exercise/record', json={
-                'sessionId': session_id, 'questionId': q['id'], 'questionType': q['type'],
-                'userAnswer': 'x', 'correctAnswer': 'x', 'isCorrect': ok,
-                'startTime': '2026-01-01T10:00:00', 'endTime': '2026-01-01T10:00:05',
-            }, headers=guest_headers(learner))
+            resp = client.post('/api/learning/exercise/record', json=_answer_body(session_id, q, ok),
+                               headers=guest_headers(learner))
+            assert resp.get_json().get('isCorrect') is ok, resp.get_json()
         return questions
 
     def _plan(self, app, learner):
@@ -1553,10 +1595,8 @@ class TestThesisReviewPlan:
         self._session(anon_client, learner, 's-plan-q1', level='E', answer_types=set())
         questions, _ = self._questions(anon_client, learner)
         colloc = next(q for q in questions if q['type'] == 'collocation')
-        anon_client.post('/api/learning/exercise/record', json={
-            'sessionId': 's-plan-q1', 'questionId': colloc['id'], 'questionType': 'collocation',
-            'userAnswer': 'x', 'correctAnswer': 'x', 'isCorrect': True,
-            'startTime': '2026-01-01T10:00:00', 'endTime': '2026-01-01T10:00:05'}, headers=guest_headers(learner))
+        anon_client.post('/api/learning/exercise/record', json=_answer_body('s-plan-q1', colloc, True),
+                         headers=guest_headers(learner))
         *_, days = self._plan(app, learner)
         assert days <= 0, '没答满一种题型，日程不能推后'
 
@@ -1580,10 +1620,8 @@ class TestThesisReviewPlan:
         anon_client.post('/api/learning/session/start', json={
             'sessionId': 's-plan-pair1', 'wordId': 1, 'sessionType': 'exercise', 'moduleType': 'exercise',
             'initialLevel': 'E', 'startTime': '2026-01-01T10:00:00'}, headers=guest_headers(learner))
-        anon_client.post('/api/learning/exercise/record', json={
-            'sessionId': 's-plan-pair1', 'questionId': first_colloc['id'], 'questionType': 'collocation',
-            'userAnswer': 'x', 'correctAnswer': 'x', 'isCorrect': True,
-            'startTime': '2026-01-01T10:00:00', 'endTime': '2026-01-01T10:00:05'}, headers=guest_headers(learner))
+        anon_client.post('/api/learning/exercise/record', json=_answer_body('s-plan-pair1', first_colloc, True),
+                         headers=guest_headers(learner))
         with app.app_context():
             state = mod.review_state(learner, 1)
             summary = mod.review_summary(state)
@@ -1599,10 +1637,8 @@ class TestThesisReviewPlan:
         anon_client.post('/api/learning/session/start', json={
             'sessionId': 's-plan-pair4', 'wordId': 1, 'sessionType': 'exercise', 'moduleType': 'exercise',
             'startTime': '2026-01-01T10:00:00'}, headers=guest_headers(learner2))
-        anon_client.post('/api/learning/exercise/record', json={
-            'sessionId': 's-plan-pair4', 'questionId': colloc['id'], 'questionType': 'collocation',
-            'userAnswer': 'x', 'correctAnswer': 'x', 'isCorrect': True,
-            'startTime': '2026-01-01T10:00:00', 'endTime': '2026-01-01T10:00:05'}, headers=guest_headers(learner2))
+        anon_client.post('/api/learning/exercise/record', json=_answer_body('s-plan-pair4', colloc, True),
+                         headers=guest_headers(learner2))
         with app.app_context():
             state = mod.review_state(learner2, 1)
         assert state['remaining'] == {'definition': 0, 'collocation': 2, 'fill_word': 1}
@@ -1630,10 +1666,9 @@ class TestThesisReviewPlan:
             'sessionId': 's-plan-gen1', 'wordId': word_id, 'sessionType': 'exercise', 'moduleType': 'exercise',
             'initialLevel': 'D', 'startTime': '2026-01-01T10:00:00'}, headers=guest_headers(learner))
         for q in data['questions']:
-            anon_client.post('/api/learning/exercise/record', json={
-                'sessionId': 's-plan-gen1', 'questionId': q['id'], 'questionType': q['type'],
-                'userAnswer': 'x', 'correctAnswer': 'x', 'isCorrect': True,
-                'startTime': '2026-01-01T10:00:00', 'endTime': '2026-01-01T10:00:05'}, headers=guest_headers(learner))
+            resp = anon_client.post('/api/learning/exercise/record', json=_answer_body('s-plan-gen1', q, True),
+                                    headers=guest_headers(learner))
+            assert resp.get_json().get('isCorrect') is True, resp.get_json()
         review = anon_client.get(f'/api/learning/word/{word_id}/exercises', headers=guest_headers(learner)).get_json()['data']
         assert 'fill_word' in {q['type'] for q in review['questions']}
         assert set(review['reviewTypes']) == {'collocation', 'fill_word'}
@@ -1652,6 +1687,211 @@ class TestThesisReviewPlan:
 # ================================================
 # 易混淆词辨析：解锁时机与辨析题（论文 2.2.4、3.2.4）
 # ================================================
+
+class TestBatchedLists:
+    """到期复习列表、辨析词对列表：逐词要查的数据一次查齐，语句条数不随词数增加，结果与逐词计算相同"""
+
+    @pytest.fixture(autouse=True)
+    def _engine(self):
+        import app_phase as mod
+        if mod.spaced_repetition is None:
+            pytest.skip('自适应引擎未加载')
+
+    # 0 号有人工命题；1–5 号只有程序生成题（搭配条数、例句各不相同）；6、7 号没有单字记录（出不了题，汉字退回拼音）
+    COLLOCATIONS = {1: 1, 2: 2, 4: 1, 5: 2}
+    EXAMPLES = {1: ['我们在测试。'], 3: ['没有这个词。', '我们在测试。'], 4: ['我们在测试。', '没有这个词。'],
+                5: ['我们在测试。']}
+    REQUIREMENTS = [{'definition': 1}, {'definition': 1, 'collocation': 1, 'fill_word': 1},
+                    {'definition': 1, 'collocation': 2}, {'definition': 1},
+                    {'definition': 1, 'collocation': 1, 'fill_word': 1},
+                    {'definition': 1, 'collocation': 2, 'fill_word': 1}, {}, {}]
+
+    @pytest.fixture
+    def words(self, app):
+        """8 个测试词（见 COLLOCATIONS、EXAMPLES）；测完连同这些词上的学习数据和素材一起删掉"""
+        import app_phase as mod
+        with app.app_context():
+            rows = [mod.Word(pinyin=f'cèshì{i}', definition=f'test word {i}') for i in range(8)]
+            mod.db.session.add_all(rows)
+            mod.db.session.flush()
+            for i, row in enumerate(rows[:6]):
+                for char in '测试':
+                    mod.db.session.add(mod.Character(character=char, pinyin='', definition='', audio='', word_id=row.id))
+                for n in range(self.COLLOCATIONS.get(i, 0)):
+                    mod.db.session.add(mod.Collocation(collocation=f'测试搭配{n}', translation='t', audio='',
+                                                       word_id=row.id))
+                for sentence in self.EXAMPLES.get(i, []):
+                    mod.db.session.add(mod.Example(sentence=sentence, pinyin='', translation='t', audio='',
+                                                   word_id=row.id))
+            mod.db.session.add(mod.ExerciseItem(word_id=rows[0].id, question_type='definition', stem='test',
+                                                correct_answer='测试', source_deck='pytest-batch', source_slide=0))
+            mod.db.session.commit()
+            ids = [row.id for row in rows]
+        yield ids
+        with app.app_context():
+            sessions = [sid for (sid,) in mod.db.session.query(mod.LearningSession.session_id)
+                        .filter(mod.LearningSession.word_id.in_(ids)).all()]
+            mod.ExerciseRecord.query.filter(mod.ExerciseRecord.session_id.in_(sessions)).delete(synchronize_session=False)
+            for model in (mod.LearningSession, mod.UserProgress, mod.Character, mod.Collocation, mod.Example,
+                          mod.ExerciseItem):
+                model.query.filter(model.word_id.in_(ids)).delete(synchronize_session=False)
+            mod.ConfusablePair.query.filter(mod.ConfusablePair.word1_id.in_(ids)).delete(synchronize_session=False)
+            mod.Word.query.filter(mod.Word.id.in_(ids)).delete(synchronize_session=False)
+            mod.db.session.commit()
+
+    @staticmethod
+    def _make_due(app, learner, word_ids, progress_only=()):
+        """给学习者每个词一节练习、一道作答（有对有错），复习计划已到期；progress_only 里的词只有到期的进度行，没有作答"""
+        import app_phase as mod
+        with app.app_context():
+            for word_id in progress_only:
+                mod.db.session.add(mod.UserProgress(user_id=learner, word_id=word_id, mastery_level=0.2, review_count=0,
+                                                    definition_attempts=2, definition_correct=1,
+                                                    next_review_suggested=mod.datetime(2026, 12, 2, 9, 0)))
+            for i, word_id in enumerate(word_ids):
+                sid = f'{learner}-due-{word_id}'
+                mod.db.session.add(mod.LearningSession(
+                    session_id=sid, user_id=learner, word_id=word_id, session_type='exercise', module_type='exercise',
+                    initial_level='C' if i % 2 else None, start_time=mod.datetime(2026, 12, 1, 10, 0)))
+                mod.db.session.flush()
+                mod.db.session.add(mod.ExerciseRecord(
+                    session_id=sid, question_id=f'definition-{word_id}', question_type='definition', user_answer='x',
+                    correct_answer='x', is_correct=bool(i % 3), question_start_time=mod.datetime(2026, 12, 1, 10, 0),
+                    question_end_time=mod.datetime(2026, 12, 1, 10, 0, 5)))
+                mod.db.session.add(mod.UserProgress(user_id=learner, word_id=word_id, mastery_level=0.4,
+                                                    review_count=1,
+                                                    next_review_suggested=mod.datetime(2026, 12, 2, 10, 0)))
+            mod.db.session.commit()
+
+    @staticmethod
+    def _count_statements(app, monkeypatch, request):
+        """请求一次，数执行了多少条 SQL（SQLAlchemy 的和推荐引擎自己开的连接都算）"""
+        import app_phase as mod
+        from sqlalchemy import event
+        statements = []
+        engine = mod.spaced_repetition.engine
+        original = engine.get_connection
+
+        def traced():
+            conn = original()
+            conn.set_trace_callback(statements.append)
+            return conn
+        monkeypatch.setattr(engine, 'get_connection', traced)
+        listener = lambda *args: statements.append(args[2])
+        with app.app_context():
+            event.listen(mod.db.engine, 'before_cursor_execute', listener)
+            try:
+                resp = request()
+            finally:
+                event.remove(mod.db.engine, 'before_cursor_execute', listener)
+        return resp, len(statements)
+
+    def test_due_list_queries_do_not_grow_and_match_per_word(self, app, anon_client, monkeypatch, words):
+        import app_phase as mod
+        word_ids = words
+        small, large = _learner('duebatchsmall'), _learner('duebatchlarge')
+        self._make_due(app, small, word_ids[:2])
+        # 8 个词：人工命题、程序生成题（各种素材）、没有单字记录的、只有进度行没有作答的都有
+        self._make_due(app, large, word_ids[:5] + word_ids[7:], progress_only=word_ids[5:7])
+        get = lambda learner: lambda: anon_client.get(f'/api/review/user/{learner}/due?limit=200',
+                                                      headers=guest_headers(learner))
+        resp_small, n_small = self._count_statements(app, monkeypatch, get(small))
+        resp_large, n_large = self._count_statements(app, monkeypatch, get(large))
+        assert resp_small.status_code == resp_large.status_code == 200
+        assert len(resp_large.get_json()['data']) == 8
+        assert n_large == n_small, f'2 个词 {n_small} 条，8 个词 {n_large} 条'
+        # 每个词的复习进度与逐词单独计算的相同
+        with app.app_context():
+            for item in resp_large.get_json()['data']:
+                state = mod.review_state(large, item['word_id'])
+                if item['word_id'] in word_ids[5:7]:
+                    assert state is None
+                    assert item['recommended_module'] == mod.spaced_repetition.engine.determine_review_module(
+                        large, item['word_id']) == 'word'
+                    continue
+                assert state is not None
+                assert item['recommended_module'] == mod.review_entry_module(large, item['word_id'], state)
+                for key, value in mod.review_summary(state).items():
+                    assert item[key] == value, (item['word_id'], key)
+            single = [mod.question_requirements(w) for w in word_ids]
+        # 出得了哪些题型：一次查齐的与逐词查的相同，也与出题接口的条件相符
+        with app.test_request_context():
+            mod.prefetch_review_inputs(large, word_ids)
+            batched = [mod.question_requirements(w) for w in word_ids]
+        assert batched == single == self.REQUIREMENTS
+
+    def test_due_list_limit(self, app, anon_client, words):
+        learner = _learner('duelimit')
+        self._make_due(app, learner, words[:3])
+        due = lambda q: anon_client.get(f'/api/review/user/{learner}/due?{q}', headers=guest_headers(learner))
+        assert len(due('limit=2').get_json()['data']) == 2
+        assert len(due('limit=100000').get_json()['data']) == 3
+        assert len(due('limit=0').get_json()['data']) == 1, '至少一条'
+        bad = due('limit=abc')
+        assert bad.status_code == 400 and bad.get_json()['success'] is False
+
+    def test_due_list_without_engine_queries_do_not_grow(self, app, anon_client, monkeypatch, words):
+        """推荐引擎没加载时走简化版到期列表：汉字也一次查齐，语句条数不随词数增加，汉字与逐词拼的相同"""
+        import sqlite3
+        import app_phase as mod
+        from sqlalchemy import event
+        small, large = _learner('duesimplesmall'), _learner('duesimplelarge')
+        with app.app_context():
+            for learner, ids in ((small, words[:2]), (large, words)):
+                for word_id in ids:
+                    mod.db.session.add(mod.UserProgress(user_id=learner, word_id=word_id, mastery_level=0.5,
+                                                        last_studied=mod.datetime(2026, 11, 1)))
+            mod.db.session.commit()
+        monkeypatch.setattr(mod, 'spaced_repetition', None)
+        statements = []
+
+        def traced_connection():
+            conn = sqlite3.connect(app.config['SQLALCHEMY_DATABASE_URI'].replace('sqlite:///', ''))
+            conn.set_trace_callback(statements.append)
+            return conn
+        monkeypatch.setattr(mod, 'get_db_connection', traced_connection)
+
+        def count(learner):
+            statements.clear()
+            listener = lambda *args: statements.append(args[2])
+            with app.app_context():
+                event.listen(mod.db.engine, 'before_cursor_execute', listener)
+                try:
+                    resp = anon_client.get(f'/api/review/user/{learner}/due?limit=200', headers=guest_headers(learner))
+                finally:
+                    event.remove(mod.db.engine, 'before_cursor_execute', listener)
+            return resp, len(statements)
+        resp_small, n_small = count(small)
+        resp_large, n_large = count(large)
+        assert resp_small.status_code == resp_large.status_code == 200
+        items = resp_large.get_json()['data']
+        assert len(items) == 8
+        assert n_large == n_small, f'2 个词 {n_small} 条，8 个词 {n_large} 条'
+        with app.app_context():
+            for item in items:
+                assert item['word'] == (mod.get_word_hanzi(item['word_id']) or item['pinyin'])
+
+    def test_pairs_list_queries_do_not_grow(self, app, anon_client, monkeypatch, words):
+        import app_phase as mod
+        word_ids = words
+        with app.app_context():
+            rows = [mod.ConfusablePair(word1_id=word_ids[i], word2_id=word_ids[i + 1], reason='r', difference='d',
+                                       examples='e', tips='t', difficulty_level=3) for i in range(0, 8, 2)]
+            mod.db.session.add_all(rows)
+            mod.db.session.commit()
+        get = lambda q: lambda: anon_client.get(f'/api/confusable/pairs?difficulty=3&{q}')
+        one, n_one = self._count_statements(app, monkeypatch, get('limit=1'))
+        four, n_four = self._count_statements(app, monkeypatch, get('limit=4'))
+        assert len(one.get_json()['pairs']) == 1 and len(four.get_json()['pairs']) == 4
+        assert n_four == n_one, f'1 对 {n_one} 条，4 对 {n_four} 条'
+        # 和单个词对接口（逐词查）拼出的汉字、拼音、发音相同
+        for listed in four.get_json()['pairs']:
+            single = anon_client.get(f"/api/confusable/pair/{listed['id']}").get_json()['pair']
+            assert listed['word1'] == single['word1'] and listed['word2'] == single['word2']
+        assert len(anon_client.get('/api/confusable/pairs?difficulty=3&limit=1000').get_json()['pairs']) == 4
+        assert anon_client.get('/api/confusable/pairs?difficulty=3&limit=2&offset=-5').get_json()['pairs'][0]['id'] \
+            == four.get_json()['pairs'][0]['id'], 'offset 为负按 0'
+
 
 class TestConfusableContrast:
     """两个词分别掌握到一定程度后才带出辨析（目标词学习期复习完，易混淆词学过并复习过一次）；辨析题全对后不再带出"""
@@ -1676,6 +1916,7 @@ class TestConfusableContrast:
             other = mod.Word(pinyin='xiǎng', definition='v. to think')
             mod.db.session.add(other)
             mod.db.session.flush()
+            mod.db.session.add(mod.Character(character='想', pinyin='xiǎng', definition='', audio='', word_id=other.id))
             row = mod.ConfusablePair(word1_id=1, word2_id=other.id, reason='r', difference='d', examples='e', tips='t',
                                      difficulty_level=2, questions=json.dumps(self.QUESTIONS, ensure_ascii=False))
             mod.db.session.add(row)
@@ -1685,6 +1926,7 @@ class TestConfusableContrast:
         with app.app_context():
             mod.ConfusableExerciseRecord.query.filter_by(pair_id=ids[0]).delete()
             mod.db.session.delete(mod.db.session.get(mod.ConfusablePair, ids[0]))
+            mod.Character.query.filter_by(word_id=ids[1]).delete()
             mod.db.session.delete(mod.db.session.get(mod.Word, ids[1]))
             mod.db.session.commit()
 
@@ -1695,17 +1937,12 @@ class TestConfusableContrast:
         client.post('/api/learning/session/start', json={
             'sessionId': session_id, 'wordId': word_id, 'sessionType': 'exercise', 'moduleType': 'exercise',
             'initialLevel': 'E', 'startTime': '2026-01-01T10:00:00'}, headers=guest_headers(learner))
-        if word_id == 1:
-            data = client.get('/api/learning/word/1/exercises?limit=10', headers=guest_headers(learner)).get_json()['data']
-            questions = [(q['id'], q['type']) for q in data['questions']]
-        else:
-            questions = [(f'definition-{word_id}', 'definition')]
-        for question_id, question_type in questions:
-            client.post('/api/learning/exercise/record', json={
-                'sessionId': session_id, 'questionId': question_id, 'questionType': question_type,
-                'userAnswer': 'x', 'correctAnswer': 'x', 'isCorrect': correct,
-                'startTime': '2026-01-01T10:00:00', 'endTime': '2026-01-01T10:00:05',
-            }, headers=guest_headers(learner))
+        data = client.get(f'/api/learning/word/{word_id}/exercises?limit=10',
+                          headers=guest_headers(learner)).get_json()['data']
+        for question in data['questions']:
+            resp = client.post('/api/learning/exercise/record', json=_answer_body(session_id, question, correct),
+                               headers=guest_headers(learner))
+            assert resp.get_json().get('isCorrect') is correct, resp.get_json()
 
     def _unlock(self, client, learner, prefix, *others):
         """目标词（词 1）学习期复习完：学 1 次 + 复习 2 次；其他词学过并复习过一次"""
@@ -1822,8 +2059,9 @@ class TestConfusableContrast:
 
     def test_server_judges_answers_and_validates_input(self, app, anon_client, pair):
         import app_phase as mod
-        pair_id, _ = pair
+        pair_id, other = pair
         learner = _learner('contrastjudge')
+        self._unlock(anon_client, learner, 's-contrast-j', other)
         from confusable_api import question_version
         v = question_version(self.QUESTIONS[0])
         post = lambda body: anon_client.post('/api/confusable/exercise/record', json=body, headers=guest_headers(learner))
@@ -1847,6 +2085,92 @@ class TestConfusableContrast:
         # 同一个编号换了答案：冲突，不能报告保存成功
         conflict = self._answer(anon_client, learner, pair_id, 1, True, attempt_id='retry-1')
         assert conflict.status_code == 409 and conflict.get_json()['code'] == 'ATTEMPT_CONFLICT'
+
+    def test_answers_before_unlock_are_not_recorded(self, app, anon_client, pair):
+        """直接打开辨析页、两个词还没分别学到位时作答：回 403 CONTRAST_LOCKED（带上对错和答案供页面显示），不入库；
+        这时答对的不能算过关，否则真到解锁时这一对就不再带出"""
+        import app_phase as mod
+        pair_id, other = pair
+        learner = _learner('contrastearly')
+        for index in range(len(self.QUESTIONS)):
+            resp = self._answer(anon_client, learner, pair_id, index, True)
+            body = resp.get_json()
+            assert resp.status_code == 403 and body['code'] == 'CONTRAST_LOCKED', body
+            assert body['is_correct'] is True and body['correct_answer'] == self.QUESTIONS[index]['correct_answer']
+        # 格式不对、题目改过照旧先报这些错
+        assert self._answer(anon_client, learner, pair_id, 0, True, answer='别的').status_code == 400
+        with app.app_context():
+            assert mod.ConfusableExerciseRecord.query.filter_by(user_id=learner).count() == 0
+        self._unlock(anon_client, learner, 's-contrast-e', other)
+        assert self._offered(anon_client, learner) == pair_id, '解锁前答对的不算，解锁后照常带出'
+        assert self._answer(anon_client, learner, pair_id, 0, True).status_code == 200
+        with app.app_context():
+            assert mod.ConfusableExerciseRecord.query.filter_by(user_id=learner).count() == 1
+
+        # 存好了、响应却丢了，重试前又不满足解锁了（删掉目标词的学习记录来模拟）：
+        # 同一编号的重试按重试答「存好了」，内容不同的照旧 409，新的作答才回 403
+        assert self._answer(anon_client, learner, pair_id, 1, True, attempt_id='early-retry').status_code == 200
+        from sqlalchemy import text
+        with app.app_context():
+            params = {'u': learner}
+            mod.db.session.execute(text("DELETE FROM exercise_record WHERE session_id IN "
+                                        "(SELECT session_id FROM learning_session WHERE user_id = :u AND word_id = 1)"),
+                                   params)
+            mod.db.session.execute(text("DELETE FROM learning_session WHERE user_id = :u AND word_id = 1"), params)
+            mod.db.session.commit()
+        retry = self._answer(anon_client, learner, pair_id, 1, True, attempt_id='early-retry')
+        assert retry.status_code == 200 and retry.get_json()['is_correct'] is True, retry.get_json()
+        conflict = self._answer(anon_client, learner, pair_id, 1, False, attempt_id='early-retry')
+        assert conflict.status_code == 409 and conflict.get_json()['code'] == 'ATTEMPT_CONFLICT'
+        fresh = self._answer(anon_client, learner, pair_id, 1, True)
+        assert fresh.status_code == 403 and fresh.get_json()['code'] == 'CONTRAST_LOCKED'
+        with app.app_context():
+            assert mod.ConfusableExerciseRecord.query.filter_by(user_id=learner).count() == 2
+
+    def test_expired_sign_in_is_not_answered_as_the_guest(self, app, pair):
+        """网页登录凭证在页面开着时失效（过期、在别的设备上退出了），浏览器里还有访客 cookie：
+        辨析作答不能改按访客认人（记进访客档案，或者说访客「还没复习完」），回 401"""
+        import uuid
+        import app_phase as mod
+        from confusable_api import question_version
+        pair_id, other = pair
+        learner = _learner('contrastexpired')
+        self._unlock(app.test_client(), learner, 's-contrast-x', other)
+        browser = app.test_client()
+        browser.set_cookie('guest_id', learner)
+        q = self.QUESTIONS[0]
+        body = lambda: {'pair_id': pair_id, 'question_index': 0, 'question_version': question_version(q),
+                        'user_answer': q['correct_answer'], 'attempt_id': uuid.uuid4().hex}
+        stale = browser.post('/api/confusable/exercise/record', json=body(),
+                             headers={'X-Session-Token': 'expired-or-revoked-token'})
+        assert stale.status_code == 401 and stale.get_json()['code'] == 'SESSION_EXPIRED', stale.get_json()
+        with app.app_context():
+            assert mod.ConfusableExerciseRecord.query.filter_by(user_id=learner).count() == 0
+        # 不带登录凭证的访客照常按访客 cookie 记
+        assert browser.post('/api/confusable/exercise/record', json=body()).status_code == 200
+        with app.app_context():
+            assert mod.ConfusableExerciseRecord.query.filter_by(user_id=learner).count() == 1
+
+    def test_unverifiable_sign_in_is_not_answered_as_the_guest(self, app, pair, monkeypatch):
+        """认证模块加载不了（部署出错），登录凭证验不了：辨析作答回 503 等恢复，不按访客 cookie 记"""
+        import uuid
+        import app_phase as mod
+        import user_data_isolation
+        from confusable_api import question_version
+        pair_id, other = pair
+        learner = _learner('contrastnoauth')
+        self._unlock(app.test_client(), learner, 's-contrast-noauth', other)
+        browser = app.test_client()
+        browser.set_cookie('guest_id', learner)
+        monkeypatch.setattr(user_data_isolation, 'get_auth_manager', lambda: None)
+        q = self.QUESTIONS[0]
+        body = lambda: {'pair_id': pair_id, 'question_index': 0, 'question_version': question_version(q),
+                        'user_answer': q['correct_answer'], 'attempt_id': uuid.uuid4().hex}
+        resp = browser.post('/api/confusable/exercise/record', json=body(), headers={'X-Session-Token': 'some-token'})
+        assert resp.status_code == 503 and resp.get_json()['code'] == 'AUTH_UNAVAILABLE', resp.get_json()
+        with app.app_context():
+            assert mod.ConfusableExerciseRecord.query.filter_by(user_id=learner).count() == 0
+        assert browser.post('/api/confusable/exercise/record', json=body()).status_code == 200, '访客照常'
 
     def test_paused_when_schema_is_not_ready(self, anon_client, pair, monkeypatch):
         import app_phase as mod
@@ -1888,6 +2212,7 @@ class TestConfusableContrast:
             third = mod.Word(pinyin='kàn', definition='v. to look')
             mod.db.session.add(third)
             mod.db.session.flush()
+            mod.db.session.add(mod.Character(character='看', pinyin='kàn', definition='', audio='', word_id=third.id))
             # 编号 0：比带题的词对小，只按编号排就会先带出它
             old = mod.ConfusablePair(id=0, word1_id=third.id, word2_id=1,
                                      reason='r', difference='d', examples='e', tips='t', difficulty_level=1)
@@ -1905,6 +2230,7 @@ class TestConfusableContrast:
         finally:
             with app.app_context():
                 mod.db.session.delete(mod.db.session.get(mod.ConfusablePair, old_id))
+                mod.Character.query.filter_by(word_id=third_id).delete()
                 mod.db.session.delete(mod.db.session.get(mod.Word, third_id))
                 mod.db.session.commit()
 
@@ -2471,10 +2797,7 @@ class TestFixes1217:
         assert anon_client.post('/api/learning/session/start', json={
             'sessionId': sid, 'wordId': 1, 'sessionType': 'exercise', 'moduleType': 'exercise',
             'startTime': '2026-01-01T10:00:00'}, headers=guest_headers()).status_code == 200
-        body = {'sessionId': sid, 'questionId': 'q1', 'questionType': 'definition',
-                'userAnswer': 'a', 'correctAnswer': 'a', 'isCorrect': True,
-                'startTime': '2026-01-01T10:00:00', 'endTime': '2026-01-01T10:00:05',
-                'attemptId': 'att-1'}
+        body = _answer_body(sid, _word_questions(1)[0], True, attemptId='att-1')
         first = anon_client.post('/api/learning/exercise/record', json=body, headers=guest_headers())
         assert first.status_code == 200 and not first.get_json().get('duplicate')
         # 存好了、响应却丢了，前端拿同一个编号重传：答「存好了」，不多记一条
@@ -2508,19 +2831,23 @@ class TestFixes1217:
         # 只有 cookie（不带任何身份头的普通请求）：照旧按 cookie 认人
         assert c.get(f'/api/review/user/{user_id}/due').status_code == 200
 
-    def test_other_integrity_error_is_not_reported_as_duplicate(self, anon_client):
+    def test_other_integrity_error_is_not_reported_as_duplicate(self, anon_client, monkeypatch):
         """带着作答编号、却因为别的约束（必填字段为空）存不进去：不能答「已经存好」"""
+        import app_phase
         sid = 's-notnull-1217'
         assert anon_client.post('/api/learning/session/start', json={
             'sessionId': sid, 'wordId': 1, 'sessionType': 'exercise', 'moduleType': 'exercise',
             'startTime': '2026-01-01T10:00:00'}, headers=guest_headers()).status_code == 200
-        body = {'sessionId': sid, 'questionId': None, 'questionType': 'definition',
-                'userAnswer': 'a', 'correctAnswer': 'a', 'isCorrect': True,
-                'startTime': '2026-01-01T10:00:00', 'endTime': '2026-01-01T10:00:05',
-                'attemptId': 'att-null'}
-        resp = anon_client.post('/api/learning/exercise/record', json=body, headers=guest_headers())
+        body = _answer_body(sid, _word_questions(1)[0], True, attemptId='att-null')
+        # 题号为空在入库前就被拒
+        resp = anon_client.post('/api/learning/exercise/record', json={**body, 'questionId': None}, headers=guest_headers())
+        assert resp.status_code == 400 and not resp.get_json().get('success')
+        # 入库时撞上非空约束（题型为空）：回滚后查不到同编号的记录，不能答「已经存好」
+        monkeypatch.setattr(app_phase, 'grade_exercise_answer', lambda *_args: (None, body['correctAnswer'], True))
+        untyped = {k: v for k, v in body.items() if k != 'questionType'}
+        resp = anon_client.post('/api/learning/exercise/record', json=untyped, headers=guest_headers())
         result = resp.get_json()
-        assert resp.status_code != 200 and not result.get('success') and not result.get('duplicate')
+        assert resp.status_code == 500 and not result.get('success') and not result.get('duplicate')
 
     def test_auth_db_error_is_503_on_question_and_auth_endpoints(self, anon_client, monkeypatch):
         """出题、辨析、登录校验接口认身份时认证库出错：统一 503，不按全部题型出题、不带出数据库报错"""
@@ -3031,3 +3358,213 @@ class TestInternalErrorsDoNotLeak:
 
     def test_app_is_not_in_debug_mode_after_import(self, app):
         assert not app.debug and not app.config.get('DEBUG')
+
+
+# ================================================
+# 练习判分以后端为准
+# ================================================
+
+class TestServerGradesExercises:
+    """入库、进度、复习只认后端按题号重判的对错与题型；认不出、或不属于这节练习那个词的题号不入库"""
+
+    def _start(self, client, learner, sid, word_id=1):
+        assert client.post('/api/learning/session/start', json={
+            'sessionId': sid, 'wordId': word_id, 'sessionType': 'exercise', 'moduleType': 'exercise',
+            'startTime': '2026-01-01T10:00:00'}, headers=guest_headers(learner)).status_code == 200
+
+    def _post(self, client, learner, body):
+        return client.post('/api/learning/exercise/record', json=body, headers=guest_headers(learner))
+
+    def _rows(self, sid):
+        import sqlite3
+        import app_phase
+        conn = sqlite3.connect(app_phase._db_path)
+        try:
+            return conn.execute('SELECT question_id, question_type, user_answer, correct_answer, is_correct '
+                                'FROM exercise_record WHERE session_id = ? ORDER BY id', (sid,)).fetchall()
+        finally:
+            conn.close()
+
+    def _progress(self, app, learner, word_id=1):
+        import app_phase as mod
+        with app.app_context():
+            row = mod.UserProgress.query.filter_by(user_id=learner, word_id=word_id).first()
+            return None if row is None else (row.total_attempts, row.correct_attempts)
+
+    def _new_word(self, app, chars, collocations=(), example=None, items=()):
+        """建一个测试用的词（单字、搭配、例句、人工命题），返回 (词号, 各人工命题的题号)"""
+        import json
+        import app_phase as mod
+        with app.app_context():
+            word = mod.Word(pinyin='pytest', definition='pytest word')
+            mod.db.session.add(word)
+            mod.db.session.flush()
+            for char in chars:
+                mod.db.session.add(mod.Character(character=char, pinyin='', definition='', audio='', word_id=word.id))
+            for phrase in collocations:
+                mod.db.session.add(mod.Collocation(collocation=phrase, translation='t', audio='', word_id=word.id))
+            if example:
+                mod.db.session.add(mod.Example(sentence=example, pinyin='', translation='t', audio='', word_id=word.id))
+            rows = [mod.ExerciseItem(word_id=word.id, question_type=qtype, stem=stem, correct_answer=answer,
+                                     options_json=json.dumps(options, ensure_ascii=False) if options else None,
+                                     source_deck='pytest-grade', source_slide=i)
+                    for i, (qtype, stem, answer, options) in enumerate(items)]
+            mod.db.session.add_all(rows)
+            mod.db.session.commit()
+            return word.id, [f'authored-{row.id}' for row in rows]
+
+    def _delete_word(self, app, word_id):
+        import app_phase as mod
+        from sqlalchemy import text
+        with app.app_context():
+            for sql in ("DELETE FROM exercise_record WHERE session_id IN "
+                        "(SELECT session_id FROM learning_session WHERE word_id = :w)",
+                        "DELETE FROM learning_session WHERE word_id = :w",
+                        "DELETE FROM user_progress WHERE word_id = :w",
+                        "DELETE FROM exercise_item WHERE word_id = :w",
+                        "DELETE FROM character WHERE word_id = :w",
+                        "DELETE FROM collocation WHERE word_id = :w",
+                        "DELETE FROM example WHERE word_id = :w",
+                        "DELETE FROM word WHERE id = :w"):
+                mod.db.session.execute(text(sql), {'w': word_id})
+            mod.db.session.commit()
+
+    def test_choice_answers_are_judged_by_the_server(self, app, anon_client):
+        learner = _learner('gradechoice')
+        sid = 's-grade-choice'
+        self._start(anon_client, learner, sid)
+        questions = _word_questions(1)
+        definition = next(q for q in questions if q['type'] == 'definition')
+        colloc = next(q for q in questions if q['type'] == 'collocation')
+        # 报的答案和库里的不同：当作出题以后题目改过，不入库（不会因此记成对）
+        claimed = self._post(anon_client, learner, {**_answer_body(sid, definition, False), 'isCorrect': True,
+                                                    'correctAnswer': WRONG_ANSWER, 'userAnswer': WRONG_ANSWER})
+        assert claimed.get_json() == {'success': True, 'recorded': False, 'code': 'QUESTION_CHANGED',
+                                      'message': 'This question has changed since it was shown; answer not recorded'}
+        # 报的题型和库里的不同（编号被另一种题型复用）：同样不入库
+        retyped = self._post(anon_client, learner, {**_answer_body(sid, definition, True), 'questionType': 'collocation'})
+        assert retyped.get_json()['code'] == 'QUESTION_CHANGED' and retyped.get_json()['recorded'] is False
+        # 选错却报「对」：按库里的答案判错；不报题型时题型按库里的存
+        lie = {k: v for k, v in _answer_body(sid, definition, False).items() if k != 'questionType'}
+        lie = self._post(anon_client, learner, {**lie, 'isCorrect': True})
+        assert lie.status_code == 200 and lie.get_json()['isCorrect'] is False
+        # 选对却报「错」：按对记
+        assert self._post(anon_client, learner, {**_answer_body(sid, colloc, True),
+                                                 'isCorrect': False}).get_json()['isCorrect'] is True
+        # 选择题和前端一样要完全相同，前面多个空格也不算
+        spaced = {**_answer_body(sid, colloc, True), 'userAnswer': ' ' + colloc['correctAnswer']}
+        assert self._post(anon_client, learner, spaced).get_json()['isCorrect'] is False
+        assert self._rows(sid) == [
+            (definition['id'], 'definition', WRONG_ANSWER, definition['correctAnswer'], 0),
+            (colloc['id'], 'collocation', colloc['correctAnswer'], colloc['correctAnswer'], 1),
+            (colloc['id'], 'collocation', ' ' + colloc['correctAnswer'], colloc['correctAnswer'], 0)]
+        assert self._progress(app, learner) == (2, 1), '进度按后端的对错累加；同一题再交不再累加'
+
+    def test_fill_in_answers_are_normalised_like_the_client(self, app, anon_client):
+        learner = _learner('gradefill')
+        sid = 's-grade-fill'
+        word_id, (fill_id,) = self._new_word(app, '师傅', items=[('fill_word', '他是我的师 ( ) 。', '傅', ['父'])])
+        try:
+            self._start(anon_client, learner, sid, word_id)
+            (fill,) = _word_questions(word_id)
+            assert fill['id'] == fill_id and fill['options'] == ['父']
+            cases = [
+                ('\u3000傅 \ufeff', True),                        # 首尾空白（含全角空格、BOM）去掉
+                ('父', True),                                     # 另一种也对的写法
+                ('[handwriting 1/9 strokes, 2 extra]', False),   # 手写没对上：前端交的是笔画配对说明
+                ('傅傅', False),
+                ('', False),
+            ]
+            for i, (user_answer, expected) in enumerate(cases):
+                body = {**_answer_body(sid, fill, True), 'userAnswer': user_answer, 'isCorrect': not expected,
+                        'attemptId': f'fill-{i}'}
+                assert self._post(anon_client, learner, body).get_json()['isCorrect'] is expected, user_answer
+        finally:
+            self._delete_word(app, word_id)
+
+    def test_normalise_answer_matches_the_client(self):
+        from app_phase import normalise_answer
+        assert normalise_answer('\u3000 \uff21\uff22\uff43\uff11\uff01\ufeff') == 'abc1!'
+        assert normalise_answer('a\u3000b') == 'a b'
+        # JS 的 trim 不去这类控制符，Python 的 strip() 会去：要跟前端一致
+        assert normalise_answer('\x1c生') == '\x1c生'
+
+    def test_generated_questions_are_judged_too(self, app, anon_client):
+        learner = _learner('gradegenerated')
+        sid = 's-grade-generated'
+        word_id, _ = self._new_word(app, '测试', collocations=('测试一下', '做测试'), example='他们在测试新系统。')
+        try:
+            self._start(anon_client, learner, sid, word_id)
+            questions = {q['id']: q for q in _word_questions(word_id)}
+            assert set(questions) == {f'definition-{word_id}', f'collocation-{word_id}-1',
+                                      f'collocation-{word_id}-2', f'sentence-{word_id}-1'}
+            assert questions[f'sentence-{word_id}-1']['correctAnswer'] == '试', '填词题挖掉最后一个字'
+            for i, q in enumerate(questions.values()):
+                right = {**_answer_body(sid, q, True), 'isCorrect': False, 'attemptId': f'gen-r{i}'}
+                wrong = {**_answer_body(sid, q, False), 'isCorrect': True, 'attemptId': f'gen-w{i}'}
+                assert self._post(anon_client, learner, right).get_json()['isCorrect'] is True, q['id']
+                assert self._post(anon_client, learner, wrong).get_json()['isCorrect'] is False, q['id']
+            assert self._progress(app, learner, word_id) == (4, 4)
+        finally:
+            self._delete_word(app, word_id)
+
+    def test_answer_to_a_question_changed_since_it_was_shown_is_not_recorded(self, app, anon_client):
+        """出题以后部署了新素材、这道题的答案改了：学习者照旧答案答对的，不能按新答案记成错，这条不入库"""
+        import app_phase as mod
+        learner = _learner('gradestale')
+        sid = 's-grade-stale'
+        word_id, (item_id,) = self._new_word(app, '师傅', items=[('fill_word', '他是我的师 ( ) 。', '傅', None)])
+        try:
+            self._start(anon_client, learner, sid, word_id)
+            (shown,) = _word_questions(word_id)
+            with app.app_context():
+                mod.db.session.get(mod.ExerciseItem, int(item_id.split('-')[1])).correct_answer = '父'
+                mod.db.session.commit()
+            stale = self._post(anon_client, learner, _answer_body(sid, shown, True))
+            assert stale.status_code == 200 and stale.get_json()['code'] == 'QUESTION_CHANGED'
+            assert stale.get_json()['recorded'] is False
+            assert self._rows(sid) == [] and self._progress(app, learner, word_id) is None
+            # 没带出题时的答案：按现在的答案判
+            unclaimed = {k: v for k, v in _answer_body(sid, shown, True, attemptId='stale-2').items()
+                         if k != 'correctAnswer'}
+            assert self._post(anon_client, learner, unclaimed).get_json()['isCorrect'] is False
+            assert self._rows(sid) == [(item_id, 'fill_word', '傅', '父', 0)]
+        finally:
+            self._delete_word(app, word_id)
+
+    def test_unknown_or_foreign_questions_are_not_recorded(self, app, anon_client):
+        learner = _learner('gradeunknown')
+        sid = 's-grade-unknown'
+        self._start(anon_client, learner, sid)
+        base = _answer_body(sid, _word_questions(1)[0], True)
+        other_id, (foreign_item,) = self._new_word(app, '想', items=[('definition', 'to think', '想', ['想', '看'])])
+        try:
+            first_item = base['questionId']
+            number = first_item.split('-')[1]
+            # 同一道题换个数字写法（前导零、全角数字）不能当成另一道题；超出整数范围的题号不能报 500
+            variants = (f'authored-0{number}', 'authored-' + ''.join(chr(ord(d) + 0xFEE0) for d in number),
+                        'authored-' + '9' * 41, 'authored-9223372036854775808', 'definition-01', 'collocation-1-01')
+            for question_id in ('q1', 'demo_question_1', foreign_item, 'authored-999999', 'authored-1x',
+                                f'definition-{other_id}', 'definition-1-1', 'collocation-1', 'collocation-1-0',
+                                'collocation-1-3', 'sentence-1-2', 'Definition-1') + variants:
+                resp = self._post(anon_client, learner, {**base, 'questionId': question_id})
+                # 仍答成功：前端没存上的作答按顺序排队重传，回错误会让这一条永远卡住后面的作答
+                assert resp.status_code == 200, question_id
+                assert resp.get_json()['success'] is True and resp.get_json()['recorded'] is False, question_id
+            assert self._rows(sid) == []
+            assert self._progress(app, learner) is None, '不入库也不累加进度'
+        finally:
+            self._delete_word(app, other_id)
+
+    def test_malformed_answers_are_rejected(self, anon_client):
+        learner = _learner('grademalformed')
+        sid = 's-grade-malformed'
+        self._start(anon_client, learner, sid)
+        base = _answer_body(sid, _word_questions(1)[0], True)
+        without_answer = {k: v for k, v in base.items() if k != 'userAnswer'}
+        for body in ({**base, 'questionId': None}, {**base, 'questionId': 7}, {**base, 'questionId': ''},
+                     {**base, 'questionId': 'x' * 51}, {**base, 'userAnswer': None}, {**base, 'userAnswer': 3},
+                     without_answer, {**base, 'sessionId': None}, [base]):
+            resp = self._post(anon_client, learner, body)
+            assert resp.status_code == 400 and resp.get_json()['success'] is False, body
+        assert self._rows(sid) == []

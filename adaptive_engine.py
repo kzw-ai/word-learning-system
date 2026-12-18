@@ -395,49 +395,51 @@ class AdaptiveRecommendationEngine:
         """确定复习模块"""
         conn = self.get_connection()
         cursor = conn.cursor()
-        
+
         try:
             # 获取用户在各题型上的表现
             cursor.execute("""
-                SELECT 
+                SELECT
                     definition_attempts, definition_correct,
                     collocation_attempts, collocation_correct,
                     fill_word_attempts, fill_word_correct
                 FROM user_progress
                 WHERE user_id = ? AND word_id = ?
             """, (user_id, word_id))
-            
+
             result = cursor.fetchone()
             if not result:
                 return 'word'  # 默认复习模块
-            
-            # 题型统计字段允许为 NULL（从未做过该题型），按 0 处理
-            (def_attempts, def_correct, coll_attempts, coll_correct,
-             fill_attempts, fill_correct) = (value or 0 for value in result)
-
-            # 计算各题型准确率
-            def_rate = (def_correct / def_attempts) if def_attempts > 0 else 1.0
-            coll_rate = (coll_correct / coll_attempts) if coll_attempts > 0 else 1.0
-            fill_rate = (fill_correct / fill_attempts) if fill_attempts > 0 else 1.0
-            
-            # 找出最薄弱的环节
-            rates = {
-                'word': def_rate,
-                'collocation': coll_rate,
-                'sentence': fill_rate
-            }
-            
-            weakest_module = min(rates, key=lambda k: rates[k])
-            
-            # 如果最薄弱的准确率太低，推荐对应的复习模块
-            if rates[weakest_module] < 0.7:
-                return weakest_module
-            else:
-                return 'exercise'  # 整体水平可以，直接练习
-                
+            return self.review_module_from_stats(result)
         finally:
             conn.close()
-    
+
+    @staticmethod
+    def review_module_from_stats(stats) -> str:
+        """按 user_progress 的六个题型统计列（释义、搭配、填词各自的作答数与答对数，依次排列）定复习模块"""
+        # 题型统计字段允许为 NULL（从未做过该题型），按 0 处理
+        (def_attempts, def_correct, coll_attempts, coll_correct,
+         fill_attempts, fill_correct) = (value or 0 for value in stats)
+
+        # 计算各题型准确率
+        def_rate = (def_correct / def_attempts) if def_attempts > 0 else 1.0
+        coll_rate = (coll_correct / coll_attempts) if coll_attempts > 0 else 1.0
+        fill_rate = (fill_correct / fill_attempts) if fill_attempts > 0 else 1.0
+
+        # 找出最薄弱的环节
+        rates = {
+            'word': def_rate,
+            'collocation': coll_rate,
+            'sentence': fill_rate
+        }
+
+        weakest_module = min(rates, key=lambda k: rates[k])
+
+        # 如果最薄弱的准确率太低，推荐对应的复习模块
+        if rates[weakest_module] < 0.7:
+            return weakest_module
+        return 'exercise'  # 整体水平可以，直接练习
+
     def estimate_learning_time(self, user_pattern: Dict, module: str) -> int:
         """估算学习时间（秒）"""
         base_times = {
@@ -761,14 +763,17 @@ class SpacedRepetitionAlgorithm:
             conn.close()
     
     def get_due_reviews(self, user_id: str, limit: int = 10) -> List[Dict]:
-        """获取到期复习列表"""
+        """获取到期复习列表。推荐复习模块按同一行进度的题型统计算（与 determine_review_module 相同），不再逐词另查"""
         conn = self.engine.get_connection()
         cursor = conn.cursor()
-        
+
         try:
             cursor.execute("""
                 SELECT up.word_id, w.pinyin, up.mastery_level, up.next_review_suggested,
-                       up.review_count, up.consecutive_incorrect
+                       up.review_count, up.consecutive_incorrect,
+                       up.definition_attempts, up.definition_correct,
+                       up.collocation_attempts, up.collocation_correct,
+                       up.fill_word_attempts, up.fill_word_correct
                 FROM user_progress up
                 JOIN word w ON up.word_id = w.id
                 WHERE up.user_id = ?
@@ -776,28 +781,36 @@ class SpacedRepetitionAlgorithm:
                 ORDER BY up.next_review_suggested ASC, up.mastery_level ASC
                 LIMIT ?
             """, (user_id, limit))
-            
+
             results = cursor.fetchall()
+
+            # word 表没有汉字列，按 character 表顺序拼出；拼不出时退回拼音。所有到期词一次查齐（分批，避开 SQLite 变量个数上限）
+            word_ids = sorted({row[0] for row in results})
+            hanzi_by_word: Dict[int, str] = {}
+            for start in range(0, len(word_ids), 500):
+                chunk = word_ids[start:start + 500]
+                cursor.execute(
+                    f"SELECT word_id, character FROM character WHERE word_id IN ({','.join('?' * len(chunk))}) "
+                    "ORDER BY word_id, id",
+                    chunk,
+                )
+                for word_id, character in cursor.fetchall():
+                    hanzi_by_word[word_id] = hanzi_by_word.get(word_id, '') + character
+
             reviews = []
-            
             for result in results:
-                word_id, pinyin, mastery_level, next_review, review_count, consecutive_incorrect = result
+                word_id, pinyin, mastery_level, next_review, review_count, consecutive_incorrect = result[:6]
                 # 种子脚本写入的旧行可能是 NULL，按 0 处理，否则优先级计算直接抛异常
                 mastery_level = mastery_level or 0
                 consecutive_incorrect = consecutive_incorrect or 0
-                
+
                 # 计算优先级
                 days_overdue = (datetime.utcnow() - datetime.fromisoformat(next_review)).days
                 priority = (1 - mastery_level) * (1 + days_overdue * 0.1) * (1 + consecutive_incorrect * 0.2)
-                
-                # word 表没有汉字列，按 character 表顺序拼出；拼不出时退回拼音
-                cursor.execute(
-                    "SELECT character FROM character WHERE word_id = ? ORDER BY id",
-                    (word_id,)
-                )
-                hanzi = ''.join(row[0] for row in cursor.fetchall())
 
-                reviews.append({
+                hanzi = hanzi_by_word.get(word_id, '')
+
+                review = {
                     'word_id': word_id,
                     'word': hanzi or pinyin,
                     'pinyin': pinyin,
@@ -805,14 +818,15 @@ class SpacedRepetitionAlgorithm:
                     'days_overdue': days_overdue,
                     'review_count': review_count,
                     'priority_score': priority,
-                    'recommended_module': self.engine.determine_review_module(user_id, word_id)
-                })
-            
+                    'recommended_module': self.engine.review_module_from_stats(result[6:]),
+                }
+                reviews.append(review)
+
             # 按优先级排序
             reviews.sort(key=lambda x: x['priority_score'], reverse=True)
-            
+
             return reviews
-            
+
         finally:
             conn.close()
 

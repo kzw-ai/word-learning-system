@@ -34,41 +34,67 @@ def parse_questions(raw):
     return [dict(q, version=question_version(q)) for q in questions if isinstance(q, dict)]
 
 
-def register_confusable_apis(app, db, require_authentication, check_ownership, pair_due=None, schema_ready=None):
+def register_confusable_apis(app, db, require_authentication, check_ownership, pair_due=None, pair_unlocked=None,
+                             schema_ready=None):
     """注册易混淆词相关的API端点。
 
     schema_ready() 为假时（启动时没能补齐辨析题需要的列和唯一索引），不带出辨析，作答接口返回 503。
 
     pair_due(user_id, pair_id, word1_id, word2_id, questions, word2_level) 判断练习结束时要不要带出这一对的辨析
     （论文 2.2.4：两个词分别掌握到一定程度后再对比学习）；不传时只要有词对就带出。
+    pair_unlocked(user_id, word1_id, word2_id, word2_level) 判断这一对的辨析解锁了没有：没解锁时辨析题作答不入库
+    （直接打开辨析页也能看到题，答了不能算过关，否则真到解锁时这一对就不再带出）；不传时不检查。
     """
 
-    def word_display(word_id, raw_pinyin):
-        """返回 (汉字, 拼音)。word 表没有汉字列，按 character 表顺序拼出；
+    def word_display(word_id, raw_pinyin, characters=None):
+        """返回 (汉字, 拼音)。word 表没有汉字列，按 character 表顺序拼出（characters 是预先查好的单字，按顺序）；
         拼不出时尝试从 pinyin 列拆出混写的汉字，都没有则汉字为 None。"""
-        rows = db.session.execute(
-            text("SELECT character FROM character WHERE word_id = :id ORDER BY id"),
-            {'id': word_id}
-        ).fetchall()
-        if rows:
-            return ''.join(r[0] for r in rows), raw_pinyin
+        if characters is None:
+            characters = [r[0] for r in db.session.execute(
+                text("SELECT character FROM character WHERE word_id = :id ORDER BY id"),
+                {'id': word_id}
+            ).fetchall()]
+        if characters:
+            return ''.join(characters), raw_pinyin
         match = HANZI_PREFIX.match(raw_pinyin or '')
         if match:
             return match.group(1), match.group(2)
         return None, raw_pinyin
 
-    def word_payload(word_id, raw_pinyin, definition):
-        hanzi, pinyin = word_display(word_id, raw_pinyin)
-        # 整词发音（晓晓录音）。没有时前端用手机自带的朗读，iPhone 静音时不出声
-        audio = db.session.execute(text("SELECT audio FROM word WHERE id = :id"), {'id': word_id}).scalar()
+    def word_payload(word_id, raw_pinyin, definition, prefetched=None):
+        """prefetched 是 prefetch_words 一次查好的 {'characters': {词: [单字]}, 'audio': {词: 地址}}，
+        列表接口用它，免得每个词各查两次"""
+        if prefetched is not None:
+            hanzi, pinyin = word_display(word_id, raw_pinyin, prefetched['characters'].get(word_id, []))
+            audio = prefetched['audio'].get(word_id)
+        else:
+            hanzi, pinyin = word_display(word_id, raw_pinyin)
+            # 整词发音（晓晓录音）。没有时前端用手机自带的朗读，iPhone 静音时不出声
+            audio = db.session.execute(text("SELECT audio FROM word WHERE id = :id"), {'id': word_id}).scalar()
         return {'id': word_id, 'hanzi': hanzi, 'pinyin': pinyin, 'definition': definition, 'audio': audio or None}
+
+    def prefetch_words(word_ids):
+        """一次查齐这些词的单字（按 character 表顺序）和整词发音"""
+        word_ids = sorted(set(word_ids))
+        prefetched = {'characters': {}, 'audio': {}}
+        for start in range(0, len(word_ids), 500):  # 分批，避开 SQLite 变量个数上限
+            chunk = word_ids[start:start + 500]
+            names = ', '.join(f':w{i}' for i in range(len(chunk)))
+            params = {f'w{i}': word_id for i, word_id in enumerate(chunk)}
+            for word_id, character in db.session.execute(text(
+                    f"SELECT word_id, character FROM character WHERE word_id IN ({names}) ORDER BY word_id, id"), params):
+                prefetched['characters'].setdefault(word_id, []).append(character)
+            for word_id, audio in db.session.execute(text(f"SELECT id, audio FROM word WHERE id IN ({names})"), params):
+                prefetched['audio'][word_id] = audio
+        return prefetched
 
     @app.route('/api/confusable/pairs', methods=['GET'])
     def get_confusable_pairs():
         """获取易混淆词对列表"""
         try:
-            limit = request.args.get('limit', 10, type=int)
-            offset = request.args.get('offset', 0, type=int)
+            # 一页最多 100 对（页面要 20 对）；每对要拼两个词的汉字、发音
+            limit = max(1, min(request.args.get('limit', 10, type=int), 100))
+            offset = max(0, request.args.get('offset', 0, type=int))
             difficulty = request.args.get('difficulty', type=int)
             
             sql = """
@@ -100,14 +126,15 @@ def register_confusable_apis(app, db, require_authentication, check_ownership, p
             if difficulty:
                 params['difficulty'] = difficulty
             
-            result = db.session.execute(text(sql), params)
+            rows = db.session.execute(text(sql), params).fetchall()
+            prefetched = prefetch_words([row[1] for row in rows] + [row[2] for row in rows])
             pairs = []
             
-            for row in result:
+            for row in rows:
                 pairs.append({
                     'id': row[0],
-                    'word1': word_payload(row[1], row[3], row[5]),
-                    'word2': word_payload(row[2], row[4], row[6]),
+                    'word1': word_payload(row[1], row[3], row[5], prefetched),
+                    'word2': word_payload(row[2], row[4], row[6], prefetched),
                     'reason': row[7],
                     'difference': row[8],
                     'examples': row[9],
@@ -206,7 +233,7 @@ def register_confusable_apis(app, db, require_authentication, check_ownership, p
             return _internal_error('confusable/pair', e)
 
     @app.route('/api/confusable/exercise/record', methods=['POST'])
-    @require_authentication()
+    @require_authentication(reject_stale_token=True)
     def record_confusable_exercise(current_user_id=None, **kwargs):
         """记录易混淆词辨析练习。
 
@@ -233,10 +260,20 @@ def register_confusable_apis(app, db, require_authentication, check_ownership, p
                 return jsonify({'success': False, 'error': 'response_time must be a non-negative number'}), 400
             if attempt_id is not None and not (isinstance(attempt_id, str) and 0 < len(attempt_id) <= 64):
                 return jsonify({'success': False, 'error': 'attempt_id must be a short string'}), 400
-            row = db.session.execute(text("SELECT questions FROM confusable_pairs WHERE id = :id"),
-                                     {'id': pair_id}).fetchone()
+            row = db.session.execute(text("""
+                SELECT questions, word1_id, word2_id, word2_level FROM confusable_pairs WHERE id = :id
+            """), {'id': pair_id}).fetchone()
             if row is None:
                 return jsonify({'success': False, 'error': 'Pair not found'}), 404
+
+            def prior_attempt(user_id, attempt):
+                """这个用户用这个作答编号记过的作答；没带编号或没记过时为 None"""
+                if attempt is None:
+                    return None
+                return db.session.execute(text("""
+                    SELECT pair_id, question_index, question_version, user_answer, is_correct
+                    FROM confusable_exercise_records WHERE user_id = :user_id AND attempt_id = :attempt_id
+                """), {'user_id': user_id, 'attempt_id': attempt}).fetchone()
 
             question_index = data.get('question_index')
             user_answer = data.get('user_answer')
@@ -253,6 +290,15 @@ def register_confusable_apis(app, db, require_authentication, check_ownership, p
                     return jsonify({'success': False, 'error': 'user_answer is not one of the options'}), 400
                 version, correct_answer = question['version'], question.get('correct_answer')
                 is_correct = user_answer == correct_answer
+                # 两个词还没分别学到位（目标词学习期没复习完等）：这次作答不算数、不入库。
+                # 正常流程只在解锁以后从练习结束带进辨析页；直接打开页面的可以看题和讲解，答了不记。
+                # 同一个作答编号已经记过（存好了、响应却丢了，之后又不满足解锁了）：先按重试处理，
+                # 不能把已经存下的作答说成「不算数」
+                if (pair_unlocked is not None and not prior_attempt(current_user_id, attempt_id)
+                        and not pair_unlocked(current_user_id, row[1], row[2], row[3])):
+                    return jsonify({'success': False, 'code': 'CONTRAST_LOCKED', 'correct_answer': correct_answer,
+                                    'is_correct': is_correct,
+                                    'error': 'This check opens after you finish reviewing both words.'}), 403
             else:
                 is_correct = data.get('is_correct')
                 if not isinstance(is_correct, bool):
@@ -278,10 +324,7 @@ def register_confusable_apis(app, db, require_authentication, check_ownership, p
             })
             if result.rowcount == 0 and attempt_id is not None:
                 # 这个作答编号已经记过：内容一致就是重试，返回当时的结果；不一致是冲突，不能报告保存成功
-                prior = db.session.execute(text("""
-                    SELECT pair_id, question_index, question_version, user_answer, is_correct
-                    FROM confusable_exercise_records WHERE user_id = :user_id AND attempt_id = :attempt_id
-                """), {'user_id': current_user_id, 'attempt_id': attempt_id}).fetchone()
+                prior = prior_attempt(current_user_id, attempt_id)
                 db.session.rollback()
                 if prior is None or tuple(prior[:4]) != (pair_id, question_index, version, user_answer):
                     return jsonify({'success': False, 'error': 'attempt_id was already used for a different answer',
