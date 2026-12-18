@@ -690,7 +690,7 @@ def run_command(cmd, args):
                 print(f'[切换] 注意：{note}', file=sys.stderr)
         elif cmd == 'pm2':
             name, command, env_path, exec_path, cwd = args
-            with open(env_path, encoding='utf-8') as f:
+            with open_regular(env_path) as f:
                 print(check_pm2(json.load(sys.stdin), name, command, json.load(f), exec_path, cwd))
         else:
             raise SystemExit(f'不认识的命令 {cmd}')
