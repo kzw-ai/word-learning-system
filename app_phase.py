@@ -3347,6 +3347,12 @@ if register_confusable_apis:
 # gunicorn启动时自动初始化
 initialize_database()
 
+def debug_enabled(env=os.environ):
+    """调试模式只在本地开发时手动打开（FLASK_DEBUG=1，只认这一个值）：打开时没被接口捕获的异常会返回
+    Werkzeug 调试页，带异常原文、调用栈和源码行（线上以前就是这样跑的）。关着时只回通用的 500"""
+    return env.get('FLASK_DEBUG') == '1'
+
+
 if __name__ == '__main__':
     print("🚀 启动第二阶段自适应学习API服务...")
     
@@ -3364,4 +3370,4 @@ if __name__ == '__main__':
     print("   - GET  /api/analytics/user/<user_id>/dashboard - 学习dashboard")
     print("   - POST /api/adaptive/feedback - 推荐反馈")
     
-    app.run(debug=True, port=5004, use_reloader=False)
+    app.run(debug=debug_enabled(), port=5004, use_reloader=False)
