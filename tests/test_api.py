@@ -56,6 +56,14 @@ def client(app):
     return app.test_client()
 
 
+@pytest.fixture(autouse=True)
+def _reset_auth_rate_limits():
+    """登录、注册的限流计数在进程内存里：整套测试都从同一个地址注册、登录，每个用例从零数起"""
+    import rate_limit
+    rate_limit.clear()
+    yield
+
+
 @pytest.fixture
 def anon_client(app):
     """全新 client——不带任何登录 cookie，用于匿名场景断言"""
@@ -484,6 +492,126 @@ class TestGuestIdentity:
         # 再存学习位置才更新
         anon_client.put(f'/api/users/{guest}/learning-state', json={'wordId': 2, 'word': '气候', 'module': 'word'}, headers=headers)
         assert anon_client.get(f'/api/users/{guest}/learning-state', headers=headers).get_json()['data']['lastUpdated'] > saved
+
+    def test_late_learning_state_write_does_not_overwrite_newer(self, anon_client):
+        """迟到的旧写入（排在慢请求后面、手机挂起后才发出的）：带着「多久以前记下的」，比服务器上已存的更早就不写"""
+        import app_phase
+        from datetime import datetime, timedelta
+        guest = 'guest_' + 'a9em5a9em5a9em5a9em5'
+        headers = guest_headers(guest)
+        url = f'/api/users/{guest}/learning-state'
+
+        def state():
+            return anon_client.get(url, headers=headers).get_json()['data']
+        # 另一台设备刚记下词 27 的例句
+        assert anon_client.put(url, json={'wordId': 27, 'word': '气候', 'module': 'sentence', 'ageMs': 0},
+                               headers=headers).get_json()['applied'] is True
+        newer = state()['lastUpdated']
+        # 这台手机 60 秒前记下的词 1，现在才发出：不写
+        resp = anon_client.put(url, json={'wordId': 1, 'word': '发生', 'module': 'collocation', 'ageMs': 60_000},
+                               headers=headers).get_json()
+        assert resp['success'] is True and resp['applied'] is False
+        assert state()['wordId'] == 27 and state()['lastUpdated'] == newer
+        # 之后才记下的照常写（另一台设备那次在它之前）
+        time.sleep(0.5)
+        resp = anon_client.put(url, json={'wordId': 1, 'word': '发生', 'module': 'sentence', 'ageMs': 300},
+                               headers=headers).get_json()
+        assert resp['applied'] is True and state()['wordId'] == 1
+        # 不带 ageMs（部署前还开着的旧页面）、带了不合法的：按刚记下处理，照常写
+        for age in (None, 'x', True, -5):
+            body = {'wordId': 2, 'word': '气候', 'module': 'word'}
+            if age is not None:
+                body['ageMs'] = age
+            assert anon_client.put(url, json=body, headers=headers).get_json()['applied'] is True
+        # 库里的时间只比这个请求进来时晚一点（并发时另一个请求刚写下的）：照常比较，迟到的旧写入不放行
+        with app_phase.app.app_context():
+            profile = app_phase.UserProfile.query.filter_by(user_id=guest).first()
+            profile.learning_state_updated_at = datetime.utcnow() + timedelta(seconds=2)
+            app_phase.db.session.commit()
+        assert anon_client.put(url, json={'wordId': 9, 'word': '而', 'module': 'word', 'ageMs': 60_000},
+                               headers=headers).get_json()['applied'] is False
+        assert state()['wordId'] == 2
+        # 库里的时间比现在晚好几个小时（旧数据回填混进了本地时间）：不作数，照常写
+        with app_phase.app.app_context():
+            profile = app_phase.UserProfile.query.filter_by(user_id=guest).first()
+            profile.learning_state_updated_at = datetime.utcnow() + timedelta(hours=8)
+            app_phase.db.session.commit()
+        assert anon_client.put(url, json={'wordId': 3, 'word': '而', 'module': 'word', 'ageMs': 1000},
+                               headers=headers).get_json()['applied'] is True
+        assert state()['wordId'] == 3
+
+    def test_learning_state_same_client_goes_by_sequence(self, anon_client):
+        """同一个页面的保存按它自己的顺序号定先后（前一次在网络上走得慢，下一步不能被当成更早的拒掉）；
+        不同页面之间才比记下的时刻"""
+        guest = 'guest_' + 's3qn5s3qn5s3qn5s3qn5'
+        headers = guest_headers(guest)
+        url = f'/api/users/{guest}/learning-state'
+
+        def put(module, client=None, seq=None, age=0):
+            body = {'wordId': 1, 'word': '发生', 'module': module, 'ageMs': age}
+            if client is not None:
+                body.update(clientId=client, seq=seq)
+            return anon_client.put(url, json=body, headers=headers).get_json()['applied']
+
+        def module():
+            return anon_client.get(url, headers=headers).get_json()['data']['module']
+        assert put('word', 'tab1', 1) is True
+        first = anon_client.get(url, headers=headers).get_json()['data']['lastUpdated']
+        # 第 2 次保存按到达推算的时刻比第 1 次还早（第 1 次在路上走得慢）：同一个页面，照样写
+        assert put('collocation', 'tab1', 2, age=60_000) is True and module() == 'collocation'
+        # 记下的时间往后走（按毫秒也分得出先后）：已经取到第 1 次的设备按时间比较也会接受第 2 次（相同的不接受）
+        from datetime import datetime as _dt
+        second = anon_client.get(url, headers=headers).get_json()['data']['lastUpdated']
+        ms = lambda iso: int(_dt.fromisoformat(iso).timestamp() * 1000)
+        assert ms(second) > ms(first)
+        # 同一个页面更早的一次（超时后才到）：不写
+        assert put('word', 'tab1', 1) is False and module() == 'collocation'
+        # 另一个页面：比记下的时刻
+        assert put('sentence', 'tab2', 1, age=120_000) is False and module() == 'collocation'
+        time.sleep(0.05)
+        assert put('sentence', 'tab2', 1) is True and module() == 'sentence'
+        # 不合法的来源、顺序号：当作没带，只比时刻
+        assert put('exercise', 'tab1', 'x') is True and module() == 'exercise'
+        assert put('word', 'x' * 65, 99, age=600_000) is False and module() == 'exercise'
+
+    def test_learning_state_time_moves_on_within_the_same_millisecond(self, anon_client, monkeypatch):
+        """另一个来源的写入推算出的时刻比库里的晚、但在同一毫秒里：存下的时间按毫秒也要往后走（客户端按毫秒比较）"""
+        import app_phase
+        from datetime import datetime, timedelta, timezone
+        guest = 'guest_' + 's4m3m5s4m3m5s4m3m5s4'
+        headers = guest_headers(guest)
+        url = f'/api/users/{guest}/learning-state'
+        anon_client.put(url, json={'wordId': 1, 'module': 'word', 'clientId': 'x', 'seq': 1, 'ageMs': 0}, headers=headers)
+        now = datetime.utcnow()
+        base = now.replace(microsecond=(now.microsecond // 1000) * 1000) - timedelta(seconds=1)
+        with app_phase.app.app_context():
+            profile = app_phase.UserProfile.query.filter_by(user_id=guest).first()
+            profile.learning_state_updated_at = base + timedelta(microseconds=100)
+            app_phase.db.session.commit()
+
+        class SameMillisecond(datetime):
+            @classmethod
+            def utcnow(cls):
+                return base + timedelta(microseconds=600)
+        monkeypatch.setattr(app_phase, 'datetime', SameMillisecond)
+        assert anon_client.put(url, json={'wordId': 2, 'module': 'word', 'clientId': 'y', 'seq': 1, 'ageMs': 0},
+                               headers=headers).get_json()['applied'] is True
+        monkeypatch.undo()
+        saved = anon_client.get(url, headers=headers).get_json()['data']['lastUpdated']
+        ms = int(datetime.fromisoformat(saved).timestamp() * 1000)
+        assert ms > int((base + timedelta(microseconds=100)).replace(tzinfo=timezone.utc).timestamp() * 1000)
+
+    def test_register_succeeds_when_guest_merge_cannot_open_the_database(self, app, monkeypatch, tmp_path):
+        """账号已经建好、并访客数据时连不上库：回注册成功并说明没并过来，不回 503（再提交会提示用户名已占用）"""
+        import app_phase
+        guest = 'guest_' + 'n0c0nn0c0nn0c0nn0c0n'
+        c = app.test_client()
+        c.put(f'/api/users/{guest}/learning-state', json={'wordId': 1, 'word': '发生'}, headers=guest_headers(guest))
+        monkeypatch.setattr(app_phase, '_db_path', str(tmp_path / 'missing' / 'words.db'))
+        resp = c.post('/api/auth/register', json={'username': 'merge_noconn', 'password': 'secret123'},
+                      headers=guest_headers(guest))
+        assert resp.status_code == 200, resp.get_json()
+        assert resp.get_json()['data']['guest_merge'] == 'failed'
 
     def test_learning_state_time_column_migrates_old_databases(self, app, tmp_path):
         """旧库启动时补上学习位置的时间列：有学习位置的照搬 updated_at；回填没做完的下次启动接着补；重复跑不出错"""
@@ -2509,3 +2637,216 @@ class TestFixes1217:
         # 不带请求体（App 的写法）照旧能删
         resp = c.post('/api/auth/account/delete', headers=headers)
         assert resp.status_code == 200 and resp.get_json()['success'] is True
+
+
+# ================================================
+# 12-18：登录、注册限流；登录 cookie 的 Secure；登录接口的输入检查；看板「今天」按本地日期
+# ================================================
+
+class TestAuthHardening1218:
+    @staticmethod
+    def _register(client, name, ip='203.0.113.9'):
+        return client.post('/api/auth/register', json={'username': name, 'password': 'secret123'},
+                           headers={'CF-Connecting-IP': ip})
+
+    @staticmethod
+    def _login(client, name, password, ip, **headers):
+        return client.post('/api/auth/login', json={'username': name, 'password': password},
+                           headers={'CF-Connecting-IP': ip, **headers})
+
+    def test_login_failures_per_account_are_limited(self, client, monkeypatch):
+        import types
+        import rate_limit
+        assert self._register(client, 'limit_acct').get_json()['success']
+        for _ in range(10):
+            assert self._login(client, 'limit_acct', 'wrong-pass', '198.51.100.1').status_code == 401
+        # 换个地址、密码对了也不放行：不然限流挡不住猜密码
+        resp = self._login(client, 'limit_acct', 'secret123', '198.51.100.2')
+        assert resp.status_code == 429
+        body = resp.get_json()
+        assert body['code'] == 'RATE_LIMITED' and 'minute' in body['error']
+        assert 1 <= int(resp.headers['Retry-After']) <= 15 * 60
+        # 别的账号不受影响
+        assert self._register(client, 'limit_other').get_json()['success']
+        assert self._login(client, 'limit_other', 'secret123', '198.51.100.1').status_code == 200
+        # 15 分钟以后能登；登上以后这个账号的失败次数清零
+        real = rate_limit.time.time
+        monkeypatch.setattr(rate_limit, 'time', types.SimpleNamespace(time=lambda: real() + 16 * 60))
+        assert self._login(client, 'limit_acct', 'secret123', '198.51.100.1').status_code == 200
+        for _ in range(9):
+            assert self._login(client, 'limit_acct', 'wrong-pass', '198.51.100.1').status_code == 401
+        assert self._login(client, 'limit_acct', 'secret123', '198.51.100.1').status_code == 200
+        # 同一个窗口里：登上以后前面那 9 次不算了，再输错 9 次仍能登
+        for _ in range(9):
+            assert self._login(client, 'limit_acct', 'wrong-pass', '198.51.100.1').status_code == 401
+        assert self._login(client, 'limit_acct', 'secret123', '198.51.100.1').status_code == 200
+
+    def test_login_failures_per_ip_are_limited(self, client, monkeypatch):
+        import app_phase as mod
+        monkeypatch.setattr(mod, 'LOGIN_FAILURES_PER_IP', 5)
+        for i in range(5):
+            assert self._login(client, f'nobody_{i}', 'x', '198.51.100.50').status_code == 401
+        assert self._login(client, 'nobody_new', 'x', '198.51.100.50').status_code == 429
+        assert self._login(client, 'nobody_new', 'x', '198.51.100.51').status_code == 401
+
+    def test_registrations_per_ip_are_limited(self, client, monkeypatch):
+        import app_phase as mod
+        monkeypatch.setattr(mod, 'REGISTERS_PER_IP', 3)
+        # 格式不对、没去建号的不算次数
+        for _ in range(5):
+            assert self._register(client, 'bad@name', ip='198.51.100.80').status_code == 400
+        for i in range(3):
+            assert self._register(client, f'reg_limit_{i}', ip='198.51.100.80').status_code == 200
+        resp = self._register(client, 'reg_limit_x', ip='198.51.100.80')
+        assert resp.status_code == 429 and resp.get_json()['code'] == 'RATE_LIMITED'
+        assert self._register(client, 'reg_limit_y', ip='198.51.100.81').status_code == 200
+
+    def test_rate_limits_can_be_switched_off_for_local_test_servers(self, client, monkeypatch):
+        import app_phase as mod
+        monkeypatch.setattr(mod, 'RATE_LIMIT_DISABLED', True)
+        monkeypatch.setattr(mod, 'REGISTERS_PER_IP', 1)
+        for i in range(3):
+            assert self._register(client, f'reg_nolimit_{i}', ip='198.51.100.90').status_code == 200
+
+    def test_session_cookie_is_secure_behind_https(self, client):
+        assert self._register(client, 'cookie_secure').get_json()['success']
+
+        def session_cookie(resp):
+            return next(h for h in resp.headers.getlist('Set-Cookie') if h.startswith('session_token='))
+
+        cookie = session_cookie(self._login(client, 'cookie_secure', 'secret123', '198.51.100.7',
+                                            **{'X-Forwarded-Proto': 'https'}))
+        assert 'Secure' in cookie and 'HttpOnly' in cookie and 'SameSite=Lax' in cookie
+        # 本地开发走 http：不加 Secure，不然浏览器不发这个 cookie
+        cookie = session_cookie(self._login(client, 'cookie_secure', 'secret123', '198.51.100.7'))
+        assert 'Secure' not in cookie
+
+    def test_login_rejects_bad_bodies_with_400(self, client):
+        assert client.post('/api/auth/login', data='not json', content_type='text/plain').status_code == 400
+        for payload in ([], {'username': 1, 'password': 'x'}, {'username': 'a', 'password': ['x']},
+                        {'username': '   ', 'password': 'x'}):
+            resp = client.post('/api/auth/login', json=payload)
+            assert resp.status_code == 400, payload
+            assert resp.get_json()['success'] is False
+
+    def test_dashboard_today_uses_the_local_date(self, anon_client):
+        from datetime import datetime
+        now = datetime.utcnow()
+        minutes = now.hour * 60 + now.minute
+        if minutes < 5:
+            pytest.skip('UTC 刚过零点，凑不出「UTC 是今天、本地是昨天」的时间')
+        # getTimezoneOffset() = UTC 减本地（分钟）。本地比 UTC 慢这么多时，UTC 今天零点半分的会话在本地是昨天
+        offset = min(720, minutes - 2)
+        learner = _learner('tzlocal')
+        start = now.replace(hour=0, minute=0, second=30, microsecond=0).isoformat() + 'Z'
+        anon_client.post('/api/learning/session/start', json={
+            'sessionId': 's-tz-local', 'wordId': 2, 'sessionType': 'learning', 'moduleType': 'word',
+            'startTime': start}, headers=guest_headers(learner))
+        url = f'/api/analytics/user/{learner}/dashboard'
+
+        def words_today(query=''):
+            resp = anon_client.get(url + query, headers=guest_headers(learner))
+            return resp.get_json()['data']['todayStats']['wordsReviewed']
+
+        assert words_today() == 1
+        assert words_today(f'?tzOffset={offset}') == 0
+        # 不合法的偏移按 UTC
+        assert words_today('?tzOffset=abc') == 1
+        assert words_today('?tzOffset=99999') == 1
+
+    def test_login_limit_counts_per_real_account(self, client):
+        """用户名和邮箱登的是同一个账号：算一份；大小写不同的两个账号（用户名区分大小写）各算各的"""
+        assert client.post('/api/auth/register', json={'username': 'CaseAcct', 'password': 'secret123',
+                                                       'email': 'case_acct@example.com'},
+                           headers={'CF-Connecting-IP': '203.0.113.20'}).get_json()['success']
+        assert self._register(client, 'caseacct', ip='203.0.113.21').get_json()['success']
+        for i in range(10):
+            name = 'CaseAcct' if i % 2 else 'case_acct@example.com'
+            assert self._login(client, name, 'wrong-pass', '198.51.100.20').status_code == 401
+        assert self._login(client, 'case_acct@example.com', 'secret123', '198.51.100.21').status_code == 429
+        assert self._login(client, 'CaseAcct', 'secret123', '198.51.100.21').status_code == 429
+        assert self._login(client, 'caseacct', 'secret123', '198.51.100.21').status_code == 200
+
+    def test_login_database_error_is_503_and_not_counted(self, client, monkeypatch):
+        import sqlite3
+        import auth
+        assert self._register(client, 'db_error_acct').get_json()['success']
+
+        def broken(self, username, password):
+            raise sqlite3.OperationalError('database is locked')
+        monkeypatch.setattr(auth.AuthManager, 'login', broken)
+        for _ in range(12):
+            resp = self._login(client, 'db_error_acct', 'secret123', '198.51.100.30')
+            assert resp.status_code == 503
+            assert 'locked' not in resp.get_json()['error']
+        monkeypatch.undo()
+        assert self._login(client, 'db_error_acct', 'secret123', '198.51.100.30').status_code == 200
+
+    def test_register_internal_database_error_is_503_and_not_counted(self, client, monkeypatch):
+        """AuthManager.register_user 自己出错（建号时库被锁）：回 503，不算进这个 IP 的注册次数"""
+        import sqlite3
+        import auth
+        import app_phase as mod
+        monkeypatch.setattr(mod, 'REGISTERS_PER_IP', 1)
+
+        def locked(self, username):
+            raise sqlite3.OperationalError('database is locked')
+        with monkeypatch.context() as m:
+            m.setattr(auth.AuthManager, 'generate_user_id', locked)
+            for _ in range(3):
+                resp = self._register(client, 'reg_db_error', ip='198.51.100.32')
+                assert resp.status_code == 503
+                assert 'locked' not in resp.get_json()['error']
+        assert self._register(client, 'reg_db_error', ip='198.51.100.32').status_code == 200
+
+    def test_login_internal_database_error_is_not_a_wrong_password(self, client, monkeypatch):
+        """AuthManager.login 自己出错（写会话时库被锁）：抛出去回 503，不当成密码不对回 401、算一次输错"""
+        import sqlite3
+        import auth
+        assert self._register(client, 'db_error_inner').get_json()['success']
+
+        def locked(self):
+            raise sqlite3.OperationalError('database is locked')
+        monkeypatch.setattr(auth.AuthManager, 'generate_session_token', locked)
+        for _ in range(12):
+            assert self._login(client, 'db_error_inner', 'secret123', '198.51.100.31').status_code == 503
+        monkeypatch.undo()
+        assert self._login(client, 'db_error_inner', 'secret123', '198.51.100.31').status_code == 200
+
+    def test_overlong_login_input_is_rejected_without_lookup(self, client):
+        resp = self._login(client, 'x' * 255, 'whatever', '198.51.100.40')
+        assert resp.status_code == 401
+        resp = self._login(client, 'someone', 'p' * 1025, '198.51.100.40')
+        assert resp.status_code == 401
+        assert client.post('/api/auth/register', json={'username': 'long_mail', 'password': 'secret123',
+                                                       'email': 'a' * 250 + '@x.com'}).status_code == 400
+
+    def test_reserve_counts_before_the_attempt_finishes(self):
+        """并发打进来的请求：检查和计数在同一把锁里，占满名额以后的都被拒；退还一个就能再进一个"""
+        import rate_limit
+        stamps = []
+        for _ in range(10):
+            wait, stamp = rate_limit.reserve([('k-acct', 10), ('k-ip', 50)], 900, now=1000.0 + len(stamps))
+            assert wait == 0
+            stamps.append(stamp)
+        wait, stamp = rate_limit.reserve([('k-acct', 10), ('k-ip', 50)], 900, now=1020.0)
+        assert stamp is None and wait == 900 - 20  # 最早那次在 1900 过期
+        rate_limit.release(['k-acct', 'k-ip'], stamps[3])
+        assert rate_limit.reserve([('k-acct', 10), ('k-ip', 50)], 900, now=1021.0)[0] == 0
+        # 每个键按自己的窗口过期：短窗口的过期了，长窗口的还在
+        rate_limit.reserve([('short', 1)], 10, now=2000.0)
+        rate_limit.reserve([('long', 1)], 3600, now=2000.0)
+        assert rate_limit.reserve([('short', 1)], 10, now=2011.0)[0] == 0
+        assert rate_limit.reserve([('long', 1)], 3600, now=2011.0)[0] > 0
+
+    def test_full_table_keeps_locked_accounts(self, monkeypatch):
+        """键满了（有人灌大量不同的用户名）：只淘汰次数少的一批，正被锁住的账号的失败次数不被清零"""
+        import rate_limit
+        monkeypatch.setattr(rate_limit, '_MAX_KEYS', 50)
+        for i in range(10):
+            rate_limit.reserve([('login-user:victim', 10)], 900, now=1000.0 + i)
+        assert rate_limit.reserve([('login-user:victim', 10)], 900, now=1100.0)[0] > 0
+        for i in range(200):  # 灌满几轮
+            rate_limit.reserve([(f'login-unknown:junk{i}', 10)], 900, now=1100.0 + i / 1000)
+        assert len(rate_limit._hits) <= 50
+        assert rate_limit.reserve([('login-user:victim', 10)], 900, now=1101.0)[0] > 0  # 还锁着

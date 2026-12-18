@@ -18,6 +18,8 @@ const Register = () => {
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [success, setSuccess] = useState(false);
+  // 账号建好了，但访客的学习记录没并进去（后端只在注册时并一次）：记录还在这个浏览器的访客身份下，退出账号就回到它
+  const [guestKept, setGuestKept] = useState(false);
 
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -55,11 +57,15 @@ const Register = () => {
       const result = await response.json();
 
       if (result.success) {
+        const mergeFailed = result.data?.guest_merge === 'failed';
+        setGuestKept(mergeFailed);
         setSuccess(true);
-        // 3秒后自动跳转到登录页
-        setTimeout(() => {
-          router.push('/login');
-        }, 3000);
+        // 3秒后自动跳转到登录页。访客记录没并进去时不跳：留时间看清说明（同 App）
+        if (!mergeFailed) {
+          setTimeout(() => {
+            router.push('/login');
+          }, 3000);
+        }
       } else {
         setError(result.error || 'Sign-up failed');
       }
@@ -90,8 +96,16 @@ const Register = () => {
               <h2 className="text-2xl font-bold text-slate-900 mb-2">
                 You’re signed up!
               </h2>
-              <p className="text-sm text-slate-600 mb-1">Your account is ready</p>
-              <p className="text-sm text-slate-600 mb-6">Taking you to sign in…</p>
+              {guestKept ? (
+                <p className="text-sm text-slate-600 mb-6">
+                  Your account is ready, but your progress so far couldn’t be moved into it. It’s still in this browser under your guest profile: sign in to use your new account, and sign out any time to get back to it.
+                </p>
+              ) : (
+                <>
+                  <p className="text-sm text-slate-600 mb-1">Your account is ready</p>
+                  <p className="text-sm text-slate-600 mb-6">Taking you to sign in…</p>
+                </>
+              )}
               <Button
                 onClick={() => router.push('/login')}
                 className="w-full h-12 rounded-2xl border-none text-white font-bold tracking-wide text-sm bg-gradient-to-r from-indigo-600 to-violet-600 hover:from-indigo-500 hover:to-violet-500 shadow-md shadow-indigo-500/20 transition-all duration-300"

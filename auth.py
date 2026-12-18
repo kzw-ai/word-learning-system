@@ -99,14 +99,11 @@ class AuthManager:
             if 'email' in str(e):
                 return {'success': False, 'message': 'That email is already registered'}
             return {'success': False, 'message': 'That username is taken'}
-        except Exception as e:
+        except Exception:
+            # 数据库出错（锁超时、写盘失败等）不是「用户名已占用」这类请求本身的问题：抛给接口统一回 503 或 500，
+            # 退还注册限流的名额（同 login()）
             conn.rollback()
-            # 异常原文可能带表名、路径，只记日志，不回给客户端
-            print(f"⚠️  注册失败: {e}")
-            return {
-                'success': False,
-                'message': 'Sign-up failed. Please try again.'
-            }
+            raise
         finally:
             conn.close()
 
@@ -180,12 +177,23 @@ class AuthManager:
                 'message': 'Signed in'
             }
             
-        except Exception as e:
+        except Exception:
+            # 数据库出错（锁超时等）不是「密码不对」：抛给接口统一回 503 或 500，
+            # 不把异常原文当提示给用户，也不算进登录限流的输错次数
             conn.rollback()
-            return {
-                'success': False,
-                'message': f'Sign-in failed: {str(e)}'
-            }
+            raise
+        finally:
+            conn.close()
+
+    def matching_user_ids(self, identifier):
+        """登录框里填的这个标识对得上哪些账号（按用户名或邮箱精确匹配，和 login() 的查询相同）"""
+        conn = self.get_connection()
+        try:
+            rows = conn.execute(
+                "SELECT user_id FROM user_profile WHERE username = ? OR email = ?",
+                (identifier, identifier),
+            ).fetchall()
+            return [row[0] for row in rows]
         finally:
             conn.close()
     
