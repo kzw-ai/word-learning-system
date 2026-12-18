@@ -4,7 +4,9 @@
 #   scripts/pm2_switch_backend.sh flask      换成 Flask 自带的服务器
 #   scripts/pm2_switch_backend.sh restore    按上次切换前保存的命令和环境变量重建（切换后出了问题时退回）
 #   scripts/pm2_switch_backend.sh done       切换确认无误、已 pm2 save 之后，删除保存的恢复信息
-# 当前进程已经坏了（不在线、接口不通）还要切换（应急退回）：加 ALLOW_UNHEALTHY=1，这时没有基线可比，只做固定的验收。
+# 当前进程已经坏了（不在线、接口不通）还要切换（应急退回）：加 ALLOW_UNHEALTHY=1。这时没有可退的：
+# 旧进程验收不过（本来就坏了）、或者旧命令的程序已经没了，都不会退回旧命令——切换期间不理会 Ctrl-C / kill，
+# 新命令验收不过就让它保持原样（退出码 2）。旧进程验收不过时也没有基线可比，新进程只做固定的验收。
 #
 # 为什么要脚本：PM2 改不了已有进程的启动命令，只能删掉重建；重建的进程拿到的是执行 pm2 start 那一刻的环境变量，
 # 而线上进程环境里有 SECRET_KEY 等登录 shell 里没有的变量。
@@ -18,12 +20,13 @@
 #   3. 验收：两个引擎都启用、词数和词库内容与基线相同、出题正常；PM2 里的启动参数和环境变量是预期的、没重启过；
 #      子进程个数对（gunicorn 一个工作进程）；再观察一段时间，PM2 进程、子进程都没换，接口一直正常。
 #   4. 哪一步失败或被 Ctrl-C / kill 打断，都用旧命令和旧环境变量重建，再验收一次。恢复期间不理会 Ctrl-C / kill。
+#      （应急切换没有可退的时候除外，见上面 ALLOW_UNHEALTHY。）
 #      SSH 断开不打断脚本（忽略 SIGHUP、SIGPIPE），过程同时记在恢复信息目录的 switch.log 里。
 # 切换成功后恢复信息保留：外网冒烟、普通 pm2 restart 都通过后 pm2 save，再运行 done。在那之前要退回就运行 restore。
 # 重启会截断正在处理的请求（PM2 默认发 SIGINT，gunicorn 和 Flask 自带服务器都立即退出），避开有人在学的时段。
 #
-# 退出码：0 成功；1 切换失败，已恢复旧命令并验收通过；2 失败且没恢复成功（恢复信息保留，处理后运行 restore）；
-#        3 动手之前的检查没过，什么都没改。
+# 退出码：0 成功；1 切换失败，已恢复旧命令并验收通过；2 失败且没恢复成功（恢复信息保留，处理后运行 restore；
+#        应急切换没有可退的时候不能 restore，按日志里的提示处理）；3 动手之前的检查没过，什么都没改。
 
 set -u -o pipefail
 umask 077
@@ -36,7 +39,8 @@ NAME="${PM2_BACKEND_NAME:-learn-backend}"
 APP_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd -P)"
 HELPER="$APP_DIR/scripts/pm2_switch_helper.py"
 VENV="${LEARN_BACKEND_VENV:-/home/coder/venvs/learn-backend}"
-BASE="http://127.0.0.1:${LEARN_BACKEND_PORT:-5004}"
+PORT="${LEARN_BACKEND_PORT:-5004}"
+BASE="http://127.0.0.1:${PORT}"
 STATE_DIR="${LEARN_BACKEND_SWITCH_STATE:-$HOME/.learn-backend-switch}"
 START_TIMEOUT="${START_TIMEOUT:-180}"   # 等新进程开始响应的秒数（启动时要跑迁移和素材同步）
 STABLE_SECONDS="${STABLE_SECONDS:-20}"  # 验收通过之后再观察多久
@@ -48,6 +52,7 @@ esac
 PORT_TIMEOUT=30
 LOG=/dev/null
 PHASE=prep
+NO_ROLLBACK=  # 应急切换、旧命令已经跑不了：失败或被打断时没有可退的
 
 say() {  # 进度提示：写原来的标准输出和日志；写日志失败不影响结果
   echo "[切换] $*" >&7
@@ -69,6 +74,7 @@ case "$MODE" in
 esac
 int_in "$START_TIMEOUT" 10 900 || { echo "START_TIMEOUT 要是 10 到 900 的整数" >&2; exit 3; }
 int_in "$STABLE_SECONDS" 5 300 || { echo "STABLE_SECONDS 要是 5 到 300 的整数" >&2; exit 3; }
+int_in "$PORT" 1 65535 || { echo "LEARN_BACKEND_PORT 要是 1 到 65535 的整数" >&2; exit 3; }
 for tool in pm2 python3 curl pgrep; do
   command -v "$tool" >/dev/null || { echo "找不到 $tool" >&2; exit 3; }
 done
@@ -90,9 +96,12 @@ python3 -c 'import fcntl; fcntl.flock(9, fcntl.LOCK_EX | fcntl.LOCK_NB)' 7>&- 8>
 # ---- 工具函数 ----
 helper() { python3 "$HELPER" "$@" 7>&- 8>&- 9>&-; }
 # pm2 是 Node 程序：Node 启动时把继承来的「忽略信号」重置成默认，恢复期间照样会被终端的 Ctrl-C 杀掉。
-# 放进新会话里运行（终端发给前台进程组的信号到不了它），两分钟不返回就杀掉、按失败处理
+# 放进新会话里运行（终端发给前台进程组的信号到不了它），两分钟不返回就杀掉、按失败处理。
+# 外面这层 python 也不理会 Ctrl-C / kill、等 pm2 返回：不然它先被杀，pm2 delete 之类在后台接着跑，和随后的恢复抢着改 PM2
 pm2() {
-  python3 -c 'import subprocess, sys
+  python3 -c 'import signal, subprocess, sys
+signal.signal(signal.SIGINT, signal.SIG_IGN)
+signal.signal(signal.SIGTERM, signal.SIG_IGN)
 try:
     sys.exit(subprocess.run(sys.argv[1:], start_new_session=True, timeout=120).returncode)
 except subprocess.TimeoutExpired:
@@ -100,11 +109,17 @@ except subprocess.TimeoutExpired:
 }
 
 pm2_check() {  # $1 = 期望的 bash -c 命令。打印「状态 pid 重启次数」；不对返回 1，还在启动返回 4
-  pm2 jlist 2>/dev/null | helper pm2 "$NAME" "$1" "$STATE_DIR/env.json"
+  pm2 jlist 2>/dev/null | helper pm2 "$NAME" "$1" "$STATE_DIR/env.json" "$OLD_EXEC" "$OLD_CWD"
 }
 
 pm2_absent() {  # PM2 里已经没有 ${NAME}（查不了也算没确认）
   pm2 jlist 2>/dev/null | helper absent "$NAME" 2>/dev/null
+}
+
+pm2_same() {  # PM2 里的 $NAME 是 bash -c $1、工作目录和环境变量和保存的一样（不管状态）：是 0，不是 1，查不清 8。
+  # $2 = 已经取到的 pm2 jlist
+  if [ $# -ge 2 ]; then printf '%s' "$2"; else pm2 jlist 2>/dev/null; fi \
+    | helper same "$NAME" "$1" "$STATE_DIR/env.json" "$OLD_EXEC" "$OLD_CWD" 2>/dev/null
 }
 
 children() {  # 打印 $1 的子进程 pid；$1 已经不在了、pgrep 出错（不是「没有」）就返回 1
@@ -116,7 +131,7 @@ children() {  # 打印 $1 的子进程 pid；$1 已经不在了、pgrep 出错�
   printf '%s\n' $out | sort -n | tr '\n' ' '
 }
 
-http_check() {  # $1 = 这次验收总共最多几秒。正常返回 0（有提醒就打印一次），不对 1，没响应 4
+http_check() {  # $1 = 这次验收总共最多几秒。正常返回 0（有提醒就打印一次），没响应 4，其他是不对
   local msg rc
   msg="$(helper check "$BASE" "$STATE_DIR/baseline.json" "$1" 2>&1)"; rc=$?
   if [ $rc -eq 0 ]; then
@@ -176,18 +191,22 @@ verify() {  # $1 = 期望的 bash -c 命令；$2 = 期望的子进程个数
   return 0
 }
 
-STATE_FILES="ready state.sh env.json baseline.json jlist.json switch.log"
+STATE_FILES="ready no_rollback state.sh env.json baseline.json jlist.json switch.log"
 clean_state() {  # 删恢复信息目录：只删本脚本建的（有归属标记、只有认得的文件），归属标记最后删
   local f name
   [ -e "$STATE_DIR" ] || [ -L "$STATE_DIR" ] || return 0
   [ -d "$STATE_DIR" ] && [ ! -L "$STATE_DIR" ] || { say "✗ ${STATE_DIR} 不是目录（或是软链接），不动它"; return 1; }
   [ "$(cat "$STATE_DIR/.owner" 2>/dev/null)" = "$OWNER_MARK" ] \
     || { say "✗ ${STATE_DIR} 不是本脚本建的，不删"; return 1; }
-  for f in "$STATE_DIR"/* "$STATE_DIR"/.[!.]*; do
-    [ -e "$f" ] || continue
+  for f in "$STATE_DIR"/* "$STATE_DIR"/.[!.]* "$STATE_DIR"/..?*; do
+    [ -e "$f" ] || [ -L "$f" ] || continue  # 没匹配上的通配符原样留下，跳过；悬空的软链接也算
     name="${f##*/}"
-    case " $STATE_FILES .owner " in *" $name "*) ;; *) say "✗ ${STATE_DIR} 里有不认得的 ${name}，没删"; return 1 ;; esac
+    case "$name" in
+      ready|no_rollback|state.sh|env.json|baseline.json|jlist.json|switch.log|.owner) ;;
+      *) say "✗ ${STATE_DIR} 里有不认得的 ${name}，没删"; return 1 ;;
+    esac
   done
+  LOG=/dev/null  # 日志也要删：之后的提示不再写它（不然又建出一个）
   for name in $STATE_FILES; do
     rm -f "$STATE_DIR/$name" || { say "✗ 删不掉 ${STATE_DIR}/${name}（里面可能有密钥），处理后运行 $0 done"; return 1; }
   done
@@ -195,26 +214,50 @@ clean_state() {  # 删恢复信息目录：只删本脚本建的（有归属标�
     || { say "✗ 删不掉 ${STATE_DIR}，手工处理"; return 1; }
 }
 
-restore_old() {
-  local attempt
-  trap '' INT TERM  # 先忽略信号再改阶段（恢复期间不理会 Ctrl-C / kill；python、curl 等继承，pm2 另放在新会话里）
-  PHASE=restoring
-  say "用旧命令重建…"
-  # 删除、启动这两步被打断或偶发失败就重来（最多三次）；验收不过不重来
+recreate() {  # 删掉 PM2 里的 ${NAME}、确认记录没了、等端口空出来，再用 bash -c "$2" 和保存的环境变量重建。
+  # 哪步没成（偶发失败）就从删除重来，最多三次；pm2 start 报错但进程其实建好了，就不删它、接着验收
+  local attempt jl rc
   for attempt in 1 2 3; do
     [ $attempt -eq 1 ] || say "删除或启动没成功，再来一次（第 $attempt 次）"
     pm2 delete "$NAME" >/dev/null 2>&1
     pm2_absent || continue
     wait_port_free || continue
-    helper start "$PM2_BIN" "$NAME" "$OLD_EXEC" "$OLD_CWD" "$STATE_DIR/env.json" -- "${OLD_ARGS[@]}" || continue
-    verify "${OLD_ARGS[1]}" "$OLD_WORKERS"
-    return
+    helper start "$PM2_BIN" "$NAME" "$OLD_EXEC" "$OLD_CWD" "$STATE_DIR/env.json" -- "$@" && return 0
+    # 进程可能其实建好了：查不清就不再删了重来（交给失败处理：有旧命令就退回，没有就保持现状）
+    jl="$(pm2 jlist 2>/dev/null)" || { say "pm2 start 报错，PM2 也查不了，不再重来"; return 1; }
+    pm2_same "$2" "$jl"; rc=$?
+    [ $rc -eq 0 ] && { say "pm2 start 报错，但进程已经建好了，接着验收"; return 0; }
+    [ $rc -eq 1 ] || { say "pm2 start 报错，PM2 的状态查不清，不再重来"; return 1; }
   done
   return 1
 }
 
+restore_old() {
+  trap '' INT TERM  # 先忽略信号再改阶段（恢复期间不理会 Ctrl-C / kill；python、curl 等继承，pm2 另放在新会话里）
+  PHASE=restoring
+  say "用旧命令重建…"
+  recreate "${OLD_ARGS[@]}" || return 1
+  verify "${OLD_ARGS[1]}" "$OLD_WORKERS"  # 验收不过不重来
+}
+
 fail() {
+  trap '' INT TERM  # 进来就不再理会信号（免得再进一次 fail）
+  PHASE=restoring
   say "✗ $1"
+  if [ -n "$NO_ROLLBACK" ]; then
+    say "✗ 没有可退的旧命令，不自动恢复，PM2 里的进程保持现在的样子（pm2 list、pm2 logs $NAME 查看）。"
+    say "  恢复信息留在 ${STATE_DIR}（env.json 是切换前的环境变量，内含密钥），先别运行 done。"
+    if pm2_same "$NEW_CMD"; then
+      say "  PM2 里的 $NAME 已经是新命令、环境变量和切换前一样：排除故障后 pm2 restart ${NAME}，确认正常再 pm2 save、$0 done"
+    else
+      say "  PM2 里的 $NAME 不在、或者命令和环境变量不是预期的。排除故障、确认 PM2 里没有 $NAME（有就 pm2 delete）之后，"
+      say "  用保存的环境变量重建（密钥不经过命令行）："
+      say "    $(printf 'PM2_HOME=%q python3 %q start %q %q %q %q %q -- -c %q' "$PM2_HOME" "$HELPER" "$PM2_BIN" \
+        "$NAME" "$OLD_EXEC" "$OLD_CWD" "$STATE_DIR/env.json" "$NEW_CMD")"
+      say "  再看 pm2 list、${BASE}/api/stats，正常了 pm2 save、$0 done"
+    fi
+    exit 2
+  fi
   if restore_old; then
     say "已恢复旧命令，验收通过。PM2 保存的配置没有改动。"
     clean_state || say "（服务已恢复；恢复信息没删干净，处理后运行 $0 done）"
@@ -226,7 +269,7 @@ fail() {
 
 on_signal() {
   case "$PHASE" in
-    prep) say "✗ 被中断，还没动进程"; clean_state; exit 3 ;;
+    prep) trap '' INT TERM; say "✗ 被中断，还没动进程"; clean_state; exit 3 ;;  # 清理时不再理会信号（免得重入）
     switching) fail "被中断" ;;
     switched) exit 0 ;;
     *) ;;  # 恢复中：做完再说
@@ -242,6 +285,14 @@ if [ "$MODE" = done ]; then
 fi
 if [ "$MODE" = restore ]; then
   [ -f "$STATE_DIR/ready" ] || { echo "没有可用的恢复信息（$STATE_DIR/ready 不存在）" >&2; exit 3; }
+  reason="$(cat "$STATE_DIR/no_rollback" 2>/dev/null)"
+  # 没有基线（{}）只会出现在旧进程验收不过的应急切换里（以前版本的脚本没写 no_rollback）
+  [ -n "$reason" ] || [ "$(tr -d ' \n' < "$STATE_DIR/baseline.json" 2>/dev/null)" != '{}' ] || reason="切换前旧进程验收不过"
+  if [ -n "$reason" ]; then
+    echo "上次是应急切换，切换前的进程本来就坏了或程序已经没了（${reason}），" \
+      "restore 退回它没有用，没有动进程。现在的进程确认正常后 pm2 save，再运行 $0 done" >&2
+    exit 3
+  fi
   # 删当前进程之前：恢复信息完整、旧命令现在还能启动
   out="$(helper runnable "$STATE_DIR" "$PM2_BIN" 2>&1)" || { echo "${out#\[切换\] }（没有动进程）" >&2; exit 3; }
   LOG="$STATE_DIR/switch.log"
@@ -259,7 +310,11 @@ fi
 
 # ---- 切换 ----
 if [ -e "$STATE_DIR/ready" ]; then
-  echo "$STATE_DIR 里有上次切换的恢复信息：先确认后运行 $0 done，或者用 $0 restore 退回" >&2
+  if [ -e "$STATE_DIR/no_rollback" ]; then
+    echo "$STATE_DIR 里有上次应急切换的恢复信息（没有可退的旧命令）：现在的进程确认正常、pm2 save 之后运行 $0 done" >&2
+  else
+    echo "$STATE_DIR 里有上次切换的恢复信息：先确认后运行 $0 done，或者用 $0 restore 退回" >&2
+  fi
   exit 3
 fi
 if [ -e "$STATE_DIR" ]; then  # 没有 ready 标记：上次准备到一半就停了，还没动进程
@@ -268,15 +323,14 @@ fi
 mkdir "$STATE_DIR" && echo "$OWNER_MARK" > "$STATE_DIR/.owner" || { echo "建不了 $STATE_DIR" >&2; exit 3; }
 LOG="$STATE_DIR/switch.log"
 trap on_signal INT TERM
-precheck_fail() { say "✗ $1（什么都没改）"; clean_state; exit 3; }
+precheck_fail() { trap '' INT TERM; say "✗ $1（什么都没改）"; clean_state; exit 3; }
 
-[ -x "$NEW_BIN" ] || precheck_fail "找不到 $NEW_BIN"
+[ -f "$NEW_BIN" ] && [ -x "$NEW_BIN" ] || precheck_fail "找不到 $NEW_BIN"
 # 新命令也得是认得的写法：不然这次切过去，下次就没法再用本脚本切换
 helper knowncmd "$NEW_CMD" "$NEW_WORKERS" 2>/dev/null || precheck_fail "新命令不是认得的写法（虚拟环境路径里有空格之类）：$NEW_CMD"
 [ -f "$APP_DIR/app_phase.py" ] || precheck_fail "$APP_DIR 里没有 app_phase.py"
 if [ "$MODE" = gunicorn ]; then
   [ -f "$APP_DIR/gunicorn.conf.py" ] || precheck_fail "$APP_DIR 里没有 gunicorn.conf.py"
-  "$NEW_BIN" --version >/dev/null 2>&1 7>&- 8>&- 9>&- || precheck_fail "$NEW_BIN --version 运行失败"
 fi
 
 pm2 jlist > "$STATE_DIR/jlist.json" 2>/dev/null || precheck_fail "pm2 jlist 失败"
@@ -291,32 +345,50 @@ pm2 ping >/dev/null 2>&1 || precheck_fail "PM2 守护进程连不上（${PM2_HOM
 out="$(helper baseline "$BASE" "$STATE_DIR/baseline.json" 2>&1)"; rc=$?
 if [ $rc -eq 0 ]; then
   say "$out"
-elif { [ $rc -eq 1 ] || [ $rc -eq 4 ]; } && [ -n "$UNHEALTHY" ]; then  # 只有「接口不对 / 没响应」才降级
+elif { [ $rc -eq 6 ] || [ $rc -eq 4 ]; } && [ -n "$UNHEALTHY" ]; then  # 只有「接口不对 / 没响应」才降级
   say "旧进程验收没过（${out#\[切换\] }）；ALLOW_UNHEALTHY：没有基线，新进程只做固定的验收"
   echo '{}' > "$STATE_DIR/baseline.json" || precheck_fail "写不了 $STATE_DIR/baseline.json"
-elif [ $rc -ne 1 ] && [ $rc -ne 4 ]; then
+  NO_ROLLBACK="旧进程验收不过"  # 旧进程本来就坏了：新进程不行也不退回它
+elif [ $rc -ne 6 ] && [ $rc -ne 4 ]; then
   precheck_fail "验收程序出错（退出码 ${rc}）：${out#\[切换\] ✗ }"
 else
   precheck_fail "旧进程验收没过：${out#\[切换\] }。它本来就坏了、要应急切换的话加 ALLOW_UNHEALTHY=1"
 fi
-# 删旧进程之前：恢复信息写全了、读得回来，旧命令也能再启动（不然失败时恢复不了）
-if ! out="$(helper runnable "$STATE_DIR" "$PM2_BIN" 2>&1)"; then
-  [ -n "$UNHEALTHY" ] || precheck_fail "${out#\[切换\] ✗ }"
-  # 应急切换：旧程序可能已经没了。恢复信息和 pm2 还得没问题
-  out2="$(helper runnable "$STATE_DIR" "$PM2_BIN" env-only 2>&1)" || precheck_fail "${out2#\[切换\] ✗ }"
-  say "注意：${out#\[切换\] ✗ }。ALLOW_UNHEALTHY：照样切换，但新命令失败时没法自动恢复"
+# 删旧进程之前：恢复信息写全了、读得回来，旧命令也能再启动（不然失败时恢复不了）。
+# 没有可退的时候只查恢复信息和 bash、pm2 这些新命令也要用的
+if [ -n "$NO_ROLLBACK" ]; then
+  out="$(helper runnable "$STATE_DIR" "$PM2_BIN" env-only 2>&1)" || precheck_fail "${out#\[切换\] ✗ }"
+else
+  out="$(helper runnable "$STATE_DIR" "$PM2_BIN" 2>&1)"; rc=$?
+  if [ $rc -eq 7 ] && [ -n "$UNHEALTHY" ]; then  # 旧命令自己的程序、入口文件没了（不是偶发的出错）
+    NO_ROLLBACK="旧命令的程序或入口文件没了"
+    say "注意：${out#\[切换\] ✗ }"
+  elif [ $rc -ne 0 ]; then
+    precheck_fail "${out#\[切换\] ✗ }"
+  fi
+fi
+[ -z "$NO_ROLLBACK" ] || say "ALLOW_UNHEALTHY：没有可退的旧命令，切换期间不理会 Ctrl-C / kill，新命令验收不过也不自动恢复"
+# 新进程实际拿到的是旧进程的环境变量：用它们跑一下新程序
+out="$(helper newprog "$STATE_DIR" "$NEW_BIN" 2>&1)" || precheck_fail "${out#\[切换\] ✗ }"
+# 「没有可退的」也记进恢复信息：之后的 restore 不会去退回坏的旧命令
+if [ -n "$NO_ROLLBACK" ]; then
+  echo "$NO_ROLLBACK" > "$STATE_DIR/no_rollback" && [ -s "$STATE_DIR/no_rollback" ] \
+    || precheck_fail "写不了 $STATE_DIR/no_rollback"
 fi
 : > "$STATE_DIR/ready" && [ -f "$STATE_DIR/ready" ] || precheck_fail "写不了 $STATE_DIR/ready"
 
+[ -z "$NO_ROLLBACK" ] || trap '' INT TERM  # 没有可退的：打断了也只会更糟，做完为止（先忽略信号再改阶段）
 PHASE=switching
 say "删除旧进程，用新命令重建：$NEW_CMD"
-pm2 delete "$NAME" >/dev/null || fail "pm2 delete 失败"
-wait_port_free || fail "旧进程没有释放端口"
-helper start "$PM2_BIN" "$NAME" "$OLD_EXEC" "$OLD_CWD" "$STATE_DIR/env.json" -- -c "$NEW_CMD" || fail "pm2 start 失败"
+recreate -c "$NEW_CMD" || fail "删除旧进程或启动新进程没成功"
 verify "$NEW_CMD" "$NEW_WORKERS" || fail "新进程验收没通过"
 
 PHASE=switched
 say "✓ 已切换到 ${MODE}。切换前的命令和环境变量（内含密钥）保留在 ${STATE_DIR}："
 say "  外网冒烟、普通 pm2 restart $NAME 都通过后，pm2 save，再运行 $0 done"
-say "  要退回切换前的启动方式：$0 restore"
+if [ -n "$NO_ROLLBACK" ]; then
+  say "  （切换前的进程本来就坏了或程序已经没了，restore 退回它没有用）"
+else
+  say "  要退回切换前的启动方式：$0 restore"
+fi
 exit 0
