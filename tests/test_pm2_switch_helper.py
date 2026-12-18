@@ -550,10 +550,133 @@ class TestUnclearIsNotBroken:
             monkeypatch.setattr(sys, 'stdin', io.StringIO(stdin))
             return helper.main(argv)
         assert run(json.dumps([proc(tmp_path)])) == 0
-        assert run(json.dumps([proc(tmp_path, args=['-c', 'exec other'])])) == 1
-        assert run(json.dumps([])) == 1  # 确定没有
+        assert run(json.dumps([proc(tmp_path, args=['-c', 'exec other'])])) == helper.NO
+        assert run(json.dumps([])) == helper.NO  # 确定没有
         assert run('') == helper.UNCLEAR
         assert run('{"truncated": ') == helper.UNCLEAR
         assert run('[1, 2]') == helper.UNCLEAR
         env_path.unlink()
         assert run(json.dumps([proc(tmp_path)])) == helper.UNCLEAR
+
+
+class TestRound49:
+    """jlist 结构不对、恢复信息查不清：都不能当成「确定」去删进程或退回"""
+
+    def test_same_with_odd_structures_is_unclear(self, tmp_path, monkeypatch):
+        import io
+        env_path = tmp_path / 'env.json'
+        env_path.write_text(json.dumps(helper.app_env(proc(tmp_path)['pm2_env'], NAME)))
+        argv = ['h', 'same', NAME, '/venv/bin/python app_phase.py', str(env_path), '/usr/bin/bash', str(tmp_path)]
+
+        def run(stdin):
+            monkeypatch.setattr(sys, 'stdin', io.StringIO(stdin))
+            return helper.main(argv)
+        assert run(json.dumps([{'pm2_env': {}}])) == helper.UNCLEAR  # 没有 name
+        for odd in (['not', 'a', 'dict'], [], '', 0, False):
+            bad_env = proc(tmp_path)
+            bad_env['pm2_env']['env'] = odd
+            assert run(json.dumps([bad_env])) == helper.UNCLEAR, odd
+        env_path.write_text('[]')  # env.json 不是对象
+        assert run(json.dumps([proc(tmp_path)])) == helper.UNCLEAR
+
+    def test_absent_needs_a_real_process_list(self, monkeypatch):
+        import io
+
+        def run(stdin):
+            monkeypatch.setattr(sys, 'stdin', io.StringIO(stdin))
+            return helper.main(['h', 'absent', NAME])
+        assert run('[]') == 0
+        assert run('[{"name": "learn-frontend", "pm2_env": {}}]') == 0
+        assert run('{}') == helper.UNCLEAR  # 不是列表：不能算「没有了」
+        # 别的进程记录里其他字段怪一点不影响：只看名字（不然删了后端之后永远确认不了「没了」）
+        assert run('[{"name": "learn-frontend", "pm2_env": {"env": []}}]') == 0
+        assert run('[{"name": "learn-backend"}]') == 1
+        assert run('[{}]') == helper.UNCLEAR
+        assert run('') == helper.UNCLEAR
+
+    def test_exists(self, tmp_path, monkeypatch):
+        import errno
+        (tmp_path / 'ready').write_text('')
+        assert helper.main(['h', 'exists', str(tmp_path / 'ready')]) == 0
+        assert helper.main(['h', 'exists', str(tmp_path / 'nope')]) == helper.NO
+
+        def eio(path):
+            raise OSError(errno.EIO, 'Input/output error')
+        monkeypatch.setattr(helper.os, 'lstat', eio)
+        assert helper.main(['h', 'exists', str(tmp_path / 'ready')]) == helper.UNCLEAR
+
+    def test_rollbackable(self, tmp_path, monkeypatch):
+        base = {'totalWords': 3, 'totalUsers': 5, 'words_sha256': 'a' * 64, 'test_word': 3}
+        (tmp_path / 'baseline.json').write_text(json.dumps(base))
+        assert helper.main(['h', 'rollbackable', str(tmp_path)]) == 0
+        (tmp_path / 'no_rollback').write_text('')  # 空的也算：看在不在
+        assert helper.main(['h', 'rollbackable', str(tmp_path)]) == helper.NO
+        (tmp_path / 'no_rollback').unlink()
+        os.mkfifo(tmp_path / 'no_rollback')  # 不能去读（没有写入的一方会一直卡住）
+        assert helper.main(['h', 'rollbackable', str(tmp_path)]) == helper.NO
+        (tmp_path / 'no_rollback').unlink()
+        (tmp_path / 'baseline.json').write_text('{}')  # 以前版本应急切换留下的
+        assert helper.main(['h', 'rollbackable', str(tmp_path)]) == helper.NO
+        (tmp_path / 'baseline.json').write_text('[]')  # 格式不对：查不清，不说「能退回」
+        assert helper.main(['h', 'rollbackable', str(tmp_path)]) == helper.UNCLEAR
+        (tmp_path / 'baseline.json').unlink()  # 查不清
+        assert helper.main(['h', 'rollbackable', str(tmp_path)]) == helper.UNCLEAR
+
+
+class TestRound51:
+    def test_same_with_incomplete_target_or_saved_env_is_unclear(self, tmp_path, monkeypatch):
+        import io
+        env_path = tmp_path / 'env.json'
+        env_path.write_text(json.dumps(helper.app_env(proc(tmp_path)['pm2_env'], NAME)))
+        argv = ['h', 'same', NAME, '/venv/bin/python app_phase.py', str(env_path), '/usr/bin/bash', str(tmp_path)]
+
+        def run(stdin):
+            monkeypatch.setattr(sys, 'stdin', io.StringIO(stdin))
+            return helper.main(argv)
+        assert run(json.dumps([{'name': NAME, 'pm2_env': {}}])) == helper.UNCLEAR  # 记录不全
+        assert run(json.dumps([proc(tmp_path)])) == 0
+        env_path.write_text('{}')  # 保存的环境变量不全（没有 SECRET_KEY）
+        assert run(json.dumps([proc(tmp_path)])) == helper.UNCLEAR
+
+    def test_cleanable(self, tmp_path):
+        d = tmp_path / 'state'
+        d.mkdir()
+        names = ['ready', 'state.sh', 'env.json', 'switch.log']
+
+        def run():
+            return helper.main(['h', 'cleanable', str(d), 'learn-backend-switch', *names])
+        assert run() == helper.NO  # 没有 .owner
+        (d / '.owner').write_text('learn-backend-switch\n')
+        (d / 'ready').write_text('')
+        assert run() == 0
+        for odd in ('..extra', 'ready state.sh'):
+            (d / odd).write_text('')
+            assert run() == helper.NO, odd
+            (d / odd).unlink()
+        (d / 'dangling').symlink_to(tmp_path / 'nowhere')
+        assert run() == helper.NO
+        (d / 'dangling').unlink()
+        (d / '.owner').unlink()
+        os.mkfifo(d / '.owner')  # 不能去读
+        assert run() == helper.NO
+        (d / '.owner').unlink()
+        (d / '.owner').write_text('someone-else')
+        assert run() == helper.NO
+
+    def test_fifo_in_state_dir_does_not_block(self, tmp_path):
+        os.mkfifo(tmp_path / 'baseline.json')
+        assert helper.main(['h', 'rollbackable', str(tmp_path)]) == helper.UNCLEAR
+
+    def test_check_refuses_a_malformed_baseline(self, tmp_path):
+        (tmp_path / 'b.json').write_text('[]')  # 不能当成「没有基线」去跳过比较
+        assert helper.main(['h', 'check', BASE, str(tmp_path / 'b.json'), '5']) == 1
+
+    def test_local_connect_errors_are_not_a_dead_backend(self, monkeypatch):
+        import errno
+        import urllib.error
+        for code in (errno.EADDRNOTAVAIL, errno.EPERM):
+            def fail(*args, code=code, **kw):
+                raise urllib.error.URLError(OSError(code, 'local'))
+            monkeypatch.setattr(helper.OPENER, 'open', fail)
+            with pytest.raises(helper.Problem, match='本机'):
+                helper.fetch(BASE, '/api/stats', helper.Budget(5))
