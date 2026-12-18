@@ -179,8 +179,8 @@ verify() {  # $1 = 期望的 bash -c 命令；$2 = 期望的子进程个数
 STATE_FILES="ready state.sh env.json baseline.json jlist.json switch.log"
 clean_state() {  # 删恢复信息目录：只删本脚本建的（有归属标记、只有认得的文件），归属标记最后删
   local f name
-  [ -e "$STATE_DIR" ] || return 0
-  [ -d "$STATE_DIR" ] && [ ! -L "$STATE_DIR" ] || { say "✗ ${STATE_DIR} 不是目录，不动它"; return 1; }
+  [ -e "$STATE_DIR" ] || [ -L "$STATE_DIR" ] || return 0
+  [ -d "$STATE_DIR" ] && [ ! -L "$STATE_DIR" ] || { say "✗ ${STATE_DIR} 不是目录（或是软链接），不动它"; return 1; }
   [ "$(cat "$STATE_DIR/.owner" 2>/dev/null)" = "$OWNER_MARK" ] \
     || { say "✗ ${STATE_DIR} 不是本脚本建的，不删"; return 1; }
   for f in "$STATE_DIR"/* "$STATE_DIR"/.[!.]*; do
@@ -235,7 +235,7 @@ on_signal() {
 
 # ---- done / restore ----
 if [ "$MODE" = done ]; then
-  if [ ! -e "$STATE_DIR" ]; then echo "[切换] 没有恢复信息，不用清理"; exit 0; fi
+  if [ ! -e "$STATE_DIR" ] && [ ! -L "$STATE_DIR" ]; then echo "[切换] 没有恢复信息，不用清理"; exit 0; fi
   clean_state || exit 3
   echo "[切换] 已删除恢复信息 $STATE_DIR"
   exit 0

@@ -396,6 +396,10 @@ def main(argv):
             pm2, name, exec_path, cwd, env_path, dashes, *rest = args
             if dashes != '--':
                 raise SystemExit('start 的参数不对')
+            # pm2 start 在新会话里跑，Ctrl-C / kill 到不了它；这个 python 也不能先被杀掉，
+            # 否则 pm2 start 会在后台接着跑，和切换脚本随后的恢复抢着改 PM2。等它返回（最多两分钟）再退出
+            signal.signal(signal.SIGINT, signal.SIG_IGN)
+            signal.signal(signal.SIGTERM, signal.SIG_IGN)
             start(pm2, name, exec_path, cwd, env_path, rest)
         elif cmd == 'baseline':
             base, out = args
