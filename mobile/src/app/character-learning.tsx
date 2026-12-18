@@ -6,18 +6,22 @@ import StrokeOrderAnimation from '@/components/StrokeOrderAnimation';
 import AudioPlayer from '@/components/AudioPlayer';
 import PrimaryButton from '@/components/PrimaryButton';
 import SecondaryButton from '@/components/SecondaryButton';
+import NoWordNotice from '@/components/NoWordNotice';
 import { useWordData } from '@/hooks/useWordData';
 import { useLearningContext } from '@/context/LearningContext';
-import { useLearningSession } from '@/context/LearningSessionContext';
+import { useFollowingAway, useLearningSession, useStudyingMark } from '@/context/LearningSessionContext';
 import { isSingleCharacter, useLearningNavigation } from '@/hooks/useLearningNavigation';
 import { useComprehensiveTracking } from '@/hooks/useTimeTracking';
 import { ios, pinyinColor, spacing, textStyle } from '@/theme';
 
 export default function CharacterLearning() {
   const { userId } = useLearningContext();
-  const { session, hydrated, restored, updateSession } = useLearningSession();
+  const { session, hydrated, restored, serverStateLoaded, updateSession } = useLearningSession();
   const { word, loading, error, refresh } = useWordData({ initialWordId: session.wordId ?? undefined });
-  const singleChar = isSingleCharacter(word);
+  // 只看当前学习词的数据：服务器恢复出另一个词的那一帧，word 还是上一个词，不能拿它判断要不要跳过字页
+  const singleChar = Boolean(word && word.id === session.wordId && isSingleCharacter(word));
+  // 词显示出来了、就是学习位置里的那个（单字词要转去词页，不算在这里学）：登记「正在学」
+  useStudyingMark(word && word.id === session.wordId && !singleChar ? word.id : null);
   const { previous, next, goTo } = useLearningNavigation('character', { skipCharacter: singleChar });
   // 多字词的笔顺动画依次播放：播完第 1 个字再触发第 2 个字
   const [playUpTo, setPlayUpTo] = useState(0);
@@ -36,18 +40,23 @@ export default function CharacterLearning() {
     ready: hydrated && restored && Boolean(session.wordId),
   });
 
+  // 等服务器上的学习位置真正返回了再记模块（serverStateLoaded）：提前记会把本地旧位置的时间刷成现在，
+  // 盖过另一台设备上的新进度。只等到 3 秒超时（restored）还不够：服务器的新进度晚到时会因为「比本地旧」被丢掉
   useEffect(() => {
-    if (singleChar || !hydrated || !session.wordId) return;
+    // 这个词的数据取到了才知道是不是单字词（单字词转去词页，不记字页）
+    if (singleChar || !hydrated || !restored || !serverStateLoaded || !session.wordId || word?.id !== session.wordId) return;
     updateSession({ module: 'character' });
-  }, [singleChar, hydrated, session.wordId, updateSession]);
+  }, [singleChar, hydrated, restored, serverStateLoaded, session.wordId, word?.id, updateSession]);
 
   // 单字词没有可拆的字，字页和词页内容一样：直接转到词页（同网页版）。自评入口已经这样分流，
-  // 这里接住复习列表、看板推荐、恢复上次进度这些直接送进字页的入口；这一轮本来从字页开始的，改记为从词页开始
+  // 这里接住复习列表、看板推荐、恢复上次进度这些直接送进字页的入口。只跳不记：词页取到词的数据后自己记上 word，
+  // 并把这一轮的入口从字页改成词页；在这里先记的话，词页没打开成功时学习位置也已经变了
+  // 服务器位置刚并进来、正要把这一页带去另一步时不跳：两次跳转会互相抢，可能停在词页而不是服务器记的那一步（同网页）
+  const followingAway = useFollowingAway(word?.id, 'character');
   useEffect(() => {
-    if (!singleChar) return;
-    updateSession({ module: 'word', ...(session.entryModule === 'character' ? { entryModule: 'word' } : {}) });
+    if (!singleChar || !restored || followingAway) return;
     router.replace('/word-learning');
-  }, [singleChar, session.entryModule, updateSession]);
+  }, [singleChar, restored, followingAway]);
 
   const handleNavigate = (direction: 'previous' | 'next') => {
     const target = direction === 'previous' ? previous : next;
@@ -57,8 +66,11 @@ export default function CharacterLearning() {
   };
 
   const body =
-    !hydrated || loading || singleChar ? (
+    !hydrated || loading || singleChar || (!session.wordId && !restored) ? (
       <Text style={styles.muted}>Loading characters…</Text>
+    ) : !session.wordId ? (
+      // 学习位置恢复完还是空的：没有要学的词，回首页选词，而不是停在报错
+      <NoWordNotice />
     ) : error || !word ? (
       <View style={styles.errorBox}>
         <Text style={styles.error}>Couldn’t load the word. Please try again later.</Text>

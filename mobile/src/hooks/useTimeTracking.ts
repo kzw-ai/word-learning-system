@@ -2,6 +2,7 @@
 import { useCallback, useEffect, useRef, useState, useSyncExternalStore } from 'react';
 import { getAuthStateSnapshot, subscribeAuthState } from '@/lib/authHeaders';
 import { TimeTracker, type TimeTrackingConfig, type ExerciseData } from '@/lib/timeTracker';
+import { useFollowingAway } from '@/context/LearningSessionContext';
 
 export interface UseTimeTrackingReturn {
   isTracking: boolean;
@@ -21,14 +22,23 @@ export const useTimeTracking = (config: TimeTrackingConfig): UseTimeTrackingRetu
     getAuthStateSnapshot,
     getAuthStateSnapshot
   );
+  // 这一页正被带去另一步（服务器位置刚并进来、还没跳过去）：先不建会话，跳走了就不会多出一条极短、按完成结束的
+  // 会话；没跳成（守卫解除）再建（同网页）
+  const followingAway = useFollowingAway(config.wordId, config.moduleType);
+  // 已经在计的这一页（同一身份、同一个词、同一步）被带去另一步：不中途结束它（跳走时卸载自然结束，没跳成就接着计，
+  // 不拆成两条），只是不新建（同网页）
+  const trackingKey = `${config.userId}|${config.wordId}|${config.sessionKey ?? ''}|${config.moduleType}|${config.sessionType}`;
+  const [liveKey, setLiveKey] = useState<string | null>(null);
+  const ready = config.ready !== false && (!followingAway || liveKey === trackingKey);
 
   useEffect(() => {
     // 等会话状态水合完毕且认证切换过渡彻底结束再建追踪器；
     // 依赖 authEpoch 确保即便 React 批量合并了快速 false->true->false 过渡，旧代次 tracker 也会重建。
-    if (config.ready === false || authTransitioning) return;
+    if (!ready || authTransitioning) return;
 
     trackerRef.current = new TimeTracker(config);
     setIsTracking(true);
+    setLiveKey(`${config.userId}|${config.wordId}|${config.sessionKey ?? ''}|${config.moduleType}|${config.sessionType}`);
 
     const interval = setInterval(() => {
       if (trackerRef.current) setSessionInfo(trackerRef.current.getSessionInfo());
@@ -41,9 +51,10 @@ export const useTimeTracking = (config: TimeTrackingConfig): UseTimeTrackingRetu
         trackerRef.current = null;
       }
       setIsTracking(false);
+      setLiveKey(null);
       clearInterval(interval);
     };
-  }, [config.userId, config.wordId, config.sessionKey, config.moduleType, config.sessionType, config.ready, authTransitioning, authEpoch]);
+  }, [config.userId, config.wordId, config.sessionKey, config.moduleType, config.sessionType, ready, authTransitioning, authEpoch]);
 
   // 追踪器建好之后档位才到：补写进当前会话。
   useEffect(() => {

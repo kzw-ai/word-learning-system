@@ -6,7 +6,8 @@ import { StatusBar } from 'expo-status-bar';
 import { useFonts } from 'expo-font';
 import * as SplashScreen from 'expo-splash-screen';
 import { LearningProvider } from '@/context/LearningContext';
-import { LearningSessionProvider } from '@/context/LearningSessionContext';
+import { LearningSessionProvider, UserActivityView } from '@/context/LearningSessionContext';
+import { FollowServerMove } from '@/hooks/useLearningNavigation';
 import { HANZI_FONT } from '@/theme';
 
 // 楷体加载完再收起启动画面，免得汉字先用黑体显示、再跳成楷体
@@ -34,7 +35,10 @@ export default function RootLayout() {
           <StatusBar style="dark" />
           {/* 学习流程是线性的，用 Stack 导航；各页自带顶栏，隐藏原生 header。
               学习页禁用 iOS 边缘右滑返回手势：手写横笔会被系统误判成返回手势，把练习页滑走 */}
-          <Stack screenOptions={{ headerShown: false, gestureEnabled: false }} />
+          <UserActivityView>
+            <Stack screenOptions={{ headerShown: false, gestureEnabled: false }} />
+            <FollowServerMove />
+          </UserActivityView>
         </LearningSessionProvider>
       </LearningProvider>
     </GestureHandlerRootView>

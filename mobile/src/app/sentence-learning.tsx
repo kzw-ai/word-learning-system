@@ -4,9 +4,10 @@ import LearningScreen from '@/components/LearningScreen';
 import AudioPlayer from '@/components/AudioPlayer';
 import PrimaryButton from '@/components/PrimaryButton';
 import SecondaryButton from '@/components/SecondaryButton';
+import NoWordNotice from '@/components/NoWordNotice';
 import { useWordData } from '@/hooks/useWordData';
 import { useLearningContext } from '@/context/LearningContext';
-import { useLearningSession } from '@/context/LearningSessionContext';
+import { useLearningSession, useStudyingMark } from '@/context/LearningSessionContext';
 import { isSingleCharacter, useLearningNavigation } from '@/hooks/useLearningNavigation';
 import { useComprehensiveTracking } from '@/hooks/useTimeTracking';
 import { ios, pinyinColor, spacing, textStyle } from '@/theme';
@@ -44,9 +45,11 @@ function HighlightedSentence({ sentence, target }: { sentence: string; target?: 
 
 export default function SentenceLearning() {
   const { userId } = useLearningContext();
-  const { session, hydrated, restored, updateSession } = useLearningSession();
+  const { session, hydrated, restored, serverStateLoaded, updateSession } = useLearningSession();
   const { word, loading, error, refresh } = useWordData({ initialWordId: session.wordId ?? undefined });
   const singleChar = isSingleCharacter(word);
+  // 词显示出来了、就是学习位置里的那个：登记「正在学」（服务器位置重试才到、又是另一个词时不打断）
+  useStudyingMark(word && word.id === session.wordId ? word.id : null);
   const { previous, next, goTo } = useLearningNavigation('sentence', { skipCharacter: singleChar });
 
   const tracking = useComprehensiveTracking({
@@ -59,10 +62,13 @@ export default function SentenceLearning() {
     ready: hydrated && restored && Boolean(session.wordId),
   });
 
+  // 等服务器上的学习位置真正返回了再记模块（serverStateLoaded）：提前记会把本地旧位置的时间刷成现在，
+  // 盖过另一台设备上的新进度。只等到 3 秒超时（restored）还不够：服务器的新进度晚到时会因为「比本地旧」被丢掉
+  // 页面上的词也要就是学习位置里的那个：学习位置刚换了词、新词还在加载（或加载失败）时，用户并没有看到它的这一步
   useEffect(() => {
-    if (!hydrated || !session.wordId) return;
+    if (!hydrated || !restored || !serverStateLoaded || !session.wordId || word?.id !== session.wordId) return;
     updateSession({ module: 'sentence' });
-  }, [hydrated, session.wordId, updateSession]);
+  }, [hydrated, restored, serverStateLoaded, session.wordId, word?.id, updateSession]);
 
   const handleNavigate = (direction: 'previous' | 'next') => {
     const target = direction === 'previous' ? previous : next;
@@ -72,8 +78,11 @@ export default function SentenceLearning() {
   };
 
   const body =
-    !hydrated || loading ? (
+    !hydrated || loading || (!session.wordId && !restored) ? (
       <Text style={styles.muted}>Loading sentences…</Text>
+    ) : !session.wordId ? (
+      // 学习位置恢复完还是空的：没有要学的词，回首页选词，而不是停在报错
+      <NoWordNotice />
     ) : error || !word ? (
       <View style={styles.errorBox}>
         <Text style={styles.error}>Couldn’t load the word. Please try again later.</Text>

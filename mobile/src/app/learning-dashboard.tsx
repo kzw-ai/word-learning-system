@@ -12,7 +12,7 @@ import { authenticatedFetch, sendRecommendationFeedback } from '@/lib/authClient
 import type { DashboardData, Recommendation } from '@/lib/types';
 import { formatReviewTime } from '@/lib/reviewTime';
 import { useLearningContext } from '@/context/LearningContext';
-import { useLearningSession } from '@/context/LearningSessionContext';
+import { useLearningSession, useNotStudyingPage } from '@/context/LearningSessionContext';
 import { hanzi, ios, spacing, textStyle, warm } from '@/theme';
 
 const MODULE_ROUTES: Record<string, string> = {
@@ -48,6 +48,8 @@ const TYPE_LABELS: Record<string, string> = {
 export default function LearningDashboard() {
   const { userId } = useLearningContext();
   const { updateSession } = useLearningSession();
+  // 不在学的页面：刚离开的学习页不用等交接时间，暂存的服务器位置马上按时间比较
+  useNotStudyingPage();
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
   const [dashboardData, setDashboardData] = useState<DashboardData | null>(null);

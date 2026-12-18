@@ -1,7 +1,11 @@
-// 源文件：src/lib/authClient.ts（网页版）。RN 版：去掉 credentials/keepalive（RN 无 cookie 概念），
-// 其余结构照搬，并增加 401 登录过期全局回调避免凭证失效后静默丢记录。
+// 源文件：src/lib/authClient.ts（网页版）。RN 版：去掉 keepalive，其余结构照搬，
+// 并增加 401 登录过期全局回调避免凭证失效后静默丢记录。
+// 不带 Cookie（credentials: 'omit'）：Expo SDK 58 的 fetch 默认 credentials: 'include'，会存下登录时后端
+// 下发的 session_token Cookie 并自动带上。断网时退出，服务器没清掉这个 Cookie，之后访客的请求仍会被
+// 后端按 Cookie 认成原账号。App 只用请求头里的 token / guest id 表明身份。
 import { buildApiUrl } from './apiClient';
 import { getAuthEpoch, getAuthHeaders, isAuthTransitioning, notifyIfUnauthorized, registerUnauthorizedHandler } from './authHeaders';
+import { fetchWithTimeout } from './fetchWithTimeout';
 
 export { registerUnauthorizedHandler };
 
@@ -31,9 +35,10 @@ export async function authenticatedFetch(
     ...((fetchOptions.headers as Record<string, string>) || {}),
   };
 
-  const response = await fetch(buildApiUrl(url), {
+  const response = await fetchWithTimeout(buildApiUrl(url), {
     ...fetchOptions,
     headers,
+    credentials: 'omit',
   });
 
   notifyIfUnauthorized(url, headers, response.status);

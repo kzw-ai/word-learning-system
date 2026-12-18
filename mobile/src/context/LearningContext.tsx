@@ -3,10 +3,11 @@
 import React, { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState } from 'react';
 import { AppState } from 'react-native';
 import { ensureGuestId, resetGuestId } from '@/lib/guestIdentity';
-import { getSecure, removeLocal, removeSecure, AUTH_KEYS } from '@/lib/storage';
+import { AUTH_CLEAR_PENDING_KEY, readSecure, removeAuthKeys, removeLocal, setLocal } from '@/lib/storage';
+import { prepareStoredAuth } from '@/lib/startupAuth';
 import { getDefaultApiBaseUrl, setApiBaseUrl as setApiBaseUrlOverride } from '@/lib/apiClient';
 import { authenticatedFetch, registerUnauthorizedHandler } from '@/lib/authClient';
-import { beginAuthTransition, getSessionToken, setActiveAuthUserId, setInMemorySession } from '@/lib/authHeaders';
+import { beginAuthTransition, getSessionToken, setActiveAuthUserId, setInMemorySession, setStoredTokenIgnored } from '@/lib/authHeaders';
 
 interface ClearAuthOptions {
   /** 是否同时轮换新的访客 ID（永久删号时启用，避免退回已合并或残留的旧访客态） */
@@ -47,7 +48,11 @@ export const LearningProvider: React.FC<React.PropsWithChildren<{}>> = ({ childr
     const endTransition = beginAuthTransition();
     try {
       setInMemorySession(null, null);
-      for (const key of AUTH_KEYS) await removeSecure(key);
+      if (!(await removeAuthKeys())) {
+        // 钥匙串里的凭证没删掉：本次运行不再读它，下次启动先重删（否则界面是访客，请求还带着旧账号）
+        setStoredTokenIgnored(true);
+        await setLocal(AUTH_CLEAR_PENDING_KEY, '1');
+      }
       if (options?.clearLocalUserId) {
         await removeLocal(`learningSession:${options.clearLocalUserId}`);
       }
@@ -91,14 +96,15 @@ export const LearningProvider: React.FC<React.PropsWithChildren<{}>> = ({ childr
   }, [runClearAuth]);
 
   const validateCurrentToken = useCallback(async () => {
-    const token = await getSessionToken();
+    const token = await getSessionToken().catch(() => null);
     if (!token) return;
     lastValidatedRef.current = Date.now();
     try {
       const resp = await authenticatedFetch('/api/auth/validate');
-      const result = await resp.json();
+      // 只有服务器明确答复「这个凭证无效」才退出：503、500 是服务器的问题，不是登录失效
+      const result = resp.ok ? await resp.json() : null;
       // 响应较慢时用户可能已重新登录：只清被校验的那个凭证
-      if (result && result.valid === false && (await getSessionToken()) === token) {
+      if (result && result.success === true && result.valid === false && (await getSessionToken()) === token) {
         await clearAuth();
       }
     } catch {
@@ -109,12 +115,26 @@ export const LearningProvider: React.FC<React.PropsWithChildren<{}>> = ({ childr
   useEffect(() => {
     // 启动时确定身份：登录账号（SecureStore 有 token + user_id）> 访客（生成/读 guest id）。
     (async () => {
-      const token = await getSecure('session_token');
-      const accountId = await getSecure('user_id');
+      // 新装（重装后钥匙串里留着上次的凭证）、上次退出没删掉凭证：这两种都按访客启动，见 startupAuth。
+      // 清理本身出了意外也按访客启动，不让身份一直空着（空着的话每个页面都停在加载中）
+      const prepared = await prepareStoredAuth().catch(() => {
+        // 按访客启动，就别再读钥匙串里的凭证：界面是访客、请求却按旧账号发，身份对不上
+        setStoredTokenIgnored(true);
+        return 'signed-out' as const;
+      });
+      if (prepared === 'signed-out') {
+        updateActiveUser(await ensureGuestId());
+        return;
+      }
+      const token = await readSecure('session_token');
+      const accountId = await readSecure('user_id');
       if (token && accountId) {
         updateActiveUser(accountId);
         await validateCurrentToken();
       } else {
+        // 读出错（undefined）或凭证不全（有 token 没账号 ID）：这次按访客启动，钥匙串里的也别再用，
+        // 否则界面是访客，请求过一会儿又读到 token、按账号发。不删：下次启动再读
+        if (token !== null) setStoredTokenIgnored(true);
         updateActiveUser(await ensureGuestId());
       }
     })();
@@ -137,7 +157,7 @@ export const LearningProvider: React.FC<React.PropsWithChildren<{}>> = ({ childr
       handlingExpiredRef.current = true;
       (async () => {
         try {
-          if ((await getSessionToken()) === expiredToken) {
+          if ((await getSessionToken().catch(() => null)) === expiredToken) {
             await clearAuth();
           }
         } finally {

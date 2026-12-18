@@ -3,7 +3,8 @@ import { router, useFocusEffect, useLocalSearchParams } from 'expo-router';
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { ActivityIndicator, BackHandler, Pressable, ScrollView, StyleSheet, Text, View } from 'react-native';
 import * as Crypto from 'expo-crypto';
-import { authenticatedFetch, authenticatedPost } from '@/lib/authClient';
+import { authenticatedFetch } from '@/lib/authClient';
+import { getActiveAuthUserId, getAuthEpoch, isAuthTransitioning } from '@/lib/authHeaders';
 import { hapticError, hapticSuccess } from '@/lib/haptics';
 import type { ConfusablePair, ContrastQuestion } from '@/lib/types';
 import { afterWordRoute, useLearningSession } from '@/context/LearningSessionContext';
@@ -29,6 +30,8 @@ const newAttemptId = () => Crypto.randomUUID();
 /** 辨析题：每题选一次，选完即把题号和所选答案交给后端判分记录（不计入论文表 4.2 的复习次数）。 */
 function ContrastQuiz({ pair, onReload }: { pair: ConfusablePair; onReload: () => void }) {
   const questions: ContrastQuestion[] = pair.questions ?? [];
+  // 这组题属于哪个身份（外层按身份给了 key，身份一换就重建）
+  const { userId: ownerUserId } = useLearningContext();
   const [picked, setPicked] = useState<Record<number, string>>({});
   const [saved, setSaved] = useState<Record<number, SaveState>>({});
   // 后端判分结果（对错与正确答案），以它为准；没返回之前先按本地答案显示
@@ -51,13 +54,24 @@ function ContrastQuiz({ pair, onReload }: { pair: ConfusablePair; onReload: () =
   const save = async (index: number, option: string) => {
     setSaved(prev => ({ ...prev, [index]: 'saving' }));
     try {
-      const resp = await authenticatedPost('/api/confusable/exercise/record', {
-        pair_id: pair.id,
-        question_index: index,
-        question_version: questions[index].version,
-        user_answer: option,
-        response_time: elapsed.current[index],
-        attempt_id: attempts.current[index],
+      // 只以这组题的主人身份发：退出、登录失效清理的那一小段里，凭证已删、新身份还没生效，
+      // 这时请求头会退成访客，账号的作答就写进了访客名下。身份不对或正在切换就不发，
+      // 发之前认证代次一变也不发（authenticatedFetch 会再核一次）
+      if (isAuthTransitioning() || getActiveAuthUserId() !== ownerUserId) {
+        setSaved(prev => ({ ...prev, [index]: 'failed' }));
+        return;
+      }
+      const resp = await authenticatedFetch('/api/confusable/exercise/record', {
+        method: 'POST',
+        expectedAuthEpoch: getAuthEpoch(),
+        body: JSON.stringify({
+          pair_id: pair.id,
+          question_index: index,
+          question_version: questions[index].version,
+          user_answer: option,
+          response_time: elapsed.current[index],
+          attempt_id: attempts.current[index],
+        }),
       });
       const result = await resp.json().catch(() => null);
       if (resp.status === 409) {

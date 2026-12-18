@@ -6,6 +6,7 @@ import * as Speech from 'expo-speech';
 import { buildApiUrl } from '@/lib/apiClient';
 import Icon from '@/components/Icon';
 import { ios } from '@/theme';
+import { useNoteUserActivity } from '@/context/LearningSessionContext';
 
 interface AudioPlayerProps {
   text: string;
@@ -39,6 +40,7 @@ export default function AudioPlayer({
   onError,
 }: AudioPlayerProps) {
   const [isPlaying, setIsPlaying] = useState(false);
+  const noteUserActivity = useNoteUserActivity();
   const [isLoading, setIsLoading] = useState(false);
   const [hasError, setHasError] = useState(false);
   const [speechMode, setSpeechMode] = useState(false);
@@ -208,6 +210,8 @@ export default function AudioPlayer({
   }, [isLoading, status.error, status.playing, status.didJustFinish, speechMode, fallBackToSpeech, player]);
 
   const handlePlay = () => {
+    // 用户点了发音（含读屏器的点击，不经过触摸事件）：在接着学，回前台的窗口结束
+    noteUserActivity();
     if (isPlaying || isLoading) {
       // 播放或加载中再点一下 = 停止
       if (stopCurrentPlayer === stopSelfRef.current) stopCurrentPlayer = null;

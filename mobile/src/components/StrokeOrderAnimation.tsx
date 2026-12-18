@@ -8,6 +8,7 @@ import Icon from './Icon';
 import { loadCharacterData } from '@/lib/strokeData';
 import type { CharacterData, Point } from '@/lib/handwriting';
 import { ios, radius } from '@/theme';
+import { useNoteUserActivity } from '@/context/LearningSessionContext';
 
 const AnimatedPath = Animated.createAnimatedComponent(Path);
 const COORD = 1024;
@@ -44,6 +45,7 @@ export default function StrokeOrderAnimation({
   onComplete,
 }: StrokeOrderAnimationProps) {
   const [data, setData] = useState<CharacterData | null>(null);
+  const noteUserActivity = useNoteUserActivity();
   const [loadFailed, setLoadFailed] = useState(false);
   // 每笔一个 Animated.Value。用 state 存（不用 ref），确保 data 设置后触发 re-render，
   // render 时 progress[i] 已就绪，AnimatedPath 的 strokeDashoffset 绑定的是 Animated 插值而非静态值。
@@ -105,6 +107,8 @@ export default function StrokeOrderAnimation({
   );
 
   const handleManualReplay = () => {
+    // 用户点了重播（含读屏器的点击，不经过触摸事件）：在接着学，回前台的窗口结束
+    noteUserActivity();
     // 若多字词首轮自动播放尚未通知完成就点了重播，重播结束后仍通知外部推进后续汉字
     play(autoPlay && !completedNotifiedRef.current);
   };

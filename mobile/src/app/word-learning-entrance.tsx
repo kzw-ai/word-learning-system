@@ -33,6 +33,8 @@ export default function WordLearningEntrance() {
   const [loadFailed, setLoadFailed] = useState(false);
   const [reloadKey, setReloadKey] = useState(0);
   const [selected, setSelected] = useState('');
+  // 用户已经在这个词上手动选过：学习位置随后变了（服务器上的学习位置晚到）也不动这个选择，换了要问的词才重新预选（同网页）
+  const pickedForRef = useRef<number | null>(null);
   const [submitting, setSubmitting] = useState(false);
   const [caughtUp, setCaughtUp] = useState<{ nextReviewAt: string | null } | null>(null);
   // 小屏（iPhone SE）收紧词卡和选项行高：五个选项和 Continue 一屏放下
@@ -58,6 +60,7 @@ export default function WordLearningEntrance() {
     setCaughtUp(null);
     setLoadedFor(null);
     setSelected('');
+    pickedForRef.current = null;
     setSettled(false);
     setLoadFailed(false);
   }, [userId]);
@@ -134,7 +137,15 @@ export default function WordLearningEntrance() {
   const wordReadyForCurrentUser = hydrated && loadedFor === userId && Boolean(targetWord);
 
   useEffect(() => {
-    setSelected(wordReadyForCurrentUser && session.wordId === askedWordId ? session.vksLevel ?? '' : '');
+    if (!wordReadyForCurrentUser) {
+      pickedForRef.current = null;
+      setSelected('');
+      return;
+    }
+    // 手选的是别的词（要问的词换过了）：那个选择对这个词不算
+    if (pickedForRef.current !== null && pickedForRef.current !== askedWordId) pickedForRef.current = null;
+    if (pickedForRef.current === askedWordId) return;
+    setSelected(session.wordId === askedWordId ? session.vksLevel ?? '' : '');
   }, [wordReadyForCurrentUser, askedWordId, session.wordId, session.vksLevel]);
 
   const tracking = useComprehensiveTracking({
@@ -273,12 +284,16 @@ export default function WordLearningEntrance() {
                   <Pressable
                     key={option.value}
                     style={[styles.option, compact && styles.optionCompact, active && styles.optionActive]}
+                    // 词还没显示出来不能选：没看到词就选的档位，恰好推荐到默认词时会被当成对它的自评
+                    disabled={!wordReadyForCurrentUser || !targetWord}
                     onPress={() => {
+                      if (!wordReadyForCurrentUser || !targetWord) return;
                       hapticSelection();
+                      pickedForRef.current = targetWord.id;
                       setSelected(option.value);
                     }}
                     accessibilityRole="radio"
-                    accessibilityState={{ selected: active }}
+                    accessibilityState={{ selected: active, disabled: !wordReadyForCurrentUser || !targetWord }}
                   >
                     <View style={[styles.optionBadge, active && styles.optionBadgeActive]}>
                       <Text style={[styles.optionBadgeText, active && styles.optionBadgeTextActive]}>{index + 1}</Text>

@@ -1,6 +1,7 @@
 import { ActivityIndicator, Pressable, StyleSheet, Text, View, type StyleProp, type ViewStyle } from 'react-native';
 import { GlassView, isLiquidGlassAvailable } from 'expo-glass-effect';
 import { ios, textStyle } from '@/theme';
+import { useNoteUserActivity } from '@/context/LearningSessionContext';
 
 // 只在启动时判断一次：iOS 26 起有液态玻璃，旧系统和安卓用实心按钮
 const GLASS = isLiquidGlassAvailable();
@@ -29,9 +30,15 @@ export default function PrimaryButton({
     <Text style={[styles.text, disabled && styles.textDisabled]}>{title}</Text>
   );
 
+  // 读屏器的点击不经过触摸事件：按下时自己告诉学习位置「用户动了」
+  const noteUserActivity = useNoteUserActivity();
+
   return (
     <Pressable
-      onPress={onPress}
+      onPress={() => {
+        noteUserActivity();
+        onPress();
+      }}
       disabled={disabled || loading}
       accessibilityRole="button"
       accessibilityLabel={title}

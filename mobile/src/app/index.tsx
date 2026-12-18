@@ -10,7 +10,7 @@ import { fetchWord, saveHskLevel } from '@/lib/apiClient';
 import { authenticatedFetch } from '@/lib/authClient';
 import type { DashboardData } from '@/lib/types';
 import { useLearningContext } from '@/context/LearningContext';
-import { reviewedToday, useLearningSession } from '@/context/LearningSessionContext';
+import { reviewedToday, useLearningSession, useNotStudyingPage } from '@/context/LearningSessionContext';
 import { hanzi, ios, pinyinColor, spacing, textStyle } from '@/theme';
 import { hapticSelection } from '@/lib/haptics';
 
@@ -27,13 +27,17 @@ const STEPS = ['Chars', 'Word', 'Phrases', 'Sentences', 'Practice'];
 export default function HomeScreen() {
   const { userId } = useLearningContext();
   const { hydrated, restored, session } = useLearningSession();
+  // 不在学的页面：刚离开的学习页不用等交接时间，暂存的服务器位置马上按时间比较
+  useNotStudyingPage();
   const [level, setLevel] = useState<Level>(4);
   const levelTouched = useRef(false);
   // 切换等级立刻保存（同网页版）：只改本地的话，点进看板读到的还是服务器上的旧等级。等它存完再跳转
   const savingLevel = useRef<Promise<void> | null>(null);
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState(false);
-  const [lastWord, setLastWord] = useState<{ pinyin: string; definition: string } | null>(null);
+  // 连同是哪个词一起记：学习位置换了词（服务器上的晚到）、新词的详情还没取到或取失败时，不能把新词配上旧词的拼音和释义
+  const [lastWordData, setLastWord] = useState<{ wordId: number; pinyin: string; definition: string } | null>(null);
+  const lastWord = lastWordData && lastWordData.wordId === session.wordId ? lastWordData : null;
   const [overview, setOverview] = useState<DashboardData | null>(null);
   const [dueIds, setDueIds] = useState<number[] | null>(null);
   const [dueFailed, setDueFailed] = useState(false);
@@ -59,9 +63,10 @@ export default function HomeScreen() {
       if (!userId) return;
       let alive = true;
       if (returning) {
-        if (session.wordId) {
-          fetchWord(session.wordId)
-            .then(w => alive && setLastWord({ pinyin: w.pinyin, definition: w.definition }))
+        const lastWordId = session.wordId;
+        if (lastWordId) {
+          fetchWord(lastWordId)
+            .then(w => alive && setLastWord({ wordId: lastWordId, pinyin: w.pinyin, definition: w.definition }))
             .catch(() => {});
         }
         setDueFailed(false);

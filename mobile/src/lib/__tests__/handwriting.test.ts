@@ -1,4 +1,8 @@
-import { resample, normalise, strokeCost, targetStrokes, gradeHandwriting, type CharacterData, type Stroke } from '../handwriting';
+import { resample, normalise, strokeCost, strokeFit, targetStrokes, gradeHandwriting, type CharacterData, type Stroke } from '../handwriting';
+
+// 打包进 App 的真实笔画数据（hanzi-writer-data）
+// eslint-disable-next-line @typescript-eslint/no-require-imports
+const hanzi = (c: string): CharacterData => require(`../../../assets/hanzi-data/${c}.json`);
 
 describe('resample', () => {
   it('单点笔画重复 n 次', () => {
@@ -29,6 +33,14 @@ describe('strokeCost', () => {
     const a: Stroke = [[0, 0], [1, 0]];
     const b: Stroke = [[1, 0], [0, 0]];
     expect(strokeCost(a, b)).toBeCloseTo(0);
+  });
+
+  it('给出所选方向上最远的点距', () => {
+    const a: Stroke = [[0, 0], [1, 0]];
+    const b: Stroke = [[0, 0], [1, 0.5]];
+    const fit = strokeFit(a, b);
+    expect(fit.mean).toBeCloseTo(0.25);
+    expect(fit.max).toBeCloseTo(0.5);
   });
 });
 
@@ -64,5 +76,21 @@ describe('gradeHandwriting', () => {
     const shu: Stroke[] = [[[450, 100], [450, 500], [450, 900]]];
     const r = gradeHandwriting(shu, heng);
     expect(r.correct).toBe(false);
+  });
+
+  it('真实字按标准笔画写判对', () => {
+    for (const c of ['子', '真', '认', '惯', '天', '夫']) {
+      expect(gradeHandwriting(targetStrokes(hanzi(c)), hanzi(c)).correct).toBe(true);
+    }
+  });
+
+  // 回归：只看平均偏差时，「十」的竖能吞下「子」的乛和亅两笔，写「十」被判成「子」
+  it('写「十」不能判成「子」', () => {
+    expect(gradeHandwriting(targetStrokes(hanzi('十')), hanzi('子')).correct).toBe(false);
+  });
+
+  it('「子」的乛和亅连成一笔写仍判对', () => {
+    const [a, b, c] = targetStrokes(hanzi('子'));
+    expect(gradeHandwriting([[...a, ...b], c], hanzi('子')).correct).toBe(true);
   });
 });

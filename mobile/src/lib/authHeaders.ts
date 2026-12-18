@@ -1,13 +1,15 @@
 // 源文件：src/lib/authHeaders.ts（网页版）。RN 版：token/guest id 从 SecureStore/AsyncStorage 读，
 // 因此 getAuthHeaders 是异步的（网页版 localStorage 是同步的）。
-import { getSecure } from './storage';
-import { storedGuestId } from './guestIdentity';
+import { readSecure } from './storage';
+import { isGuestId, storedGuestId } from './guestIdentity';
 
 const TOKEN_STORAGE_KEY = 'session_token';
 
 // 「Keep me signed in for 7 days」关掉时，token 仅驻留内存，App 冷启后自动失效
 let inMemoryToken: string | null = null;
 let inMemoryUsername: string | null = null;
+// 退出后钥匙串里的旧凭证若没删掉，本次运行期间不再读它（下次登录写入新凭证时解除）
+let storedTokenIgnored = false;
 export interface AuthStateSnapshot {
   readonly authEpoch: number;
   readonly transitioning: boolean;
@@ -93,12 +95,29 @@ export const setInMemorySession = (token: string | null, username: string | null
   inMemoryUsername = username;
 };
 
+/** 退出时凭证没删掉：忽略钥匙串里的旧 token。登录成功后传 false 恢复 */
+export const setStoredTokenIgnored = (ignored: boolean) => {
+  storedTokenIgnored = ignored;
+};
+
 export const getInMemoryUsername = (): string | null => inMemoryUsername;
 
-/** 登录用户的 session token；没有则为 null */
+/**
+ * 登录用户的 session token；没有则为 null。
+ * 钥匙串这会儿读不出来（设备锁着等）时抛错，不返回 null：当成没登录，请求就改用访客身份发出去，
+ * 登录用户的作答会写进访客，认证代次也没变，各处的身份核对都拦不住。让这次请求失败，调用方按网络错误处理
+ */
 export const getSessionToken = async (): Promise<string | null> => {
   if (inMemoryToken) return inMemoryToken;
-  return getSecure(TOKEN_STORAGE_KEY);
+  if (storedTokenIgnored) return null;
+  const token = await readSecure(TOKEN_STORAGE_KEY);
+  if (token === undefined) throw new Error('Couldn’t read the saved sign-in');
+  // 当前是登录账号，钥匙串却读出「没有」：安卓密钥失效、解密失败时 SecureStore 不报错、直接给 null。
+  // 当成没登录会改用访客身份发请求（账号的作答写进访客），同样让这次请求失败
+  if (token === null && activeAuthUserId && !isGuestId(activeAuthUserId)) {
+    throw new Error('Couldn’t read the saved sign-in');
+  }
+  return token;
 };
 
 /** 未登录访客的 guest id；没有则为 null */

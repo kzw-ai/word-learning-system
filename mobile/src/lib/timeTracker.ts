@@ -40,6 +40,8 @@ export interface ExerciseData {
   hesitationCount?: number;
   confidenceLevel?: number;
   attemptCount?: number;
+  /** 这次作答的编号，重传沿用同一个：服务器存好了、响应却丢了时，重传不会多记一条 */
+  attemptId?: string;
 }
 
 export class TimeTracker {
@@ -220,6 +222,7 @@ export class TimeTracker {
           confidenceLevel: exerciseData.confidenceLevel,
           attemptCount: exerciseData.attemptCount ?? 1,
           isFirstAttempt: (exerciseData.attemptCount ?? 1) === 1,
+          attemptId: exerciseData.attemptId,
         }),
       });
       const result = await response.json();

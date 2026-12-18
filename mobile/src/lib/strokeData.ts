@@ -3,6 +3,7 @@
 import { getLocal, setLocal } from './storage';
 import type { CharacterData } from './handwriting';
 import { bundledHanzi } from './hanziIndex';
+import { fetchWithTimeout } from './fetchWithTimeout';
 
 // 与网站同域名（Flask 的 CORS 已放行），按需下载没打包的字
 const DOWNLOAD_BASE = 'https://learnchinese.kzwbelieve.top/hanzi-data';
@@ -25,7 +26,8 @@ const writeCache = async (char: string, data: CharacterData) => {
 };
 
 const downloadFromWeb = async (char: string): Promise<CharacterData> => {
-  const resp = await fetch(`${DOWNLOAD_BASE}/${encodeURIComponent(char)}.json`);
+  // 有时限：弱网下挂住的话，判分一直等、退不回打字输入（失败后缓存会删掉，下次再下）
+  const resp = await fetchWithTimeout(`${DOWNLOAD_BASE}/${encodeURIComponent(char)}.json`, { credentials: 'omit' });
   if (!resp.ok) throw new Error(`no stroke data for ${char}`);
   const data = (await resp.json()) as CharacterData;
   await writeCache(char, data);

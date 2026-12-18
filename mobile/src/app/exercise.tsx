@@ -33,13 +33,19 @@ import NavBar, { NavButton, NavNote } from '@/components/NavBar';
 import PrimaryButton from '@/components/PrimaryButton';
 import Screen from '@/components/Screen';
 import SecondaryButton from '@/components/SecondaryButton';
+import NoWordNotice from '@/components/NoWordNotice';
 import { useLearningContext } from '@/context/LearningContext';
-import { afterWordRoute, reviewedToday, todayReviewKey, useLearningSession } from '@/context/LearningSessionContext';
+import { afterWordRoute, reviewedToday, todayReviewKey, useLearningSession, useStudyingMark } from '@/context/LearningSessionContext';
 import { useComprehensiveTracking } from '@/hooks/useTimeTracking';
 import { useWordData } from '@/hooks/useWordData';
 import { fontSize, hanzi, ios, pinyinColor, spacing, textStyle, warm } from '@/theme';
 
 const DEFAULT_WORD_ID = 1;
+
+/** 一次作答的编号：重传沿用同一个，服务器据此认出重复，不多记一条 */
+let attemptSeq = 0;
+const newAttemptId = (): string =>
+  `${Date.now().toString(36)}-${(attemptSeq++).toString(36)}-${Math.random().toString(36).slice(2, 12)}`;
 const DEFAULT_WORD_NAME = '发生';
 
 type ExerciseQuestion = ExerciseQuestionPayload;
@@ -86,9 +92,16 @@ const getQuestionTitle = (q: ExerciseQuestion) => {
 
 export default function Exercise() {
   const { userId } = useLearningContext();
-  const { session, hydrated, restored, updateSession } = useLearningSession();
-  const wordId = session.wordId ?? DEFAULT_WORD_ID;
-  const wordLabel = session.word ?? DEFAULT_WORD_NAME;
+  const { session, hydrated, restored, serverStateLoaded, updateSession, noteUserActivity } = useLearningSession();
+  // 取题回来时服务器的学习位置返回了没有（见各学习页：没返回就不记位置，免得盖过另一台设备上的新进度）
+  const serverStateLoadedRef = useRef(serverStateLoaded);
+  serverStateLoadedRef.current = serverStateLoaded;
+  // 没有学习词时不拿 1 号词顶上：登录失效退回访客、新设备还没取回学习位置时，那样会给这个身份
+  // 出 1 号词的题，还把它写进学习进度（和服务器上的真实位置）。等恢复完，仍没有就提示回首页
+  const wordId = session.wordId;
+  // 取题接口按这个词的字拼出的词形：学习位置里的词形可能是空的（服务器换了词却没带词形），以它为准
+  const [loadedWord, setLoadedWord] = useState<{ wordId: number; word: string } | null>(null);
+  const wordLabel = (loadedWord && loadedWord.wordId === wordId ? loadedWord.word : null) ?? session.word ?? DEFAULT_WORD_NAME;
   const { word } = useWordData({ initialWordId: wordId });
 
   const exitRoute = session.reviewMode ? '/today-review' : '/';
@@ -135,8 +148,20 @@ export default function Exercise() {
   const pendingRecordRef = useRef<Promise<void>>(Promise.resolve());
   const inFlightRecordsRef = useRef(0);
   const failedRecordsRef = useRef<ExerciseData[]>([]);
+  // 这道题已经填了答案还没判（hasAnswer 在下面才算出来，用 ref 给上面的登记读）
+  const answerPendingRef = useRef(false);
   const [saveError, setSaveError] = useState<string | null>(null);
   const [loading, setLoading] = useState(true);
+  // 页面上的题目、小结、错误属于哪个身份、哪个词。切换身份后到取题 effect 清掉旧状态之前，
+  // 旧身份的题不能拿来建会话，旧的小结、错误页也不能闪出来
+  const ownerKey = `${userId}:${wordId ?? ''}`;
+  const [stateOwner, setStateOwner] = useState<string | null>(null);
+  const stateIsCurrent = stateOwner === ownerKey;
+  // 题目显示出来了：登记「正在学」（服务器位置重试才到、又是另一个词时，不把做到一半的练习换掉）。做完停在小结页也算。
+  // 切到后台久了也还算的：停在小结页、有作答没存上、正在提交或收尾、这道题已经填了答案还没判（换词都会丢掉）
+  useStudyingMark(stateIsCurrent && questions.length > 0 && wordId ? wordId : null,
+    () => Boolean(summary) || failedRecordsRef.current.length > 0 || inFlightRecordsRef.current > 0
+      || submittingRef.current || finishingRef.current || answerPendingRef.current);
 
   const requestExit = useCallback(() => {
     const hasPendingOrUnsaved =
@@ -192,12 +217,14 @@ export default function Exercise() {
 
   const tracking = useComprehensiveTracking({
     userId,
-    wordId,
+    // 没有学习词时没有题，ready 为 false，追踪器不会建；这里的占位值不会被用到
+    wordId: wordId ?? DEFAULT_WORD_ID,
     moduleType: 'exercise',
     sessionType: 'exercise',
     initialLevel: session.wordId === wordId ? session.vksLevel ?? undefined : undefined,
     recommendationId: session.wordId === wordId ? session.recommendationId ?? undefined : undefined,
-    ready: hydrated && restored && questions.length > 0,
+    // 要有学习词：身份刚切换时题目还是上一轮的、学习词已经没了，不能拿占位词建会话
+    ready: hydrated && restored && Boolean(wordId) && questions.length > 0 && stateIsCurrent,
   });
 
   useEffect(() => {
@@ -208,7 +235,21 @@ export default function Exercise() {
   }, []);
 
   useEffect(() => {
-    if (!hydrated) return;
+    // 等服务器上的学习位置恢复完（最多 3 秒）再取题：先取会把本地旧位置的更新时间刷成现在，
+    // 随后到达的另一台设备上的新进度就被当成旧的丢掉
+    if (!hydrated || !restored) return;
+    // 换了身份或词：上一个身份、上一个词这一轮的状态全清掉，旧题不能留到新题取回来（会拿它建会话）
+    setStateOwner(`${userId}:${wordId ?? ''}`);
+    setQuestions([]);
+    setSummary(null);
+    if (!wordId) {
+      // 没有学习词（新访客、401 退回访客）：小结和错误页也不能留着
+      setError(null);
+      setSaveError(null);
+      failedRecordsRef.current = [];
+      setLoading(false);
+      return;
+    }
     let cancelled = false;
     setLoading(true);
     setError(null);
@@ -234,7 +275,10 @@ export default function Exercise() {
         setIndex(0);
         setRoundId(r => r + 1);
         setQuestions(data.questions.map((q, i) => ({ ...q, originIndex: i })));
-        updateSession({ wordId: data.wordId, word: data.word ?? wordLabel, module: 'exercise' });
+        setLoadedWord(data.word ? { wordId: data.wordId, word: data.word } : null);
+        if (serverStateLoadedRef.current) {
+          updateSession({ wordId: data.wordId, word: data.word ?? wordLabel, module: 'exercise' });
+        }
       })
       .catch(err => {
         if (cancelled) return;
@@ -246,7 +290,16 @@ export default function Exercise() {
     return () => {
       cancelled = true;
     };
-  }, [hydrated, userId, wordId, reloadKey]);
+  }, [hydrated, restored, userId, wordId, reloadKey]);
+
+  // 取题时服务器的学习位置还没返回、当时没记的「练习」位置：返回后补记（已经是练习就什么也不改），
+  // 连同取题接口给的词形一起补上
+  const loadedLabel = loadedWord && loadedWord.wordId === wordId ? loadedWord.word : null;
+  // 已经做完、停在小结页的不再补记：那时补记的时间是现在，会盖过这期间另一台设备上更新的进度
+  useEffect(() => {
+    if (!serverStateLoaded || !stateIsCurrent || !wordId || questions.length === 0 || summary) return;
+    updateSession({ module: 'exercise', ...(loadedLabel ? { word: loadedLabel } : {}) });
+  }, [serverStateLoaded, stateIsCurrent, wordId, questions.length, loadedLabel, summary, updateSession]);
 
   // 切题或换新题集（roundId 变更，哪怕题数和 index 相同）时重置作答状态并计时
   useEffect(() => {
@@ -265,6 +318,9 @@ export default function Exercise() {
   }, [roundId, index]);
 
   const hasAnswer = isFill ? (isWriting ? handStrokes.length > 0 : fillAnswer.trim().length > 0) : selected.length > 0;
+  // 要保护的是题上还留着的所有内容，不只是当前输入方式的：手写了几笔再切到打字（或反过来），切回去还在（同网页）
+  // 渲染时就更新（不等 effect）：刚写下第一笔的那一帧里取到服务器位置，也知道题上有内容
+  answerPendingRef.current = !showFeedback && (selected.length > 0 || fillAnswer.trim().length > 0 || handStrokes.length > 0);
 
   const handleSubmit = async () => {
     if (!current || !hasAnswer || showFeedback || submittingRef.current || finishingRef.current) return;
@@ -412,17 +468,25 @@ export default function Exercise() {
         hesitationCount: tracking.exerciseTimer.hesitationCount,
         confidenceLevel: tracking.exerciseTimer.hesitationCount === 0 ? 5 : Math.max(1, 5 - tracking.exerciseTimer.hesitationCount),
         attemptCount,
+        attemptId: newAttemptId(),
       };
 
       // 把上报挂到 pendingRecordRef 串行队列；实际发送前再次校验身份与轮次，绝不把旧账号答案发给新身份
       inFlightRecordsRef.current += 1;
+      const sameRound = () => userIdRef.current === submitUserId && roundIdRef.current === submitRoundId;
       const recordTask = pendingRecordRef.current
         .then(async () => {
-          if (!mountedRef.current || userIdRef.current !== submitUserId || roundIdRef.current !== submitRoundId) {
+          if (!mountedRef.current || !sameRound()) {
+            return;
+          }
+          // 前面有没存上的作答：先按顺序重传；还传不上，这条也排到它们后面，不抢先入库。
+          // 后端按到达顺序认一道题的第一次作答，抢先入库会把第二次当成第一次，掌握度和复习日程都算错
+          if (!(await flushFailedRecords(() => mountedRef.current && sameRound()))) {
+            if (sameRound()) failedRecordsRef.current.push(recordPayload);
             return;
           }
           const saved = await tracking.trackExercise(recordPayload);
-          if (!saved && userIdRef.current === submitUserId && roundIdRef.current === submitRoundId) {
+          if (!saved && sameRound()) {
             failedRecordsRef.current.push(recordPayload);
           }
         })
@@ -442,6 +506,20 @@ export default function Exercise() {
         if (mountedRef.current) setSubmitting(false);
       }
     }
+  };
+
+  /**
+   * 没存上的作答按作答顺序逐条重传，遇到传不上的就停（后面的不越过它入库）。全部传上返回 true。
+   * stillMine 为假（身份、轮次变了，页面关了）时停下返回 false
+   */
+  const flushFailedRecords = async (stillMine: () => boolean): Promise<boolean> => {
+    for (const rec of [...failedRecordsRef.current]) {
+      if (!stillMine()) return false;
+      const ok = await tracking.trackExercise(rec).catch(() => false);
+      if (!stillMine() || !ok) return false;
+      failedRecordsRef.current = failedRecordsRef.current.filter(item => item !== rec);
+    }
+    return true;
   };
 
   // 填字题写/打错后照着再写（打）一遍：收起反馈，在题目卡里大号显示答案字作对照
@@ -489,22 +567,12 @@ export default function Exercise() {
       await pendingRecordRef.current;
       if (isStale()) return;
 
-      // 2. 若本轮有保存失败的作答（例如离线），逐条重传并仅在确认成功后再从失败队列移除，确保重传期间退出保护始终生效
-      if (failedRecordsRef.current.length > 0) {
-        const snapshot = [...failedRecordsRef.current];
-        for (const rec of snapshot) {
-          if (isStale()) return;
-          const ok = await tracking.trackExercise(rec);
-          if (isStale()) return;
-          if (ok) {
-            failedRecordsRef.current = failedRecordsRef.current.filter(item => item !== rec);
-          }
-        }
-        if (isStale()) return;
-        if (failedRecordsRef.current.length > 0) {
-          setSaveError('Couldn’t save your answers. Check your connection and tap Continue to try again.');
-          return;
-        }
+      // 2. 若本轮有保存失败的作答（例如离线），按作答顺序逐条重传，仅在确认成功后再从失败队列移除，确保重传期间退出保护始终生效
+      const flushed = await flushFailedRecords(() => !isStale());
+      if (isStale()) return;
+      if (!flushed) {
+        setSaveError('Couldn’t save your answers. Check your connection and tap Continue to try again.');
+        return;
       }
 
       // 3. 主线收尾环节：若本词存在易混淆词，先进入辨析再看学习分析。
@@ -530,7 +598,7 @@ export default function Exercise() {
       if (isStale()) return;
 
       // 复习模式下这个词的练习已确认保存：今天的复习列表不再显示它
-      if (session.reviewMode) {
+      if (session.reviewMode && wordId) {
         updateSession({
           reviewedWordIds: [...reviewedToday(session).filter(id => id !== wordId), wordId],
           reviewDate: todayReviewKey(),
@@ -575,7 +643,8 @@ export default function Exercise() {
     router.replace(afterWordRoute(session) as any);
   };
 
-  if (loading) {
+  // 学习位置还没恢复完（含身份刚切换）也显示加载中：不显示上一个身份的题，也不抢先显示「没有要练的词」
+  if (loading || !hydrated || !restored || !stateIsCurrent) {
     return (
       <Screen center>
         <ActivityIndicator color={ios.secondaryLabel} />
@@ -672,6 +741,16 @@ export default function Exercise() {
               <SecondaryButton title="See my progress" onPress={() => router.replace('/learning-dashboard')} />
             </>
           )}
+        </View>
+      </Screen>
+    );
+  }
+
+  if (!wordId) {
+    return (
+      <Screen center>
+        <View style={styles.wide}>
+          <NoWordNotice />
         </View>
       </Screen>
     );
@@ -811,7 +890,11 @@ export default function Exercise() {
                   autoCapitalize="none"
                   autoCorrect={false}
                   returnKeyType="done"
-                  onSubmitEditing={handleSubmit}
+                  onSubmitEditing={() => {
+                    // 键盘上的 Done 不经过 Check 按钮：自己告诉学习位置「用户动了」
+                    noteUserActivity();
+                    handleSubmit();
+                  }}
                 />
                 <Pressable style={[styles.toolBtn, styles.toolBtnPrimary, styles.toolBtnCenter]} onPress={() => { hapticLight(); setFillMode('write'); }}>
                   <Text style={[styles.toolText, styles.toolTextPrimary]}>Write instead</Text>

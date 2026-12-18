@@ -1,6 +1,6 @@
 // 源文件：src/hooks/useLearningNavigation.ts（网页版）。RN 版：next/router → expo-router。
-import { useCallback, useMemo } from 'react';
-import { useRouter } from 'expo-router';
+import { useCallback, useEffect, useMemo, useRef } from 'react';
+import { usePathname, useRouter } from 'expo-router';
 import { useLearningSession } from '@/context/LearningSessionContext';
 
 export const moduleOrder = ['entrance', 'character', 'word', 'collocation', 'sentence', 'exercise', 'dashboard'] as const;
@@ -14,6 +14,10 @@ export const moduleRouteMap: Record<string, string> = {
   exercise: '/exercise',
   dashboard: '/learning-dashboard',
 };
+
+/** 这几步的页面取到数据后自己记学习位置，导航时不替它们记 */
+const SELF_RECORDING_MODULES = new Set(['character', 'word', 'collocation', 'sentence', 'exercise']);
+const STEP_ROUTES = new Set(Array.from(SELF_RECORDING_MODULES, key => moduleRouteMap[key]));
 
 export const moduleLabelMap: Record<string, string> = {
   entrance: 'Self-check',
@@ -55,7 +59,7 @@ export interface NavigationTarget {
 
 export const useLearningNavigation = (currentModule: string, { skipCharacter = false }: { skipCharacter?: boolean } = {}) => {
   const router = useRouter();
-  const { updateSession } = useLearningSession();
+  const { session, serverStateLoaded, updateSession, noteUserActivity } = useLearningSession();
 
   const canonical = normaliseModule(currentModule);
   const order: readonly string[] = useMemo(
@@ -85,14 +89,69 @@ export const useLearningNavigation = (currentModule: string, { skipCharacter = f
   }, [canonical, order]);
 
   const goTo = useCallback((targetKey: string) => {
-    updateSession({ module: targetKey });
+    // 用户自己翻页（点步骤条、滑动、读屏器的点击都走这里）：回前台以后在接着学，回来的窗口结束
+    noteUserActivity();
+    // 没有要学的词（页面显示「回首页选词」）：步骤条、滑动都不该把人带进别的学习步骤，也不写学习位置
+    if (!session.wordId) return;
+    // 服务器上的学习位置还没取到时不写（恢复超时、失败都算没取到）：写了会把本地旧位置的时间刷成现在，
+    // 随后到的另一台设备上的新进度就被当成旧的丢掉。目标页取到后会自己记上模块
+    // 学习的五步不在这里记：目标页取到词的数据（练习页是题）、确认能学了以后自己记。在这里记的话，目标页的数据
+    // 没取到（加载失败、单字词其实不学字页）时学习位置也已经变了。只有自评页、看板这种不自己记的才在这里记（同网页）
+    if (serverStateLoaded && !SELF_RECORDING_MODULES.has(targetKey)) updateSession({ module: targetKey });
     const path = moduleRouteMap[targetKey];
     if (path) {
       // 学习步骤之间用 replace，栈里只保留「首页 → 当前步骤」，
       // 避免来回切把旧页面一层层压在栈里（旧页面的计时/事件 hook 还会跑）。
       router.replace(path as any);
     }
-  }, [router, updateSession]);
+  }, [router, updateSession, session.wordId, serverStateLoaded, noteUserActivity]);
 
   return { current: canonical, previous, next, goTo };
+};
+
+/**
+ * 服务器上更新的学习位置并了进来（另一台设备上学到了别处）：停在学习步骤页上的，跳到服务器记的那一步。
+ * 不跳的话，这一页取到新词的数据后会按自己的步骤记位置并上传，把另一台设备上的进度退回去
+ * （例如那边学到了例句，这边挂着的词页把它记回「词」）。自评页、首页、看板等不跟：它们不自己记步骤
+ */
+export const useFollowServerMove = () => {
+  const router = useRouter();
+  const pathname = usePathname();
+  const { serverMove, settleServerMove } = useLearningSession();
+  const handledRef = useRef(0);
+  // 这一次跳转从哪一页出发、解除的是哪一次的守卫。路径离开出发页（到了目标页，或被别的导航带去了别处）就解除，
+  // 不然用户在别处记的同词步骤会被挡到 10 秒
+  const awaitingRef = useRef<{ from: string; guardId: number; timer: ReturnType<typeof setTimeout> } | null>(null);
+  const finish = useCallback(() => {
+    const awaiting = awaitingRef.current;
+    if (!awaiting) return;
+    awaitingRef.current = null;
+    clearTimeout(awaiting.timer);
+    settleServerMove(awaiting.guardId);
+  }, [settleServerMove]);
+  useEffect(() => {
+    if (awaitingRef.current && pathname !== awaitingRef.current.from) finish();
+  }, [pathname, finish]);
+  useEffect(() => () => {
+    if (awaitingRef.current) clearTimeout(awaitingRef.current.timer);
+  }, []);
+  useEffect(() => {
+    if (!serverMove || serverMove.seq === handledRef.current) return;
+    handledRef.current = serverMove.seq;
+    finish();
+    const { guardId } = serverMove;
+    const path = serverMove.module ? moduleRouteMap[normaliseModule(serverMove.module)] : undefined;
+    if (!STEP_ROUTES.has(pathname) || !path || path === pathname) {
+      settleServerMove(guardId);
+      return;
+    }
+    // 一直没离开（跳转没成）：守卫到点也解除，各页照常记步骤、建计时会话
+    awaitingRef.current = { from: pathname, guardId, timer: setTimeout(finish, 10_000) };
+    router.replace(path as any);
+  }, [serverMove, pathname, router, settleServerMove, finish]);
+};
+
+export const FollowServerMove = () => {
+  useFollowServerMove();
+  return null;
 };

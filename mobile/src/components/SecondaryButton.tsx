@@ -1,5 +1,6 @@
 import { ActivityIndicator, Pressable, StyleSheet, Text, type StyleProp, type ViewStyle } from 'react-native';
 import { ios, textStyle } from '@/theme';
+import { useNoteUserActivity } from '@/context/LearningSessionContext';
 
 /**
  * 次要按钮：白色胶囊、黑字，和主按钮同形状但不抢眼（一屏只有一个主按钮）。
@@ -20,9 +21,15 @@ export default function SecondaryButton({
   destructive?: boolean;
   style?: StyleProp<ViewStyle>;
 }) {
+  // 读屏器的点击不经过触摸事件：按下时自己告诉学习位置「用户动了」
+  const noteUserActivity = useNoteUserActivity();
+
   return (
     <Pressable
-      onPress={onPress}
+      onPress={() => {
+        noteUserActivity();
+        onPress();
+      }}
       disabled={disabled || loading}
       accessibilityRole="button"
       accessibilityState={{ disabled: disabled || loading, busy: loading }}

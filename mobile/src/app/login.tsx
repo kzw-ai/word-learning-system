@@ -7,8 +7,8 @@ import NavBar, { NavButton } from '@/components/NavBar';
 import PrimaryButton from '@/components/PrimaryButton';
 import Screen from '@/components/Screen';
 import { authenticatedFetch } from '@/lib/authClient';
-import { beginAuthTransition, setActiveAuthUserId, setInMemorySession } from '@/lib/authHeaders';
-import { AUTH_KEYS, removeSecure, setSecure } from '@/lib/storage';
+import { beginAuthTransition, setActiveAuthUserId, setInMemorySession, setStoredTokenIgnored } from '@/lib/authHeaders';
+import { AUTH_CLEAR_PENDING_KEY, INSTALL_MARKER_KEY, removeAuthKeys, removeLocal, setLocal, setSecure } from '@/lib/storage';
 import { useLearningContext } from '@/context/LearningContext';
 import { ios, spacing, textStyle } from '@/theme';
 
@@ -63,14 +63,32 @@ export default function Login() {
         // 写入新账号凭证期间标记认证过渡态，防止旧访客 tracker 携带新账号 token 发送请求或期间新建错误 tracker
         const endTransition = beginAuthTransition();
         try {
+          let saved = false;
           if (keepSignedIn) {
             setInMemorySession(null, null);
-            await setSecure('session_token', result.data.session_token);
-            await setSecure('user_id', result.data.user_id);
-            await setSecure('username', result.data.username);
+            saved =
+              (await setSecure('session_token', result.data.session_token)) &&
+              (await setSecure('user_id', result.data.user_id)) &&
+              (await setSecure('username', result.data.username));
+          }
+          if (saved) {
+            setStoredTokenIgnored(false);
+            await removeLocal(AUTH_CLEAR_PENDING_KEY);
+            // 钥匙串里现在是这次登录的凭证，不是上次安装留下的：补上安装标记（启动时没能写上的话），
+            // 下次启动不会再当成新装把它删掉
+            await setLocal(INSTALL_MARKER_KEY, '1');
           } else {
-            // 未勾选保持 7 天登录：仅保留内存凭证，冷启后退出登录
-            for (const key of AUTH_KEYS) await removeSecure(key);
+            // 未勾选保持 7 天登录，或钥匙串写不进去：只保留内存凭证，这次能用，冷启后退出登录。
+            // 写了一半的凭证、以前的旧凭证都删掉，免得下次启动读到旧账号或拼凑的一份；
+            // 删不掉就本次不读钥匙串（内存凭证优先，不受影响），下次启动先重删
+            if (await removeAuthKeys()) {
+              await removeLocal(AUTH_CLEAR_PENDING_KEY);
+              // 钥匙串已经清空：同样补上安装标记
+              await setLocal(INSTALL_MARKER_KEY, '1');
+            } else {
+              setStoredTokenIgnored(true);
+              await setLocal(AUTH_CLEAR_PENDING_KEY, '1');
+            }
             setInMemorySession(result.data.session_token, result.data.username);
           }
           if (!mountedRef.current) return;

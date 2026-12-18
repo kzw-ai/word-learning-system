@@ -26,6 +26,8 @@ export default function Register() {
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [success, setSuccess] = useState(false);
+  // 注册成功但访客进度没能并进新账号（留在本机的访客身份下）
+  const [guestKept, setGuestKept] = useState(false);
   const submittingRef = useRef(false);
   const mountedRef = useRef(true);
   const userIdRef = useRef(userId);
@@ -82,14 +84,20 @@ export default function Register() {
       const result = await response.json();
       if (!mountedRef.current) return;
       if (result.success) {
+        // 账号建好了，但访客记录没并进去（后端只在注册时合并一次，之后登录不会再并）：
+        // 这时不能清访客缓存、换访客 ID，否则访客的学习记录就再也找不回来。留着原访客身份，
+        // 以后从账号退出时会回到这个访客，进度还在
+        const mergeFailed = result.data?.guest_merge === 'failed';
         // 仅当页面仍挂载、尚未登录且仍为原访客时才清理旧访客缓存并轮换 ID，避免慢请求覆盖已登录账号
-        const activeToken = await getSessionToken();
-        if (submittedGuestId && !activeToken && userIdRef.current === submittedGuestId) {
+        // 读不出钥匙串时当作已经有登录：宁可不清访客缓存，也不冒险覆盖注册期间登上的账号
+        const activeToken = await getSessionToken().catch(() => 'unreadable');
+        if (mountedRef.current) setGuestKept(mergeFailed);
+        if (submittedGuestId && !mergeFailed && !activeToken && userIdRef.current === submittedGuestId) {
           const endTransition = beginAuthTransition();
           try {
             await clearLocalSession(submittedGuestId);
             const freshGuestId = await resetGuestId();
-            if (mountedRef.current && !(await getSessionToken())) {
+            if (mountedRef.current && !(await getSessionToken().catch(() => 'unreadable'))) {
               setActiveAuthUserId(freshGuestId);
               endTransition();
               setUserId(freshGuestId);
@@ -103,7 +111,8 @@ export default function Register() {
         setError(result.error || 'Sign-up failed');
       }
     } catch {
-      if (mountedRef.current) setError('Network error. Please try again later.');
+      // 超时、断网：请求可能已经到了服务器、账号已经建好（只是响应没回来），再点注册会说用户名已被占用
+      if (mountedRef.current) setError('We couldn’t confirm your sign-up. Check your connection. If the account was created, sign in with this username and password.');
     } finally {
       submittingRef.current = false;
       if (mountedRef.current) setLoading(false);
@@ -119,7 +128,11 @@ export default function Register() {
             {/* 注册成功是成就：暖橙色图标（不用 emoji） */}
             <Icon name="done" size={44} color={warm.icon} />
             <Text style={styles.successTitle}>You’re signed up!</Text>
-            <Text style={styles.successText}>Your account is ready. Sign in to continue.</Text>
+            <Text style={styles.successText}>
+              {guestKept
+                ? 'Your account is ready, but your progress so far couldn’t be moved into it. It’s still on this phone under your guest profile: sign in to use your new account, and sign out any time to get back to it.'
+                : 'Your account is ready. Sign in to continue.'}
+            </Text>
           </View>
         </View>
         <View style={styles.footer}>

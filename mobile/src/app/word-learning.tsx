@@ -4,19 +4,22 @@ import LearningScreen from '@/components/LearningScreen';
 import AudioPlayer from '@/components/AudioPlayer';
 import PrimaryButton from '@/components/PrimaryButton';
 import SecondaryButton from '@/components/SecondaryButton';
+import NoWordNotice from '@/components/NoWordNotice';
 import SectionHeader from '@/components/SectionHeader';
 import { useWordData } from '@/hooks/useWordData';
 import { useLearningContext } from '@/context/LearningContext';
-import { useLearningSession } from '@/context/LearningSessionContext';
+import { useLearningSession, useStudyingMark } from '@/context/LearningSessionContext';
 import { isSingleCharacter, useLearningNavigation } from '@/hooks/useLearningNavigation';
 import { useComprehensiveTracking } from '@/hooks/useTimeTracking';
 import { hanzi, ios, pinyinColor, spacing, textStyle } from '@/theme';
 
 export default function WordLearning() {
   const { userId } = useLearningContext();
-  const { session, hydrated, restored, updateSession } = useLearningSession();
+  const { session, hydrated, restored, serverStateLoaded, updateSession } = useLearningSession();
   const { word, loading, error, refresh } = useWordData({ initialWordId: session.wordId ?? undefined });
   const singleChar = isSingleCharacter(word);
+  // 词显示出来了、就是学习位置里的那个：登记「正在学」（服务器位置重试才到、又是另一个词时不打断）
+  useStudyingMark(word && word.id === session.wordId ? word.id : null);
   const { previous, next, goTo } = useLearningNavigation('word', { skipCharacter: singleChar });
 
   const tracking = useComprehensiveTracking({
@@ -29,15 +32,21 @@ export default function WordLearning() {
     ready: hydrated && restored && Boolean(session.wordId),
   });
 
+  // 等服务器上的学习位置真正返回了再记模块（serverStateLoaded）：提前记会把本地旧位置的时间刷成现在，
+  // 盖过另一台设备上的新进度。只等到 3 秒超时（restored）还不够：服务器的新进度晚到时会因为「比本地旧」被丢掉
+  // 页面上的词也要就是学习位置里的那个：学习位置刚换了词、新词还在加载（或加载失败）时，用户并没有看到它的这一步
   useEffect(() => {
-    if (!hydrated || !session.wordId) return;
-    updateSession({ module: 'word' });
-  }, [hydrated, session.wordId, updateSession]);
+    if (!hydrated || !restored || !serverStateLoaded || !session.wordId || word?.id !== session.wordId) return;
+    // 单字词从字页转过来的：这一轮本来从字页开始，改记为从词页开始（同网页）
+    const fixEntry = singleChar && session.entryModule === 'character';
+    updateSession({ module: 'word', ...(fixEntry ? { entryModule: 'word' } : {}) });
+  }, [hydrated, restored, serverStateLoaded, session.wordId, word?.id, singleChar, session.entryModule, updateSession]);
 
   useEffect(() => {
     // 仅当返回的词仍与当前会话词一致时补写词形，防止切账号后旧请求污染新用户会话
-    if (word && session.wordId === word.id) updateSession({ wordId: word.id, word: word.hanzi });
-  }, [word, session.wordId, updateSession]);
+    // 同样要等服务器的学习位置返回：补写也会刷新本地位置的时间
+    if (restored && serverStateLoaded && word && session.wordId === word.id) updateSession({ wordId: word.id, word: word.hanzi });
+  }, [restored, serverStateLoaded, word, session.wordId, updateSession]);
 
   const handleNavigate = (direction: 'previous' | 'next') => {
     const target = direction === 'previous' ? previous : next;
@@ -47,8 +56,11 @@ export default function WordLearning() {
   };
 
   const body =
-    !hydrated || loading ? (
+    !hydrated || loading || (!session.wordId && !restored) ? (
       <Text style={styles.muted}>Loading the word…</Text>
+    ) : !session.wordId ? (
+      // 学习位置恢复完还是空的：没有要学的词，回首页选词，而不是停在报错
+      <NoWordNotice />
     ) : error || !word ? (
       <View style={styles.errorBox}>
         <Text style={styles.error}>Couldn’t load the word. Please try again later.</Text>

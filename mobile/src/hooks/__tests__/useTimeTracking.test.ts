@@ -44,6 +44,9 @@ const flushEffects = () => {
   }
 };
 
+// 学习位置上下文（useFollowingAway 读它）：默认不挂 Provider
+let mockLearningSessionContext: any;
+
 jest.mock('react', () => {
   const actual = jest.requireActual('react');
   return {
@@ -94,6 +97,8 @@ jest.mock('react', () => {
         mockReactState.pendingEffects.push({ slotIndex: idx, fn });
       }
     },
+    // 计时 hook 读学习位置上下文（useFollowingAway）：这里不挂 Provider
+    useContext: () => mockLearningSessionContext,
     useSyncExternalStore: (subscribe: (cb: () => void) => () => void, getSnapshot: () => any) => {
       const idx = mockReactState.cursor++;
       if (idx >= mockReactState.slots.length) {
@@ -143,6 +148,9 @@ jest.mock('@/lib/guestIdentity', () => ({
   ensureGuestId: jest.fn(async () => 'guest_G12345678901234'),
   resetGuestId: jest.fn(async () => 'guest_G99999999999999'),
   storedGuestId: jest.fn(async () => 'guest_G12345678901234'),
+  probeStoredGuestId: jest.fn(async () => 'present'),
+  isGuestId: (id: string | null | undefined) => typeof id === 'string' && id.startsWith('guest_'),
+  keepNewGuestIdInMemoryThisRun: jest.fn(),
 }));
 
 import { AppState } from 'react-native';
@@ -166,6 +174,7 @@ describe('useTimeTracking + LearningContext auth transition recovery', () => {
   beforeEach(() => {
     jest.clearAllMocks();
     resetHooks();
+    mockLearningSessionContext = undefined;
     mockSecureStoreMap.clear();
     mockDeleteCalls.length = 0;
     mockDeleteDelay = null;
@@ -180,6 +189,65 @@ describe('useTimeTracking + LearningContext auth transition recovery', () => {
     resetHooks();
     jest.restoreAllMocks();
     globalThis.fetch = originalFetch;
+  });
+
+  it('这一页正被带去另一步（服务器位置刚并进来）时不建会话；跟随结束、留在本页时再建', async () => {
+    const requests: string[] = [];
+    globalThis.fetch = jest.fn(async (url: string) => {
+      requests.push(String(url));
+      return { ok: true, status: 200, json: async () => ({ success: true }) } as any;
+    }) as any;
+    let target: { wordId: number; module: string } | null = { wordId: 10, module: 'sentence' };
+    mockLearningSessionContext = { followTarget: () => target };
+    const RenderWordPage = () => {
+      mockReactState.cursor = 0;
+      useTimeTracking({ userId: 'guest_G12345678901234', wordId: 10, moduleType: 'word', sessionType: 'learning', ready: true });
+      flushEffects();
+    };
+    mockReactState.onScheduleRender = () => RenderWordPage();
+    setActiveAuthUserId('guest_G12345678901234');
+    const starts = () => requests.filter(u => u.endsWith('/api/learning/session/start')).length;
+    const settleAsync = async () => { for (let i = 0; i < 20; i += 1) await Promise.resolve(); };
+
+    RenderWordPage();
+    await settleAsync();
+    expect(starts()).toBe(0); // 要被带去例句步：词页不建会话
+
+    target = null; // 没跳成，守卫解除（Provider 重新渲染各页）
+    RenderWordPage();
+    await settleAsync();
+    expect(starts()).toBe(1);
+  });
+
+  it('已经在计的这一页被带去另一步：不中途结束它（没跳成就接着计，不拆成两条）', async () => {
+    const requests: string[] = [];
+    globalThis.fetch = jest.fn(async (url: string) => {
+      requests.push(String(url));
+      return { ok: true, status: 200, json: async () => ({ success: true }) } as any;
+    }) as any;
+    let target: { wordId: number; module: string } | null = null;
+    mockLearningSessionContext = { followTarget: () => target };
+    const RenderWordPage = () => {
+      mockReactState.cursor = 0;
+      useTimeTracking({ userId: 'guest_G12345678901234', wordId: 10, moduleType: 'word', sessionType: 'learning', ready: true });
+      flushEffects();
+    };
+    mockReactState.onScheduleRender = () => RenderWordPage();
+    setActiveAuthUserId('guest_G12345678901234');
+    const count = (path: string) => requests.filter(u => u.endsWith(path)).length;
+    const settleAsync = async () => { for (let i = 0; i < 20; i += 1) await Promise.resolve(); };
+
+    RenderWordPage();
+    await settleAsync();
+    expect(count('/api/learning/session/start')).toBe(1);
+    target = { wordId: 10, module: 'sentence' }; // 服务器位置并进来：同一个词的例句步
+    RenderWordPage();
+    await settleAsync();
+    target = null; // 没跳成，守卫解除
+    RenderWordPage();
+    await settleAsync();
+    expect(count('/api/learning/session/end')).toBe(0);
+    expect(count('/api/learning/session/start')).toBe(1);
   });
 
   it('重叠认证过渡落到同一访客 ID 时，useTimeTracking 等全部过渡归零后重建可用 tracker', async () => {

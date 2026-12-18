@@ -36,13 +36,32 @@ export const storedGuestId = async (): Promise<string | null> => {
   return isGuestId(id) ? id : currentGuestId;
 };
 
+/**
+ * 启动时判断是不是新装用：'unknown' 表示存储读出错。读出错不能当成没有，
+ * 当成没有就会被认作新装，把钥匙串里合法的登录凭证删掉
+ */
+export const probeStoredGuestId = async (): Promise<'present' | 'absent' | 'unknown'> => {
+  try {
+    return isGuestId(await AsyncStorage.getItem(GUEST_STORAGE_KEY)) ? 'present' : 'absent';
+  } catch {
+    return 'unknown';
+  }
+};
+
 /** 本设备此前是否已有访客 ID */
 export const hasStoredGuestId = async (): Promise<boolean> => {
   const id = await getLocal(GUEST_STORAGE_KEY);
   return isGuestId(id);
 };
 
-/** 取本设备的访客 ID，没有就生成并持久保存 */
+// 启动时没能确定是不是新装（安装标记没写上，见 startupAuth）：这次运行新生成的访客 ID 只放内存。
+// 写进去的话，下次启动看到「有访客 ID、没有安装标记」会当成老版本升级，不再清钥匙串里上次安装留下的凭证
+let keepNewGuestIdInMemory = false;
+export const keepNewGuestIdInMemoryThisRun = () => {
+  keepNewGuestIdInMemory = true;
+};
+
+/** 取本设备的访客 ID，没有就生成并持久保存（见上：安装状态没确定的这次运行只放内存） */
 export const ensureGuestId = async (): Promise<string> => {
   let stored: string | null;
   try {
@@ -57,6 +76,10 @@ export const ensureGuestId = async (): Promise<string> => {
     currentGuestId = stored;
     return stored;
   }
+  if (keepNewGuestIdInMemory) {
+    currentGuestId = currentGuestId ?? generateGuestId();
+    return currentGuestId;
+  }
   const id = generateGuestId();
   await setLocal(GUEST_STORAGE_KEY, id);
   currentGuestId = id;
@@ -67,7 +90,9 @@ export const ensureGuestId = async (): Promise<string> => {
 export const resetGuestId = async (): Promise<string> => {
   const id = generateGuestId();
   await removeLocal(GUEST_STORAGE_KEY);
-  await setLocal(GUEST_STORAGE_KEY, id);
+  // 安装状态没确定的这次运行（见 keepNewGuestIdInMemory）：新 ID 同样只放内存。写进去的话，
+  // 下次启动看到「有访客 ID、没有安装标记」，会当成老版本升级，用上钥匙串里上一次安装的账号
+  if (!keepNewGuestIdInMemory) await setLocal(GUEST_STORAGE_KEY, id);
   currentGuestId = id;
   return id;
 };

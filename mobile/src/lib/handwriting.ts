@@ -25,6 +25,14 @@ const SAMPLES = 16;
 // 一笔算「对上」的最大偏差；整字平均偏差上限。以外框边长为 1，经验值
 const MATCH_COST = 0.2;
 const MEAN_COST = 0.13;
+// 一笔里离标准最远的那个点也不能偏太多：只看平均偏差时，局部明显不同的笔也能对上
+// （「天」「夫」只差撇出不出头，「十」的竖能吞下「子」的乛和亅两笔）。
+// 一笔对标准的几笔连写时更严，连写最容易把形状差别吞掉。
+// 2026-12 用题库 617 个手写答案字测过：不同字的标准笔画互判为对从 1634 对降到 413 对，
+// 加了手写抖动、偏移、连笔的正确写法通过率工整 98.5%→98.4%、潦草 84.8%→80.7%。
+// 只差一个小部件的字（天/夫）仍分不开，收紧到能分开会误判大量写得歪一点的正确字
+const MAX_POINT_COST = 0.3;
+const JOIN_MAX_POINT_COST = 0.24;
 
 const dist = (a: Point, b: Point) => Math.hypot(a[0] - b[0], a[1] - b[1]);
 
@@ -68,10 +76,25 @@ export const normalise = (strokes: Stroke[]): Stroke[] => {
 };
 
 /** 两笔的偏差：等距取点后的平均点距，正着、反着取小的（笔画方向不限） */
-export const strokeCost = (a: Stroke, b: Stroke) => {
-  const forward = a.reduce((sum, p, i) => sum + dist(p, b[i]), 0) / a.length;
-  const backward = a.reduce((sum, p, i) => sum + dist(p, b[b.length - 1 - i]), 0) / a.length;
-  return Math.min(forward, backward);
+export const strokeCost = (a: Stroke, b: Stroke) => strokeFit(a, b).mean;
+
+/** 同上，另给出所选方向上离得最远的点距 */
+export const strokeFit = (a: Stroke, b: Stroke) => {
+  let forward = 0;
+  let forwardMax = 0;
+  let backward = 0;
+  let backwardMax = 0;
+  for (let i = 0; i < a.length; i += 1) {
+    const f = dist(a[i], b[i]);
+    const r = dist(a[i], b[b.length - 1 - i]);
+    forward += f;
+    backward += r;
+    if (f > forwardMax) forwardMax = f;
+    if (r > backwardMax) backwardMax = r;
+  }
+  return forward <= backward
+    ? { mean: forward / a.length, max: forwardMax }
+    : { mean: backward / a.length, max: backwardMax };
 };
 
 /** hanzi-writer-data 的坐标：1024 见方，y 轴朝上（基线在 900）。换成 y 朝下，和屏幕一致 */
@@ -100,9 +123,11 @@ export const gradeHandwriting = (drawn: Stroke[], data: CharacterData): Handwrit
   // 所有（写的笔, 候选）按偏差从小到大配对，每笔只用一次
   const pairs: { u: number; c: number; cost: number }[] = [];
   userSamples.forEach((samples, ui) =>
-    candidates.forEach((cand, ci) =>
-      pairs.push({ u: ui, c: ci, cost: strokeCost(samples[cand.ids.length - 1], cand.points) }),
-    ),
+    candidates.forEach((cand, ci) => {
+      const fit = strokeFit(samples[cand.ids.length - 1], cand.points);
+      const maxPoint = cand.ids.length > 1 ? JOIN_MAX_POINT_COST : MAX_POINT_COST;
+      if (fit.max <= maxPoint) pairs.push({ u: ui, c: ci, cost: fit.mean });
+    }),
   );
   pairs.sort((a, b) => a.cost - b.cost);
   const usedU = new Set<number>();

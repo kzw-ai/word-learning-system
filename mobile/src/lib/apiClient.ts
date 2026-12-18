@@ -8,6 +8,7 @@ import type {
   WordSummary,
 } from './types';
 import { getAuthHeaders, notifyIfUnauthorized } from './authHeaders';
+import { fetchWithTimeout } from './fetchWithTimeout';
 
 // 开发期（__DEV__）默认连本地后端（iOS 模拟器 127.0.0.1；安卓模拟器先 adb reverse tcp:5014 tcp:5014）；
 // 正式包默认连线上，避免忘了设 EXPO_PUBLIC_API_BASE_URL 时连到用户手机的本机地址。
@@ -46,9 +47,11 @@ export const fetchJson = async <T>(path: string, init?: RequestInit): Promise<T>
     ...(await getAuthHeaders()),
     ...(init?.headers as Record<string, string> | undefined),
   };
-  const response = await fetch(buildApiUrl(path), {
+  // 不带 Cookie，身份只看请求头（原因见 authClient.ts 开头）
+  const response = await fetchWithTimeout(buildApiUrl(path), {
     ...init,
     headers,
+    credentials: 'omit',
   });
   notifyIfUnauthorized(path, headers, response.status);
   if (!response.ok) {

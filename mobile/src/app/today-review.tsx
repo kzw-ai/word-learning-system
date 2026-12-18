@@ -10,7 +10,7 @@ import SecondaryButton from '@/components/SecondaryButton';
 import { authenticatedFetch } from '@/lib/authClient';
 import type { ReviewItem } from '@/lib/types';
 import { useLearningContext } from '@/context/LearningContext';
-import { reviewedToday, useLearningSession } from '@/context/LearningSessionContext';
+import { reviewedToday, useLearningSession, useNotStudyingPage } from '@/context/LearningSessionContext';
 import { hanzi, ios, pinyinColor, spacing, textStyle, warm } from '@/theme';
 
 const REVIEW_TYPE_LABELS: Record<string, string> = {
@@ -39,6 +39,8 @@ const MODULE_LABELS: Record<string, string> = {
 export default function TodayReview() {
   const { userId } = useLearningContext();
   const { session, hydrated, updateSession } = useLearningSession();
+  // 不在学的页面：刚离开的学习页不用等交接时间，暂存的服务器位置马上按时间比较
+  useNotStudyingPage();
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
   const [dueReviews, setReviews] = useState<ReviewItem[]>([]);
