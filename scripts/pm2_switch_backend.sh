@@ -81,8 +81,13 @@ done
 [ -f "$HELPER" ] || { echo "找不到 $HELPER" >&2; exit 3; }
 PM2_BIN="$(command -v pm2)"
 # 去掉末尾的 / 等（锁文件 "$STATE_DIR.lock" 要在目录外面）
-STATE_DIR="$(python3 -c 'import os, sys; print(os.path.abspath(sys.argv[1]))' "$STATE_DIR")"
-[ "$STATE_DIR" != / ] || { echo "LEARN_BACKEND_SWITCH_STATE 不能是根目录" >&2; exit 3; }
+STATE_DIR="$(python3 -c 'import os, sys; print(os.path.abspath(sys.argv[1]))' "$STATE_DIR")" \
+  || { echo "算不出恢复信息目录的绝对路径" >&2; exit 3; }
+case "$STATE_DIR" in
+  /) echo "LEARN_BACKEND_SWITCH_STATE 不能是根目录" >&2; exit 3 ;;
+  /*) ;;
+  *) echo "恢复信息目录不是绝对路径：${STATE_DIR}" >&2; exit 3 ;;
+esac
 OWNER_MARK=learn-backend-switch
 # PM2 的目录定下来，本脚本对 PM2 的每次调用、新进程的 pm2 start 都用它（恢复时用切换时保存的）
 export PM2_HOME="${PM2_HOME:-$HOME/.pm2}"
@@ -198,23 +203,16 @@ verify() {  # $1 = 期望的 bash -c 命令；$2 = 期望的子进程个数
 
 STATE_FILES="ready no_rollback state.sh env.json baseline.json jlist.json switch.log"
 clean_state() {  # 删恢复信息目录：只删本脚本建的（有归属标记、只有认得的文件），归属标记最后删
-  local f name
+  local name out
   path_state "$STATE_DIR"; case $? in
     9) return 0 ;;
     0) ;;
     *) say "✗ 查不了 ${STATE_DIR}（读盘出错之类），不动它"; return 1 ;;
   esac
   [ -d "$STATE_DIR" ] && [ ! -L "$STATE_DIR" ] || { say "✗ ${STATE_DIR} 不是目录（或是软链接），不动它"; return 1; }
-  [ "$(cat "$STATE_DIR/.owner" 2>/dev/null)" = "$OWNER_MARK" ] \
-    || { say "✗ ${STATE_DIR} 不是本脚本建的，不删"; return 1; }
-  for f in "$STATE_DIR"/* "$STATE_DIR"/.[!.]* "$STATE_DIR"/..?*; do
-    [ -e "$f" ] || [ -L "$f" ] || continue  # 没匹配上的通配符原样留下，跳过；悬空的软链接也算
-    name="${f##*/}"
-    case "$name" in
-      ready|no_rollback|state.sh|env.json|baseline.json|jlist.json|switch.log|.owner) ;;
-      *) say "✗ ${STATE_DIR} 里有不认得的 ${name}，没删"; return 1 ;;
-    esac
-  done
+  # 一项一项列出来查（含 .. 开头的、悬空的软链接）：都认得、.owner 是本脚本写的普通文件才删；查不了也不删
+  out="$(helper cleanable "$STATE_DIR" "$OWNER_MARK" $STATE_FILES 2>&1)" \
+    || { say "✗ ${out#\[切换\] ✗ }，没删"; return 1; }
   LOG=/dev/null  # 日志也要删：之后的提示不再写它（不然又建出一个）
   for name in $STATE_FILES; do
     rm -f "$STATE_DIR/$name" || { say "✗ 删不掉 ${STATE_DIR}/${name}（里面可能有密钥），处理后运行 $0 done"; return 1; }
@@ -334,7 +332,9 @@ fi
 # ---- 切换 ----
 path_state "$STATE_DIR/ready"; rc=$?
 if [ $rc -eq 0 ]; then
-  if helper rollbackable "$STATE_DIR" >/dev/null 2>&1; then
+  if [ ! -f "$STATE_DIR/ready" ] || [ -L "$STATE_DIR/ready" ]; then
+    echo "$STATE_DIR 里的 ready 不是普通文件，恢复信息不对劲，什么都没改：手工查看后处理" >&2
+  elif helper rollbackable "$STATE_DIR" >/dev/null 2>&1; then
     echo "$STATE_DIR 里有上次切换的恢复信息：先确认后运行 $0 done，或者用 $0 restore 退回" >&2
   else
     echo "$STATE_DIR 里有上次切换的恢复信息（应急切换没有可退的旧命令，或者查不清）：现在的进程确认正常、pm2 save 之后运行 $0 done" >&2
