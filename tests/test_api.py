@@ -2850,3 +2850,98 @@ class TestAuthHardening1218:
             rate_limit.reserve([(f'login-unknown:junk{i}', 10)], 900, now=1100.0 + i / 1000)
         assert len(rate_limit._hits) <= 50
         assert rate_limit.reserve([('login-user:victim', 10)], 900, now=1101.0)[0] > 0  # 还锁着
+
+
+# ================================================
+# 接口内部出错：不把异常原文回给客户端
+# ================================================
+
+def _leaky_db_error():
+    """带着 SQL 和参数的数据库报错：原文里有表名、会话令牌、访客 ID"""
+    import sqlite3
+    from sqlalchemy.exc import OperationalError
+    return OperationalError("SELECT session_token FROM user_session WHERE token = 'tok-LEAK-123'",
+                            {'guest': 'guest_leakleakleakleakleak'}, sqlite3.OperationalError('database is locked'))
+
+
+def _assert_generic_500(resp, capsys, where):
+    import app_phase as mod
+    assert resp.status_code == 500
+    body = resp.get_data(as_text=True)
+    for secret in ('tok-LEAK-123', 'guest_leakleak', 'SELECT', 'user_session', 'locked'):
+        assert secret not in body, f'{secret} leaked: {body[:200]}'
+    data = resp.get_json()
+    assert data['success'] is False
+    assert data['error'] == getattr(mod, 'INTERNAL_ERROR_MESSAGE', None)
+    assert data['code'] == 'INTERNAL_ERROR'
+    # 服务器日志里有接口名和数据库给的原因，没有 SQL 参数
+    out = capsys.readouterr().out
+    assert f'{where} 出错' in out and 'database is locked' in out
+    assert 'tok-LEAK-123' not in out and 'guest_leakleak' not in out
+
+
+class TestInternalErrorsDoNotLeak:
+    def test_stats(self, anon_client, monkeypatch, capsys):
+        import app_phase as mod
+        def boom():
+            raise _leaky_db_error()
+        monkeypatch.setattr(mod, 'get_db_connection', boom)
+        _assert_generic_500(anon_client.get('/api/stats'), capsys, 'stats')
+
+    def test_dashboard_shown_to_the_user(self, anon_client, monkeypatch, capsys):
+        """看板页会把 error 原样显示给用户"""
+        import app_phase as mod
+        def boom(*args, **kwargs):
+            raise _leaky_db_error()
+        monkeypatch.setattr(mod, 'generate_dashboard_data', boom)
+        resp = anon_client.get(f'/api/analytics/user/{GUEST}/dashboard', headers=guest_headers())
+        _assert_generic_500(resp, capsys, 'analytics/dashboard')
+
+    def test_confusable_pairs(self, anon_client, monkeypatch, capsys):
+        import confusable_api
+        def boom(*args, **kwargs):
+            raise _leaky_db_error()
+        monkeypatch.setattr(confusable_api, 'text', boom)
+        _assert_generic_500(anon_client.get('/api/confusable/pairs'), capsys, 'confusable/pairs')
+
+    @pytest.mark.parametrize('method,path,body,where', [
+        ('put', f'/api/users/{GUEST}/hsk-level', {'level': 3}, 'hsk-level'),
+        ('get', f'/api/users/{GUEST}/learning-state', None, 'learning-state GET'),
+        ('put', f'/api/users/{GUEST}/learning-state', {'wordId': 1, 'word': '发生', 'module': 'word'}, 'learning-state PUT'),
+    ])
+    def test_level_and_learning_state(self, anon_client, capsys, method, path, body, where):
+        """切换等级、学习位置读写是高频接口"""
+        import app_phase as mod
+
+        class Boom:
+            def __getattr__(self, name):
+                def raise_(*args, **kwargs):
+                    raise _leaky_db_error()
+                return raise_
+        # query 是从 db.Model 继承来的描述符，monkeypatch 读旧值要应用上下文：直接在子类上遮住它，测完删掉就恢复继承
+        assert 'query' not in vars(mod.UserProfile)
+        mod.UserProfile.query = Boom()
+        try:
+            resp = getattr(anon_client, method)(path, json=body, headers=guest_headers())
+        finally:
+            del mod.UserProfile.query
+        _assert_generic_500(resp, capsys, where)
+
+    def test_native_sqlite_error_keeps_its_reason_in_the_log(self, anon_client, monkeypatch, capsys):
+        """直接用 sqlite3 连接的接口（看板、统计）抛的是原生错误，没有 .orig：日志也要留下原因和位置"""
+        import sqlite3
+        import app_phase as mod
+        def boom():
+            raise sqlite3.OperationalError('database is locked')
+        monkeypatch.setattr(mod, 'get_db_connection', boom)
+        resp = anon_client.get('/api/stats')
+        assert resp.status_code == 500 and 'locked' not in resp.get_data(as_text=True)
+        assert 'stats 出错: OperationalError: database is locked @ test_api.py:' in capsys.readouterr().out
+
+    def test_no_endpoint_returns_the_exception_text(self):
+        """接口文件里不再把异常转成字符串放进响应（不管异常变量叫什么）"""
+        import re
+        for name in ('app_phase.py', 'confusable_api.py'):
+            source = (PROJECT_ROOT / name).read_text(encoding='utf-8')
+            assert not re.search(r"jsonify\([^\n]*str\(", source), name
+            assert not re.search(r"['\"](error|message|details?)['\"]\s*:\s*(str|repr)\(", source), name
