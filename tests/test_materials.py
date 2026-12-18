@@ -151,6 +151,52 @@ class TestCleanMaterials:
         assert conn.execute('SELECT pinyin FROM character WHERE id = 21').fetchone()[0] == 'dàng'
         conn.close()
 
+    def test_batch_words_are_left_to_the_pipeline(self, tmp_path):
+        """归属批次的词每次启动按素材同步，勘误改了会被整组重插回去、下次启动又改：一律不动。
+        「态度」的「度」读轻声，素材不标调，不能按整词拼音 tàidù 补成 dù"""
+        db = str(tmp_path / 'm.db')
+        make_db(db)
+        conn = sqlite3.connect(db)
+        conn.executescript("""
+            CREATE TABLE hsk4_batch_owner (kind TEXT, ref_id INTEGER, batch TEXT, PRIMARY KEY (kind, ref_id));
+            INSERT INTO hsk4_batch_owner VALUES ('word', 11, '第39批'), ('word', 12, '第40批'), ('word', 13, '第41批'),
+                                               ('word', 14, '第42批'), ('word', 15, '第43批');
+            -- 14：归批次的空壳「发现」（第 5 类不补，词 4 照补）；15：归批次、没有任何素材和引用（第 6 类不删，词 5 照删）
+            INSERT INTO word VALUES (11, 'tàidù', 'attitude'), (12, 'yinwei', 'because'), (13, 'fāngmiàn', 'aspect'),
+                                    (14, 'fāxiàn', 'discover'), (15, 'kòngbái', 'blank');
+            INSERT INTO character VALUES (21, '态', 'tài', 'n. form', '', 11), (22, '度', 'du', 'n. degree', '', 11),
+                                         (23, '因', '', 'yīn NOUN cause', '', 12), (24, '为', 'wei', 'for', '', 12),
+                                         (25, '方', 'fāng', 'n. side', '', 13), (26, '面', 'miàn', 'n. side', '', 13),
+                                         (27, '发', 'fā', 'v. send out', '', 14), (28, '现', 'xiàn', 'v. appear', '', 14);
+            INSERT INTO adaptive_recommendation VALUES (2, 'test_user_001', 15);
+            -- 课件原文有「多（一级） 方面」：不归批次的词 2 补全，归批次的词 13 不动
+            INSERT INTO collocation VALUES (41, 'X', 't', '', 11), (42, '多（一级）', 't', '', 13),
+                                           (43, '多（一级）', 't', '', 2);
+        """)
+        conn.commit()
+        conn.close()
+        clean_materials.clean_database(db)
+        conn = sqlite3.connect(db)
+        assert dict(conn.execute('SELECT id, pinyin FROM character WHERE id BETWEEN 21 AND 26')) == \
+            {21: 'tài', 22: 'du', 23: '', 24: 'wei', 25: 'fāng', 26: 'miàn'}
+        assert conn.execute("SELECT definition FROM character WHERE id = 23").fetchone()[0] == 'yīn NOUN cause'
+        assert conn.execute('SELECT pinyin FROM word WHERE id = 12').fetchone()[0] == 'yinwei'
+        assert conn.execute('SELECT collocation FROM collocation WHERE id = 41').fetchone()[0] == 'X'
+        assert conn.execute('SELECT collocation FROM collocation WHERE id = 42').fetchone()[0] == '多（一级）'
+        # 同样的缺陷在不归批次的词上照常修（第 3 类：因为 yin/wei 补成带声调；第 4 类：搭配补回目标词）
+        assert conn.execute('SELECT pinyin FROM character WHERE id = 5').fetchone()[0].startswith('yīn')
+        assert conn.execute('SELECT collocation FROM collocation WHERE id = 43').fetchone()[0] == '多（一级） 方面'
+
+        def material(wid):
+            return conn.execute('SELECT (SELECT COUNT(*) FROM example WHERE word_id = ?) + '
+                                '(SELECT COUNT(*) FROM collocation WHERE word_id = ?)', (wid, wid)).fetchone()[0]
+        assert material(14) == 0 and material(4) > 0, '空壳「发现」：归批次的不补，不归批次的照补'
+        ids = {r[0] for r in conn.execute('SELECT id FROM word')}
+        assert 15 in ids and 5 not in ids, '没有素材和引用的词：归批次的不删，不归批次的照删'
+        assert conn.execute('SELECT COUNT(*) FROM adaptive_recommendation WHERE target_word_id = 15').fetchone()[0] == 1
+        conn.close()
+        assert clean_materials.clean_database(db) == 0
+
 
 class TestSupplementMaterials:
     """data/learning_materials/supplement_confusable_words.json：课件里没有的词按论文规则补写"""

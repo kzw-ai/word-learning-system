@@ -1,0 +1,387 @@
+#!/usr/bin/env python3
+"""scripts/pm2_switch_backend.sh 的辅助：读 PM2 里的进程信息、启动进程、对后端做验收。
+
+服务器上用系统自带的 python3（3.9）运行，只用标准库。不打印环境变量的值。
+
+    capture NAME JLIST APP_DIR OUT_DIR [unhealthy]
+        取出旧进程的启动命令和环境变量：OUT_DIR/state.sh（命令、进程名、端口等，不含密钥）、env.json（环境变量）。
+        unhealthy：旧进程不在线也照取（应急退回）
+    validate STATE_DIR                   恢复信息齐全、格式对（删旧进程之前、restore 删进程之前查）
+    runnable STATE_DIR PM2               恢复信息里的旧命令现在还能启动：bash、工作目录、命令里的程序和入口文件都在，
+                                         按保存的 PATH 找得到 PM2 要的解释器
+    start PM2 NAME EXEC CWD ENV_JSON -- ARGS...
+        用 ENV_JSON 里的环境变量（只用它们，不带当前 shell 的；另加当前的 PM2_HOME）执行 pm2 start；
+        值不出现在任何命令行参数里
+    baseline BASE OUT                    对现在的后端验收，记下基线（词数、用户数、词库摘要、能出题的词）；
+                                         接口不对退出码 1，写文件失败 5
+    check BASE BASELINE SECONDS          按基线验收（基线为空就只做固定的检查），总共最多 SECONDS 秒；
+                                         退出码 0 正常，1 不对，4 没有响应
+    pm2 NAME COMMAND ENV_JSON            （stdin 是 pm2 jlist）进程在线、没重启过、启动参数是 bash -c COMMAND、
+                                         环境变量和 ENV_JSON 一样；打印「状态 pid 重启次数」。还在启动时退出码 4
+"""
+from __future__ import annotations
+
+import hashlib
+import json
+import os
+import re
+import shlex
+import shutil
+import socket
+import subprocess
+import sys
+import time
+import urllib.error
+import urllib.request
+
+# 每个登录会话本来就不同的变量：不带进后端进程，也不比较
+SESSION = {'_', 'PWD', 'OLDPWD', 'SHLVL', 'SSH_CLIENT', 'SSH_CONNECTION', 'SSH_TTY', 'SSH_AUTH_SOCK',
+           'XDG_SESSION_ID', 'XDG_SESSION_TYPE', 'XDG_SESSION_CLASS'}
+# 切换脚本自己的调节变量
+KNOBS = {'START_TIMEOUT', 'STABLE_SECONDS', 'LEARN_BACKEND_VENV', 'LEARN_BACKEND_PORT', 'PM2_BACKEND_NAME',
+         'LEARN_BACKEND_SWITCH_STATE', 'ALLOW_UNHEALTHY'}
+# 线上进程环境里不能有的变量（GUNICORN_CMD_ARGS 会盖过 gunicorn.conf.py 里的 workers 等设置）
+FORBIDDEN = ('ALLOW_USER_ID_PARAM', 'CORS_EXTRA_ORIGINS', 'DISABLE_AUTH_RATE_LIMIT', 'FLASK_DEBUG', 'FLASK_ENV',
+             'GUNICORN_CMD_ARGS')
+# 认得的启动命令：直接运行（不在命令里改环境、换目录）。值是这种命令下 PM2 进程该有的子进程数
+PATH_CHARS = r'/[A-Za-z0-9._+-][A-Za-z0-9._+/-]*'
+COMMANDS = (
+    (re.compile(rf'(?:exec )?({PATH_CHARS}/python[0-9.]*) app_phase\.py'), 0, ('app_phase.py',)),
+    (re.compile(rf'exec ({PATH_CHARS}/gunicorn) -c gunicorn\.conf\.py app_phase:app'), 1,
+     ('app_phase.py', 'gunicorn.conf.py')),
+)
+NOT_READY = 4
+WRITE_FAILED = 5
+
+
+class Problem(Exception):
+    pass
+
+
+class NotReady(Exception):
+    pass
+
+
+class NotResponding(NotReady):
+    pass
+
+
+class WriteFailed(Exception):
+    pass
+
+
+def process(procs, name):
+    found = [p for p in procs if p.get('name') == name]
+    if len(found) != 1:
+        raise Problem(f'PM2 里名为 {name} 的进程有 {len(found)} 个，要正好一个')
+    return found[0]
+
+
+def app_env(pm2_env, name):
+    """进程环境里属于应用的变量：去掉 PM2 自己加的（重建时它会再加）、登录会话的、切换脚本的"""
+    def internal(key):
+        return key in (name, 'unique_id', 'NODE_APP_INSTANCE') or key.startswith(('PM2_', 'pm_', 'axm_'))
+    return {k: str(v) for k, v in (pm2_env.get('env') or {}).items()
+            if not internal(k) and k not in SESSION and k not in KNOBS}
+
+
+def parse_command(command):
+    """认得的命令返回 (命令里的程序, 子进程个数, 工作目录里要有的文件)，否则 None"""
+    for pattern, children, files in COMMANDS:
+        m = pattern.fullmatch(command)
+        if m:
+            return m.group(1), children, files
+    return None
+
+
+def expected_children(command):
+    parsed = parse_command(command)
+    return None if parsed is None else parsed[1]
+
+
+def capture(procs, name, app_dir, base, pm2_home, unhealthy=False):
+    """返回 (state.sh 的内容, 环境变量)。不满足条件时抛 Problem（消息里只有变量名）"""
+    e = process(procs, name)['pm2_env']
+    if e.get('status') != 'online' and not unhealthy:
+        raise Problem(f'{name} 现在不是 online（{e.get("status")}）；它本来就坏了、要应急切换的话加 ALLOW_UNHEALTHY=1')
+    args = e.get('args') or []
+    if os.path.basename(e.get('pm_exec_path') or '') != 'bash' or len(args) != 2 or args[0] != '-c':
+        raise Problem(f'{name} 不是用 bash -c <命令> 启动的，不按这个脚本处理')
+    children = expected_children(args[1])
+    if children is None:
+        raise Problem(f'{name} 的启动命令不是认得的写法（直接运行 python app_phase.py 或 gunicorn），不按这个脚本处理')
+    if os.path.realpath(e.get('pm_cwd') or '') != os.path.realpath(app_dir):
+        raise Problem(f'{name} 的工作目录 {e.get("pm_cwd")} 不是这个项目 {app_dir}')
+    env = app_env(e, name)
+    bad = sorted(k for k in env if not re.fullmatch(r'[A-Za-z_][A-Za-z0-9_]*', k))
+    if bad:
+        raise Problem(f'旧进程有不能当环境变量传的名字：{bad}')
+    set_forbidden = [k for k in FORBIDDEN if k in env]
+    if set_forbidden:
+        raise Problem(f'旧进程环境里设了 {set_forbidden}，线上不能有')
+    if len(env.get('SECRET_KEY', '')) != 64:
+        raise Problem('旧进程环境里没有 64 位的 SECRET_KEY')
+    values = {'NAME': name, 'BASE': base, 'SAVED_PM2_HOME': pm2_home, 'OLD_EXEC': e['pm_exec_path'],
+              'OLD_CWD': e['pm_cwd'], 'OLD_WORKERS': str(children)}
+    lines = [f'{k}={shlex.quote(v)}' for k, v in values.items()]
+    lines.append('OLD_ARGS=(' + ' '.join(shlex.quote(str(a)) for a in args) + ')')
+    return '\n'.join(lines) + '\n', env
+
+
+STATE_FIELDS = ('NAME', 'BASE', 'SAVED_PM2_HOME', 'OLD_EXEC', 'OLD_CWD', 'OLD_WORKERS')
+
+
+def load_state(state_dir):
+    """在子 bash 里（set -u）加载 state.sh，返回各字段和旧命令；不完整抛 Problem"""
+    state = os.path.join(state_dir, 'state.sh')
+    script = ('set -u; . "$1" || exit 1; [ ${#OLD_ARGS[@]} -eq 2 ] || exit 1; '
+              'printf "%s\\0" ' + ' '.join(f'"${k}"' for k in STATE_FIELDS) + ' "${OLD_ARGS[0]}" "${OLD_ARGS[1]}"')
+    run = subprocess.run(['bash', '-c', script, 'validate', state], capture_output=True, text=True)
+    values = run.stdout.split('\0')[:-1]
+    if run.returncode != 0 or len(values) != len(STATE_FIELDS) + 2 or not all(values):
+        raise Problem(f'{state} 不完整或不对')
+    fields = dict(zip(STATE_FIELDS, values))
+    fields['OLD_ARGS'] = values[-2:]
+    return fields
+
+
+def validate(state_dir):
+    """三个文件都在、能读、内容和格式都对"""
+    fields = load_state(state_dir)
+    if fields['OLD_ARGS'][0] != '-c' or expected_children(fields['OLD_ARGS'][1]) is None \
+            or str(expected_children(fields['OLD_ARGS'][1])) != fields['OLD_WORKERS']:
+        raise Problem('state.sh 里的旧命令不对')
+    with open(os.path.join(state_dir, 'env.json'), encoding='utf-8') as f:
+        env = json.load(f)
+    if not isinstance(env, dict) or not all(isinstance(k, str) and isinstance(v, str) for k, v in env.items()) \
+            or len(env.get('SECRET_KEY', '')) != 64:
+        raise Problem('env.json 不完整或不对')
+    with open(os.path.join(state_dir, 'baseline.json'), encoding='utf-8') as f:
+        b = json.load(f)
+    complete = (isinstance(b, dict) and set(b) == {'totalWords', 'totalUsers', 'words_sha256', 'test_word'}
+                and all(isinstance(b[k], int) for k in ('totalWords', 'totalUsers', 'test_word'))
+                and isinstance(b['words_sha256'], str) and re.fullmatch(r'[0-9a-f]{64}', b['words_sha256']))
+    if b != {} and not complete:
+        raise Problem('baseline.json 不完整或不对')
+    return fields
+
+
+def runnable(state_dir, pm2):
+    """恢复信息里的旧命令现在还能启动（restore 删进程之前、切换删旧进程之前都查）"""
+    fields = validate(state_dir)
+    program, _, files = parse_command(fields['OLD_ARGS'][1])
+    problems = [path for path in (fields['OLD_EXEC'], program) if not os.access(path, os.X_OK)]
+    if not os.path.isdir(fields['OLD_CWD']):
+        problems.append(fields['OLD_CWD'])
+    problems += [name for name in files if not os.path.isfile(os.path.join(fields['OLD_CWD'], name))]
+    if problems:
+        raise Problem(f'旧命令现在启动不了，找不到：{problems}')
+    startable(pm2, os.path.join(state_dir, 'env.json'))
+
+
+def start_env(env_path):
+    """pm2 start 用的环境：保存的应用变量，加上切换脚本定下的 PM2_HOME（不按旧进程的 HOME 去猜，免得连到另一个 PM2）"""
+    with open(env_path, encoding='utf-8') as f:
+        env = json.load(f)
+    env['PM2_HOME'] = os.environ['PM2_HOME']
+    return env
+
+
+def startable(pm2, env_path):
+    """pm2 是脚本（#!/usr/bin/env node 之类）：用保存的 PATH 要找得到它的解释器"""
+    env = start_env(env_path)
+    with open(pm2, 'rb') as f:
+        first = f.readline().decode('utf-8', 'replace').strip()
+    if not first.startswith('#!'):
+        return
+    parts = first[2:].split()
+    interpreter = parts[1] if os.path.basename(parts[0]) == 'env' and len(parts) > 1 else parts[0]
+    found = shutil.which(interpreter, path=env.get('PATH', os.defpath)) if '/' not in interpreter else (
+        interpreter if os.access(interpreter, os.X_OK) else None)
+    if not found:
+        raise Problem(f'按旧进程的 PATH 找不到 {pm2} 要的 {interpreter}')
+
+
+def start(pm2, name, exec_path, cwd, env_path, args):
+    env = start_env(env_path)
+    # 新会话：pm2（Node）会把继承来的「忽略信号」重置，放在终端的前台进程组外面，Ctrl-C 打不断它
+    run = subprocess.run([pm2, 'start', exec_path, '--name', name, '--cwd', cwd, '--', *args],
+                         env=env, stdout=subprocess.DEVNULL, start_new_session=True)
+    if run.returncode != 0:
+        raise Problem(f'pm2 start 失败（退出码 {run.returncode}）')
+
+
+def check_pm2(procs, name, command, expected_env):
+    """返回「状态 pid 重启次数」；还在启动抛 NotReady，不对时抛 Problem（只列变量名）"""
+    p = process(procs, name)
+    e = p['pm2_env']
+    problems = []
+    if e.get('status') not in ('online', 'launching'):
+        problems.append(f'状态是 {e.get("status")}')
+    if e.get('restart_time'):
+        problems.append(f'重启过 {e.get("restart_time")} 次')
+    if e.get('args') != ['-c', command]:
+        problems.append('启动参数不是预期的')
+    env = app_env(e, name)
+    differ = sorted(k for k in expected_env if env.get(k) != expected_env[k])
+    extra = sorted(k for k in env if k not in expected_env)
+    if differ:
+        problems.append(f'这些环境变量和旧进程不一样或没有：{differ}')
+    if extra:
+        problems.append(f'多了这些环境变量：{extra}')
+    if problems:
+        raise Problem('PM2 里的进程不对：' + '；'.join(problems))
+    if e.get('status') == 'launching':
+        raise NotReady(f'{name} 还在启动')
+    return f'{e.get("status")} {p.get("pid")} {e.get("restart_time")}'
+
+
+# 不走代理：shell 里设了 http_proxy 时，urllib 默认会把 127.0.0.1 的请求也交给代理
+OPENER = urllib.request.build_opener(urllib.request.ProxyHandler({}))
+
+
+class Budget:
+    """一次验收总共能用的秒数：每个请求的超时都按剩下的算"""
+    def __init__(self, seconds):
+        self.deadline = time.monotonic() + seconds
+
+    def left(self):
+        remaining = self.deadline - time.monotonic()
+        if remaining <= 0:
+            raise NotResponding('超时')
+        return remaining
+
+
+def fetch(base, path, budget):
+    try:
+        with OPENER.open(base + path, timeout=budget.left()) as r:
+            return r.read()
+    except urllib.error.HTTPError as err:
+        raise Problem(f'{path} 返回 {err.code}')
+    except (urllib.error.URLError, socket.timeout, ConnectionError) as err:
+        raise NotResponding(f'{path}：{err}')
+
+
+def stats(base, budget):
+    d = json.loads(fetch(base, '/api/stats', budget))
+    if not d.get('success'):
+        raise Problem('/api/stats 没有成功')
+    data = d['data']
+    off = [k for k in ('adaptiveEngine', 'spacedRepetition') if data.get(k) is not True]
+    if off:
+        raise Problem(f'没启用：{off}')
+    return data
+
+
+def words_digest(raw):
+    """词库内容的摘要：按 id 排好、键排好再算，与接口返回的顺序和空白无关"""
+    words = sorted(json.loads(raw), key=lambda w: w['id'])
+    return hashlib.sha256(json.dumps(words, sort_keys=True, ensure_ascii=False).encode()).hexdigest()
+
+
+def has_questions(base, word_id, budget):
+    d = json.loads(fetch(base, f'/api/learning/word/{word_id}/exercises?limit=3', budget))
+    return bool(d.get('success') and d['data'].get('questions'))
+
+
+def baseline(base, budget):
+    data = stats(base, budget)
+    raw = fetch(base, '/words', budget)
+    test_word = None
+    for w in json.loads(raw)[:50]:
+        if not w.get('hanzi'):
+            continue
+        try:
+            if has_questions(base, w['id'], budget):
+                test_word = w['id']
+                break
+        except Problem:
+            continue
+    if test_word is None:
+        raise Problem('/words 前 50 个词里没有能出题的')
+    return {'totalWords': data['totalWords'], 'totalUsers': data['totalUsers'],
+            'words_sha256': words_digest(raw), 'test_word': test_word}
+
+
+def check(base, base_line, budget):
+    """不对时抛 Problem；返回要提醒的话（用户数变少：有人注销账号也会这样，不算失败）"""
+    if not base_line:
+        baseline(base, budget)  # 没有基线（应急退回）：引擎启用、有词能出题
+        return None
+    data = stats(base, budget)
+    problems = []
+    if data['totalWords'] != base_line['totalWords']:
+        problems.append(f'词数 {base_line["totalWords"]} -> {data["totalWords"]}')
+    if words_digest(fetch(base, '/words', budget)) != base_line['words_sha256']:
+        problems.append('/words 的内容和切换前不一样')
+    if not has_questions(base, base_line['test_word'], budget):
+        problems.append(f'词 {base_line["test_word"]} 出不了题')
+    if problems:
+        raise Problem('；'.join(problems))
+    if data['totalUsers'] < base_line['totalUsers']:
+        return f'用户数 {base_line["totalUsers"]} -> {data["totalUsers"]}（有人注销账号也会这样，核对一下）'
+    return None
+
+
+def write_private(path, text):
+    try:
+        fd = os.open(path, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
+        with os.fdopen(fd, 'w', encoding='utf-8') as f:
+            f.write(text)
+            f.flush()
+            os.fsync(f.fileno())
+    except OSError as err:
+        raise WriteFailed(f'写不了 {path}：{err}')
+
+
+def main(argv):
+    cmd, args = argv[1], argv[2:]
+    try:
+        if cmd == 'capture':
+            name, jlist, app_dir, out_dir, base = args[:5]
+            with open(jlist, encoding='utf-8') as f:
+                state, env = capture(json.load(f), name, app_dir, base, os.environ.get('PM2_HOME', ''),
+                                     unhealthy=args[5:] == ['unhealthy'])
+            write_private(os.path.join(out_dir, 'state.sh'), state)
+            write_private(os.path.join(out_dir, 'env.json'), json.dumps(env))
+            print('旧进程的环境变量（只列名字，新进程原样带上）：' + ' '.join(sorted(env)))
+        elif cmd == 'validate':
+            validate(args[0])
+        elif cmd == 'runnable':
+            runnable(*args)
+        elif cmd == 'start':
+            pm2, name, exec_path, cwd, env_path, dashes, *rest = args
+            if dashes != '--':
+                raise SystemExit('start 的参数不对')
+            start(pm2, name, exec_path, cwd, env_path, rest)
+        elif cmd == 'baseline':
+            base, out = args
+            b = baseline(base, Budget(60))
+            write_private(out, json.dumps(b))
+            print(f'基线：词 {b["totalWords"]}，用户 {b["totalUsers"]}，验收用词 {b["test_word"]}')
+        elif cmd == 'check':
+            base, base_path, seconds = args
+            with open(base_path, encoding='utf-8') as f:
+                note = check(base, json.load(f), Budget(int(seconds)))
+            if note:
+                print(f'[切换] 注意：{note}', file=sys.stderr)
+        elif cmd == 'pm2':
+            name, command, env_path = args
+            with open(env_path, encoding='utf-8') as f:
+                print(check_pm2(json.load(sys.stdin), name, command, json.load(f)))
+        else:
+            raise SystemExit(f'不认识的命令 {cmd}')
+    except NotReady as err:
+        print(f'[切换] 还没就绪：{err}', file=sys.stderr)
+        return NOT_READY
+    except WriteFailed as err:
+        print(f'[切换] ✗ {err}', file=sys.stderr)
+        return WRITE_FAILED
+    except (Problem, OSError, ValueError, KeyError, TypeError) as err:
+        print(f'[切换] ✗ {err}', file=sys.stderr)
+        return 1
+    return 0
+
+
+if __name__ == '__main__':
+    sys.exit(main(sys.argv))

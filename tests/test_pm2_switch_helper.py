@@ -1,0 +1,314 @@
+"""scripts/pm2_switch_helper.py：切换 PM2 后端启动方式时取旧进程信息、验收（scripts/pm2_switch_backend.sh 调用）"""
+import json
+import subprocess
+import sys
+import threading
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+from pathlib import Path
+
+import pytest
+
+sys.path.insert(0, str(Path(__file__).resolve().parent.parent / 'scripts'))
+import pm2_switch_helper as helper  # noqa: E402  # pyrefly: ignore
+
+SECRET = 'ab' * 32
+NAME = 'learn-backend'
+
+
+def proc(tmp_path, **overrides):
+    env = {'SECRET_KEY': SECRET, 'PATH': '/usr/bin:/bin', 'HOME': '/root',
+           # PM2 自己加的、登录会话的、切换脚本的：都不算应用的环境变量
+           'PM2_HOME': '/root/.pm2', 'unique_id': 'x', NAME: '{}', 'SSH_CONNECTION': '1 2 3 4', 'STABLE_SECONDS': '5'}
+    env.update(overrides.pop('env', {}))
+    pm2_env = {'status': 'online', 'pm_exec_path': '/usr/bin/bash', 'pm_cwd': str(tmp_path),
+               'args': ['-c', '/venv/bin/python app_phase.py'], 'restart_time': 0, 'env': env}
+    pm2_env.update(overrides)
+    return {'name': NAME, 'pid': 4242, 'pm2_env': pm2_env}
+
+
+BASE = 'http://127.0.0.1:5004'
+
+
+def capture(tmp_path, procs, app_dir=None, **kw):
+    return helper.capture(procs, NAME, str(app_dir or tmp_path), BASE, '/root/.pm2', **kw)
+
+
+class TestCapture:
+    def test_state_round_trips_through_bash(self, tmp_path):
+        tricky = "it's $HOME and \"quotes\" and spaces"
+        state, env = capture(tmp_path, [proc(tmp_path, env={'WORDS_DB_PATH': tricky})])
+        assert set(env) == {'SECRET_KEY', 'PATH', 'HOME', 'WORDS_DB_PATH'}
+        assert SECRET not in state and tricky not in state, 'state.sh 里不放环境变量的值'
+        (tmp_path / 'state.sh').write_text(state)
+        out = subprocess.run(['bash', '-c', '. ./state.sh; printf "%s\\n" "$NAME" "$BASE" "$OLD_EXEC" "$OLD_CWD" "$OLD_WORKERS" "${OLD_ARGS[@]}"'],
+                             cwd=tmp_path, capture_output=True, text=True, check=True).stdout.splitlines()
+        assert out == [NAME, BASE, '/usr/bin/bash', str(tmp_path), '0', '-c', '/venv/bin/python app_phase.py']
+
+    def test_validate_needs_the_saved_pm2_home(self, tmp_path):
+        state, env = helper.capture([proc(tmp_path)], NAME, str(tmp_path), BASE, '')
+        (tmp_path / 'state.sh').write_text(state)
+        (tmp_path / 'env.json').write_text(json.dumps(env))
+        (tmp_path / 'baseline.json').write_text('{}')
+        with pytest.raises(helper.Problem, match='state.sh'):
+            helper.validate(str(tmp_path))
+
+    @pytest.mark.parametrize('overrides, message', [
+        ({'status': 'errored'}, '不是 online'),
+        ({'args': ['-c', 'python app_phase.py', 'extra']}, 'bash -c'),
+        # 命令里改环境变量、换目录、加载别的配置：新进程不再执行这些，不按这个脚本处理
+        ({'args': ['-c', 'WORDS_DB_PATH=/x.db /venv/bin/python app_phase.py']}, '认得的写法'),
+        ({'args': ['-c', 'cd /elsewhere && exec /venv/bin/python app_phase.py']}, '认得的写法'),
+        ({'args': ['-c', '. ./env.sh; /venv/bin/python app_phase.py']}, '认得的写法'),
+        ({'args': ['-c', '/venv/$(id)/bin/python app_phase.py']}, '认得的写法'),
+        ({'args': ['-c', 'exec /venv/bin/gunicorn -c other.conf.py app_phase:app']}, '认得的写法'),
+        ({'pm_exec_path': '/usr/bin/python3'}, 'bash -c'),
+        ({'env': {'FLASK_DEBUG': '1'}}, 'FLASK_DEBUG'),
+        ({'env': {'GUNICORN_CMD_ARGS': '-w 4'}}, 'GUNICORN_CMD_ARGS'),
+        ({'env': {'SECRET_KEY': 'short'}}, 'SECRET_KEY'),
+        ({'env': {'bad-name': 'x'}}, 'bad-name'),
+    ])
+    def test_refuses(self, tmp_path, overrides, message):
+        with pytest.raises(helper.Problem, match=message):
+            capture(tmp_path, [proc(tmp_path, **overrides)])
+
+    def test_refuses_another_working_directory(self, tmp_path):
+        other = tmp_path / 'other'
+        other.mkdir()
+        with pytest.raises(helper.Problem, match='工作目录'):
+            capture(tmp_path, [proc(tmp_path)], app_dir=other)
+
+    def test_needs_exactly_one_process(self, tmp_path):
+        with pytest.raises(helper.Problem, match='2 个'):
+            capture(tmp_path, [proc(tmp_path), proc(tmp_path)])
+
+    def test_gunicorn_command_expects_one_worker(self, tmp_path):
+        command = 'exec /venv/bin/gunicorn -c gunicorn.conf.py app_phase:app'
+        state, _ = capture(tmp_path, [proc(tmp_path, args=['-c', command])])
+        assert "OLD_WORKERS=1" in state
+
+    def test_unhealthy_old_process_only_when_asked(self, tmp_path):
+        with pytest.raises(helper.Problem, match='不是 online'):
+            capture(tmp_path, [proc(tmp_path, status='errored')])
+        assert capture(tmp_path, [proc(tmp_path, status='errored')], unhealthy=True)[1]['SECRET_KEY'] == SECRET
+
+
+class TestValidateAndStart:
+    def write_state(self, tmp_path):
+        state, env = capture(tmp_path, [proc(tmp_path)])
+        (tmp_path / 'state.sh').write_text(state)
+        (tmp_path / 'env.json').write_text(json.dumps(env))
+        (tmp_path / 'baseline.json').write_text('{}')
+        return env
+
+    def test_validate(self, tmp_path):
+        self.write_state(tmp_path)
+        helper.validate(str(tmp_path))
+        (tmp_path / 'state.sh').write_text("NAME=learn-backend\n")  # 写到一半
+        with pytest.raises(helper.Problem, match='state.sh'):
+            helper.validate(str(tmp_path))
+        self.write_state(tmp_path)
+        (tmp_path / 'env.json').write_text('{"SECRET_KEY": "x"}')
+        with pytest.raises(helper.Problem, match='env.json'):
+            helper.validate(str(tmp_path))
+        self.write_state(tmp_path)
+        (tmp_path / 'baseline.json').write_text('[')
+        with pytest.raises(ValueError):
+            helper.validate(str(tmp_path))
+        (tmp_path / 'baseline.json').write_text('{"totalWords": 3}')  # 合法 JSON 但缺字段
+        with pytest.raises(helper.Problem, match='baseline.json'):
+            helper.validate(str(tmp_path))
+        (tmp_path / 'baseline.json').write_text(json.dumps(
+            {'totalWords': 3, 'totalUsers': 5, 'words_sha256': 'a' * 64, 'test_word': 3}))
+        helper.validate(str(tmp_path))
+        state = (tmp_path / 'state.sh').read_text()
+        (tmp_path / 'state.sh').write_text(state.replace("OLD_WORKERS=0", "OLD_WORKERS=1"))
+        with pytest.raises(helper.Problem, match='旧命令'):
+            helper.validate(str(tmp_path))
+
+    def test_runnable_checks_the_old_command_still_starts(self, tmp_path, monkeypatch):
+        import shutil
+        python = tmp_path / 'venv' / 'bin' / 'python'
+        python.parent.mkdir(parents=True)
+        python.write_text('#!/bin/sh\n')
+        python.chmod(0o755)
+        (tmp_path / 'app_phase.py').write_text('')
+        p = proc(tmp_path, pm_exec_path=shutil.which('bash'), args=['-c', f'{python} app_phase.py'])
+        state, env = helper.capture([p], NAME, str(tmp_path), BASE, '/root/.pm2')
+        (tmp_path / 'state.sh').write_text(state)
+        (tmp_path / 'env.json').write_text(json.dumps(env))
+        (tmp_path / 'baseline.json').write_text('{}')
+        monkeypatch.setenv('PM2_HOME', '/root/.pm2')
+        pm2 = tmp_path / 'pm2'
+        pm2.write_text('#!/usr/bin/env sh\n')
+        helper.runnable(str(tmp_path), str(pm2))
+        (tmp_path / 'app_phase.py').unlink()
+        with pytest.raises(helper.Problem, match='app_phase.py'):
+            helper.runnable(str(tmp_path), str(pm2))
+        (tmp_path / 'app_phase.py').write_text('')
+        python.chmod(0o644)
+        with pytest.raises(helper.Problem, match='python'):
+            helper.runnable(str(tmp_path), str(pm2))
+
+    def test_start_passes_exactly_the_saved_environment(self, tmp_path, monkeypatch):
+        """pm2 拿到的环境变量只有保存的那些（加上 PM2_HOME），值不出现在命令行参数里"""
+        env = self.write_state(tmp_path)
+        fake = tmp_path / 'fake-pm2'
+        fake.write_text('#!/bin/sh\nenv > "$(dirname "$0")/seen-env"\nprintf "%s\\n" "$@" > "$(dirname "$0")/seen-args"\n')
+        fake.chmod(0o755)
+        monkeypatch.setenv('SECRET_KEY', 'cd' * 32)
+        monkeypatch.setenv('WORDS_DB_PATH', '/other.db')
+        monkeypatch.setenv('PM2_HOME', '/root/.pm2')
+        helper.start(str(fake), NAME, '/usr/bin/bash', str(tmp_path), str(tmp_path / 'env.json'), ['-c', 'exec x'])
+        seen = dict(line.split('=', 1) for line in (tmp_path / 'seen-env').read_text().splitlines() if '=' in line)
+        assert seen['SECRET_KEY'] == SECRET and 'WORDS_DB_PATH' not in seen and seen['PM2_HOME'] == '/root/.pm2'
+        assert set(seen) - {'PWD', 'SHLVL', '_'} == set(env) | {'PM2_HOME'}
+        args = (tmp_path / 'seen-args').read_text().splitlines()
+        assert args == ['start', '/usr/bin/bash', '--name', NAME, '--cwd', str(tmp_path), '--', '-c', 'exec x']
+
+    def test_startable_needs_the_interpreter_on_the_saved_path(self, tmp_path, monkeypatch):
+        self.write_state(tmp_path)  # 保存的 PATH 是 /usr/bin:/bin
+        monkeypatch.setenv('PM2_HOME', '/root/.pm2')
+        pm2 = tmp_path / 'pm2'
+        pm2.write_text('#!/usr/bin/env sh\n')
+        helper.startable(str(pm2), str(tmp_path / 'env.json'))
+        pm2.write_text('#!/usr/bin/env no-such-node\n')
+        with pytest.raises(helper.Problem, match='no-such-node'):
+            helper.startable(str(pm2), str(tmp_path / 'env.json'))
+
+
+class TestCheckPm2:
+    COMMAND = '/venv/bin/python app_phase.py'
+
+    def expected(self, tmp_path):
+        return capture(tmp_path, [proc(tmp_path)])[1]
+
+    def test_matches(self, tmp_path):
+        assert helper.check_pm2([proc(tmp_path)], NAME, self.COMMAND, self.expected(tmp_path)) == 'online 4242 0'
+
+    def test_still_launching(self, tmp_path):
+        with pytest.raises(helper.NotReady):
+            helper.check_pm2([proc(tmp_path, status='launching')], NAME, self.COMMAND, self.expected(tmp_path))
+
+    def test_launching_but_already_restarted_is_wrong(self, tmp_path):
+        with pytest.raises(helper.Problem, match='重启过 2 次'):
+            helper.check_pm2([proc(tmp_path, status='launching', restart_time=2)], NAME, self.COMMAND,
+                             self.expected(tmp_path))
+
+    def test_env_problems_name_variables_but_not_values(self, tmp_path):
+        expected = self.expected(tmp_path)
+        p = proc(tmp_path, env={'SECRET_KEY': 'cd' * 32, 'WORDS_DB_PATH': '/tmp/copy.db'})
+        with pytest.raises(helper.Problem) as err:
+            helper.check_pm2([p], NAME, self.COMMAND, expected)
+        message = str(err.value)
+        assert 'SECRET_KEY' in message and 'WORDS_DB_PATH' in message
+        assert SECRET not in message and 'cd' * 32 not in message and '/tmp/copy.db' not in message
+
+    def test_wrong_command_or_status(self, tmp_path):
+        expected = self.expected(tmp_path)
+        with pytest.raises(helper.Problem, match='启动参数不是预期的'):
+            helper.check_pm2([proc(tmp_path)], NAME, 'exec gunicorn', expected)
+        with pytest.raises(helper.Problem, match='errored'):
+            helper.check_pm2([proc(tmp_path, status='errored')], NAME, self.COMMAND, expected)
+
+
+class FakeBackend(BaseHTTPRequestHandler):
+    """/api/stats、/words、出题接口。words 里第一个词没有汉字，第二个出不了题"""
+    stats = {'adaptiveEngine': True, 'spacedRepetition': True, 'totalWords': 3, 'totalUsers': 5}
+    words = [{'id': 1, 'hanzi': None}, {'id': 2, 'hanzi': '发生'}, {'id': 3, 'hanzi': '方面'}]
+
+    def do_GET(self):
+        if self.path == '/api/stats':
+            body = {'success': True, 'data': self.stats}
+        elif self.path == '/words':
+            body = self.words
+        elif self.path.startswith('/api/learning/word/'):
+            word_id = int(self.path.split('/')[4])
+            if word_id == 1:
+                self.send_error(404)
+                return
+            body = {'success': True, 'data': {'questions': [{'id': 'q'}] if word_id == 3 else []}}
+        else:
+            self.send_error(404)
+            return
+        data = json.dumps(body).encode()
+        self.send_response(200)
+        self.send_header('Content-Type', 'application/json')
+        self.send_header('Content-Length', str(len(data)))
+        self.end_headers()
+        self.wfile.write(data)
+
+    def log_message(self, *args):
+        pass
+
+
+@pytest.fixture
+def backend(monkeypatch):
+    # shell 里设了代理也不能把本机请求交给它
+    monkeypatch.setenv('http_proxy', 'http://127.0.0.1:9')
+    monkeypatch.setenv('HTTP_PROXY', 'http://127.0.0.1:9')
+    monkeypatch.delenv('no_proxy', raising=False)
+    monkeypatch.delenv('NO_PROXY', raising=False)
+    monkeypatch.setattr(FakeBackend, 'stats', dict(FakeBackend.stats))
+    monkeypatch.setattr(FakeBackend, 'words', list(FakeBackend.words))
+    server = ThreadingHTTPServer(('127.0.0.1', 0), FakeBackend)
+    threading.Thread(target=server.serve_forever, daemon=True).start()
+    yield f'http://127.0.0.1:{server.server_address[1]}'
+    server.shutdown()
+    server.server_close()
+
+
+class TestHttp:
+    def test_baseline_picks_a_word_that_has_questions(self, backend):
+        b = helper.baseline(backend, helper.Budget(5))
+        assert (b['totalWords'], b['totalUsers'], b['test_word']) == (3, 5, 3)
+        helper.check(backend, b, helper.Budget(5))
+
+    def test_check_finds_changes(self, backend):
+        b = helper.baseline(backend, helper.Budget(5))
+        FakeBackend.words = FakeBackend.words + [{'id': 4, 'hanzi': '多'}]
+        with pytest.raises(helper.Problem, match='/words'):
+            helper.check(backend, b, helper.Budget(5))
+        FakeBackend.stats = dict(FakeBackend.stats, spacedRepetition=False)
+        with pytest.raises(helper.Problem, match='spacedRepetition'):
+            helper.check(backend, b, helper.Budget(5))
+
+    def test_fewer_users_is_only_a_note(self, backend):
+        """有人注销账号用户数就会变少，不算失败"""
+        b = dict(helper.baseline(backend, helper.Budget(5)), totalUsers=6)
+        assert '用户数 6 -> 5' in helper.check(backend, b, helper.Budget(5))
+
+    def test_word_order_does_not_matter(self, backend):
+        b = helper.baseline(backend, helper.Budget(5))
+        FakeBackend.words = list(reversed(FakeBackend.words))
+        assert helper.check(backend, b, helper.Budget(5)) is None
+
+    def test_without_baseline_only_fixed_checks(self, backend):
+        assert helper.check(backend, {}, helper.Budget(5)) is None
+        FakeBackend.stats = dict(FakeBackend.stats, adaptiveEngine=False)
+        with pytest.raises(helper.Problem, match='adaptiveEngine'):
+            helper.check(backend, {}, helper.Budget(5))
+
+    def test_budget_covers_all_requests(self, backend, monkeypatch):
+        """总时限是整次验收的：每个请求慢一点，加起来超过就算没响应"""
+        b = helper.baseline(backend, helper.Budget(5))
+        real_fetch = helper.fetch
+
+        def slow_fetch(base, path, budget):
+            import time
+            time.sleep(0.4)
+            return real_fetch(base, path, budget)
+        monkeypatch.setattr(helper, 'fetch', slow_fetch)
+        with pytest.raises(helper.NotResponding):
+            helper.check(backend, b, helper.Budget(1))
+
+    def test_write_failure_is_not_an_unhealthy_backend(self, backend, tmp_path):
+        """基线写不进去（磁盘满之类）退出码 5，和接口验收不过（1）分开：前者不能当成「旧进程坏了」去应急切换"""
+        missing_dir = tmp_path / 'no-such-dir' / 'baseline.json'
+        assert helper.main(['helper', 'baseline', backend, str(missing_dir)]) == helper.WRITE_FAILED
+        FakeBackend.stats = dict(FakeBackend.stats, adaptiveEngine=False)
+        assert helper.main(['helper', 'baseline', backend, str(tmp_path / 'baseline.json')]) == 1
+
+    def test_not_responding(self, backend):
+        port_without_server = 'http://127.0.0.1:9'
+        with pytest.raises(helper.NotResponding):
+            helper.baseline(port_without_server, helper.Budget(2))

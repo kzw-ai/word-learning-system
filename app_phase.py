@@ -3465,21 +3465,6 @@ def initialize_database():
             except Exception as e:
                 print(f"⚠️  学习素材修复失败: {str(e)}")
 
-            # 论文课件里的人工命题。每次启动都与课件同步，而不是「表空才导」：
-            # 先只有示范词、后导入教材的库，以及解析器修正过的题，都要靠这一步
-            # 补齐或更正，否则练习会静默回落到随机干扰项。同步是幂等的。
-            try:
-                import sys
-                sys.path.insert(0, os.path.join(basedir, 'scripts'))
-                import parse_answer_decks  # pyrefly: ignore  # 运行时动态路径
-                inserted, updated, pruned, unmatched = parse_answer_decks.import_into(_db_path)
-                if inserted or updated or pruned:
-                    print(f"📝 论文练习题同步：新增 {inserted} 条，更新 {updated} 条，删除过期 {pruned} 条")
-                if unmatched:
-                    print(f"⚠️  论文练习题有 {unmatched} 组在词库中找不到对应词")
-            except Exception as e:
-                print(f"⚠️  论文练习题同步失败: {str(e)}")
-
             # 按论文 5.3 节流程批量制作的四级词学习资料（只导入作者已审核的批次），幂等
             try:
                 import sys
@@ -3498,6 +3483,40 @@ def initialize_database():
                     print(f"📝 三级词批次导入：新增词 {added}，练习题 {items}，易混淆词对 {pairs}")
             except Exception as e:
                 print(f"⚠️  三级词批次导入失败: {str(e)}")
+
+            # 四级词对里的易混淆词可能是三级批次这次才新增的词：两级的词都进库之后，再同步一遍四级的词对
+            try:
+                pairs = import_hsk4_batches.import_pairs_into(_db_path, level=4)
+                if pairs:
+                    print(f"📝 四级易混淆词对补入或更新 {pairs} 对")
+            except Exception as e:
+                print(f"⚠️  四级易混淆词对补入失败: {str(e)}")
+
+            # 论文课件里的人工命题。每次启动都与课件同步，而不是「表空才导」：
+            # 先只有示范词、后导入教材的库，以及解析器修正过的题，都要靠这一步
+            # 补齐或更正，否则练习会静默回落到随机干扰项。同步是幂等的。
+            # 放在两级批次导入之后：按汉字找词，批次这次才新增的词（论文课件里也有）同一次启动就能配上题
+            try:
+                import sys
+                sys.path.insert(0, os.path.join(basedir, 'scripts'))
+                import parse_answer_decks  # pyrefly: ignore  # 运行时动态路径
+                inserted, updated, pruned, unmatched = parse_answer_decks.import_into(_db_path)
+                if inserted or updated or pruned:
+                    print(f"📝 论文练习题同步：新增 {inserted} 条，更新 {updated} 条，删除过期 {pruned} 条")
+                if unmatched:
+                    print(f"⚠️  论文练习题有 {unmatched} 组在词库中找不到对应词")
+            except Exception as e:
+                print(f"⚠️  论文练习题同步失败: {str(e)}")
+
+            # 归属批次、却在审核通过的批次素材里找不到的词（素材没传到服务器、批次撤回或改名、词从批次里删了）：
+            # 勘误不动它们（clean_materials 跳过批次词），批次导入也不再同步，只能人工处理，所以每次启动都提示
+            try:
+                orphans = import_hsk4_batches.unsourced_words(_db_path)
+                if orphans:
+                    sample = '、'.join(f"{h or '?'}（{b}）" for _, h, b in orphans[:5])
+                    print(f"⚠️  有 {len(orphans)} 个归属批次的词找不到审核通过的批次素材，不会再同步：{sample}")
+            except Exception as e:
+                print(f"⚠️  批次归属检查失败: {str(e)}")
 
             # 三级、四级词的词频排名、档位和等级（推荐新词按所选等级、高中低频轮流），批次导入之后补，幂等
             try:
@@ -3559,10 +3578,10 @@ def debug_enabled(env=os.environ):
 
 if __name__ == '__main__':
     print("🚀 启动第二阶段自适应学习API服务...")
-    
-    # 初始化数据库
-    initialize_database()
-    
+
+    # 数据库初始化（建表、迁移、素材同步、推荐引擎）在导入本模块时已经做过（见上面模块级的
+    # initialize_database()）；这里再调一次，每次启动导入和勘误都要跑两遍
+
     print("\n📍 第二阶段API服务信息:")
     print("   🎯 智能推荐引擎: ", "✅ 已启用" if recommendation_engine else "⚠️  简化模式")
     print("   🔄 间隔重复算法: ", "✅ 已启用" if spaced_repetition else "⚠️  简化模式")

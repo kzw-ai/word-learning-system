@@ -68,12 +68,17 @@ def claim(conn, kind, ref_id, batch):
     conn.execute('INSERT INTO hsk4_batch_owner (kind, ref_id, batch) VALUES (?, ?, ?)', (kind, ref_id, batch))
 
 
-def hanzi_map(conn):
-    """汉字 -> word_id。按 character.id 的顺序拼字（与页面显示一致）；GROUP_CONCAT 不保证顺序。"""
+def word_hanzi(conn):
+    """word_id -> 汉字。按 character.id 的顺序拼字（与页面显示一致）；GROUP_CONCAT 不保证顺序。"""
     chars = {}
     for word_id, ch in conn.execute('SELECT word_id, character FROM character ORDER BY word_id, id'):
         chars.setdefault(word_id, []).append(ch)
-    return {''.join(cs): word_id for word_id, cs in chars.items()}
+    return {word_id: ''.join(cs) for word_id, cs in chars.items()}
+
+
+def hanzi_map(conn):
+    """汉字 -> word_id"""
+    return {hanzi: word_id for word_id, hanzi in word_hanzi(conn).items()}
 
 
 # 发音地址（audio）由学习资料制作第 8 步写进素材；没跑第 8 步的素材为空，前端改用浏览器朗读
@@ -178,13 +183,11 @@ def sync_pair(conn, p, id1, id2, batch, pair_owners, question_owners, level=4):
 
 
 def import_batch(conn, batch, now, level=4):
-    """返回 [新增词, 跳过的已有词, 同步的已有词, 新增题, 更新题, 删除题, 新增词对, 更新词对]"""
-    counts = [0] * 8
+    """这个批次的词：字、搭配、例句和练习题。返回 [新增词, 跳过的已有词, 同步的已有词, 新增题, 更新题, 删除题]"""
+    counts = [0] * 6
     name = owner_name(level, batch['batch'])
     known = hanzi_map(conn)
     word_owners = owners(conn, 'word')
-    pair_owners = owners(conn, 'pair')
-    question_owners = owners(conn, 'pair_questions')
     for w in batch['words']:
         hanzi = w['hanzi']
         word_id = known.get(hanzi)
@@ -204,13 +207,41 @@ def import_batch(conn, batch, now, level=4):
             counts[0] += 1
         for i, n in enumerate(sync_exercises(conn, word_id, f"HSK{level} {batch['batch']} {hanzi}", w['exercises'], now)):
             counts[3 + i] += n
+    return counts
+
+
+def import_pairs(conn, batch, level=4):
+    """这个批次的易混淆词对，两个词都在库里才处理。返回 [新增词对, 更新词对]。
+    在所有批次的词都导入之后再调用：词对里的词可能是后面的批次（或另一个等级）才新增的"""
+    counts = [0, 0]
+    name = owner_name(level, batch['batch'])
+    known = hanzi_map(conn)
+    pair_owners = owners(conn, 'pair')
+    question_owners = owners(conn, 'pair_questions')
     for p in batch.get('confusable_pairs', []):
         id1, id2 = known.get(p['word1']), known.get(p['word2'])
         if id1 and id2:
             result = sync_pair(conn, p, id1, id2, name, pair_owners, question_owners, level)
-            counts[6] += result == 'inserted'
-            counts[7] += result == 'updated'
+            counts[0] += result == 'inserted'
+            counts[1] += result == 'updated'
     return counts
+
+
+def in_transaction(db_path, work):
+    """一个 IMMEDIATE 事务里做完 work(conn)，失败整体回滚"""
+    conn = sqlite3.connect(db_path, timeout=30, isolation_level=None)
+    try:
+        conn.execute('BEGIN IMMEDIATE')
+        try:
+            ensure_schema(conn)
+            result = work(conn)
+            conn.execute('COMMIT')
+            return result
+        except Exception:
+            conn.execute('ROLLBACK')
+            raise
+    finally:
+        conn.close()
 
 
 def import_into(db_path=DB_PATH, include_unreviewed=False, level=4):
@@ -221,28 +252,51 @@ def import_into(db_path=DB_PATH, include_unreviewed=False, level=4):
 
 
 def import_details(db_path=DB_PATH, include_unreviewed=False, level=4):
+    """先导入所有批次的词，再同步所有批次的词对"""
     names = ('words_added', 'words_skipped', 'words_synced', 'items_added', 'items_updated', 'items_removed',
              'pairs_added', 'pairs_updated')
     totals = dict.fromkeys(names, 0)
     batches = load_batches(include_unreviewed, level)
     if not batches:
         return totals
-    conn = sqlite3.connect(db_path, timeout=30, isolation_level=None)
+
+    def work(conn):
+        now = datetime.now()
+        for batch in batches:
+            for name, n in zip(names[:6], import_batch(conn, batch, now, level)):
+                totals[name] += n
+        for batch in batches:
+            for name, n in zip(names[6:], import_pairs(conn, batch, level)):
+                totals[name] += n
+
+    in_transaction(db_path, work)
+    return totals
+
+
+def import_pairs_into(db_path=DB_PATH, level=4):
+    """只同步这个等级各批次的易混淆词对，返回新增或更新的词对数。启动时两个等级的词都导入之后再跑一遍四级的：
+    四级词对里的易混淆词可能是三级批次这次才新增的词。"""
+    batches = load_batches(level=level)
+    if not batches:
+        return 0
+    return in_transaction(db_path, lambda conn: sum(sum(import_pairs(conn, b, level)) for b in batches))
+
+
+def unsourced_words(db_path=DB_PATH):
+    """归属批次的词里，在审核通过的批次素材中找不到的：[(word_id, 汉字, 归属批次)]。
+    素材没传到服务器、批次撤回审核或改了名、词从批次里删掉，都会这样。批次导入不再同步它们，
+    勘误也不动（clean_materials 跳过批次词），要人工处理，所以启动时报出来。"""
+    sourced = {(owner_name(level, b['batch']), w['hanzi'])
+               for level in (4, 3) for b in load_batches(level=level) for w in b['words']}
+    conn = sqlite3.connect(db_path, timeout=30)
     try:
-        conn.execute('BEGIN IMMEDIATE')
-        try:
-            ensure_schema(conn)
-            now = datetime.now()
-            for batch in batches:
-                for name, n in zip(names, import_batch(conn, batch, now, level)):
-                    totals[name] += n
-            conn.execute('COMMIT')
-        except Exception:
-            conn.execute('ROLLBACK')
-            raise
+        if not conn.execute("SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'hsk4_batch_owner'").fetchone():
+            return []
+        hanzi = word_hanzi(conn)
+        return [(word_id, hanzi.get(word_id, ''), batch) for word_id, batch in sorted(owners(conn, 'word').items())
+                if (batch, hanzi.get(word_id)) not in sourced]
     finally:
         conn.close()
-    return totals
 
 
 FREQUENCY_TIERS = PROJECT_ROOT / 'data' / 'hsk4_frequency_tiers.csv'

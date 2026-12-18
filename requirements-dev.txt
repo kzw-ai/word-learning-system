@@ -1,7 +1,4 @@
 # 开发与测试依赖。不要放进 requirements.txt——那是生产环境要安装的依赖。
 -r requirements.txt
 pytest
-# adaptive_engine.py 在模块顶部 import numpy；生产服务器装了 numpy，所以完整引擎
-# 是启用的。requirements.txt 不列它，没有 numpy 时后端按设计回落到简化引擎。
-# 测试会直接导入 adaptive_engine，因此这里需要。
-numpy
+# numpy 已经在 requirements.txt 里（推荐引擎要用）
