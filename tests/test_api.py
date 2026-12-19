@@ -31,7 +31,8 @@ def app(tmp_path_factory):
     """
     # 调用 pytest 前的值：不管 fixture 中途失败还是正常结束都原样恢复（生成器在 yield 前出错不会走 yield 之后的代码）
     path_keys = ('WORDS_DB_PATH', 'HSK4_BATCH_DIR', 'HSK3_BATCH_DIR', 'AUDIO_MANIFEST')
-    flask_keys = ('FLASK_DEBUG', 'FLASK_ENV')
+    # SEED_TEST_DATA：建应用时会往空库灌假用户（本地开发用），测试库不要
+    flask_keys = ('FLASK_DEBUG', 'FLASK_ENV', 'SEED_TEST_DATA')
     saved = {key: os.environ.get(key) for key in path_keys + flask_keys}
 
     def restore(keys):
@@ -215,8 +216,9 @@ class TestConfusableApi:
             json={'pair_id': pair, 'is_correct': True, 'response_time': 3.0},
             headers={'X-Session-Token': token},
         )
-        assert resp.status_code == 200
-        assert resp.get_json()['success'] is True
+        # 凭证认了（不是 401）；这个账号还没把两个词学到位，旧格式的作答同样等解锁，不记
+        assert resp.status_code == 403
+        assert resp.get_json()['code'] == 'CONTRAST_LOCKED'
 
     def test_statistics_blocks_other_users(self, client, auth_session):
         _, token = auth_session
@@ -284,6 +286,44 @@ class TestAdaptiveEndpoints:
         assert data['success'] is True
         assert 'type' in data['data']
 
+    def test_simple_recommendation_only_offers_words_with_characters(self, app):
+        """推荐引擎不可用时的简化推荐：没有汉字（character 行）的词拼不出词形，不推。
+        这里让有汉字的词都学过、给一个没有汉字的词配上例句，以前会推它（词形退回拼音）"""
+        import app_phase as mod
+        learner = 'guest_simple_rec_chars'
+        with app.app_context():
+            has_chars = mod.db.session.query(mod.Character.word_id)
+            # 线上库里的一二级易混淆对比词就是这样：有词条、没有字表
+            bare = mod.Word(pinyin='cèshì', definition='test word without characters')
+            mod.db.session.add(bare)
+            mod.db.session.flush()
+            with_chars = [w for (w,) in has_chars.distinct()]
+            rows = [mod.UserProgress(user_id=learner, word_id=w) for w in with_chars]
+            example = mod.Example(sentence='测试用的例句。', pinyin='', translation='t', audio='', word_id=bare.id)
+            mod.db.session.add_all(rows + [example])
+            mod.db.session.commit()
+            try:
+                rec = mod.get_simple_recommendation(learner, {})
+                assert rec['word_id'] in with_chars
+                assert rec['word'] == mod.get_word_hanzi(rec['word_id'])
+            finally:
+                for row in rows + [example, bare]:
+                    mod.db.session.delete(row)
+                mod.db.session.commit()
+
+    def test_simple_recommendation_without_any_usable_word_says_so(self, app):
+        """一个有汉字的词都没有（词库不全）：简化推荐如实返回「没有」，不编一个 1 号词出来"""
+        import app_phase as mod
+        with app.app_context():
+            try:
+                mod.db.session.query(mod.Character).delete(synchronize_session=False)
+                rec = mod.get_simple_recommendation('guest_simple_rec_empty', {})
+                assert rec['type'] == 'all_caught_up'
+                assert rec['word_id'] is None and rec['word'] is None
+            finally:
+                mod.db.session.rollback()
+            assert mod.db.session.query(mod.Character).count() > 0
+
     def test_recommendation_blocks_other_users(self, client, auth_session):
         _, token = auth_session
         resp = client.get(
@@ -322,6 +362,29 @@ class TestAdaptiveEndpoints:
         data = anon_client.get(f'/api/analytics/user/{learner}/dashboard',
                                headers=guest_headers(learner)).get_json()['data']
         assert data['todayStats']['wordsReviewed'] == 1
+
+    def test_study_time_leaves_out_time_in_the_background(self, anon_client):
+        """今日学习时长用有效时长：学一分钟、切到后台一小时再回来，算一分钟，不是六十一分钟；
+        早期没记有效时长的会话照旧用总时长"""
+        from datetime import datetime
+        learner = _learner('activetime')
+        now = datetime.utcnow().isoformat()
+        for session_id, duration, active in (('s-active-1', 3660, 60), ('s-active-2', 120, None)):
+            anon_client.post('/api/learning/session/start', json={
+                'sessionId': session_id, 'wordId': 2, 'sessionType': 'learning', 'moduleType': 'word',
+                'startTime': now}, headers=guest_headers(learner))
+            body = {'sessionId': session_id, 'endTime': now, 'durationSeconds': duration}
+            if active is not None:
+                body['activeTimeSeconds'] = active
+            assert anon_client.post('/api/learning/session/end', json=body,
+                                    headers=guest_headers(learner)).status_code == 200
+        data = anon_client.get(f'/api/analytics/user/{learner}/dashboard',
+                               headers=guest_headers(learner)).get_json()['data']
+        assert data['todayStats']['studyTimeMinutes'] == 3, data['todayStats']
+        # 总时长、平均每次、每天的时长同样按有效时长算（60 + 120 秒）
+        assert data['overview']['totalStudyTime'] == 180, data['overview']
+        assert data['overview']['averageSessionTime'] == 90, data['overview']
+        assert sum(day['studyTime'] for day in data['dailyProgress']) == 180, data['dailyProgress']
 
     def test_dashboard_counts_words_per_level_for_the_home_page(self, app, anon_client):
         """首页进度条和等级切换：三级、四级词各一共几个、这个学习者学过几个；一二级的易混淆词不算。
@@ -513,6 +576,40 @@ class TestGuestIdentity:
         assert anon_client.get(f'/api/users/{GUEST}/learning-state').status_code == 401
         assert anon_client.put(f'/api/users/{OTHER_GUEST}/learning-state', json={'wordId': 2},
                                headers=guest_headers()).status_code == 403
+
+    def test_hsk_level_when_another_request_just_created_the_profile(self, anon_client):
+        """新访客第一次选等级时，保存学习位置的请求同时在建档：两边都查到没有档案，等级这边插入撞唯一约束。
+        应改那一行、照样保存成功，不能回 500"""
+        from unittest import mock
+        import app_phase as mod
+        guest = 'guest_' + 'r4c3r4c3r4c3r4c3r4c3'
+        headers = guest_headers(guest)
+        real_add = mod.db.session.add
+
+        def racing_add(obj, *args, **kwargs):
+            if isinstance(obj, mod.UserProfile) and obj.user_id == guest:
+                # 另一个请求抢先建好了档案（独立的会话，先提交）
+                with mod.app.app_context():
+                    real_add(mod.UserProfile(user_id=guest, current_word_id=7, current_word='提醒', current_module='word'))
+                    mod.db.session.commit()
+            return real_add(obj, *args, **kwargs)
+
+        with mock.patch.object(mod.db.session, 'add', racing_add):
+            r = anon_client.put(f'/api/users/{guest}/hsk-level', json={'level': 3}, headers=headers)
+        assert r.status_code == 200, r.get_data(as_text=True)
+        assert r.get_json()['data']['hskLevel'] == 3
+        with mod.app.app_context():
+            rows = mod.UserProfile.query.filter_by(user_id=guest).all()
+            assert len(rows) == 1 and rows[0].hsk_level == 3
+            # 另一个请求刚存的学习位置不能被覆盖
+            assert (rows[0].current_word_id, rows[0].current_word, rows[0].current_module) == (7, '提醒', 'word')
+
+    def test_no_fake_users_on_an_empty_database(self, app):
+        """用户表是空的时候启动不再自动灌 10 个假用户和学习记录（只有 SEED_TEST_DATA=1 才灌）"""
+        import app_phase as mod
+        with mod.app.app_context():
+            assert mod.UserProfile.query.filter(mod.UserProfile.user_id.like('test_user_%')).count() == 0
+            assert mod.LearningSession.query.filter(mod.LearningSession.user_id.like('test_user_%')).count() == 0
 
     def test_learning_state_time_ignores_other_profile_changes(self, anon_client):
         """改等级这类档案里别的字段，不刷新学习位置的时间：不然服务器上旧的位置看着新，会盖掉本机更新的进度"""
@@ -2116,6 +2213,10 @@ class TestConfusableContrast:
             assert body['is_correct'] is True and body['correct_answer'] == self.QUESTIONS[index]['correct_answer']
         # 格式不对、题目改过照旧先报这些错
         assert self._answer(anon_client, learner, pair_id, 0, True, answer='别的').status_code == 400
+        # 不带题号的旧调用（只报对错）也要等解锁，不能直接调接口记进辨析统计
+        legacy = anon_client.post('/api/confusable/exercise/record', json={'pair_id': pair_id, 'is_correct': True},
+                                  headers=guest_headers(learner))
+        assert legacy.status_code == 403 and legacy.get_json()['code'] == 'CONTRAST_LOCKED', legacy.get_json()
         with app.app_context():
             assert mod.ConfusableExerciseRecord.query.filter_by(user_id=learner).count() == 0
         self._unlock(anon_client, learner, 's-contrast-e', other)
@@ -2123,6 +2224,17 @@ class TestConfusableContrast:
         assert self._answer(anon_client, learner, pair_id, 0, True).status_code == 200
         with app.app_context():
             assert mod.ConfusableExerciseRecord.query.filter_by(user_id=learner).count() == 1
+            # 原生 SQL 写入也要带上作答时间（以前一直是空的）
+            assert mod.ConfusableExerciseRecord.query.filter_by(user_id=learner).one().created_at is not None
+        # 解锁以后，不带题号的旧调用照常记下（也带作答时间）
+        legacy = anon_client.post('/api/confusable/exercise/record', json={'pair_id': pair_id, 'is_correct': False},
+                                  headers=guest_headers(learner))
+        assert legacy.status_code == 200, legacy.get_json()
+        with app.app_context():
+            rows = mod.ConfusableExerciseRecord.query.filter_by(user_id=learner, question_index=None).all()
+            assert len(rows) == 1 and rows[0].created_at is not None
+            mod.db.session.delete(rows[0])
+            mod.db.session.commit()
 
         # 存好了、响应却丢了，重试前又不满足解锁了（删掉目标词的学习记录来模拟）：
         # 同一编号的重试按重试答「存好了」，内容不同的照旧 409，新的作答才回 403
@@ -2430,6 +2542,17 @@ class TestHsk4BatchImport:
                 assert conn.execute(row, (ids['发生'],)).fetchone() == (7, '中频', 4)
                 assert conn.execute(row, (ids[other],)).fetchone() == (2, '高频', 3)
                 assert conn.execute('SELECT COUNT(*) FROM word WHERE freq_tier IS NOT NULL').fetchone()[0] == 2
+            finally:
+                conn.close()
+            # 哪张表没了或是空的：不同步，已有的排名、档位、等级不动（否则那一级的词全被清空）
+            empty = tmp_path / 'empty.csv'
+            empty.write_text('rank,word,tier\n', encoding='utf-8')
+            assert imp.apply_frequency_tiers(db, tiers, tmp_path / 'missing.csv') == 0
+            assert imp.apply_frequency_tiers(db, empty, hsk3) == 0
+            conn = sqlite3.connect(db)
+            try:
+                assert conn.execute(row, (ids['发生'],)).fetchone() == (7, '中频', 4)
+                assert conn.execute(row, (ids[other],)).fetchone() == (2, '高频', 3)
             finally:
                 conn.close()
         finally:

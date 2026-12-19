@@ -49,18 +49,28 @@ export default function AudioPlayer({
     }
   }, [autoPlay, text]);
 
-  // 同一个按钮换了地址（换题后同一位置的选项）：丢掉旧的音频，下次播放按新地址重建
+  // 同一个按钮换了地址（换题后同一位置的选项）：丢掉旧的音频，下次播放按新地址重建。
+  // 旧音频还在加载时它的事件已经摘掉，不会再来收起加载状态：在这里收起，新地址的按钮才能点
+  // 文件取不到、已经改成浏览器朗读时也一样：旧内容的朗读停掉，按钮状态复位
   useEffect(() => {
     return () => {
+      attemptRef.current += 1;
       if (audioRef.current) {
         const audio = audioRef.current;
         audio.oncanplay = audio.onplay = audio.onended = audio.onerror = null;
         audio.pause();
         audioRef.current = null;
-        setIsPlaying(false);
       }
+      if (synthRef.current && window.speechSynthesis) {
+        synthRef.current = null;
+        window.speechSynthesis.cancel();
+      }
+      setIsPlaying(false);
+      setIsLoading(false);
+      setHasError(false);
     };
-  }, [audioUrl]);
+    // 没有录音、直接朗读的（辨析页换一对词）只有文字变：也算换了内容
+  }, [audioUrl, text, language]);
 
   // 清理：卸载后迟到的媒体事件不能再去朗读（会读出上一页的内容、打断新页面的朗读）
   useEffect(() => {
@@ -84,6 +94,9 @@ export default function AudioPlayer({
     if (!window.speechSynthesis) {
       throw new Error('Speech synthesis is not supported in this browser');
     }
+    // 这次朗读属于哪一次播放：换了地址（旧编号作废）以后迟到的回调不再改按钮
+    const attempt = attemptRef.current;
+    const current = () => mountedRef.current && attempt === attemptRef.current;
 
     // 停止当前播放
     window.speechSynthesis.cancel();
@@ -95,24 +108,27 @@ export default function AudioPlayer({
     utterance.volume = 1.0;
 
     utterance.onstart = () => {
+      if (!current()) return;
       setIsPlaying(true);
       setIsLoading(false);
       onPlay?.();
     };
 
     utterance.onend = () => {
+      if (synthRef.current === utterance) synthRef.current = null;
+      if (!current()) return;
       setIsPlaying(false);
       onEnd?.();
     };
 
     utterance.onerror = (event) => {
+      if (synthRef.current === utterance) synthRef.current = null;
+      if (!current()) return;
       // 我们自己取消的（又点了一次、换成另一段朗读、离开页面）不算失败
-      if (!mountedRef.current || event.error === 'canceled' || event.error === 'interrupted') {
-        if (mountedRef.current) {
-          // 还没开始就被取消（页面上另一个按钮开始朗读）时 onstart 不会来：在这里收起加载状态，按钮还能再点
-          setIsPlaying(false);
-          setIsLoading(false);
-        }
+      if (event.error === 'canceled' || event.error === 'interrupted') {
+        // 还没开始就被取消（页面上另一个按钮开始朗读）时 onstart 不会来：在这里收起加载状态，按钮还能再点
+        setIsPlaying(false);
+        setIsLoading(false);
         return;
       }
       setIsPlaying(false);
@@ -140,8 +156,11 @@ export default function AudioPlayer({
         setIsLoading(false);
       };
 
+      // 第二次起播放的是已经缓冲好的文件（停止后回到开头再点），浏览器不一定再发 canplay：
+      // 开始播放就收起加载状态，否则按钮一直转圈、点不了
       audioRef.current.onplay = () => {
         setIsPlaying(true);
+        setIsLoading(false);
         onPlay?.();
       };
 
@@ -159,7 +178,9 @@ export default function AudioPlayer({
       fallBackToSpeech(attempt, new Error('Failed to load audio'));
     };
 
-    audio.play().catch((error) => {
+    audio.play().then(() => {
+      if (mountedRef.current && attempt === attemptRef.current) setIsLoading(false);
+    }).catch((error) => {
       if (!mountedRef.current || attempt !== attemptRef.current) return;
       // 用户主动打断播放（又点了一次）不算失败
       if (error?.name === 'AbortError') return;

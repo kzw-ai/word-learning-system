@@ -1,9 +1,9 @@
-import React, { useEffect, useRef, useState } from 'react';
+import React, { useEffect, useReducer, useRef, useState } from 'react';
 import { useRouter } from 'next/router';
 import { Button } from "@/components/ui/button";
 import { BookOpen, ArrowRight, BarChart2, Gauge, CalendarClock, Scale, ChevronRight, ChevronDown, Check, CircleUserRound, LogOut, Trash2 } from 'lucide-react';
 import { fetchJson, saveHskLevel } from '@/src/lib/apiClient';
-import { useLearningContext } from '@/src/context/LearningContext';
+import { isIdentityCurrent, useLearningContext } from '@/src/context/LearningContext';
 import { isGuestId } from '@/src/lib/guestIdentity';
 import { getLoginItem } from '@/src/lib/loginStore';
 import { reviewedToday, useLearningSession, useNotStudyingPage } from '@/src/context/LearningSessionContext';
@@ -44,6 +44,115 @@ const LEVELS: { level: Level; words: number; example: { chars: string; pinyin: s
   { level: 4, words: 600, example: { chars: '师傅', pinyin: 'shīfu', meaning: 'master; qualified worker', sentence: '我师傅教我怎么用这个机器。' } },
 ];
 
+/**
+ * 等级的保存状态，按身份分开、整个页面运行期间都在（不跟着首页挂载）：离开首页再回来，新首页接着用旧首页
+ * 没存完的那次保存（显示的等级、开始按钮要等的保存、存不上时的提示都一致）。
+ * 同一身份的写入排成一条队：连着点 3、4、3 时几个请求可能在服务器上乱序完成，最后存下的不一定是最后点的那个。
+ * 不同身份各排各的，换了身份不用等上一个身份没存完的请求
+ */
+type LevelSaves = {
+  chain: Promise<unknown>;
+  // 最后点的那次保存，存完（成功或失败）以前不为空
+  latest: Promise<void> | null;
+  // 最后点的、还没存完的等级：取回的统计里是旧等级，以点的为准
+  chosen: Level | null;
+  // 服务器上确认存着的等级：保存成功、或者读的期间没有保存成功过的统计。连点几次都失败时退回它，不退回中间那次没存上的。
+  // undefined：还不知道；null：服务器上没选过（按四级）
+  confirmed: Level | null | undefined;
+  // 保存成功的次数：统计是在某次成功之前开始读的，就可能是存之前的旧值
+  saved: number;
+  // 读服务器等级（首页统计、保存失败后的重读）按开始的先后编号；readAdopted 是最近被采用的那次。
+  // 更早开始的读回来晚了（旧首页的重读、慢的统计）不再盖掉更新的
+  reads: number;
+  readAdopted: number;
+  // 正在进行的重读（保存失败后的）：又点了等级时中止它，新的保存不用干等
+  stopReadBack: (() => void) | null;
+  // 这一串点击之前界面上显示的等级：都失败、又还不知道服务器上是哪级时先退回它，统计取回后以统计为准
+  shownBefore: Level;
+  fallback: Level | null;
+  // 最后点的那次每存完一次加一，lastSaved 是那次存上没有：首页渲染以后、订阅以前存完的，订阅时补上通知
+  settled: number;
+  lastSaved: boolean | null;
+  listeners: Set<(saved: boolean) => void>;
+};
+const levelSaves = new Map<string, LevelSaves>();
+const levelSavesFor = (userId: string): LevelSaves => {
+  let saves = levelSaves.get(userId);
+  if (!saves) {
+    saves = {
+      chain: Promise.resolve(), latest: null, chosen: null, confirmed: undefined, saved: 0, reads: 0, readAdopted: 0, stopReadBack: null,
+      shownBefore: 4, fallback: null, settled: 0, lastSaved: null, listeners: new Set(),
+    };
+    levelSaves.set(userId, saves);
+  }
+  return saves;
+};
+const shownLevel = (saves: LevelSaves | null, fromStats: Level | null | undefined): Level => {
+  if (saves?.chosen) return saves.chosen;
+  if (saves && saves.confirmed !== undefined) return saves.confirmed ?? 4;
+  return saves?.fallback ?? fromStats ?? 4;
+};
+// 保存失败后重读等级最多等这么久：重读排在保存队列里，等太久后面点的等级、开始按钮都跟着等
+const READ_BACK_TIMEOUT_MS = 8_000;
+
+// 服务器上现在存的等级（null：没选过）；取不到、被中止时 undefined
+const readServerLevel = (userId: string, signal: AbortSignal): Promise<Level | null | undefined> =>
+  fetchJson<{ success: boolean; data: { overallProgress: HomeStats } }>(`/api/analytics/user/${userId}/dashboard`, { cache: 'no-store', signal })
+    .then(result => (result.success ? result.data.overallProgress.hskLevel ?? null : undefined))
+    .catch(() => undefined);
+
+const saveLevel = (userId: string, next: Level, shownNow: Level) => {
+  const saves = levelSavesFor(userId);
+  if (!saves.latest) saves.shownBefore = shownNow;
+  saves.chosen = next;
+  // 上一次的重读还没回来：以这次点的为准，不用等它
+  saves.stopReadBack?.();
+  const saving: Promise<void> = saves.chain.then(async () => {
+    // 排队等的时候又点了别的等级：不用再发，以最后点的为准（慢网下连点几次不用一个个等超时）
+    if (saves.latest !== saving) return;
+    // 排队等的时候换了身份（本页或别的标签页）：不再拿新身份的凭证替旧身份发
+    if (!isIdentityCurrent(userId)) throw new Error('identity changed');
+    try {
+      await saveHskLevel(userId, next);
+    } catch (error) {
+      // 没存上，或者不知道存没存上（超时、断网、响应在路上丢了，服务器可能已经存了）。最后点的这次就重读一遍
+      // 服务器上的等级，以它为准；之后再点的排在这次后面，不会被读回的值盖掉
+      if (saves.latest !== saving || !isIdentityCurrent(userId)) throw error;
+      const readNo = ++saves.reads;
+      const reading = new AbortController();
+      const timer = setTimeout(() => reading.abort(), READ_BACK_TIMEOUT_MS);
+      const stop = () => reading.abort();
+      saves.stopReadBack = stop;
+      const onServer = await readServerLevel(userId, reading.signal);
+      clearTimeout(timer);
+      if (saves.stopReadBack === stop) saves.stopReadBack = null;
+      // 这次排在队里，读的期间没有别的保存；比它晚开始的读（新首页的统计）已经被采用的话以那次为准
+      if (onServer !== undefined && readNo > saves.readAdopted) {
+        saves.confirmed = onServer;
+        saves.readAdopted = readNo;
+      }
+      // 这次没读到、期间也没有更新的读：不知道服务器上是哪级，按没存上算
+      if (saves.readAdopted < readNo) throw error;
+      if (saves.confirmed !== next) throw error;
+      return;
+    }
+    saves.confirmed = next;
+    saves.saved += 1;
+  });
+  saves.chain = saving.catch(() => undefined);
+  saves.latest = saving;
+  saving.then(() => true, () => false).then(saved => {
+    // 之后又点了别的等级：以后点的为准，这次的结果不改界面
+    if (saves.latest !== saving) return;
+    saves.latest = null;
+    saves.chosen = null;
+    saves.settled += 1;
+    saves.lastSaved = saved;
+    if (!saved) saves.fallback = saves.shownBefore;
+    saves.listeners.forEach(listener => listener(saved));
+  });
+};
+
 const HomeBody = () => {
   const router = useRouter();
   const { userId, signOut } = useLearningContext();
@@ -71,6 +180,8 @@ const HomeBody = () => {
   }, [accountMenuOpen]);
   const handleSignOut = async () => {
     if (signingOut) return;
+    // 开始按钮还在等等级存完：退出了就不再跳（退出请求回来以前身份还是这个账号，核对身份拦不住）
+    startRef.current += 1;
     setSigningOut(true);
     setSignOutFailed(false);
     // 服务器确认退出才算退出；成功后身份换成访客，外层按 userId 重建首页，旧账号的等级、到期数都不会留下
@@ -99,34 +210,58 @@ const HomeBody = () => {
   const [dueFailed, setDueFailed] = useState(false);
   const [dueReload, setDueReload] = useState(0);
   const [stats, setStats] = useState<HomeStats | null>(null);
-  // 等级：服务器上存的（没选过按四级）；还没取回时新访客页先按四级显示
-  const level: Level = stats?.hskLevel ?? 4;
+  // 这一页取到了自己的统计（等级以服务器上的为准了）
+  const statsLoadedHere = useRef(false);
+  const levelSavesHere = userId ? levelSavesFor(userId) : null;
+  // 等级：在存的以点的为准，否则是服务器上存的（没选过按四级）；还没取回时新访客页先按四级显示
+  const level: Level = shownLevel(levelSavesHere, stats?.hskLevel);
   const levelInfo = LEVELS.find(l => l.level === level) ?? LEVELS[1];
   const [levelMenuOpen, setLevelMenuOpen] = useState(false);
   const [levelError, setLevelError] = useState(false);
-  // 新访客点了等级还没存好时，开始按钮要等它存完：推荐接口按服务器上的等级出词
-  const savingLevel = useRef<Promise<void> | null>(null);
-  // 统计还没取回时就点了等级：取回的统计里是旧等级，以点的为准
-  const chosenLevel = useRef<Level | null>(null);
+  // 等级存完（这一页或之前的首页点的）：按存的结果重新显示，没存上就提示
+  const [, levelSettled] = useReducer((n: number) => n + 1, 0);
+  // 这次渲染时看到的存完次数：渲染以后、订阅以前存完的（离开首页又马上回来时可能），订阅时补上
+  const seenSettled = useRef(0);
+  seenSettled.current = levelSavesHere?.settled ?? 0;
+  useEffect(() => {
+    if (!userId) return;
+    const saves = levelSavesFor(userId);
+    const onSettled = (saved: boolean) => {
+      // 存上了：这一页显示的就是服务器上的等级了，再点同一级不用再存
+      if (saved) statsLoadedHere.current = true;
+      setLevelError(!saved);
+      levelSettled();
+    };
+    saves.listeners.add(onSettled);
+    if (saves.settled !== seenSettled.current && saves.lastSaved !== null) onSettled(saves.lastSaved);
+    return () => {
+      saves.listeners.delete(onSettled);
+    };
+  }, [userId]);
+  // 开始按钮要等等级存完：每次点记一个编号，等的时候开始了别的跳转（点了看板、登录）、离开了首页就作废，等完不再跳
+  const startRef = useRef(0);
+  useEffect(() => {
+    const leave = () => {
+      startRef.current += 1;
+    };
+    router.events.on('routeChangeStart', leave);
+    return () => {
+      router.events.off('routeChangeStart', leave);
+      leave();
+    };
+  }, [router.events]);
 
   const chooseLevel = (next: Level) => {
     setLevelMenuOpen(false);
-    if (!userId || next === level) return;
-    const previous = stats;
-    const previousChoice = chosenLevel.current;
-    chosenLevel.current = next;
+    if (!userId) return;
+    // 点的就是显示着的等级：一般不用存（正在存的更不用）。但这一页还没取到自己的统计时，显示的可能是之前首页留下的
+    // （别的设备随后可能改过）；上次没存上（提示还在）时显示的可能也不准：学习者明确点了就照存
+    if (next === level && (levelSavesFor(userId).latest || (statsLoadedHere.current && !levelError))) return;
     setLevelError(false);
-    setStats(s => ({ studiedWords: 0, levels: {}, ...s, hskLevel: next }));
-    const saving = saveHskLevel(userId, next).catch(() => {
-      chosenLevel.current = previousChoice;
-      setStats(previous);
-      setLevelError(true);
-      throw new Error('level not saved');
-    });
-    savingLevel.current = saving;
-    saving.catch(() => undefined).finally(() => {
-      if (savingLevel.current === saving) savingLevel.current = null;
-    });
+    // 存不上时退回服务器上确认存着的等级（期间取回的统计留着）；还不知道服务器上是哪级时让之后取回的统计来定
+    saveLevel(userId, next, level);
+    setStats(s => s ?? { studiedWords: 0, levels: {}, hskLevel: next });
+    levelSettled();
   };
   // 今天已复习过的词不算到期，与复习列表的过滤口径一致
   const reviewed = reviewedToday(session);
@@ -187,12 +322,22 @@ const HomeBody = () => {
   useEffect(() => {
     if (!userId) return;
     let cancelled = false;
+    const saves = levelSavesFor(userId);
+    const savedBefore = saves.saved;
+    const readNo = ++saves.reads;
     // 等级和进度（只读统计，取不到就不显示进度卡，等级按四级）
     fetchJson<{ success: boolean; data: { overallProgress: HomeStats } }>(`/api/analytics/user/${userId}/dashboard`)
       .then(result => {
         if (!cancelled && result.success) {
           const loaded = result.data.overallProgress;
-          setStats(chosenLevel.current ? { ...loaded, hskLevel: chosenLevel.current } : loaded);
+          // 读的期间没有保存成功过：这就是服务器上的等级（别的设备改过的也以它为准；没存上的保存不改服务器）。
+          // 还在存的那次之后成功了会再更新确认值。读的期间有保存成功，这份统计可能是存之前读的，不用
+          if (saves.saved === savedBefore && readNo > saves.readAdopted) {
+            saves.confirmed = loaded.hskLevel ?? null;
+            saves.readAdopted = readNo;
+          }
+          statsLoadedHere.current = true;
+          setStats(loaded);
         }
       })
       .catch(() => undefined);
@@ -207,17 +352,29 @@ const HomeBody = () => {
 
   // 主入口的智能路由：有到期复习先复习（记忆曲线优先），否则直接学新词
   const hasDue = (dueCount ?? 0) > 0;
-  const handleStartLearning = async () => {
-    if (savingLevel.current) {
+  // firstWord：新用户页的「Start my first word」。到期列表还没回来或没取到时也直接去自评页（自评页会再查一遍，
+  // 有到期的先提示复习），不送去复习页看「复习都做完了」
+  const handleStartLearning = async (firstWord = false) => {
+    // 等到最后选的那个等级存完：等的时候又换了等级，接着等新的那次（推荐接口按服务器上的等级出词）
+    const start = ++startRef.current;
+    // 之前的首页点的、还没存完的也要等
+    const saves = userId ? levelSavesFor(userId) : null;
+    for (let waiting = saves?.latest; waiting; waiting = saves?.latest) {
       try {
-        await savingLevel.current;
+        await waiting;
       } catch {
-        return; // 等级没存上：留在首页，提示已经显示出来
+        // 最后选的这次没存上：留在首页，提示已经显示出来。之后又点了别的等级就接着等那一次
+        if (saves?.latest === waiting || !saves?.latest) return;
+        continue;
       }
+      if (saves?.latest === waiting || !saves?.latest) break;
     }
+    // 等的时候开始了别的跳转、离开了首页，或者换了身份（别的标签页换了号）：不再跳
+    if (startRef.current !== start || !isIdentityCurrent(userId)) return;
     // 没取到（或还在取）到期列表时先去复习页：那里会重新取，有到期的先复习，没有再学新词。
     // 还在取的时候不能按「没有到期」直接去学新词，那会跳过到期的复习
-    router.push(hasDue || dueFailed || dueCount === null ? '/today-review' : '/word-learning-entrance');
+    const reviewFirst = firstWord ? hasDue : hasDue || dueFailed || dueCount === null;
+    router.push(reviewFirst ? '/today-review' : '/word-learning-entrance');
   };
 
   const devLinks = process.env.NODE_ENV !== 'production' && (
@@ -433,7 +590,7 @@ const HomeBody = () => {
                 )}
                 </div>
                 <button
-                  onClick={handleStartLearning}
+                  onClick={() => handleStartLearning()}
                   className="mt-4 w-full h-12 rounded-2xl bg-gradient-to-r from-indigo-600 to-violet-600 text-white text-base font-bold shadow-md shadow-indigo-500/20 active:scale-[0.99] transition-transform flex items-center justify-center gap-2"
                 >
                   {dueFailed
@@ -534,7 +691,7 @@ const HomeBody = () => {
                   <p className="text-sm text-rose-700 text-center" role="alert">Couldn&apos;t save your level. Check your connection and try again.</p>
                 )}
                 <button
-                  onClick={handleStartLearning}
+                  onClick={() => handleStartLearning(true)}
                   className="w-full h-12 rounded-2xl bg-gradient-to-r from-indigo-600 to-violet-600 text-white text-base font-bold shadow-md shadow-indigo-500/20 active:scale-[0.99] transition-transform flex items-center justify-center gap-2"
                 >
                   Start my first word <ArrowRight size={18} />

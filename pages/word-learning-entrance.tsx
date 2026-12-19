@@ -6,11 +6,14 @@ import { Battery, Signal, Wifi } from 'lucide-react';
 import { useRouter } from 'next/router';
 import { useComprehensiveTracking } from '@/hooks/useTimeTracking';
 import { authenticatedFetch, sendRecommendationFeedback } from '@/src/lib/authClient';
-import { useLearningContext } from '@/src/context/LearningContext';
+import { isIdentityCurrent, useLearningContext } from '@/src/context/LearningContext';
 import { guestDisplayName, isGuestId, safeGetItem } from '@/src/lib/guestIdentity';
 import { getLoginItem } from '@/src/lib/loginStore';
 import { reviewedToday, todayReviewKey, useLearningSession } from '@/src/context/LearningSessionContext';
 import { formatReviewTime } from '@/src/lib/reviewTime';
+import { fetchWord } from '@/src/lib/apiClient';
+import type { WordResponse } from '@/src/lib/types';
+import { isRealWordForm } from '@/src/lib/wordForm';
 
 const DEFAULT_WORD_ID = 1;
 // 有到期复习时选了「学新词」：当天不再问（记日期，和今日复习用同一个日期口径）
@@ -60,7 +63,7 @@ export default function Component() {
 function EntranceBody() {
   const { session: learningSession, hydrated: sessionHydrated, updateSession: updateLearningSession } = useLearningSession();
 
-  const [selectedOption, setSelectedOption] = useState(learningSession.vksLevel ?? '');
+  const [selectedOption, setSelectedOption] = useState('');
   const [pageStartTime] = useState(new Date());
   const [isSubmitting, setIsSubmitting] = useState(false);
   const [recommendationMessage, setRecommendationMessage] = useState<string | null>(null);
@@ -71,6 +74,9 @@ function EntranceBody() {
   const [caughtUp, setCaughtUp] = useState<{ nextReviewAt: string | null } | null>(null);
   // 推荐请求结束（拿到词、暂无任务或失败）以后才建学习会话：之前不知道问的是哪个词，会话会记到默认词上
   const [recommendationSettled, setRecommendationSettled] = useState(false);
+  // 取不到推荐（断网、超时、服务出错）：不再拿默认词「发生」顶上让人自评，给出重试
+  const [recommendationFailed, setRecommendationFailed] = useState(false);
+  const [recommendationRetry, setRecommendationRetry] = useState(0);
   // 学过的词数（有学习进度的词）；看板接口给的，取不到时不显示
   const [wordsStudied, setWordsStudied] = useState<number | null>(null);
   // 今天到期要复习的词数（今天已复习过的不算）；null = 还没取到
@@ -108,7 +114,8 @@ function EntranceBody() {
     wordId: targetWord?.id ?? DEFAULT_WORD_ID,
     moduleType: 'entrance',
     sessionType: 'learning',
-    ready: recommendationSettled && !caughtUp
+    // 取到了要问的词才建会话：取推荐失败时不给默认词记一节自评
+    ready: recommendationSettled && !caughtUp && Boolean(targetWord)
   });
 
   const { pageTracking, interactionTracking, trackEvent, updateConfig, endSession } = tracking;
@@ -116,15 +123,16 @@ function EntranceBody() {
   const { trackSelectionChange, trackButtonClick } = interactionTracking;
 
   // 自评是对页面上问的这个词的。只有会话里正是这个词时才预选它已有的档位；
-  // 推荐的词晚到、换掉了页面上的词时，之前的选择作废，要重新选
-  const askedWordId = targetWord?.id ?? DEFAULT_WORD_ID;
+  // 推荐的词晚到、换掉了页面上的词时，之前的选择作废，要重新选。词还没取到时没有要问的词（不拿 1 号词占位：
+  // 本机旧的学习位置恰好是 1 号词时会带出它的档位；取到词之前的选择也不算数）
+  const askedWordId = targetWord?.id ?? null;
   // 用户已经在这个词上手动选过：学习位置随后变了（服务器上的学习位置晚到）也不动这个选择，换了要问的词才重新预选
   const pickedForRef = useRef<number | null>(null);
   useEffect(() => {
     // 手选的是别的词（要问的词换过了）：那个选择对这个词不算
     if (pickedForRef.current !== null && pickedForRef.current !== askedWordId) pickedForRef.current = null;
-    if (pickedForRef.current === askedWordId) return;
-    setSelectedOption(learningSession.wordId === askedWordId ? learningSession.vksLevel ?? '' : '');
+    if (askedWordId !== null && pickedForRef.current === askedWordId) return;
+    setSelectedOption(askedWordId !== null && learningSession.wordId === askedWordId ? learningSession.vksLevel ?? '' : '');
   }, [askedWordId, learningSession.wordId, learningSession.vksLevel]);
 
   // 从推荐引擎获取本次学习的目标词。从看板点「开始」学新词时，看板已经拿到推荐并写进会话，
@@ -133,27 +141,57 @@ function EntranceBody() {
   useEffect(() => {
     // 本机的学习位置读出来以前不判断：还没读出时会话是空的，地址里带的 wordId 对不上，会白要一条新推荐（同 App）
     if (!userId || !router.isReady || !sessionHydrated) return;
-    if (passedWordId && learningSession.wordId === passedWordId && learningSession.word) {
+    // 已有的词形要是真的汉字词形：别的页面以前可能把没有字表的词的占位文字（Word）写进了学习位置
+    if (passedWordId && learningSession.wordId === passedWordId && isRealWordForm(learningSession.word)) {
       setTargetWord({ id: passedWordId, word: learningSession.word, recommendationId: learningSession.recommendationId ?? undefined });
       setRecommendationSettled(true);
       return;
     }
     let cancelled = false;
+    // 学习位置里只有词号、没有词形（另一台设备只写了词号）：问的还是这个词，按词号取它，不另要一条推荐（会换成别的词）
+    if (passedWordId && learningSession.wordId === passedWordId) {
+      const recommendationId = learningSession.recommendationId ?? undefined;
+      fetchWord(passedWordId)
+        .then((raw: WordResponse) => {
+          if (cancelled) return;
+          // 只认真的词形：没有字表的词，取词接口没有汉字，不能拿占位的英文当词问
+          const word = raw.hanzi || (raw.characters ?? []).map(c => c.character).join('');
+          if (isRealWordForm(word)) setTargetWord({ id: passedWordId, word, recommendationId });
+          else setRecommendationFailed(true);
+        })
+        .catch(() => {
+          if (!cancelled) setRecommendationFailed(true);
+        })
+        .finally(() => {
+          if (!cancelled) setRecommendationSettled(true);
+        });
+      return () => {
+        cancelled = true;
+      };
+    }
     // 这一页只问新词：有到期复习时推荐引擎默认先推复习，那是学过的词，不能当新词再自评一次
     const context = encodeURIComponent(JSON.stringify({ new_only: true }));
     authenticatedFetch(`/api/adaptive/recommendation/${userId}?context=${context}`, { cache: 'no-cache' })
       .then(resp => resp.json())
       .then(result => {
-        if (cancelled || !result.success || !result.data) return;
+        if (cancelled) return;
+        if (!result.success || !result.data) {
+          setRecommendationFailed(true);
+          return;
+        }
         const { word_id: wordId, word, recommendationId, type, next_review_at: nextReviewAt } = result.data;
-        if (wordId && word) {
+        // 词形要有汉字：推荐引擎不可用时的简化推荐以前会拿拼音当词形
+        if (wordId && isRealWordForm(word)) {
           setTargetWord({ id: wordId, word, recommendationId });
         } else if (type === 'all_caught_up') {
           setCaughtUp({ nextReviewAt: nextReviewAt ?? null });
+        } else {
+          setRecommendationFailed(true);
         }
       })
       .catch(() => {
-        /* 拉取失败时保持默认词，不阻塞流程 */
+        // 取不到就说取不到：以前退回默认的 1 号词，学习者会去学一个可能学过、也可能不是所选等级的词
+        if (!cancelled) setRecommendationFailed(true);
       })
       .finally(() => {
         if (!cancelled) setRecommendationSettled(true);
@@ -163,7 +201,7 @@ function EntranceBody() {
     };
     // 会话里的词只在进页时读一次：之后点「继续」写会话，不能因此重新取推荐
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [userId, router.isReady, passedWordId, sessionHydrated]);
+  }, [userId, router.isReady, passedWordId, sessionHydrated, recommendationRetry]);
 
   useEffect(() => {
     if (!userId) return;
@@ -224,7 +262,8 @@ function EntranceBody() {
 
   useEffect(() => {
     // 追踪器等推荐结果出来才建（见上），进页和「开始自评」要等它建好再记
-    if (!recommendationSettled) return;
+    // 真取到了要问的词才算开始自评（取不到、都学完了时不记；点 Try again 取到以后再记一次就是唯一的一次）
+    if (!recommendationSettled || !targetWord || caughtUp) return;
     trackPageEnter('word-learning-entrance');
     trackEvent('vks_test_start', 'entrance', {
       word: targetWord?.word ?? DEFAULT_WORD_NAME,
@@ -235,7 +274,7 @@ function EntranceBody() {
     return () => {
       trackPageLeave('word-learning-entrance');
     };
-  }, [trackEvent, trackPageEnter, trackPageLeave, userId, pageStartTime, recommendationSettled]);
+  }, [trackEvent, trackPageEnter, trackPageLeave, userId, pageStartTime, recommendationSettled, targetWord, caughtUp]);
 
   const handleOptionChange = (value: string) => {
     trackSelectionChange('vks-level', selectedOption, value);
@@ -264,11 +303,27 @@ function EntranceBody() {
     { value: 'E', module: 'exercise', text: 'I can use it in a sentence.', path: '/exercise', label: 'Practice' }
   ];
 
+  // 每次点「继续」记一个编号；开始别的跳转、离开这一页时编号作废，等完结束会话的旧操作就不再跳
+  const submitRef = useRef(0);
+  useEffect(() => {
+    const leave = () => {
+      submitRef.current += 1;
+    };
+    router.events.on('routeChangeStart', leave);
+    return () => {
+      router.events.off('routeChangeStart', leave);
+      leave();
+    };
+  }, [router.events]);
+
   const handleContinue = async () => {
     trackButtonClick('continue-button', 'CONTINUE', {
       selectedOption,
       timeToDecision: Date.now() - pageStartTime.getTime()
     });
+
+    // 还没取到要问的词（按钮本来就不可点，这里兜底）
+    if (!targetWord) return;
 
     if (!selectedOption) {
       trackEvent('validation_error', 'continue-button', {
@@ -286,6 +341,7 @@ function EntranceBody() {
 
     setIsSubmitting(true);
     setRecommendationError(null);
+    const submission = ++submitRef.current;
 
     // 学的是页面上问的那个词：进页时推荐引擎给的词，没拿到推荐时是默认词。
     // 入口模块由所选档位决定（与后端的 VKS→模块对照表相同），不再请求第二次推荐：
@@ -330,6 +386,8 @@ function EntranceBody() {
       });
 
       await endSession(true);
+      // 等结束会话的这段时间里离开了这一页（点了看板、复习，或者后退）、换了身份：不再把人拉回学习流程
+      if (submitRef.current !== submission || !isIdentityCurrent(userId)) return;
       trackNavigation('word-learning-entrance', resolvedModule.path);
       router.push(resolvedModule.path);
     } finally {
@@ -456,7 +514,7 @@ function EntranceBody() {
                       </div>
                       <div className="px-4 py-2 short:px-3 short:py-1.5 rounded-2xl bg-indigo-50 border border-indigo-100 shrink-0">
                         <span data-target-word className="text-3xl short:text-2xl font-extrabold text-slate-900 leading-none">
-                          {targetWord?.word ?? DEFAULT_WORD_NAME}
+                          {targetWord?.word ?? (recommendationFailed ? '—' : '…')}
                         </span>
                       </div>
                     </div>
@@ -497,6 +555,23 @@ function EntranceBody() {
                       })}
                     </RadioGroup>
 
+                    {recommendationFailed && !targetWord && (
+                      <p role="alert" className="mt-3 text-sm text-slate-700">
+                        Couldn’t load your next word. Check your connection.{' '}
+                        <button
+                          type="button"
+                          onClick={() => {
+                            setRecommendationFailed(false);
+                            setRecommendationSettled(false);
+                            setRecommendationRetry(n => n + 1);
+                          }}
+                          className="inline-block py-2 font-semibold text-indigo-700 underline underline-offset-2"
+                        >
+                          Try again
+                        </button>
+                      </p>
+                    )}
+
                     {recommendationError && (
                       <div className="mt-3 p-3 text-sm text-rose-700 bg-rose-50 rounded-xl border border-rose-100">
                         {recommendationError}
@@ -506,7 +581,7 @@ function EntranceBody() {
 
                   <Button
                     onClick={handleContinue}
-                    disabled={!selectedOption || isSubmitting}
+                    disabled={!selectedOption || isSubmitting || !targetWord}
                     className="w-full h-14 short:h-12 mt-4 short:mt-3 bg-gradient-to-r from-indigo-600 to-violet-600 hover:from-indigo-500 hover:to-violet-500 active:scale-[0.99] disabled:from-slate-200 disabled:to-slate-200 disabled:text-slate-500 disabled:opacity-100 shadow-md shadow-indigo-500/20 disabled:shadow-none text-white text-base font-bold tracking-wider rounded-2xl border-none transition-all duration-200"
                   >
                     {isSubmitting ? 'LOADING…' : 'CONTINUE'}

@@ -9,7 +9,7 @@ import { fetchWordExercises } from '@/src/lib/apiClient';
 import { authenticatedGet } from '@/src/lib/authClient';
 import type { ExerciseQuestionPayload } from '@/src/lib/types';
 import { useLearningContext } from '@/src/context/LearningContext';
-import { afterWordRoute, reviewedToday, todayReviewKey, useLearningSession, useStudyingMark } from '@/src/context/LearningSessionContext';
+import { afterWordRoute, reviewedToday, todayReviewKey, useFollowingAway, useLearningSession, useStudyingMark } from '@/src/context/LearningSessionContext';
 import { isSingleCharacter, useLearningNavigation, resolveModuleLabel } from '@/src/hooks/useLearningNavigation';
 import { useWordData } from '@/hooks/useWordData';
 import AudioPlayer from '@/components/AudioPlayer';
@@ -94,7 +94,10 @@ const Exercise = () => {
   useEffect(() => {
     if (currentQuestion?.type === 'fill_word') loadCharacterData(currentQuestion.correctAnswer).catch(() => undefined);
   }, [currentQuestion]);
+  // 取不到答案字的笔画数据、没法判手写：这一页先改用打字并说明原因（不改记在本机的选择，下次照旧手写）
+  const [writeUnavailable, setWriteUnavailable] = useState(false);
   const chooseFillMode = (mode: 'write' | 'type') => {
+    setWriteUnavailable(false);
     setFillMode(mode);
     try {
       localStorage.setItem('fill-input-mode', mode);
@@ -120,6 +123,20 @@ const Exercise = () => {
     if (showFeedback) feedbackRef.current?.scrollIntoView({ block: 'nearest', behavior: 'smooth' });
   }, [showFeedback]);
   const [questionIndex, setQuestionIndex] = useState(0);
+  // 换到下一题：收起这条说明，回到本机记住的方式（下一个字的笔画数据可能取得到）。
+  // 看题号不只看题目：最后再考的填字题用的是同一个题目对象
+  useEffect(() => {
+    if (!writeUnavailable) return;
+    setWriteUnavailable(false);
+    let saved: 'write' | 'type' = 'write';
+    try {
+      if (localStorage.getItem('fill-input-mode') === 'type') saved = 'type';
+    } catch {
+      /* 读不了就用默认的手写 */
+    }
+    setFillMode(saved);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [currentQuestion, questionIndex]);
   // 答错再练：选择题第一次选错先不揭晓，划掉选错的项再选一次（eliminated）；填字题揭晓后可以照着再写一遍
   // （copyMode）；第一次就答错的题在这一轮最后再考一次（repeatQueue，选项换顺序）。
   // 同一道题每交一次都记一条作答（attemptCount），复习日程只看第一次（后端 session_first_answers）
@@ -202,8 +219,20 @@ const Exercise = () => {
 
   // Need the full word data to render the detailed feedback (character breakdown, pinyin, etc)
   const { word } = useWordData({ initialWordId: wordId });
+  // 例句题答完显示这道题的那一句（答案填回题干），在这个词的例句里找到同一句就带上拼音和翻译
+  const answeredSentence = (() => {
+    if (currentQuestion?.type !== 'choose_word') return null;
+    const sentence = completeSentence(currentQuestion.question, currentQuestion.correctAnswer);
+    const plain = (text: string) => text.replace(/\s+/g, '');
+    return word?.examples?.find(example => plain(example.sentence) === plain(sentence))
+      ?? { sentence, pinyin: '', translation: '' };
+  })();
   // 题目显示出来了：登记「正在学」。没有学习词时练的是兜底的默认词，也算：服务器位置重试才到、又是另一个词时，
   // 不能把做到一半的练习换掉。切到后台久了也还算的：正在收尾、有作答没存上、这道题已经填了答案还没判（换词都会丢掉）
+  // 正被带去别处（见 useFollowingAway）：CHECK 先不能点
+  const followingAway = useFollowingAway(learningSession.wordId, 'exercise');
+  const followingAwayRef = useRef(followingAway);
+  followingAwayRef.current = followingAway;
   useStudyingMark(questionsReady ? wordId : null, () =>
     finishingRef.current || hasUnsavedAnswers()
     || (!showFeedback && (selectedOption !== '' || fillInAnswer.trim() !== '' || handStrokes.length > 0)));
@@ -301,7 +330,8 @@ const Exercise = () => {
       // 学的是 A，练习记录却记在 B 头上。如实报错，让用户重试或离开。
       setExerciseQuestions([]);
       setCurrentQuestion(null);
-      setError(message || 'Failed to load the exercises');
+      // 原始报错（状态码、超时）只记进事件，给学习者看的是能照着做的话
+      setError('Couldn’t load the exercises. Check your connection and tap Reload.');
     } finally {
       if (requestId === loadRequestRef.current) {
         setLoading(false);
@@ -418,6 +448,9 @@ const Exercise = () => {
   };
 
   const handleSubmit = async () => {
+    // 这一页正被带去别处（另一台设备换了词或步骤、跳转还没完成）：不收新作答。追踪器这时不建，作答会留在补发队列里，
+    // 跳走时随页面一起丢掉
+    if (followingAwayRef.current) return;
     // 上一次 CHECK 还在判分：连点不重复记。按身份和词判断：旧词还在等笔画数据时换到了新词，
     // 新词的 CHECK 不能被旧词卡住（旧词的结果回来时 stillHere() 不成立，会被丢掉）
     const key = ownerKey({ userId, wordId });
@@ -459,7 +492,8 @@ const Exercise = () => {
       const data = await loadCharacterData(currentQuestion.correctAnswer).catch(() => null);
       if (!stillHere()) return;
       if (!data) {
-        chooseFillMode('type');
+        setFillMode('type');
+        setWriteUnavailable(true);
         return;
       }
       handwriting = gradeHandwriting(handStrokes, data);
@@ -889,7 +923,8 @@ const Exercise = () => {
                 ← {previous ? previous.label : 'Back'}
               </Button>
               <h1 className="text-xl font-extrabold text-slate-900 tracking-tight pt-1 leading-none">
-                {isTestMode ? 'Test' : (isReviewMode ? 'Review' : 'Practice')}
+                {/* 从今日复习进来的走会话里的 reviewMode（地址里不带 mode=review），和右边的 Reviews 按钮一致 */}
+                {isTestMode ? 'Test' : (isReviewMode || learningSession.reviewMode ? 'Review' : 'Practice')}
               </h1>
               <Button
                 variant="ghost"
@@ -1040,6 +1075,9 @@ const Exercise = () => {
                         </span>
                       )}
                     </div>
+                    {!showFeedback && writeUnavailable && (
+                      <p className="text-sm text-rose-700 text-center" role="alert">Couldn’t check handwriting right now. Type the character instead.</p>
+                    )}
                     {!showFeedback && (
                       <Button variant="ghost" className="h-9 px-3.5 rounded-xl bg-indigo-50 border border-indigo-100 text-sm font-semibold text-indigo-700 hover:bg-indigo-100" onClick={() => chooseFillMode('write')}>
                         Write instead
@@ -1190,25 +1228,27 @@ const Exercise = () => {
                                    <StrokeOrderAnimation character={currentQuestion.correctAnswer} size={compactScreen ? 80 : 96} />
                                  </div>
                               </>
-                           ) : currentQuestion.type === 'choose_word' && word.examples?.[0] ? (
+                           ) : currentQuestion.type === 'choose_word' && answeredSentence ? (
+                              // 这道题的那一句（把答案填回题干），不是这个词的第一条例句
                               <>
                                  <p className="text-[14px] font-bold text-gray-800 leading-snug mb-1.5">
-                                   {word.examples[0].sentence}
+                                   {answeredSentence.sentence}
                                  </p>
-                                 {word.examples[0].pinyin && (
+                                 {answeredSentence.pinyin && (
                                    <p className="text-base font-medium text-gray-700 leading-snug tracking-wider mb-1.5">
-                                     {word.examples[0].pinyin}
+                                     {answeredSentence.pinyin}
                                    </p>
                                  )}
-                                 {word.examples[0].translation && (
+                                 {answeredSentence.translation && (
                                    <p className="text-base font-normal text-gray-500 leading-snug">
-                                     {word.examples[0].translation}
+                                     {answeredSentence.translation}
                                    </p>
                                  )}
                               </>
-                           ) : currentQuestion.type === 'collocation' && word.collocations?.[0] ? (
+                           ) : currentQuestion.type === 'collocation' ? (
+                              // 这道题的那条搭配和它的英文意思，不是这个词的第一条搭配
                               <p className="text-[14px] font-bold text-gray-800 leading-relaxed tracking-wide">
-                                 {word.collocations[0].collocation} {word.collocations[0].translation}
+                                 {completeSentence(currentQuestion.question, currentQuestion.correctAnswer)}{currentQuestion.gloss ? ` ${currentQuestion.gloss}` : ''}
                               </p>
                            ) : (
                              <p className="text-[14px] font-bold text-gray-800 leading-relaxed tracking-wide">
@@ -1275,7 +1315,7 @@ const Exercise = () => {
                 <div className="shrink-0 relative bg-slate-100/95 backdrop-blur-sm border-t border-slate-200/70 shadow-[0_-8px_16px_-12px_rgba(15,23,42,0.25)] pt-3 z-30 px-5 pb-[calc(env(safe-area-inset-bottom)+1rem)] short:pb-[calc(env(safe-area-inset-bottom)+0.75rem)]">
                   <Button 
                     onClick={handleSubmit}
-                    disabled={grading || (currentQuestion.type === 'fill_word' ? (fillMode === 'write' ? handStrokes.length === 0 : !fillInAnswer.trim()) : !selectedOption)}
+                    disabled={grading || followingAway || (currentQuestion.type === 'fill_word' ? (fillMode === 'write' ? handStrokes.length === 0 : !fillInAnswer.trim()) : !selectedOption)}
                     className="w-full h-12 rounded-2xl border-none shadow-md shadow-indigo-500/20 bg-gradient-to-r from-indigo-600 to-violet-600 hover:from-indigo-500 hover:to-violet-500 active:scale-[0.99] disabled:opacity-100 disabled:from-slate-200 disabled:to-slate-200 disabled:text-slate-500 disabled:shadow-none text-white font-bold tracking-wider text-base transition-all duration-200"
                   >
                     {grading ? 'CHECKING…' : 'CHECK'}

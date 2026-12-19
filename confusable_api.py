@@ -13,6 +13,7 @@ from sqlalchemy import text
 
 from api_errors import internal_error as _internal_error
 from user_data_isolation import AuthBackendUnavailable, get_current_user_from_request
+from datetime import datetime
 
 # 无 character 行的词，pinyin 列里混写了汉字，形如 '突然 tūrán'
 HANZI_PREFIX = re.compile(r'^([\u4e00-\u9fff]+)\s+(.+)$')
@@ -304,12 +305,18 @@ def register_confusable_apis(app, db, require_authentication, check_ownership, p
                 if not isinstance(is_correct, bool):
                     return jsonify({'success': False, 'error': '缺少必要参数'}), 400
                 user_answer = None
+                # 不带题号的旧调用也要等解锁：不然直接调接口就能在解锁前记进辨析统计（作答次数、正确率）
+                if (pair_unlocked is not None and not prior_attempt(current_user_id, attempt_id)
+                        and not pair_unlocked(current_user_id, row[1], row[2], row[3])):
+                    return jsonify({'success': False, 'code': 'CONTRAST_LOCKED', 'is_correct': is_correct,
+                                    'error': 'This check opens after you finish reviewing both words.'}), 403
 
             query = text("""
                 INSERT OR IGNORE INTO confusable_exercise_records
-                (user_id, pair_id, is_correct, response_time, question_index, question_version, user_answer, attempt_id)
+                (user_id, pair_id, is_correct, response_time, question_index, question_version, user_answer, attempt_id,
+                 created_at)
                 VALUES (:user_id, :pair_id, :is_correct, :response_time, :question_index, :question_version,
-                        :user_answer, :attempt_id)
+                        :user_answer, :attempt_id, :created_at)
             """)
 
             result = db.session.execute(query, {
@@ -321,6 +328,8 @@ def register_confusable_apis(app, db, require_authentication, check_ownership, p
                 'question_version': version,
                 'user_answer': user_answer,
                 'attempt_id': attempt_id,
+                # 原生 SQL 不走模型的默认值：不写的话作答时间一直是空的（与模型一样记 UTC）
+                'created_at': datetime.utcnow(),
             })
             if result.rowcount == 0 and attempt_id is not None:
                 # 这个作答编号已经记过：内容一致就是重试，返回当时的结果；不一致是冲突，不能报告保存成功

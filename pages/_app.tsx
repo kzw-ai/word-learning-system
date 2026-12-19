@@ -9,12 +9,15 @@ import { LearningSessionProvider } from '@/src/context/LearningSessionContext';
 import { FollowServerMove } from '@/src/hooks/useLearningNavigation';
 import { registerServiceWorker } from '@/src/lib/serviceWorker';
 import { useViewportHeight } from '@/src/hooks/useMobileOptimization';
+import { startInAppHistory } from '@/src/lib/inAppHistory';
 
 function MyApp({ Component, pageProps }: AppProps) {
   // 修复移动端视口高度问题
   useViewportHeight();
 
   useEffect(() => {
+    // 记下站内跳转新建的历史记录：之后的「返回」据此判断站内有没有上一页
+    startInAppHistory();
     // 注册 Service Worker
     registerServiceWorker({
       onSuccess: () => {

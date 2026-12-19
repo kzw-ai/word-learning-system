@@ -1,5 +1,6 @@
 import React, { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
+import Router from 'next/router';
 import {
   fetchUsers,
   getApiBaseUrl,
@@ -224,6 +225,16 @@ const mergeUser = (base: LearningUser | undefined, incoming: LearningUser): Lear
 const sortUsers = (users: LearningUser[]) =>
   users.slice().sort((a, b) => a.userId.localeCompare(b.userId));
 
+/** 回到前台时，距上次确认登录有效超过这么久就再校验一次 */
+const REVALIDATE_IN_FOREGROUND_MS = 10 * 60_000;
+/** 打开页面后这么久以内拿到「登录失效」直接退回访客；更晚的盖上提示（那时可能已经在作答） */
+const OPENING_CHECK_MS = 3_000;
+/** 在登录、注册页上：这里没有要保护的作答（浏览器自动填充还会被当成动过），登录失效照旧直接清，不盖提示 */
+const onSignInPage = () => /^\/(login|register)(\/|$)/.test(window.location.pathname);
+
+/** 算作学习者动过页面的事件：点、按键、触屏，以及只有 click、input 的辅助技术和输入法 */
+const TOUCH_EVENTS = ['pointerdown', 'touchstart', 'keydown', 'click', 'input'] as const;
+
 export const LearningProvider: React.FC<React.PropsWithChildren<{}>> = ({ children }) => {
   // 初始值必须与 SSR 一致（不读 localStorage），挂载后由下方 effect 加载存储值，
   // 否则老用户回访时首次客户端渲染与预渲染 HTML 不一致，触发水合错误
@@ -233,6 +244,67 @@ export const LearningProvider: React.FC<React.PropsWithChildren<{}>> = ({ childr
   const [availableUsers, setAvailableUsers] = useState<LearningUser[]>(DEFAULT_USERS);
   const [apiBaseUrl, setApiBaseUrlState] = useState<string>(() => getDefaultApiBaseUrl());
   const [usersLoading, setUsersLoading] = useState(false);
+
+  // 服务器明确说这个凭证失效了：清掉本机登录、退回访客。只处理被校验的那个凭证：
+  // 响应慢时用户可能已重新登录，旧凭证的「失效」不能把刚登录的新账号清掉
+  const dropExpiredLogin = useCallback((token: string) => {
+    if (getLoginItem('session_token') !== token) return;
+    clearLocalLogin();
+    // 和主动退出一样把 learningSystem.userId 也换回访客：开发期刷新会读它
+    const guestId = ensureGuestId();
+    safeSetItem(USER_STORAGE_KEY, guestId);
+    setUserIdState(guestId);
+  }, []);
+
+  // 最近一次明确确认有效的登录凭证和时间：打开时的校验、回到前台的校验共用（换了凭证就从头算）
+  const lastConfirmedRef = useRef<{ token: string; at: number } | null>(null);
+  // 回到前台时发现登录失效了（凭证还在本机、页面还是这个账号）：不就地换成访客。练习页可能有没存上的作答、
+  // 写了一半的答案，就地换身份会把它们清掉、离开确认也拦不住。盖一层提示，让学习者选重新登录还是以访客继续
+  const [expiredToken, setExpiredToken] = useState<string | null>(null);
+  const expiredTokenRef = useRef<string | null>(null);
+  expiredTokenRef.current = expiredToken;
+
+  // 页面一直开着（手机上几天不刷新很常见）：登录凭证可能在这期间过期、或在别的设备上退出了。打开时那次校验
+  // 通过以后不会再查，之后的请求都按访客认人，作答一直存不上、只提示检查网络。回到前台时隔一阵再校验一次
+  useEffect(() => {
+    let inFlight = false;
+    const onVisible = () => {
+      if (document.visibilityState !== 'visible' || inFlight || expiredTokenRef.current) return;
+      const token = getLoginItem('session_token');
+      const account = getLoginItem('user_id');
+      // 只校验本页正在用的这个登录：别的标签页换了号（本页盖着换号提示、等重新加载）时那是别人的凭证，
+      // 不能替它判失效、更不能就地改本页的身份
+      if (!token || !account || account !== userIdRef.current) return;
+      // 打开时、本页登录、别的标签页同一账号重新登录时都记下了确认时间。没记过的凭证（不知从何时起有效）就查
+      const last = lastConfirmedRef.current;
+      if (last && last.token === token && Date.now() - last.at < REVALIDATE_IN_FOREGROUND_MS) return;
+      inFlight = true;
+      authenticatedFetch('/api/auth/validate')
+        .then(r => (r.ok ? r.json() : null))
+        .then(result => {
+          // 没得到明确答复（断网、503）：保持现状，下次回到前台再查
+          if (!result || result.success !== true) return;
+          if (result.valid !== false) {
+            if (getLoginItem('session_token') === token) lastConfirmedRef.current = { token, at: Date.now() };
+            return;
+          }
+          // 校验期间重新登录、退出、换了号：结果不属于现在的登录
+          if (getLoginItem('session_token') !== token || getLoginItem('user_id') !== userIdRef.current) return;
+          if (onSignInPage()) {
+            dropExpiredLogin(token);
+            return;
+          }
+          closedByThisPageRef.current = false;
+          setExpiredToken(token);
+        })
+        .catch(() => undefined)
+        .finally(() => {
+          inFlight = false;
+        });
+    };
+    document.addEventListener('visibilitychange', onVisible);
+    return () => document.removeEventListener('visibilitychange', onVisible);
+  }, [dropExpiredLogin]);
 
   useEffect(() => {
     setUserIdState(readInitialUserId());
@@ -244,11 +316,20 @@ export const LearningProvider: React.FC<React.PropsWithChildren<{}>> = ({ childr
     let stopped = false;
     let validating = false;
     let failures = 0;
+    // 打开后多久以内拿到「失效」可以直接清：再晚，题目可能已经出来、学习者已经在作答了（第一次请求慢也一样）。
+    // 这几秒里学习者已经点过、按过键（可能已经选了答案、点了 CHECK）也不直接清，盖上提示
+    const openedAt = Date.now();
+    let touched = false;
+    const onTouch = () => {
+      touched = true;
+      TOUCH_EVENTS.forEach(type => window.removeEventListener(type, onTouch, true));
+    };
     let retryTimer: ReturnType<typeof setTimeout> | null = null;
     const stop = () => {
       stopped = true;
       if (retryTimer) clearTimeout(retryTimer);
       window.removeEventListener('online', validate);
+      TOUCH_EVENTS.forEach(type => window.removeEventListener(type, onTouch, true));
     };
     const retry = () => {
       if (stopped) return;
@@ -277,15 +358,21 @@ export const LearningProvider: React.FC<React.PropsWithChildren<{}>> = ({ childr
             return;
           }
           stop();
+          if (result.valid !== false && token && getLoginItem('session_token') === token) {
+            lastConfirmedRef.current = { token, at: Date.now() };
+          }
           // 只有服务器明确答复「这个凭证无效」才清：503、500 是服务器的问题，不是登录失效，
           // 这时清掉会把人无故退回访客。响应较慢时用户可能已重新登录：只处理被校验的那个凭证，
           // 否则旧凭证的「失效」会把刚登录的新账号清掉
-          if (result.valid === false && getLoginItem('session_token') === token) {
-            clearLocalLogin();
-            // 和主动退出一样把 learningSystem.userId 也换回访客：开发期刷新会读它
-            const guestId = ensureGuestId();
-            safeSetItem(USER_STORAGE_KEY, guestId);
-            setUserIdState(guestId);
+          if (result.valid === false && token) {
+            // 页面刚打开（几秒以内）、学习者还没动过就拿到答复：没有进行中的作答，直接清。答复来得晚（第一次请求慢、
+            // 或是隔了一阵的重试）、或者已经动过：学习者可能已经在作答，和回到前台发现失效一样盖上提示，不就地换身份
+            if ((onSignInPage() || (Date.now() - openedAt < OPENING_CHECK_MS && !touched)) && !expiredTokenRef.current) {
+              dropExpiredLogin(token);
+            } else if (getLoginItem('session_token') === token && getLoginItem('user_id') === userIdRef.current) {
+              if (!expiredTokenRef.current) closedByThisPageRef.current = false;
+              setExpiredToken(token);
+            }
           }
         })
         .catch(() => {
@@ -294,6 +381,10 @@ export const LearningProvider: React.FC<React.PropsWithChildren<{}>> = ({ childr
         });
     };
     if (token) {
+      // 先按「刚确认过」记下：打开时的校验正在查，回到前台不用再查一遍；校验明确有效时会再刷新这个时间
+      lastConfirmedRef.current = { token, at: Date.now() };
+      // passive：只记一下，不拦滚动
+      TOUCH_EVENTS.forEach(type => window.addEventListener(type, onTouch, { capture: true, passive: true }));
       window.addEventListener('online', validate);
       validate();
     }
@@ -326,7 +417,12 @@ export const LearningProvider: React.FC<React.PropsWithChildren<{}>> = ({ childr
       if (e.key !== null && e.key !== 'session_token' && e.key !== 'user_id') return;
       const token = getLoginItem('session_token');
       const account = getLoginItem('user_id');
+      // 别的标签页重新登录、退出了：失效的那个凭证已经不在，「登录已过期」的提示不再适用（同一账号重新登录，
+      // 这一页接着用新凭证保存；换了号或退出，下面盖上换号提示）
+      if (expiredTokenRef.current && token !== expiredTokenRef.current) setExpiredToken(null);
       const next = token && account ? account : ensureGuestId();
+      // 别的标签页刚登录（同一账号重新登录也是新凭证）：这个凭证刚被服务器确认过
+      if (token && account && lastConfirmedRef.current?.token !== token) lastConfirmedRef.current = { token, at: Date.now() };
       if (next === userIdRef.current) {
         // 换回了原来的身份（或只是同一账号重新登录）：这一页的状态仍然属于它
         setIdentityChange(null);
@@ -340,8 +436,12 @@ export const LearningProvider: React.FC<React.PropsWithChildren<{}>> = ({ childr
     window.addEventListener('storage', onStorage);
     return () => window.removeEventListener('storage', onStorage);
   }, []);
-  // 按「盖没盖上」而不是按 identityChange 本身：盖着时又换了一次号，不重新记焦点（否则记到的是 Reload 按钮）
-  const identityOverlayOpen = identityChange !== null;
+  // 按「盖没盖上」而不是按 identityChange 本身：盖着时又换了一次号，不重新记焦点（否则记到的是 Reload 按钮）。
+  // 「登录已过期」的提示用同一层
+  const identityOverlayOpen = identityChange !== null || expiredToken !== null;
+  const overlayOpenRef = useRef(false);
+  overlayOpenRef.current = identityOverlayOpen;
+  const overlayRef = useRef<HTMLDivElement>(null);
   useEffect(() => {
     if (!identityOverlayOpen) return;
     // 提示层之外的页面不能再点、不能再用键盘操作
@@ -371,6 +471,14 @@ export const LearningProvider: React.FC<React.PropsWithChildren<{}>> = ({ childr
       if (returnFocus instanceof HTMLElement && returnFocus.isConnected) returnFocus.focus();
     };
   }, [identityOverlayOpen]);
+  // 盖着的时候换了内容（「登录已过期」换成「别的标签页换了号」）：原来聚焦的按钮可能没了，焦点交给新的主按钮。
+  // 写在上面那个 effect 后面：盖上时它先记下原来的焦点、再聚焦主按钮，这里才不会抢先把焦点移进提示层
+  const showingIdentityChange = identityChange !== null;
+  useEffect(() => {
+    if (!identityOverlayOpen) return;
+    const active = document.activeElement;
+    if (!(active instanceof Node && overlayRef.current?.contains(active))) reloadButtonRef.current?.focus();
+  }, [identityOverlayOpen, showingIdentityChange]);
 
   // 页面从浏览器的往返缓存里恢复：离开时追踪器已经按「离开」结束了会话，期间别的标签页也可能换了账号，
   // 旧页面的状态都不可信，整页重新加载
@@ -419,10 +527,17 @@ export const LearningProvider: React.FC<React.PropsWithChildren<{}>> = ({ childr
       safeSetItem(USER_STORAGE_KEY, trimmed);
       // 本页自己登录、退出（在途时别的标签页换过号、提示层已经盖上）：换成的正是共用凭证此刻代表的身份，
       // 本页和共用凭证又对上了，提示层收起，不用再点 Reload
+      // 本页刚登录：这个凭证刚被服务器确认过
+      const currentToken = getLoginItem('session_token');
+      if (currentToken && getLoginItem('user_id') === trimmed && lastConfirmedRef.current?.token !== currentToken) {
+        lastConfirmedRef.current = { token: currentToken, at: Date.now() };
+      }
       if (storedIdentity() === trimmed) {
-        // 提示层没盖着时这个标记不起作用：别的标签页下次换号盖上时（onStorage 里）会先复位
-        closedByThisPageRef.current = true;
+        // 只在提示层盖着、要由本页收起时才记（没盖着时记了会残留到下一次盖上）
+        if (overlayOpenRef.current) closedByThisPageRef.current = true;
         setIdentityChange(null);
+        // 本页重新登录、退出了：失效的那个凭证已经不在（本页自己写存储收不到 storage 事件）
+        if (expiredTokenRef.current && getLoginItem('session_token') !== expiredTokenRef.current) setExpiredToken(null);
       }
     }
   }, [updateAvailableUsers]);
@@ -449,6 +564,31 @@ export const LearningProvider: React.FC<React.PropsWithChildren<{}>> = ({ childr
     setUserId(ensureGuestId());
     return true;
   }, [setUserId]);
+
+  // 「登录已过期」提示的两个选择。以访客继续：清掉失效的登录、换成访客（这一页没存上的作答随之放弃）
+  const continueAsGuest = useCallback(() => {
+    const token = expiredTokenRef.current;
+    setExpiredToken(null);
+    if (token) dropExpiredLogin(token);
+  }, [dropExpiredLogin]);
+  // 重新登录：先去登录页（练习页有没存上的作答时会先问要不要离开；选留下就还盖着这层提示），
+  // 到了登录页再清掉失效的登录。先清的话这一页马上按访客重建，来不及问
+  // 跳转进行中两个按钮都不能点（连点、或改点以访客继续，都会和还在进行的跳转交错）
+  const [signingInAgain, setSigningInAgain] = useState(false);
+  const signInAgain = useCallback(() => {
+    const token = expiredTokenRef.current;
+    setSigningInAgain(true);
+    Router.push('/login')
+      .then(moved => {
+        // 没跳成（练习页上选了留下）：还盖着提示，接着选。跳成了、提示也还是那一次的：收起，不还焦点（已经换了页）
+        if (!moved || expiredTokenRef.current !== token) return;
+        closedByThisPageRef.current = true;
+        setExpiredToken(null);
+        if (token) dropExpiredLogin(token);
+      })
+      .catch(() => undefined)
+      .finally(() => setSigningInAgain(false));
+  }, [dropExpiredLogin]);
 
   const setApiBaseUrl = useCallback((url: string) => {
     const trimmed = url.trim();
@@ -521,38 +661,68 @@ export const LearningProvider: React.FC<React.PropsWithChildren<{}>> = ({ childr
   return (
     <LearningContext.Provider value={value}>
       {children}
-      {identityChange && typeof document !== 'undefined' && createPortal(
+      {(identityChange || expiredToken) && typeof document !== 'undefined' && createPortal(
         <div
           role="alertdialog"
           data-no-swipe=""
           aria-modal="true"
           aria-labelledby="identity-change-title"
           aria-describedby="identity-change-body"
-          // 能纵向滚动、白框 my-auto：空间够时居中，横屏或放大字号放不下时从顶上开始、能滚到 Reload
+          ref={overlayRef}
+          // 能纵向滚动、白框 my-auto：空间够时居中，横屏或放大字号放不下时从顶上开始、能滚到按钮
           className="fixed inset-0 z-[1000] flex flex-col items-center overflow-y-auto bg-slate-900/40 px-4 pt-[max(1rem,env(safe-area-inset-top))] pb-[max(1rem,env(safe-area-inset-bottom))]"
         >
-          <div className="my-auto w-full max-w-[360px] shrink-0 rounded-2xl bg-white p-5 shadow-xl space-y-3 text-center">
-            <h2 id="identity-change-title" className="text-lg font-bold text-slate-900">
-              {identityChange.signedIn
-                ? identityChange.username
-                  ? <>Signed in as <span className="break-all">{identityChange.username}</span> in another tab</>
-                  : 'Signed in to another account in another tab'
-                : 'Signed out in another tab'}
-            </h2>
-            <p id="identity-change-body" className="text-sm text-slate-600">
-              {identityChange.signedIn
-                ? 'Reload this page to continue with that account.'
-                : 'Reload this page to continue as a guest.'}
-            </p>
-            <button
-              ref={reloadButtonRef}
-              type="button"
-              onClick={() => window.location.reload()}
-              className="w-full h-11 rounded-xl text-white font-bold text-sm bg-gradient-to-r from-indigo-600 to-violet-600 hover:from-indigo-500 hover:to-violet-500"
-            >
-              Reload page
-            </button>
-          </div>
+          {identityChange ? (
+            <div className="my-auto w-full max-w-[360px] shrink-0 rounded-2xl bg-white p-5 shadow-xl space-y-3 text-center">
+              <h2 id="identity-change-title" className="text-lg font-bold text-slate-900">
+                {identityChange.signedIn
+                  ? identityChange.username
+                    ? <>Signed in as <span className="break-all">{identityChange.username}</span> in another tab</>
+                    : 'Signed in to another account in another tab'
+                  : 'Signed out in another tab'}
+              </h2>
+              <p id="identity-change-body" className="text-sm text-slate-600">
+                {identityChange.signedIn
+                  ? 'Reload this page to continue with that account.'
+                  : 'Reload this page to continue as a guest.'}
+              </p>
+              <button
+                ref={reloadButtonRef}
+                type="button"
+                onClick={() => window.location.reload()}
+                className="w-full h-11 rounded-xl text-white font-bold text-sm bg-gradient-to-r from-indigo-600 to-violet-600 hover:from-indigo-500 hover:to-violet-500"
+              >
+                Reload page
+              </button>
+            </div>
+          ) : (
+            <div className="my-auto w-full max-w-[360px] shrink-0 rounded-2xl bg-white p-5 shadow-xl space-y-3 text-center">
+              <h2 id="identity-change-title" className="text-lg font-bold text-slate-900">
+                Your sign-in has expired
+              </h2>
+              <p id="identity-change-body" className="text-sm text-slate-600">
+                Sign in again to keep saving your progress to your account. Either way, anything on this page that
+                hasn’t been saved yet will be lost.
+              </p>
+              <button
+                ref={reloadButtonRef}
+                type="button"
+                disabled={signingInAgain}
+                onClick={signInAgain}
+                className="w-full h-11 rounded-xl text-white font-bold text-sm bg-gradient-to-r from-indigo-600 to-violet-600 hover:from-indigo-500 hover:to-violet-500"
+              >
+                Sign in again
+              </button>
+              <button
+                type="button"
+                disabled={signingInAgain}
+                onClick={continueAsGuest}
+                className="w-full h-11 rounded-xl border border-slate-200 bg-white text-slate-700 font-semibold text-sm hover:bg-slate-50"
+              >
+                Continue as a guest
+              </button>
+            </div>
+          )}
         </div>,
         document.body
       )}

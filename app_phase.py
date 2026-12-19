@@ -1943,8 +1943,17 @@ def save_hsk_level(user_id, current_user_id=None, **kwargs):
     try:
         profile = UserProfile.query.filter_by(user_id=user_id).first()
         if not profile:
-            profile = UserProfile(user_id=user_id)
-            db.session.add(profile)
+            # 新访客第一次选等级时，保存学习位置的请求可能同时在建档（两边都查到没有档案）：
+            # 撞上唯一约束说明别的请求刚建好，回滚后改它建的那一行（同 save_learning_state）
+            try:
+                db.session.add(UserProfile(user_id=user_id, hsk_level=level))
+                db.session.commit()
+                return jsonify({'success': True, 'data': {'hskLevel': level}})
+            except IntegrityError:
+                db.session.rollback()
+                profile = UserProfile.query.filter_by(user_id=user_id).first()
+                if profile is None:
+                    raise
         profile.hsk_level = level
         db.session.commit()
         return jsonify({'success': True, 'data': {'hskLevel': level}})
@@ -2407,21 +2416,35 @@ def get_simple_recommendation(user_id, context):
     """简化版推荐（当推荐引擎不可用时）：选一个用户还没学过的词"""
     studied = db.session.query(UserProgress.word_id).filter_by(user_id=user_id)
     has_materials = db.session.query(Example.word_id)
+    # 只推有汉字（character 行）的词，同推荐引擎：没有的拼不出词形，自评页没法问，也出不了题
+    has_chars = db.session.query(Character.word_id)
     word = (
-        Word.query.filter(Word.id.in_(has_materials), ~Word.id.in_(studied), Word.hsk_level == user_hsk_level(user_id))
+        Word.query.filter(Word.id.in_(has_materials), Word.id.in_(has_chars), ~Word.id.in_(studied),
+                          Word.hsk_level == user_hsk_level(user_id))
         .order_by(Word.freq_rank, Word.id).first()
-        or Word.query.filter(Word.id.in_(has_materials), ~Word.id.in_(studied)).order_by(Word.id).first()
-        or Word.query.filter(Word.id.in_(has_materials)).order_by(Word.id).first()
-        or Word.query.order_by(Word.id).first()
+        or Word.query.filter(Word.id.in_(has_materials), Word.id.in_(has_chars), ~Word.id.in_(studied)).order_by(Word.id).first()
+        or Word.query.filter(Word.id.in_(has_materials), Word.id.in_(has_chars)).order_by(Word.id).first()
+        or Word.query.filter(Word.id.in_(has_chars)).order_by(Word.id).first()
     )
+    if word is None:
+        # 一个能学的词都没有（词库不全）：如实说没有，同推荐引擎的 all_caught_up，不编一个词号出来
+        return {
+            'type': 'all_caught_up',
+            'priority': 'low',
+            'word_id': None,
+            'word': None,
+            'reason': 'There are no new words to learn right now',
+            'next_review_at': None,
+            'algorithm_version': 'simple_1.0'
+        }
     vks_modules = {'A': 'character', 'B': 'word', 'C': 'collocation', 'D': 'sentence', 'E': 'exercise'}
     vks_level = context.get('vks_level') if context else None
-    hanzi = get_word_hanzi(word.id) if word else None
+    hanzi = get_word_hanzi(word.id)
     return {
         'type': 'simple_recommendation',
         'priority': 'medium',
-        'word_id': word.id if word else 1,
-        'word': hanzi or (word.pinyin if word else '发生'),
+        'word_id': word.id,
+        'word': hanzi or word.pinyin,
         'reason': 'Keep going with a new word',
         'recommended_module': vks_modules.get(vks_level, 'word'),
         'confidence': 0.5,
@@ -2497,8 +2520,8 @@ def generate_dashboard_data(user_id, time_range, tz_offset_minutes=0):
         cursor.execute(f"""
             SELECT 
                 COUNT(*) as total_sessions,
-                SUM(duration_seconds) as total_time,
-                AVG(duration_seconds) as avg_session_time,
+                SUM(COALESCE(active_time_seconds, duration_seconds)) as total_time,
+                AVG(COALESCE(active_time_seconds, duration_seconds)) as avg_session_time,
                 COUNT(CASE WHEN completed = 1 THEN 1 END) as completed_sessions
             FROM learning_session
             WHERE user_id = ? AND start_time >= {date_filter}
@@ -2537,7 +2560,7 @@ def generate_dashboard_data(user_id, time_range, tz_offset_minutes=0):
         cursor.execute("""
             SELECT 
                 DATE(start_time, ?) as date,
-                SUM(duration_seconds) as daily_time,
+                SUM(COALESCE(active_time_seconds, duration_seconds)) as daily_time,
                 COUNT(*) as daily_sessions
             FROM learning_session
             WHERE user_id = ? AND start_time >= datetime('now', '-7 days')
@@ -2547,12 +2570,13 @@ def generate_dashboard_data(user_id, time_range, tz_offset_minutes=0):
         
         daily_stats = cursor.fetchall()
         
+        # 学习时长用有效时长（切到后台、停着不动的时间不算，追踪器单独记了）；早期会话没有这一列时退回总时长。
         # 今日统计。学过的词不算 VKS 自评页的会话：自评页曾经一律记在默认的 1 号词上，
         # 学一个新词会多算一个「发生」
         cursor.execute("""
             SELECT 
                 COUNT(*) as sessions,
-                SUM(duration_seconds) as study_time,
+                SUM(COALESCE(active_time_seconds, duration_seconds)) as study_time,
                 COUNT(DISTINCT CASE WHEN module_type != 'entrance' THEN word_id END) as words_studied
             FROM learning_session
             WHERE user_id = ? AND DATE(start_time, ?) = DATE('now', ?)
@@ -3537,9 +3561,11 @@ def initialize_database():
             except Exception as e:
                 print(f"⚠️  论文词库发音音频补入失败: {str(e)}")
 
-            # 检查是否有测试数据。只查一定存在的 id 列：某个新加的列没补上时（见 ensure_user_profile_columns），
+            # 空库灌测试数据（10 个假用户和学习记录）只在明确要的时候做（SEED_TEST_DATA=1，本地开发用）：
+            # 以前只要用户表是空的就灌，线上哪天清空了访客档案，一重启库里就混进假数据。
+            # 只查一定存在的 id 列：某个新加的列没补上时（见 ensure_user_profile_columns），
             # 整个实体的 count() 会带上那一列而报错，连带跳过后面的推荐引擎初始化
-            if db.session.query(UserProfile.id).first() is None:
+            if os.environ.get('SEED_TEST_DATA') == '1' and db.session.query(UserProfile.id).first() is None:
                 print("📊 生成测试数据...")
                 try:
                     import sys

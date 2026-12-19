@@ -403,7 +403,13 @@ export class TimeTracker {
       eventCount: this.events.length
     });
     this.endKeepalive = keepalive;
-    this.ending = this.postEnd(this.endBody, keepalive)
+    const endBody = this.endBody;
+    // 建会话的请求还在路上（页面一打开就翻走、单字词转页）：等它落库再结束，否则结束请求可能先到，
+    // 后端查不到会话回 404，随后建成的会话永远没有结束时间。页面要关了（keepalive）不能等，照旧马上发
+    const posting = keepalive
+      ? this.postEnd(endBody, true)
+      : this.sessionStarted.catch(() => false).then(() => this.postEnd(endBody, this.endKeepalive));
+    this.ending = posting
       .catch(error => {
         console.error('❌ Failed to end session:', error);
         return false;
@@ -423,8 +429,10 @@ export class TimeTracker {
         }
         return true;
       });
-    // 剩下的事件另外发，不等它：它挂住时练习页收尾会一直停在 SAVING
-    void this.sendBatchEvents({ keepalive });
+    // 剩下的事件另外发，不等它：它挂住时练习页收尾会一直停在 SAVING。同样要等会话建好（事件接口也认会话），
+    // 页面要关了（keepalive）就马上发
+    if (keepalive) void this.sendBatchEvents({ keepalive: true });
+    else void this.sessionStarted.catch(() => false).then(() => this.sendBatchEvents());
     return this.ending;
   }
 
@@ -449,6 +457,11 @@ export class TimeTracker {
   }
 
   private async sendBatchEvents({ keepalive = false }: { keepalive?: boolean } = {}) {
+    // 身份还没定（停用）时不上报：没有身份的请求只会失败、退回队列，每 30 秒重来一次
+    if (this.disabled) {
+      this.events = [];
+      return;
+    }
     if (this.events.length === 0) return;
 
     const eventsToSend = [...this.events];

@@ -1,4 +1,4 @@
-import React, { useState } from 'react';
+import React, { useEffect, useState } from 'react';
 import { useRouter } from 'next/router';
 import { Button } from "@/components/ui/button";
 import { Label } from "@/components/ui/label";
@@ -20,6 +20,14 @@ const Register = () => {
   const [success, setSuccess] = useState(false);
   // 账号建好了，但访客的学习记录没并进去（后端只在注册时并一次）：记录还在这个浏览器的访客身份下，退出账号就回到它
   const [guestKept, setGuestKept] = useState(false);
+  // 注册成功后 3 秒自动去登录页。访客记录没并进去时不跳：留时间看清说明（同 App）。
+  // 定时器跟着成功页走：先点了 Sign in now、或已离开这一页（包括请求还没回来就离开）都不会再把人拉回登录页
+  useEffect(() => {
+    if (!success || guestKept) return;
+    const timer = setTimeout(() => router.push('/login'), 3000);
+    return () => clearTimeout(timer);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [success, guestKept]);
 
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -60,12 +68,6 @@ const Register = () => {
         const mergeFailed = result.data?.guest_merge === 'failed';
         setGuestKept(mergeFailed);
         setSuccess(true);
-        // 3秒后自动跳转到登录页。访客记录没并进去时不跳：留时间看清说明（同 App）
-        if (!mergeFailed) {
-          setTimeout(() => {
-            router.push('/login');
-          }, 3000);
-        }
       } else {
         setError(result.error || 'Sign-up failed');
       }

@@ -10,18 +10,20 @@ import { useSlideIn, useSwipeNavigation } from "@/src/hooks/useSwipeNavigation";
 import SwipeHint from "@/components/learning/SwipeHint";
 import { useLearningContext } from "@/src/context/LearningContext";
 import { useComprehensiveTracking } from "@/hooks/useTimeTracking";
+import { isRealWordForm } from '@/src/lib/wordForm';
 
 export default function Component() {
   const { session: learningSession, hydrated: sessionHydrated, restored: sessionRestored, serverStateLoaded, updateSession: updateLearningSession } =
     useLearningSession();
-  const { word, loading, error } = useWordData({
+  const { word, loading, error, refresh: reloadWord } = useWordData({
     initialWordId: learningSession.wordId ?? undefined,
   });
   // 单字词跳过字页（字页和词页内容一样）。只看学习位置里的那个词：学习位置刚恢复成另一个词的那一帧，
   // 取回的还是上一个词，不能按它判断
   const singleChar = Boolean(word && word.id === learningSession.wordId && isSingleCharacter(word));
   // 词显示出来了、就是学习位置里的那个（单字词要转去词页，不算在这里学）：登记「正在学」
-  useStudyingMark(word && word.id === learningSession.wordId && !singleChar ? word.id : null);
+  // 没有学习位置时页面显示默认的 1 号词，也算在学它（同练习页）
+  useStudyingMark(word && word.id === (learningSession.wordId ?? 1) && !singleChar ? word.id : null);
   const { previous, next, goTo } = useLearningNavigation("character", { skipCharacter: singleChar });
   const { userId } = useLearningContext();
   const router = useRouter();
@@ -35,7 +37,8 @@ export default function Component() {
     initialLevel: learningSession.vksLevel ?? undefined,
     recommendationId: learningSession.recommendationId ?? undefined,
     // 等服务器状态恢复完再建会话：档位与推荐可能来自另一台设备
-    ready: sessionHydrated && sessionRestored
+    // 还要等词取到：取不到（出错）不建会话；单字词马上转去词页，不在字页多记一条极短的会话
+    ready: sessionHydrated && sessionRestored && Boolean(word) && word?.id === (learningSession.wordId ?? 1) && !singleChar
   });
   const { pageTracking, interactionTracking, trackEvent } = tracking;
 
@@ -54,9 +57,10 @@ export default function Component() {
     updateLearningSession({ module: "character" });
   }, [sessionHydrated, serverStateLoaded, learningSession.wordId, word?.id, singleChar, updateLearningSession]);
 
-  // 只给学习位置里的那个词补写词形：换了身份或位置以后，旧请求取回的词、兜底的默认词都不能写进学习位置
+  // 只给学习位置里的那个词补写词形：换了身份或位置以后，旧请求取回的词、兜底的默认词都不能写进学习位置；
+  // 没有汉字的占位词形（没有字表的词）也不写
   useEffect(() => {
-    if (serverStateLoaded && word && learningSession.wordId === word.id) {
+    if (serverStateLoaded && word && learningSession.wordId === word.id && isRealWordForm(word.hanzi)) {
       updateLearningSession({ wordId: word.id, word: word.hanzi });
     }
   }, [serverStateLoaded, word, learningSession.wordId, updateLearningSession]);
@@ -104,8 +108,15 @@ export default function Component() {
 
     if (error || !word) {
       return (
-        <div className="flex-1 p-3 flex flex-col justify-center items-center text-red-500 text-sm text-center">
-          Couldn't load the characters. Please try again later.
+        <div className="flex-1 p-3 flex flex-col justify-center items-center text-sm text-center gap-3">
+          <p className="text-red-600" role="alert">Couldn't load the characters. Check your connection and try again.</p>
+          <button
+            type="button"
+            onClick={reloadWord}
+            className="h-9 px-4 rounded-xl bg-white border border-slate-200 shadow-sm text-indigo-700 text-sm font-semibold hover:bg-indigo-50"
+          >
+            Try again
+          </button>
         </div>
       );
     }

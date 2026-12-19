@@ -49,7 +49,7 @@ interface DashboardData {
   weaknesses: string[];
 }
 
-const LearningDashboard = () => {
+const LearningDashboardBody = () => {
   const router = useRouter();
   const { userId } = useLearningContext();
   const { updateSession } = useLearningSession();
@@ -392,6 +392,12 @@ const LearningDashboard = () => {
       </div>
     </div>
   );
+};
+
+// 身份变了（退出、别处登录失效退回访客）整页按新身份重建：旧身份迟到的统计和推荐不会留在新身份的看板上（同首页、自评页）
+const LearningDashboard = () => {
+  const { userId } = useLearningContext();
+  return <LearningDashboardBody key={userId || 'pending'} />;
 };
 
 export default LearningDashboard;
