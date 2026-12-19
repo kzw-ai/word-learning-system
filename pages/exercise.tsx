@@ -16,6 +16,7 @@ import AudioPlayer from '@/components/AudioPlayer';
 import StepProgress from '@/components/learning/StepProgress';
 import { completeSentence, parseFillHint } from '@/src/lib/fillHint';
 import { gradeHandwriting, loadCharacterData, type Stroke } from '@/src/lib/handwriting';
+import { activeNow } from '@/src/lib/activeClock';
 import type { ExerciseData } from '@/utils/timeTracker';
 import HandwritingPad, { HandwritingThumb } from '@/components/learning/HandwritingPad';
 import StrokeOrderAnimation from '@/components/learning/StrokeOrderAnimation';
@@ -268,6 +269,8 @@ const Exercise = () => {
     submitAnswer,
     recordHesitation,
     hesitationCount,
+    getActiveSeconds,
+    excludeSince,
     startTime: questionStartTime
   } = exerciseTimer;
 
@@ -483,6 +486,10 @@ const Exercise = () => {
     if (!hasAnswer) {
       return;
     }
+    // 用时在点 CHECK 这一刻定下：手写判分要等笔画数据，等的时候切到后台也不算进这道题
+    const endTime = new Date();
+    const activeSeconds = getActiveSeconds();
+    const waitFrom = activeNow();
     // 填字题的 options 放的是另一种也对的写法（如「师傅 / 师父」的「父」，见 学习资料制作/工具/step7_build.py 的 ALSO_CORRECT）
     const alsoCorrect = currentQuestion.type === 'fill_word' ? currentQuestion.options ?? [] : [];
     // 手写：按笔画和答案字的标准笔画配对判分（不限笔顺）；没对上时再和也算对的字比。取不到答案字的笔画数据时改用打字
@@ -492,6 +499,8 @@ const Exercise = () => {
       const data = await loadCharacterData(currentQuestion.correctAnswer).catch(() => null);
       if (!stillHere()) return;
       if (!data) {
+        // 改打字，这道题接着计时：等笔画数据（最长 20 秒）的这段不算进用时
+        excludeSince(waitFrom);
         setFillMode('type');
         setWriteUnavailable(true);
         return;
@@ -514,7 +523,6 @@ const Exercise = () => {
     });
 
     submitAnswer();
-    const endTime = new Date();
     const currentHesitations = hesitationCount;
     
     // 根据题目类型判断答案是否正确
@@ -570,6 +578,7 @@ const Exercise = () => {
       isCorrect: correct,
       startTime: questionStartTime,
       endTime,
+      responseTimeSeconds: activeSeconds,
       hesitationCount: currentHesitations,
       confidenceLevel,
       attemptCount,
@@ -593,7 +602,7 @@ const Exercise = () => {
     });
     pendingRecordRef.current = recordTask;
     const question = currentQuestion;
-    const responseTime = (endTime.getTime() - questionStartTime.getTime()) / 1000;
+    const responseTime = activeSeconds;
     return {
       saved: recordTask.then(() => {
         // 存的时候换了人或词、离开了页面：事件也别记进新会话
