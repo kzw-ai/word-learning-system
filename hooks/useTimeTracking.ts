@@ -5,6 +5,7 @@
 
 import { useEffect, useRef, useState, useCallback, useMemo } from 'react';
 import { TimeTracker, TimeTrackingConfig, ExerciseData } from '@/utils/timeTracker';
+import { activeNow } from '@/src/lib/activeClock';
 import { useFollowingAway } from '@/src/context/LearningSessionContext';
 
 export interface UseTimeTrackingReturn {
@@ -167,6 +168,8 @@ export interface UseExerciseTimerReturn {
   submitAnswer: () => void;
   recordHesitation: () => void;
   getResponseTime: () => number;
+  getActiveSeconds: () => number;
+  excludeSince: (mark: number) => void;
   hesitationCount: number;
   isAnswered: boolean;
   startTime: Date | null;
@@ -183,8 +186,12 @@ export const useExerciseTimer = (): UseExerciseTimerReturn => {
   // 不用每 100 毫秒累加的计时状态：那会让用这个 hook 的整页每秒重渲染 10 次，
   // 页面上依赖追踪函数的 effect 跟着反复执行（线上练习页每秒多写 20 到 30 条进出页面事件）。
   // 当前用时由开始时间现算
+  // 这道题开始时前台时钟的读数：用时只算页面在前台的时间（见 activeClock）。开始时间本身照实记（作答记录里的
+  // 开始、结束时间是钟点，分析行为时间线要用）
+  const activeStartRef = useRef<number | null>(null);
   const startTimer = useCallback(() => {
     const now = new Date();
+    activeStartRef.current = activeNow();
     setStartTime(now);
     setEndTime(null);
     setHesitationCount(0);
@@ -210,6 +217,15 @@ export const useExerciseTimer = (): UseExerciseTimerReturn => {
     return 0;
   }, [startTime, endTime]);
 
+  /** 从这道题开始到现在，页面在前台的秒数。交卷那一刻（判分要等之前）就读，作答记录和事件都用这个数 */
+  const getActiveSeconds = useCallback((): number =>
+    activeStartRef.current === null ? 0 : Math.max(0, (activeNow() - activeStartRef.current) / 1000), []);
+
+  /** 从前台读数 mark 到现在这段不算进这道题的用时（等判分、等数据的时间） */
+  const excludeSince = useCallback((mark: number) => {
+    if (activeStartRef.current !== null) activeStartRef.current += Math.max(0, activeNow() - mark);
+  }, []);
+
   const getCurrentTimer = useCallback((): number => {
     if (!startTime) return 0;
     const end = endTime ?? new Date();
@@ -221,6 +237,8 @@ export const useExerciseTimer = (): UseExerciseTimerReturn => {
     submitAnswer,
     recordHesitation,
     getResponseTime,
+    getActiveSeconds,
+    excludeSince,
     hesitationCount,
     isAnswered,
     startTime,

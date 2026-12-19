@@ -51,6 +51,10 @@ export interface LearningEvent {
   pageUrl?: string;
 }
 
+/** 这道题的用时（秒）：给了只算前台时间的用时就用它 */
+const responseSeconds = (data: ExerciseData): number =>
+  Math.max(0, data.responseTimeSeconds ?? (data.endTime.getTime() - data.startTime.getTime()) / 1000);
+
 export interface ExerciseData {
   questionId: string;
   questionType: string;
@@ -60,6 +64,8 @@ export interface ExerciseData {
   isCorrect: boolean;
   startTime: Date;
   endTime: Date;
+  /** 用时（秒），只算页面在前台的时间；没给时按结束减开始 */
+  responseTimeSeconds?: number;
   hesitationCount?: number;
   confidenceLevel?: number;
   /** 同一道题的第几次作答（答错后再选、照着再写、一轮最后再考都算再一次）；复习日程只看第一次 */
@@ -285,7 +291,7 @@ export class TimeTracker {
           isCorrect: exerciseData.isCorrect,
           startTime: exerciseData.startTime.toISOString(),
           endTime: exerciseData.endTime.toISOString(),
-          responseTimeSeconds: (exerciseData.endTime.getTime() - exerciseData.startTime.getTime()) / 1000,
+          responseTimeSeconds: responseSeconds(exerciseData),
           hesitationCount: exerciseData.hesitationCount || 0,
           confidenceLevel: exerciseData.confidenceLevel,
           attemptCount: exerciseData.attemptCount ?? 1,
@@ -300,7 +306,7 @@ export class TimeTracker {
         this.trackEvent('exercise_recorded', 'exercise', {
           questionId: exerciseData.questionId,
           isCorrect: exerciseData.isCorrect,
-          responseTime: (exerciseData.endTime.getTime() - exerciseData.startTime.getTime()) / 1000
+          responseTime: responseSeconds(exerciseData)
         });
         return true;
       }

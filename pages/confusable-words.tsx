@@ -8,6 +8,7 @@ import { afterWordRoute, useLearningSession } from '@/src/context/LearningSessio
 import { isIdentityCurrent, useLearningContext } from '@/src/context/LearningContext';
 import useTimeTracking from '@/hooks/useTimeTracking';
 import { canGoBackInApp } from '@/src/lib/inAppHistory';
+import { activeNow } from '@/src/lib/activeClock';
 
 // 辨析页的英文讲解比学习页长（150–250 个词），两次操作之间最多算 180 秒有效时长（见 utils/activeTime.ts）
 const CONTRAST_IDLE_CAP_SECONDS = 180;
@@ -66,7 +67,8 @@ function ContrastQuiz({ pair }: { pair: ConfusablePair }) {
   const [saved, setSaved] = useState<Record<number, SaveState>>({});
   // 后端判分结果（对错与正确答案），以它为准；没返回之前先按本地答案显示
   const [judged, setJudged] = useState<Record<number, { ok: boolean; answer: string }>>({});
-  const shownAt = useRef(Date.now());
+  // 用时只算页面在前台的时间（见 activeClock）
+  const shownAt = useRef(activeNow());
   const elapsed = useRef<Record<number, number>>({});
   const attempts = useRef<Record<number, string>>({});
 
@@ -76,7 +78,7 @@ function ContrastQuiz({ pair }: { pair: ConfusablePair }) {
     setJudged({});
     elapsed.current = {};
     attempts.current = {};
-    shownAt.current = Date.now();
+    shownAt.current = activeNow();
   }, [pair.id]);
 
   if (questions.length === 0) return null;
@@ -124,9 +126,10 @@ function ContrastQuiz({ pair }: { pair: ConfusablePair }) {
   const choose = (index: number, option: string) => {
     if (picked[index]) return;
     setPicked(prev => ({ ...prev, [index]: option }));
-    elapsed.current[index] = (Date.now() - shownAt.current) / 1000;
+    // 不会是负数（前台时钟单调），仍钳一下：后端拒收负用时，拒了重试也是同一个数
+    elapsed.current[index] = Math.max(0, (activeNow() - shownAt.current) / 1000);
     attempts.current[index] = newAttemptId();
-    shownAt.current = Date.now();
+    shownAt.current = activeNow();
     void save(index, option);
   };
 

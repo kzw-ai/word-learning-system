@@ -9,6 +9,7 @@ from flask_cors import CORS
 from flask_sqlalchemy import SQLAlchemy
 from datetime import datetime, timedelta, timezone
 import os
+import sys
 import unicodedata
 import re
 import json
@@ -210,6 +211,9 @@ class LearningSession(db.Model):
     # 照哪条推荐开始学的（adaptive_recommendation.id）；推荐效果按它算，见
     # score_recommendation_from_session
     recommendation_id = db.Column(db.Integer)
+    # 这节练习第一次排期之前的日程和复习次数（见 schedule_review_from_session）：没让进度变化时恢复成它
+    prior_next_review = db.Column(db.DateTime)
+    prior_review_count = db.Column(db.Integer)
     created_at = db.Column(db.DateTime, default=datetime.utcnow)
     updated_at = db.Column(db.DateTime, default=datetime.utcnow, onupdate=datetime.utcnow)
 
@@ -444,6 +448,9 @@ DEFAULT_BASE_REVIEWS = 5
 REVIEWS_AFTER_WRONG_FIRST_PRACTICE = 6
 # 学习期的复习间隔（天）：论文用 2 周完成 2–6 次复习，未规定间隔；6 次复习正好 14 天
 LEARNING_PHASE_INTERVALS = (1, 2, 2, 3, 3, 3)
+# 巩固期两节练习至少隔这么久，后一节通过才升一档（同一天多练几遍不算多复习了几次）。
+# 不到一整天：没通过排到明天的，第二天稍早一点来做也算
+CONSOLIDATION_MIN_GAP = timedelta(hours=20)
 
 # 到期复习列表一次最多返回多少个词（首页、今日复习都要 200 条）
 DUE_LIST_MAX_LIMIT = 200
@@ -591,7 +598,12 @@ def review_state(user_id, word_id):
     sessions = {}  # 会话 id → {题目 id: (题型, 对错)}，dict 保持插入顺序即会话先后
     answered_at = {}  # 会话 id → (第一次作答时间, 最后一次作答时间)，按服务器写入时间
     for session_pk, question_id, question_type, is_correct, created_at in rows:
-        sessions.setdefault(session_pk, {}).setdefault(question_id, (question_type, bool(is_correct)))
+        answers = sessions.setdefault(session_pk, {})
+        if question_id in answers:
+            # 同一题再交（照写、重选、重传）：对错和作答时间都按第一次。作答接口对重放不重排日程，
+            # 这里要是按再交的时间算到期，会比已排的日程晚几分钟，那几分钟里开始的复习不算数
+            continue
+        answers[question_id] = (question_type, bool(is_correct))
         first, _ = answered_at.get(session_pk, (created_at, None))
         answered_at[session_pk] = (first, created_at)
 
@@ -608,12 +620,29 @@ def review_state(user_id, word_id):
 
     targets, remaining = {}, {}
     reviews_done, after_completion, completed = 0, 0, False
+    # 巩固期的档位：达标那节是 0（那节本身没通过是 -1），之后每通过一节升一档；没通过的那节回到底部（-1），
+    # 之后再通过从 0 重新升。以前用「达标以后的全部节数」当档位，没通过的节也算，连续没通过之后一次通过
+    # 就按很高的档位排到几个月后。
+    # 通过的一节要把这个词出得了的题型都答满（搭配两道，同学习期）、而且离上次档位变化至少 CONSOLIDATION_MIN_GAP，才升档：
+    # 只答一道题就退出、同一天又练一遍都不升（日程也不动，见 schedule_review_from_session）。没通过的一律回底
+    consolidation_level = 0
     last_change_session, last_change_at = None, None
     for index, (session_pk, answers) in enumerate(sessions.items()):
+        first_answer, last_answer = answered_at[session_pk]
+        outcomes = [ok for _, ok in answers.values()]
+        passed = sum(outcomes) / len(outcomes) >= SESSION_PASS_ACCURACY
         if completed:
             after_completion += 1
+            if not passed:
+                consolidation_level = -1
+            elif (all(sum(1 for t, _ in answers.values() if t == kind) >= required.get(kind, 1) for kind in available)
+                  and (last_change_at is None or first_answer is None
+                       or first_answer >= last_change_at + CONSOLIDATION_MIN_GAP)):
+                consolidation_level = max(consolidation_level, -1) + 1
+            else:
+                continue
+            last_change_session, last_change_at = session_pk, last_answer
             continue
-        first_answer, last_answer = answered_at[session_pk]
         due_at = None
         if last_change_at is not None:
             due_at = last_change_at + timedelta(
@@ -626,13 +655,13 @@ def review_state(user_id, word_id):
         for question_type in REVIEW_QUESTION_TYPES:
             if question_type not in by_type:
                 continue
-            answers = by_type[question_type]
+            type_answers = by_type[question_type]
             # 两道搭配题算一个整体：都答了才算练过；但只要错了一道就已经是「错」
-            finished = len(answers) >= required.get(question_type, 1)
+            finished = len(type_answers) >= required.get(question_type, 1)
             if question_type not in targets:
-                if finished or not all(answers):
+                if finished or not all(type_answers):
                     # 这种题型的第一次练习
-                    targets[question_type] = review_target(question_type, finished and all(answers), vks_level)
+                    targets[question_type] = review_target(question_type, finished and all(type_answers), vks_level)
                     remaining[question_type] = targets[question_type]
                     changed = True
             elif remaining[question_type] > 0 and finished and on_schedule:
@@ -644,6 +673,9 @@ def review_state(user_id, word_id):
             last_change_session, last_change_at = session_pk, last_answer
         # 只看现在还出得了的题型：素材删掉的题型复习不了，剩下的次数不能挡住达标
         completed = available <= set(targets) and not any(remaining.get(t, 0) for t in available)
+        if completed and not passed:
+            # 达标的那节本身没通过：按答错排到明天（见 schedule_review_from_session），档位也在底部
+            consolidation_level = -1
 
     last_answers = list(sessions.values())[-1].values()
     return {
@@ -655,6 +687,8 @@ def review_state(user_id, word_id):
         'pending': sorted(available - set(targets)),
         'reviews_done': reviews_done,
         'after_completion': after_completion,
+        # 巩固期排日程用的档位（见上）；最近一节没通过时是 0（那节按答错排，档位用不上）
+        'consolidation_level': max(consolidation_level, 0),
         'completed': completed,
         'last_wrong_types': sorted({t for t, ok in last_answers if not ok}),
         # 最后一节让进度有变化的练习（LearningSession.id）和它最后一次作答的时间，复习日程从这里排
@@ -751,6 +785,14 @@ def review_entry_module(user_id, word_id, state=None):
     return min(modules, key=MODULE_ORDER.index) if modules else 'exercise'
 
 
+def non_negative(value):
+    """前端报的用时：负数（设备时钟往回调过）是错的，存成没报（None），不存成 0（0 秒会被当成答得快）；
+    不是数的原样交给数据库（同以前）"""
+    if isinstance(value, (int, float)) and not isinstance(value, bool) and value < 0:
+        return None
+    return value
+
+
 # 一节练习按多少正确率算「答对」进入下一个复习间隔。三四道题的一节里错一道就不算
 # （2/3 < 0.8），明天再复习；题多时允许偶尔失手。
 SESSION_PASS_ACCURACY = 0.8
@@ -817,6 +859,25 @@ def schedule_review_from_session(session, progress):
     records = session_first_answers(session)
     if not records:
         return False
+    # 这节第一次排期前记下节前的日程和次数（下面任何分支改动之前）：巩固期加练、半截节要恢复成它。
+    # 不分学习期、巩固期都记：节中补写 VKS 档位等会让「哪一节让词达标」重新推算，
+    # 本来按达标那一节排的，可能改判成巩固节而要恢复
+    if session.prior_review_count is None:
+        session.prior_next_review = progress.next_review_suggested
+        session.prior_review_count = progress.review_count or 0
+
+    def keep_session_start():
+        """这节没让进度变化：日程和次数恢复成这节开始前的（还没有日程时现在就能练）。一般本来就没动过；
+        这节中途暂时没通过时排过明天（每题都重排），节中补写 VKS 档位让前半段的变化作废时也排过，要撤回"""
+        restored = session.prior_next_review or datetime.utcnow()
+        if session.prior_next_review is None and progress.next_review_suggested is not None \
+                and progress.next_review_suggested <= datetime.utcnow():
+            restored = progress.next_review_suggested  # 已经是「现在就能练」，不用每题往后挪
+        if (progress.next_review_suggested, progress.review_count) != (restored, session.prior_review_count):
+            progress.next_review_suggested = restored
+            progress.review_count = session.prior_review_count
+            progress.updated_at = datetime.utcnow()
+        return False
 
     def mean(values, default):
         values = [v for v in values if v is not None]
@@ -825,7 +886,9 @@ def schedule_review_from_session(session, progress):
     accuracy = sum(1 for r in records if r.is_correct) / len(records)
     exercise_result = {
         'is_correct': accuracy >= SESSION_PASS_ACCURACY,
-        'response_time': mean([r.response_time_seconds for r in records], 5.0),
+        # 用时是前端报的：负数（设备时钟往回调过、旧数据）当作没报，不能拿到「答得快」的加分
+        'response_time': mean([r.response_time_seconds for r in records
+                               if r.response_time_seconds is None or r.response_time_seconds >= 0], 5.0),
         'confidence': mean([r.confidence_level for r in records], 3),
         'hesitation_count': mean([r.hesitation_count for r in records], 0),
     }
@@ -847,10 +910,7 @@ def schedule_review_from_session(session, progress):
         if state['last_change_session'] != session.id:
             # 这节练习没让进度有变化（一种题型都没答满就退出，或复习还没到期）：日程不动，
             # 免得没做完的词被推后 1–3 天。还没有日程（第一节就没答满）时现在就能接着练
-            if progress.next_review_suggested is None:
-                progress.next_review_suggested = datetime.utcnow()
-                progress.updated_at = datetime.utcnow()
-            return False
+            return keep_session_start()
         if state['pending']:
             # 还有题型没做过第一次练习（这节没做完）：现在就能接着练
             progress.next_review_suggested = state['last_change_at'] or datetime.utcnow()
@@ -858,14 +918,29 @@ def schedule_review_from_session(session, progress):
             days = LEARNING_PHASE_INTERVALS[min(state['reviews_done'], len(LEARNING_PHASE_INTERVALS) - 1)]
             progress.next_review_suggested = (state['last_change_at'] or datetime.utcnow()) + timedelta(days=days)
     else:
-        # 巩固期从 SM-2 的第 3 次复习起算（首个间隔约一周），之后每节逐次拉长
+        if state['last_change_session'] != session.id:
+            # 这节没让巩固期的档位有变化：还没把各种题型都答满（中途退出），或离上次不到 20 小时又练一遍。
+            # 日程不动：只答一道题就退出时，不能把这个词推后几周、从今日复习里消失。
+            # 结果不随错题的先后变（中途排过的明天要撤回）
+            return keep_session_start()
+        # 巩固期从 SM-2 的第 3 次复习起算（首个间隔约一周），之后每通过一节拉长一档；没通过的一节排到明天、
+        # 档位回到底部（同 SM-2 答错时复习次数清零），之后再通过从巩固期第一档重新拉长
         progress.next_review_suggested = spaced_repetition.engine.next_review_from(
             progress.mastery_level or 0.0,
-            2 + state['after_completion'],
+            2 + state['consolidation_level'],
             progress.consecutive_correct or 0,
             progress.consecutive_incorrect or 0,
             exercise_result,
         )
+        # 复习次数 = 这节开始前的次数加一：没让档位变化的加练、半截节不算（它们的次数已恢复），
+        # 下一次有效复习不能把它们补算回来（按会话数算会一下跳好几）。
+        # 让词达标的那一节沿用学习期的算法（按会话数），和它前半段在学习期分支里算的一致
+        if state['after_completion'] == 0:
+            progress.review_count = prior_reviews + 1
+        else:
+            progress.review_count = session.prior_review_count + 1
+        progress.updated_at = datetime.utcnow()
+        return True
     progress.review_count = prior_reviews + 1
     progress.updated_at = datetime.utcnow()
     return True
@@ -1391,7 +1466,7 @@ def record_exercise_result(current_user_id=None, **kwargs):
             confidence_level=data.get('confidenceLevel'),
             question_start_time=datetime.fromisoformat(data['startTime'].replace('Z', '+00:00')),
             question_end_time=datetime.fromisoformat(data['endTime'].replace('Z', '+00:00')),
-            response_time_seconds=data.get('responseTimeSeconds'),
+            response_time_seconds=non_negative(data.get('responseTimeSeconds')),
             hesitation_count=data.get('hesitationCount', 0),
             attempt_count=data.get('attemptCount', 1),
             is_first_attempt=data.get('isFirstAttempt', True)
@@ -1410,6 +1485,10 @@ def record_exercise_result(current_user_id=None, **kwargs):
             if recorded_by_twin():
                 return already_recorded()
             raise
+        # 会话行是拿到写锁之前读的：同一节的另一道题可能就在这期间提交、记下了这节的日程快照
+        # （见 schedule_review_from_session），拿着旧值会跳过恢复，或把临时排的明天当成原日程记下
+        # 档位也一样：补写这节档位的请求可能就在这期间提交，review_state 查到这一行时拿的是这个已加载的对象
+        db.session.refresh(session, attribute_names=['prior_next_review', 'prior_review_count', 'initial_level'])
 
         # 同一会话里这道题已经交过（双击、重放）：只留原始记录，不再累加进度、不重排日程
         is_replay = ExerciseRecord.query.filter(
@@ -1540,6 +1619,24 @@ def record_batch_events(current_user_id=None, **kwargs):
         return jsonify({'success': False, 'error': 'Could not save events'}), 500
 
 
+def pick_questions(items, limit, type_of):
+    """从按出题顺序排好的题里选 limit 道，按原顺序返回：先保证每种题型够练一次（搭配两道、其余一道，
+    同 question_requirements），再按原顺序补满。直接截断会让题多的词（如「感觉」8 道、「当」7 道）
+    排不到排在最后的填词题、搭配只出一道：学习期要练的题型出不来，巩固期一节答不全、升不了档"""
+    need = {'collocation': 2}
+    picked, counts = [], {}
+    # 先每种题型各一道，再补够第二道搭配：题数上限很小（如 3）时也先保住每种题型，不让第二道搭配挤掉填词
+    for round_need in (lambda kind: 1, lambda kind: need.get(kind, 1)):
+        for item in items:
+            kind = type_of(item)
+            if counts.get(kind, 0) < round_need(kind) and not any(item is p for p in picked):
+                counts[kind] = counts.get(kind, 0) + 1
+                picked.append(item)
+    picked += [item for item in items if not any(item is p for p in picked)]
+    kept = picked[:limit]
+    return [item for item in items if any(item is k for k in kept)]
+
+
 @app.route('/api/learning/word/<int:word_id>/exercises', methods=['GET'])
 def get_word_exercises(word_id):
     """为指定词汇生成练习题集"""
@@ -1599,17 +1696,7 @@ def get_word_exercises(word_id):
         type_order = {'definition': 0, 'collocation': 1, 'fill_word': 2}
         sort_key = lambda it: (type_order.get(it.question_type, 9), it.id)
         authored.sort(key=sort_key)
-        # 先保证每种题型至少一道，再按原顺序补满。直接截断会让题多的词
-        # （如「感觉」8 道、「当」7 道）永远排不到排在最后的填词题。
-        selected, seen_types = [], set()
-        for item in authored:
-            if item.question_type not in seen_types:
-                seen_types.add(item.question_type)
-                selected.append(item)
-        for item in authored:
-            if item not in selected:
-                selected.append(item)
-        selected = sorted(selected[:question_limit], key=sort_key)
+        selected = pick_questions(authored, question_limit, lambda it: it.question_type)
         glosses = collocation_glosses(word.id)
         questions = []
         for index, item in enumerate(selected, start=1):
@@ -1691,8 +1778,8 @@ def get_word_exercises(word_id):
         'feedback': f"正确答案：{base_hanzi}。释义：{word.definition}"
     })
 
-    # 先生成全部候选，按复习题型筛选后再截到题数上限：边生成边截断时搭配多的词
-    # 永远轮不到填词题，复习要练填词也出不来。普通练习截出来的仍是原来的顺序与题目
+    # 先生成全部候选，按复习题型筛选后再选到题数上限（pick_questions：先保证每种题型够练一次，再按原顺序补满）。
+    # 边生成边截断时搭配多的词永远轮不到填词题，复习要练填词也出不来，巩固期一节答不全、升不了档
     collocations = (
         Collocation.query.filter_by(word_id=word.id)
         .order_by(Collocation.id.asc())
@@ -1742,7 +1829,7 @@ def get_word_exercises(word_id):
 
     if review_types:
         questions = [q for q in questions if q['type'] in review_types] or questions
-    questions = questions[:question_limit]
+    questions = pick_questions(questions, question_limit, lambda q: q['type'])
 
     if not questions:
         return jsonify({'success': False, 'error': 'No exercises available for this word'}), 404
@@ -2397,7 +2484,9 @@ def get_system_stats():
             'averageEfficiency': progress_stats[1] if progress_stats[1] else 0,
             'progressRecords': progress_stats[2] if progress_stats[2] else 0,
             'adaptiveEngine': recommendation_engine is not None,
-            'spacedRepetition': spaced_repetition is not None
+            'spacedRepetition': spaced_repetition is not None,
+            # 学习会话表的列齐不齐（启动时补列失败为假，开会话、交作答会出错）
+            'learningSessionSchema': LEARNING_SESSION_SCHEMA_READY
         }
         
         return jsonify({
@@ -3216,21 +3305,49 @@ def ensure_user_profile_columns(db_path=None):
         conn.close()
 
 
-def ensure_learning_session_columns():
-    """为旧数据库补齐 learning_session 新增列（create_all 不会修改已存在的表）"""
-    conn = sqlite3.connect(_db_path)
-    cursor = conn.cursor()
+LEARNING_SESSION_COLUMNS = (('recommendation_id', 'INTEGER'), ('prior_next_review', 'DATETIME'),
+                            ('prior_review_count', 'INTEGER'))
+# learning_session 的列齐不齐（见 ensure_learning_session_columns）：/api/stats 报出来，部署时和两个引擎一起核对。
+# 默认不就绪：启动时前面的步骤出错、没走到复查时不能报「齐了」
+LEARNING_SESSION_SCHEMA_READY = False
+
+
+def ensure_learning_session_columns(db_path=None):
+    """为旧数据库补齐 learning_session 新增列（create_all 不会修改已存在的表）。模型里有这些列，库里没有时
+    开会话、交作答都会报错。加列失败（别的进程正持有写锁、或刚由别的进程加上）时再看一次，已经有了就接着补下一列；
+    真没加上只记错误、接着补下一列。整个函数不往上抛：启动时后面还有别的迁移，不能被它连累跳过。
+    最后复查一遍，列不齐时 LEARNING_SESSION_SCHEMA_READY 为假（/api/stats 的 learningSessionSchema）"""
+    global LEARNING_SESSION_SCHEMA_READY
+    missing = []
     try:
-        cursor.execute("PRAGMA table_info(learning_session)")
-        existing = {row[1] for row in cursor.fetchall()}
-        if existing and 'recommendation_id' not in existing:
-            cursor.execute("ALTER TABLE learning_session ADD COLUMN recommendation_id INTEGER")
-            conn.commit()
-            print("   ➕ 已为 learning_session 补齐 recommendation_id 列")
+        conn = sqlite3.connect(db_path or _db_path, timeout=30)
+        try:
+            columns = lambda: {row[1] for row in conn.execute("PRAGMA table_info(learning_session)")}
+            existing = columns()
+            for column, ddl in LEARNING_SESSION_COLUMNS:
+                if not existing or column in existing:
+                    continue
+                try:
+                    conn.execute(f"ALTER TABLE learning_session ADD COLUMN {column} {ddl}")
+                    conn.commit()
+                    print(f"   ➕ 已为 learning_session 补齐 {column} 列")
+                except sqlite3.Error as e:
+                    if column not in columns():  # 别的进程刚加上的（duplicate column）不算失败
+                        print(f"❌ learning_session 补 {column} 列失败（{e}）", file=sys.stderr)
+            final = columns()
+            if not final:
+                missing = ['（learning_session 表不存在）']
+            else:
+                missing = [column for column, _ in LEARNING_SESSION_COLUMNS if column not in final]
+        finally:
+            conn.close()
     except sqlite3.Error as e:
-        print(f"⚠️  learning_session 列迁移失败: {e}")
-    finally:
-        conn.close()
+        print(f"❌ learning_session 的列检查不了（{e}）", file=sys.stderr)
+        missing = ['?']
+    LEARNING_SESSION_SCHEMA_READY = not missing
+    if missing:
+        # 写 stderr：gunicorn 的访问日志在 stdout，混在里面看不见
+        print(f"❌ learning_session 缺列 {missing}：开会话、交作答会出错，排除后重启后端", file=sys.stderr)
 
 
 def ensure_review_indexes():
@@ -3399,6 +3516,8 @@ def ensure_confusable_pair_columns():
 
 def initialize_database():
     """初始化数据库和测试数据"""
+    global LEARNING_SESSION_SCHEMA_READY
+    LEARNING_SESSION_SCHEMA_READY = False  # 由 ensure_learning_session_columns 复查后置真
     try:
         with app.app_context():
             db.create_all()
@@ -3413,14 +3532,20 @@ def initialize_database():
             ensure_review_indexes()
             # 注册/登录依赖的列和 user_session 表此前只在测试里建过，部署后
             # 注册登录必然 500。幂等执行；不设测试密码（见 migrate_auth_system）
+            auth_ready = False
             try:
-                import sys
                 sys.path.insert(0, os.path.join(basedir, 'scripts'))
                 import migrate_auth  # pyrefly: ignore  # 运行时动态路径
-                migrate_auth.migrate_auth_system(_db_path, seed_test_passwords=False)
+                auth_ready = bool(migrate_auth.migrate_auth_system(_db_path, seed_test_passwords=False))
+                if not auth_ready:
+                    # 迁移脚本自己接住了异常、返回 False（原因已打印）
+                    print("❌ 认证表结构迁移失败（见上）：注册、登录会出错", file=sys.stderr)
             except Exception as e:
-                print(f"⚠️  认证表结构迁移失败: {str(e)}")
-            print("✅ 数据库表创建成功")
+                print(f"❌ 认证表结构迁移失败: {str(e)}", file=sys.stderr)
+            if not LEARNING_SESSION_SCHEMA_READY:
+                print("❌ 数据库表结构不完整（learning_session 缺列，见上）", file=sys.stderr)
+            elif auth_ready:
+                print("✅ 数据库表创建成功")
             
             # 检查是否需要添加初始数据
             if Word.query.count() == 0:
@@ -3480,7 +3605,6 @@ def initialize_database():
             # 修复已入库素材的已知缺陷（拼音混在释义里、缺拼音、搭配丢了目标词等）。
             # 导入脚本只插入不更新，修好它不会改正旧数据；这里幂等，改过一次后不再动
             try:
-                import sys
                 sys.path.insert(0, os.path.join(basedir, 'scripts'))
                 import clean_materials  # pyrefly: ignore  # 运行时动态路径
                 fixed = clean_materials.clean_database(_db_path)
@@ -3489,39 +3613,46 @@ def initialize_database():
             except Exception as e:
                 print(f"⚠️  学习素材修复失败: {str(e)}")
 
-            # 按论文 5.3 节流程批量制作的四级词学习资料（只导入作者已审核的批次），幂等
+            # 批次导入脚本：后面几步（两级批次、词对同步、归属检查、词频档位）都用它，只导入一次；
+            # 导入失败时报一次、跳过这几步（以前每步各报一个 UnboundLocalError）
             try:
-                import sys
                 sys.path.insert(0, os.path.join(basedir, 'scripts'))
                 import import_hsk4_batches  # pyrefly: ignore  # 运行时动态路径
-                added, _, items, pairs = import_hsk4_batches.import_into(_db_path)
-                if added or items or pairs:
-                    print(f"📝 四级词批次导入：新增词 {added}，练习题 {items}，易混淆词对 {pairs}")
             except Exception as e:
-                print(f"⚠️  四级词批次导入失败: {str(e)}")
+                import_hsk4_batches = None
+                print(f"❌ 批次导入脚本加载失败，批次导入、词对同步、归属检查、词频档位、发音音频补入都跳过: {str(e)}",
+                      file=sys.stderr)
 
-            # 三级词批次（同一流程，data/learning_materials/hsk3/），在四级之后导入：四级批次里已有的词跳过
-            try:
-                added, _, items, pairs = import_hsk4_batches.import_into(_db_path, level=3)
-                if added or items or pairs:
-                    print(f"📝 三级词批次导入：新增词 {added}，练习题 {items}，易混淆词对 {pairs}")
-            except Exception as e:
-                print(f"⚠️  三级词批次导入失败: {str(e)}")
+            # 按论文 5.3 节流程批量制作的四级词学习资料（只导入作者已审核的批次），幂等
+            if import_hsk4_batches is not None:
+                try:
+                    added, _, items, pairs = import_hsk4_batches.import_into(_db_path)
+                    if added or items or pairs:
+                        print(f"📝 四级词批次导入：新增词 {added}，练习题 {items}，易混淆词对 {pairs}")
+                except Exception as e:
+                    print(f"⚠️  四级词批次导入失败: {str(e)}")
 
-            # 四级词对里的易混淆词可能是三级批次这次才新增的词：两级的词都进库之后，再同步一遍四级的词对
-            try:
-                pairs = import_hsk4_batches.import_pairs_into(_db_path, level=4)
-                if pairs:
-                    print(f"📝 四级易混淆词对补入或更新 {pairs} 对")
-            except Exception as e:
-                print(f"⚠️  四级易混淆词对补入失败: {str(e)}")
+                # 三级词批次（同一流程，data/learning_materials/hsk3/），在四级之后导入：四级批次里已有的词跳过
+                try:
+                    added, _, items, pairs = import_hsk4_batches.import_into(_db_path, level=3)
+                    if added or items or pairs:
+                        print(f"📝 三级词批次导入：新增词 {added}，练习题 {items}，易混淆词对 {pairs}")
+                except Exception as e:
+                    print(f"⚠️  三级词批次导入失败: {str(e)}")
+
+                # 四级词对里的易混淆词可能是三级批次这次才新增的词：两级的词都进库之后，再同步一遍四级的词对
+                try:
+                    pairs = import_hsk4_batches.import_pairs_into(_db_path, level=4)
+                    if pairs:
+                        print(f"📝 四级易混淆词对补入或更新 {pairs} 对")
+                except Exception as e:
+                    print(f"⚠️  四级易混淆词对补入失败: {str(e)}")
 
             # 论文课件里的人工命题。每次启动都与课件同步，而不是「表空才导」：
             # 先只有示范词、后导入教材的库，以及解析器修正过的题，都要靠这一步
             # 补齐或更正，否则练习会静默回落到随机干扰项。同步是幂等的。
             # 放在两级批次导入之后：按汉字找词，批次这次才新增的词（论文课件里也有）同一次启动就能配上题
             try:
-                import sys
                 sys.path.insert(0, os.path.join(basedir, 'scripts'))
                 import parse_answer_decks  # pyrefly: ignore  # 运行时动态路径
                 inserted, updated, pruned, unmatched = parse_answer_decks.import_into(_db_path)
@@ -3534,32 +3665,34 @@ def initialize_database():
 
             # 归属批次、却在审核通过的批次素材里找不到的词（素材没传到服务器、批次撤回或改名、词从批次里删了）：
             # 勘误不动它们（clean_materials 跳过批次词），批次导入也不再同步，只能人工处理，所以每次启动都提示
-            try:
-                orphans = import_hsk4_batches.unsourced_words(_db_path)
-                if orphans:
-                    sample = '、'.join(f"{h or '?'}（{b}）" for _, h, b in orphans[:5])
-                    print(f"⚠️  有 {len(orphans)} 个归属批次的词找不到审核通过的批次素材，不会再同步：{sample}")
-            except Exception as e:
-                print(f"⚠️  批次归属检查失败: {str(e)}")
+            if import_hsk4_batches is not None:
+                try:
+                    orphans = import_hsk4_batches.unsourced_words(_db_path)
+                    if orphans:
+                        sample = '、'.join(f"{h or '?'}（{b}）" for _, h, b in orphans[:5])
+                        print(f"⚠️  有 {len(orphans)} 个归属批次的词找不到审核通过的批次素材，不会再同步：{sample}")
+                except Exception as e:
+                    print(f"⚠️  批次归属检查失败: {str(e)}")
 
-            # 三级、四级词的词频排名、档位和等级（推荐新词按所选等级、高中低频轮流），批次导入之后补，幂等
-            try:
-                changed = import_hsk4_batches.apply_frequency_tiers(_db_path)
-                if changed:
-                    print(f"📝 三级、四级词词频档位补入 {changed} 个词")
-            except Exception as e:
-                print(f"⚠️  词频档位补入失败: {str(e)}")
+                # 三级、四级词的词频排名、档位和等级（推荐新词按所选等级、高中低频轮流），批次导入之后补，幂等
+                try:
+                    changed = import_hsk4_batches.apply_frequency_tiers(_db_path)
+                    if changed:
+                        print(f"📝 三级、四级词词频档位补入 {changed} 个词")
+                except Exception as e:
+                    print(f"⚠️  词频档位补入失败: {str(e)}")
 
-            # 论文词库里的词的发音音频（学习资料制作第 8 步 --thesis 生成的清单），幂等
-            try:
-                import sys
-                sys.path.insert(0, os.path.join(basedir, 'scripts'))
-                import apply_audio_manifest  # pyrefly: ignore  # 运行时动态路径
-                filled = apply_audio_manifest.apply(_db_path)
-                if filled:
-                    print(f"🔊 论文词库发音音频补入 {filled} 处")
-            except Exception as e:
-                print(f"⚠️  论文词库发音音频补入失败: {str(e)}")
+            # 论文词库里的词的发音音频（学习资料制作第 8 步 --thesis 生成的清单），幂等。
+            # 它在模块顶层导入批次脚本：批次脚本加载失败时一起跳过（上面已经报过一次）
+            if import_hsk4_batches is not None:
+                try:
+                    sys.path.insert(0, os.path.join(basedir, 'scripts'))
+                    import apply_audio_manifest  # pyrefly: ignore  # 运行时动态路径
+                    filled = apply_audio_manifest.apply(_db_path)
+                    if filled:
+                        print(f"🔊 论文词库发音音频补入 {filled} 处")
+                except Exception as e:
+                    print(f"⚠️  论文词库发音音频补入失败: {str(e)}")
 
             # 空库灌测试数据（10 个假用户和学习记录）只在明确要的时候做（SEED_TEST_DATA=1，本地开发用）：
             # 以前只要用户表是空的就灌，线上哪天清空了访客档案，一重启库里就混进假数据。
@@ -3568,7 +3701,6 @@ def initialize_database():
             if os.environ.get('SEED_TEST_DATA') == '1' and db.session.query(UserProfile.id).first() is None:
                 print("📊 生成测试数据...")
                 try:
-                    import sys
                     sys.path.insert(0, os.path.join(basedir, 'scripts'))
                     import simple_test_data  # pyrefly: ignore  # 运行时动态路径
                     simple_test_data.generate_simple_test_data()

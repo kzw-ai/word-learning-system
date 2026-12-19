@@ -576,8 +576,11 @@ class AdaptiveRecommendationEngine:
         
         # 犹豫次数调整
         base_quality -= hesitation_count * 0.3
-        
-        return max(0, min(5, base_quality))
+
+        # 答对的质量不低于 3：SM-2 里 3 到 5 都是答对（3 是答对但很吃力）。慢、犹豫只让质量落到 3、
+        # 难度系数随之下降（间隔长得慢一些），不能把答对算成答错：低于 3 会把这次的间隔打回 1 天。
+        # 巩固期一节练习正确率达标、平均每题超过 15 秒（手写、读例句很常见）以前就会被这样打回去
+        return max(3, min(5, base_quality))
     
     def get_ease_factor(self, mastery_level: float, consecutive_correct: int) -> float:
         """获取ease factor"""

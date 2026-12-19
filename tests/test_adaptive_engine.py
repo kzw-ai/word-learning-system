@@ -173,6 +173,18 @@ class TestQualityFactor:
         slow = engine.calculate_quality_factor({'is_correct': True, 'response_time': 20.0})
         assert slow < fast
 
+    def test_correct_never_scored_as_wrong(self, engine):
+        # 答对再慢、再犹豫也是答对（SM-2 的 3），低于 3 会被排期当成答错
+        q = engine.calculate_quality_factor(
+            {'is_correct': True, 'response_time': 30.0, 'confidence': 1, 'hesitation_count': 4})
+        assert q == 3
+
+    def test_slow_confident_pass_sits_exactly_at_the_floor(self, engine):
+        # 20 秒、信心满、不犹豫原来算 2.9（手写题常见），差 0.1 就被当成答错
+        q = engine.calculate_quality_factor(
+            {'is_correct': True, 'response_time': 20.0, 'confidence': 5, 'hesitation_count': 0})
+        assert q == 3
+
     def test_quality_bounded_zero_to_five(self, engine):
         cases = [
             {'is_correct': True, 'response_time': 1.0, 'confidence': 5},
@@ -226,6 +238,20 @@ class TestPreviousInterval:
 # ================================================
 
 class TestNextReviewTime:
+    def test_slow_hesitant_pass_is_not_sent_back_to_one_day(self, engine):
+        # 巩固期一节练习正确率达标、平均每题 20 秒、平均犹豫一次：仍按答对排，间隔不回到 1 天
+        next_review = engine.next_review_from(
+            0.6, 3, 2, 0, {'is_correct': True, 'response_time': 20.0, 'confidence': 4, 'hesitation_count': 1})
+        assert next_review - datetime.utcnow() > timedelta(days=2)
+
+    def test_slow_pass_grows_slower_than_quick_pass(self, engine):
+        slow = engine.next_review_from(
+            0.6, 3, 2, 0, {'is_correct': True, 'response_time': 20.0, 'confidence': 4, 'hesitation_count': 1})
+        quick = engine.next_review_from(
+            0.6, 3, 2, 0, {'is_correct': True, 'response_time': 4.0, 'confidence': 5, 'hesitation_count': 0})
+        # 慢的也要往后排（不是答错的 1 天），只是比快的近
+        assert datetime.utcnow() + timedelta(days=2) < slow < quick
+
     def test_wrong_answer_resets_to_one_day(self, engine, db_path):
         insert_progress(db_path, mastery_level=0.9, review_count=5, consecutive_correct=4)
         next_review = engine.calculate_next_review_time(

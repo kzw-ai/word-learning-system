@@ -81,7 +81,8 @@ pm2 logs learn-backend --lines 50
 ### ⚠️ `自适应引擎模块未找到，将使用简化版本`（线上出现就不正常）
 线上跑的是完整的推荐引擎和间隔重复算法（`adaptive_engine.py`，依赖 numpy）。这条警告只在缺依赖的本地环境里算正常；
 **线上出现就是出了问题**（虚拟环境缺包、导入失败），复习会退回固定间隔。部署、重建虚拟环境、换启动方式之后，
-都要确认 `/api/stats` 返回的 `adaptiveEngine` 和 `spacedRepetition` 都是 `true`。
+都要确认 `/api/stats` 返回的 `adaptiveEngine` 和 `spacedRepetition` 都是 `true`；
+`learningSessionSchema` 也要是 `true`（为假说明启动时给旧库补列失败，开会话、交作答会出错，看 `pm2 logs` 的报错排除后重启后端）。
 
 ### ⚠️ `Browserslist: browsers data is X months old`
 这是 Next.js 构建时的兼容性数据提示，不影响构建结果。可忽略。
