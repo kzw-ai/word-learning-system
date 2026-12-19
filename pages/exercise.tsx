@@ -22,6 +22,17 @@ import StrokeOrderAnimation from '@/components/learning/StrokeOrderAnimation';
 
 const DEFAULT_WORD_ID = 1;
 const DEFAULT_WORD_NAME = '发生';
+
+/** 收尾时作答没存上的提示。放在答对 / 答错的反馈卡里面：白底小框加警示图标，文字用正文色，免得被当成答题反馈的一部分 */
+function SaveErrorNotice({ message, className = '' }: { message: string; className?: string }) {
+  return (
+    <p role="alert" data-save-error="" className={`flex items-start gap-2 rounded-xl bg-white border border-slate-200 px-3 py-2.5 text-sm font-semibold text-slate-800 ${className}`}>
+      <AlertCircle size={18} className="shrink-0 mt-px text-rose-600" aria-hidden="true" />
+      <span>{message}</span>
+    </p>
+  );
+}
+
 const LEAVE_UNSAVED_PROMPT = 'Some of your answers haven’t been saved yet. Leave anyway? They will be lost.';
 
 /** 一次作答的编号：重传沿用同一个，服务器据此认出重复，不多记一条 */
@@ -157,6 +168,22 @@ const Exercise = () => {
   const finishingRef = useRef(false);
   const [finishing, setFinishing] = useState(false);
   const [saveError, setSaveError] = useState<string | null>(null);
+  // 收尾没存上：提示插在 Continue 上面，矮屏上会把 Continue 挤出屏幕，而提示正是让人点 Continue 重试。
+  // 往下滚到露出 Continue（连同它的 scroll-mb：停在底部安全区、Home 横条上方，反馈出现时底栏收起，滚动区一直到屏幕最底），
+  // 但最多滚到提示顶端贴住视野上沿：横屏加大字号时两个放不下，先保证看得到提示，Continue 就在它正下方
+  useEffect(() => {
+    if (!saveError) return;
+    const note = document.querySelector<HTMLElement>('[data-save-error]');
+    const cont = document.querySelector<HTMLElement>('[data-feedback-continue]');
+    const area = note?.closest<HTMLElement>('.overflow-y-auto');
+    if (!note || !cont || !area) return;
+    const view = area.getBoundingClientRect();
+    const margin = parseFloat(getComputedStyle(cont).scrollMarginBottom) || 0;
+    const toShowContinue = cont.getBoundingClientRect().bottom + margin - view.bottom;
+    const toKeepNote = note.getBoundingClientRect().top - view.top;
+    const delta = Math.min(Math.max(toShowContinue, 0), toKeepNote);
+    if (delta !== 0) area.scrollBy({ top: delta, behavior: 'smooth' });
+  }, [saveError]);
   const repeatQueueRef = useRef<ExerciseQuestion[]>([]);
   const isRepeat = questionIndex >= baseCount && baseCount > 0;
   const [sessionStartTime] = useState(new Date());
@@ -562,6 +589,9 @@ const Exercise = () => {
     });
     setCopyMode(true);
     setShowFeedback(false);
+    // 收尾没存上后又去再写一遍：再写的那次提交会先补传没存上的作答，旧提示留着会在传成功后仍说「没存上」。
+    // 没存上的作答还在 failedRecordsRef 里，下次收尾还传不上会再提示
+    setSaveError(null);
     setIsCorrect(false);
     setHandStrokes([]);
     setFillInAnswer('');
@@ -1192,10 +1222,9 @@ const Exercise = () => {
                          </div>
                        )}
 
-                       {saveError && (
-                         <p role="alert" className="text-sm font-semibold text-rose-800 text-center">{saveError}</p>
-                       )}
-                       {/* 填字题答错：先照着再写一遍（主按钮），也可以直接往下 */}
+                       {/* 填字题答错：先照着再写一遍（主按钮），也可以直接往下。
+                           收尾没存上的提示紧挨在 Continue 上面（它说的就是点 Continue 重试）：放在两个按钮之间，
+                           矮屏、放大字号时把 Continue 滚进视野，提示也跟着在视野里 */}
                        {!isCorrect && currentQuestion.type === 'fill_word' ? (
                          <div className="flex flex-col gap-2">
                            <Button
@@ -1206,27 +1235,31 @@ const Exercise = () => {
                            >
                              {fillMode === 'write' ? 'Write it again' : 'Type it again'}
                            </Button>
+                           {saveError && <SaveErrorNotice message={saveError} />}
                            <Button
                              onClick={handleContinue}
                              disabled={finishing}
                              data-feedback-continue
                              variant="ghost"
-                             className="w-full h-11 rounded-2xl bg-white border border-rose-200 text-rose-800 font-bold tracking-wider text-base hover:bg-rose-50"
+                             className="w-full h-11 rounded-2xl bg-white border border-rose-200 text-rose-800 font-bold tracking-wider text-base hover:bg-rose-50 scroll-mb-[calc(env(safe-area-inset-bottom)+1.5rem)]"
                            >
                              {finishing ? 'SAVING…' : 'CONTINUE'}
                            </Button>
                          </div>
                        ) : (
+                         <>
+                         {saveError && <SaveErrorNotice message={saveError} className="mb-3 short:mb-2" />}
                          <Button
                            onClick={handleContinue}
                            disabled={finishing}
                            data-feedback-continue
-                           className={`w-full h-12 short:h-11 rounded-2xl border-none font-bold tracking-wider text-base transition-all duration-200 text-white shadow-md active:scale-[0.99] ${
+                           className={`w-full h-12 short:h-11 rounded-2xl border-none font-bold tracking-wider text-base transition-all duration-200 text-white shadow-md active:scale-[0.99] scroll-mb-[calc(env(safe-area-inset-bottom)+1.5rem)] ${
                               isCorrect ? 'bg-emerald-700 hover:bg-emerald-800 shadow-emerald-700/20' : 'bg-rose-600 hover:bg-rose-700 shadow-rose-600/20'
                            }`}
                          >
                            {finishing ? 'SAVING…' : 'CONTINUE'}
                          </Button>
+                         </>
                        )}
                     </div>
                 )}

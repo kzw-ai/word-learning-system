@@ -318,6 +318,8 @@ export const LearningProvider: React.FC<React.PropsWithChildren<{}>> = ({ childr
   userIdRef.current = userId;
   const [identityChange, setIdentityChange] = useState<null | { signedIn: boolean; username: string | null }>(null);
   const reloadButtonRef = useRef<HTMLButtonElement>(null);
+  // 提示层是本页自己登录 / 退出（setUserId）收起的：马上要跳走或重建页面，不还焦点
+  const closedByThisPageRef = useRef(false);
   useEffect(() => {
     const onStorage = (e: StorageEvent) => {
       if (e.storageArea !== window.localStorage) return;
@@ -330,19 +332,45 @@ export const LearningProvider: React.FC<React.PropsWithChildren<{}>> = ({ childr
         setIdentityChange(null);
         return;
       }
+      // 别的标签页换了号、要盖上（或换成另一个号）：这时才复位「本页自己收起」的标记。放在这里而不是 effect 里，
+      // 免得本页登录和这次换号挤在同一帧、或合成一批时，标记被 effect 覆盖或残留
+      closedByThisPageRef.current = false;
       setIdentityChange({ signedIn: Boolean(token && account), username: token && account ? getLoginItem('username') : null });
     };
     window.addEventListener('storage', onStorage);
     return () => window.removeEventListener('storage', onStorage);
   }, []);
+  // 按「盖没盖上」而不是按 identityChange 本身：盖着时又换了一次号，不重新记焦点（否则记到的是 Reload 按钮）
+  const identityOverlayOpen = identityChange !== null;
   useEffect(() => {
-    if (!identityChange) return;
+    if (!identityOverlayOpen) return;
     // 提示层之外的页面不能再点、不能再用键盘操作
     const root = document.getElementById('__next');
+    const returnFocus = document.activeElement;
+    const openedFor = userIdRef.current;
     root?.setAttribute('inert', '');
     reloadButtonRef.current?.focus();
-    return () => root?.removeAttribute('inert');
-  }, [identityChange]);
+    return () => {
+      root?.removeAttribute('inert');
+      // 本页自己登录 / 退出收起的（马上要跳走、或页面按新身份重建）不还焦点：免得重新聚焦旧表单、手机上弹出键盘。
+      // 重新登录的是同一个账号时身份没变，所以要看这个标记，不能只比身份
+      const closedByThisPage = closedByThisPageRef.current;
+      closedByThisPageRef.current = false;
+      if (closedByThisPage || userIdRef.current !== openedFor) return;
+      // 盖着期间背后又弹出了别的弹层（首页新手引导自动打开，那时焦点进不去）：焦点交给弹层的主按钮，
+      // 不还给弹层背后的按钮（按回车会点到背后）
+      const modals = root?.querySelectorAll<HTMLElement>('[role="dialog"][aria-modal="true"]');
+      const modal = modals && modals.length ? modals[modals.length - 1] : null;  // 叠了几层取最上面的
+      if (modal && !(returnFocus instanceof Node && modal.contains(returnFocus))) {
+        const target = modal.querySelector<HTMLElement>('[data-autofocus]:not([disabled])')
+          ?? modal.querySelector<HTMLElement>('button:not([disabled]), a[href], input:not([disabled]):not([type="hidden"]), select:not([disabled]), textarea:not([disabled]), [tabindex]:not([tabindex="-1"])');
+        target?.focus();
+        return;
+      }
+      // 换回原来的身份、提示层自己收起：焦点回到盖上之前的位置，键盘用户不用从头找
+      if (returnFocus instanceof HTMLElement && returnFocus.isConnected) returnFocus.focus();
+    };
+  }, [identityOverlayOpen]);
 
   // 页面从浏览器的往返缓存里恢复：离开时追踪器已经按「离开」结束了会话，期间别的标签页也可能换了账号，
   // 旧页面的状态都不可信，整页重新加载
@@ -391,7 +419,11 @@ export const LearningProvider: React.FC<React.PropsWithChildren<{}>> = ({ childr
       safeSetItem(USER_STORAGE_KEY, trimmed);
       // 本页自己登录、退出（在途时别的标签页换过号、提示层已经盖上）：换成的正是共用凭证此刻代表的身份，
       // 本页和共用凭证又对上了，提示层收起，不用再点 Reload
-      if (storedIdentity() === trimmed) setIdentityChange(null);
+      if (storedIdentity() === trimmed) {
+        // 提示层没盖着时这个标记不起作用：别的标签页下次换号盖上时（onStorage 里）会先复位
+        closedByThisPageRef.current = true;
+        setIdentityChange(null);
+      }
     }
   }, [updateAvailableUsers]);
 
@@ -496,9 +528,10 @@ export const LearningProvider: React.FC<React.PropsWithChildren<{}>> = ({ childr
           aria-modal="true"
           aria-labelledby="identity-change-title"
           aria-describedby="identity-change-body"
-          className="fixed inset-0 z-[1000] flex items-center justify-center bg-slate-900/40 px-4"
+          // 能纵向滚动、白框 my-auto：空间够时居中，横屏或放大字号放不下时从顶上开始、能滚到 Reload
+          className="fixed inset-0 z-[1000] flex flex-col items-center overflow-y-auto bg-slate-900/40 px-4 pt-[max(1rem,env(safe-area-inset-top))] pb-[max(1rem,env(safe-area-inset-bottom))]"
         >
-          <div className="w-full max-w-[360px] rounded-2xl bg-white p-5 shadow-xl space-y-3 text-center">
+          <div className="my-auto w-full max-w-[360px] shrink-0 rounded-2xl bg-white p-5 shadow-xl space-y-3 text-center">
             <h2 id="identity-change-title" className="text-lg font-bold text-slate-900">
               {identityChange.signedIn
                 ? identityChange.username

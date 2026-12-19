@@ -68,6 +68,9 @@ export function Onboarding({ open, onClose }: { open: boolean; onClose: () => vo
   useEffect(() => {
     if (!open) return;
     const onKey = (event: KeyboardEvent) => {
+      // 别的标签页换了账号、页面被提示层盖住设成 inert（见 LearningContext）：键盘归提示层。
+      // inert 拦不住挂在 window 上的监听，不判断的话 Tab 会被拦下、Escape 会关掉背后的引导并记成看过
+      if (document.getElementById('__next')?.hasAttribute('inert')) return;
       if (event.key === 'Escape') {
         close();
         return;
@@ -150,6 +153,8 @@ export function Onboarding({ open, onClose }: { open: boolean; onClose: () => vo
           )}
           <Button
             ref={primaryRef}
+            // 换号提示层盖着时打开的话，焦点进不来；提示层收起时按这个标记把焦点交给它（见 LearningContext）
+            data-autofocus=""
             // 打开时焦点放在这里（键盘、读屏用户），焦点框用淡色，不显得像一圈黑边
             className="h-11 flex-1 text-base font-semibold rounded-xl border-none bg-gradient-to-r from-indigo-600 to-violet-600 hover:from-indigo-500 hover:to-violet-500 text-white focus-visible:ring-2 focus-visible:ring-indigo-300 focus-visible:ring-offset-2"
             onClick={() => (last ? close() : setIndex(index + 1))}
