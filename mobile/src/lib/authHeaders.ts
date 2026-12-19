@@ -1,6 +1,6 @@
 // 源文件：src/lib/authHeaders.ts（网页版）。RN 版：token/guest id 从 SecureStore/AsyncStorage 读，
 // 因此 getAuthHeaders 是异步的（网页版 localStorage 是同步的）。
-import { readSecure } from './storage';
+import { readSecureWithRetry } from './storage';
 import { isGuestId, storedGuestId } from './guestIdentity';
 
 const TOKEN_STORAGE_KEY = 'session_token';
@@ -37,6 +37,7 @@ const commitAuthState = () => {
 };
 
 export const getAuthEpoch = (): number => authEpoch;
+
 
 /** 是否正处于认证清理/切换过渡期（凭证可能已删除或部分写入，禁止新旧后台任务发业务请求） */
 export const isAuthTransitioning = (): boolean => authTransitionDepth > 0;
@@ -110,7 +111,11 @@ export const getInMemoryUsername = (): string | null => inMemoryUsername;
 export const getSessionToken = async (): Promise<string | null> => {
   if (inMemoryToken) return inMemoryToken;
   if (storedTokenIgnored) return null;
-  const token = await readSecure(TOKEN_STORAGE_KEY);
+  // 当前身份是访客：不读钥匙串（访客没有登录凭证；钥匙串偶发读错时，访客的请求、登录请求也不至于跟着失败）。
+  // 登录时先写钥匙串、再换身份，换之前按访客发，和界面一致
+  if (activeAuthUserId && isGuestId(activeAuthUserId)) return null;
+  // 偶发读错先重试（每个请求拼请求头都要读，一次读错这次请求就失败）
+  const token = await readSecureWithRetry(TOKEN_STORAGE_KEY);
   if (token === undefined) throw new Error('Couldn’t read the saved sign-in');
   // 当前是登录账号，钥匙串却读出「没有」：安卓密钥失效、解密失败时 SecureStore 不报错、直接给 null。
   // 当成没登录会改用访客身份发请求（账号的作答写进访客），同样让这次请求失败
@@ -142,15 +147,22 @@ export const registerUnauthorizedHandler = (handler: UnauthorizedHandler | null)
   unauthorizedHandler = handler;
 };
 
-/** 业务请求携带 X-Session-Token 却收到 401 时，统一通知 LearningContext 清理过期登录态 */
-export const notifyIfUnauthorized = (url: string, headers: Record<string, string>, status: number) => {
+/**
+ * 业务请求携带 X-Session-Token 却收到 401 时，统一通知 LearningContext 清理过期登录态。
+ * sentEpoch：拿请求头时的认证代次（拿的过程中身份变了的传 -1）。之后退出、换号、重新登录过的，这个 401 是上一个身份的，
+ * 不通知（否则会算到现在的身份头上，多问一次校验）
+ */
+export const notifyIfUnauthorized = (url: string, headers: Record<string, string>, status: number, sentEpoch: number) => {
   if (status !== 401) return;
+  if (sentEpoch !== authEpoch) return;
   const sentToken = headers['X-Session-Token'];
   if (!sentToken) return;
   const isAuthEndpoint =
     url.includes('/api/auth/login') ||
     url.includes('/api/auth/register') ||
-    url.includes('/api/auth/logout');
+    url.includes('/api/auth/logout') ||
+    // 校验接口自己的结果由校验处理；它回 401（网关）再去触发校验，就成了自己触发自己
+    url.includes('/api/auth/validate');
   if (!isAuthEndpoint) {
     unauthorizedHandler?.(sentToken);
   }

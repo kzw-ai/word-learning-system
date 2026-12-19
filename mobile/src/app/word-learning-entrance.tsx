@@ -1,17 +1,20 @@
 import { router, useFocusEffect, useLocalSearchParams } from 'expo-router';
 import { useCallback, useEffect, useRef, useState } from 'react';
-import { ActivityIndicator, BackHandler, Pressable, ScrollView, StyleSheet, Text, View, useWindowDimensions } from 'react-native';
+import { ActivityIndicator, Pressable, ScrollView, StyleSheet, Text, View, useWindowDimensions } from 'react-native';
 import Icon from '@/components/Icon';
 import NavBar, { NavButton } from '@/components/NavBar';
 import PrimaryButton from '@/components/PrimaryButton';
 import Screen from '@/components/Screen';
 import { authenticatedFetch, sendRecommendationFeedback } from '@/lib/authClient';
 import { formatReviewTime } from '@/lib/reviewTime';
+import { fetchWord } from '@/lib/apiClient';
+import { isRealWordForm } from '@/lib/wordForm';
 import { useLearningContext } from '@/context/LearningContext';
-import { useLearningSession } from '@/context/LearningSessionContext';
+import { reviewedToday, useLearningSession } from '@/context/LearningSessionContext';
 import { useComprehensiveTracking } from '@/hooks/useTimeTracking';
 import { hanzi, ios, spacing, textStyle, warm } from '@/theme';
 import { hapticSelection } from '@/lib/haptics';
+import { addBackListener } from '@/lib/expiredPrompt';
 
 const DEFAULT_WORD_ID = 1;
 
@@ -37,6 +40,9 @@ export default function WordLearningEntrance() {
   const pickedForRef = useRef<number | null>(null);
   const [submitting, setSubmitting] = useState(false);
   const [caughtUp, setCaughtUp] = useState<{ nextReviewAt: string | null } | null>(null);
+  // 新词都学完了时还有几个到期复习（扣掉今天已复习的）：有的话不能说「全部完成」（同网页）。
+  // 还在取、取不到时也不能说：不知道就按「没有新词了」说，给去今日复习的入口
+  const [dueCount, setDueCount] = useState<number | 'loading' | 'failed'>('loading');
   // 小屏（iPhone SE）收紧词卡和选项行高：五个选项和 Continue 一屏放下
   const compact = useWindowDimensions().height < 700;
   const mountedRef = useRef(true);
@@ -71,7 +77,7 @@ export default function WordLearningEntrance() {
     useCallback(() => {
       leavingRef.current = false;
       setSubmitting(false);
-      const sub = BackHandler.addEventListener('hardwareBackPress', () => {
+      const sub = addBackListener(() => {
         leavingRef.current = true;
         router.replace('/');
         return true;
@@ -79,6 +85,31 @@ export default function WordLearningEntrance() {
       return () => sub.remove();
     }, [])
   );
+
+  useEffect(() => {
+    setDueCount('loading');
+    if (!caughtUp || !userId) return;
+    let cancelled = false;
+    const requestUser = userId;
+    authenticatedFetch(`/api/review/user/${requestUser}/due?limit=200`)
+      .then(resp => resp.json())
+      .then(result => {
+        if (cancelled || userIdRef.current !== requestUser) return;
+        if (!result?.success || !Array.isArray(result.data)) {
+          setDueCount('failed');
+          return;
+        }
+        const done = reviewedToday(session);
+        setDueCount((result.data as { word_id: number }[]).filter(r => !done.includes(r.word_id)).length);
+      })
+      .catch(() => {
+        if (!cancelled && userIdRef.current === requestUser) setDueCount('failed');
+      });
+    return () => {
+      cancelled = true;
+    };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [caughtUp, userId]);
 
   const { wordId: paramWordId } = useLocalSearchParams<{ wordId?: string }>();
   const passedWordId = Number(paramWordId) || null;
@@ -93,7 +124,8 @@ export default function WordLearningEntrance() {
     setLoadedFor(null);
     // 只有调用方明确把词传过来（地址带 wordId 且和会话一致）才复用，否则一律请求新词。
     // 不能「会话里有 wordId 就直接用」：学完一个词后会话里一直留着它，会把刚学完的词再问一遍。
-    if (passedWordId && session.wordId === passedWordId && session.word) {
+    // 已有的词形要是真的汉字词形：以前可能把没有字表的词的占位文字（Word）写进了学习位置（同网页）
+    if (passedWordId && session.wordId === passedWordId && isRealWordForm(session.word)) {
       setTargetWord({
         id: passedWordId,
         word: session.word,
@@ -103,17 +135,44 @@ export default function WordLearningEntrance() {
       setSettled(true);
       return;
     }
-    // 请求推荐引擎（新词）；处理「全部学完」（all_caught_up）
     let cancelled = false;
     setSettled(false);
     setLoadFailed(false);
+    // 学习位置里只有词号、没有词形（另一台设备只写了词号，跟到这里来的）：问的还是这个词，按词号取它，
+    // 不另要一条推荐（会换成别的词）
+    if (passedWordId && session.wordId === passedWordId) {
+      const recommendationId = session.recommendationId ?? undefined;
+      fetchWord(passedWordId)
+        .then(raw => {
+          if (cancelled || userIdRef.current !== requestUser) return;
+          // 只认真的词形：没有字表的词，取词接口没有汉字，不能拿占位的英文当词问
+          const word = raw.hanzi || (raw.characters ?? []).map(c => c.character).join('');
+          if (isRealWordForm(word)) {
+            setTargetWord({ id: passedWordId, word, recommendationId });
+            setLoadedFor(requestUser);
+          } else {
+            setLoadFailed(true);
+          }
+        })
+        .catch(() => {
+          if (!cancelled && userIdRef.current === requestUser) setLoadFailed(true);
+        })
+        .finally(() => {
+          if (!cancelled && userIdRef.current === requestUser) setSettled(true);
+        });
+      return () => {
+        cancelled = true;
+      };
+    }
+    // 请求推荐引擎（新词）；处理「全部学完」（all_caught_up）
     const context = encodeURIComponent(JSON.stringify({ new_only: true }));
     authenticatedFetch(`/api/adaptive/recommendation/${requestUser}?context=${context}`, { cache: 'no-cache' })
       .then(resp => resp.json())
       .then(result => {
         if (cancelled || userIdRef.current !== requestUser) return;
         const { word_id, word, recommendationId, type, next_review_at } = (result.success && result.data) || {};
-        if (word_id && word) {
+        // 词形要有汉字（同网页）：推荐引擎不可用时的简化推荐以前会拿拼音当词形
+        if (word_id && isRealWordForm(word)) {
           setTargetWord({ id: word_id, word, recommendationId });
           setLoadedFor(requestUser);
         } else if (type === 'all_caught_up') {
@@ -238,19 +297,44 @@ export default function WordLearningEntrance() {
       {caughtUp ? (
         <>
           <View style={[styles.content, styles.flex]}>
-            <View style={styles.caughtUpCard}>
-              {/* 学完是成就：暖橙色图标 */}
-              <Icon name="done" size={44} color={warm.icon} />
-              <Text style={styles.caughtUpTitle}>You’re all caught up</Text>
-              <Text style={styles.caughtUpText}>
-                {caughtUp.nextReviewAt
-                  ? `Your next review is ${formatReviewTime(caughtUp.nextReviewAt)}.`
-                  : 'There are no new words to learn right now.'}
-              </Text>
-            </View>
+            {dueCount === 'loading' ? (
+              <View style={styles.caughtUpCard}>
+                <ActivityIndicator color={ios.secondaryLabel} />
+              </View>
+            ) : dueCount === 'failed' || dueCount > 0 ? (
+              // 新词都学完了，但还有到期复习（或者没查到）：不能说「全部完成」，也不给一个已经过去的日期
+              <View style={styles.caughtUpCard}>
+                <Text style={styles.caughtUpTitle}>No new words left</Text>
+                <Text style={styles.caughtUpText}>
+                  {dueCount === 'failed'
+                    ? 'You’ve learned all the new words at this level. Check today’s review for words that are due.'
+                    : `${dueCount} ${dueCount === 1 ? 'word is' : 'words are'} due for review today.`}
+                </Text>
+              </View>
+            ) : (
+              <View style={styles.caughtUpCard}>
+                {/* 学完是成就：暖橙色图标 */}
+                <Icon name="done" size={44} color={warm.icon} />
+                <Text style={styles.caughtUpTitle}>You’re all caught up</Text>
+                <Text style={styles.caughtUpText}>
+                  {caughtUp.nextReviewAt
+                    ? `Your next review is ${formatReviewTime(caughtUp.nextReviewAt)}.`
+                    : 'There are no new words to learn right now.'}
+                </Text>
+              </View>
+            )}
           </View>
           <View style={styles.footer}>
-            <PrimaryButton title="See my progress" onPress={() => router.replace('/learning-dashboard')} />
+            {dueCount === 'loading' ? null : dueCount === 'failed' ? (
+              <PrimaryButton title="Go to today’s review" onPress={() => router.replace('/today-review')} />
+            ) : dueCount > 0 ? (
+              <PrimaryButton
+                title={`Review ${dueCount} ${dueCount === 1 ? 'word' : 'words'}`}
+                onPress={() => router.replace('/today-review')}
+              />
+            ) : (
+              <PrimaryButton title="See my progress" onPress={() => router.replace('/learning-dashboard')} />
+            )}
           </View>
         </>
       ) : (

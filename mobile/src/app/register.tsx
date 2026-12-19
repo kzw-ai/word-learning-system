@@ -1,7 +1,7 @@
 // 源文件：pages/register.tsx（网页版）。RN 版：跳转用 router.replace。
 import { router, useFocusEffect } from 'expo-router';
 import { useCallback, useEffect, useRef, useState } from 'react';
-import { BackHandler, KeyboardAvoidingView, Pressable, ScrollView, StyleSheet, Text, View } from 'react-native';
+import { KeyboardAvoidingView, Pressable, ScrollView, StyleSheet, Text, View } from 'react-native';
 import { FormError, FormField } from '@/components/Form';
 import Icon from '@/components/Icon';
 import NavBar, { NavButton } from '@/components/NavBar';
@@ -9,12 +9,25 @@ import PrimaryButton from '@/components/PrimaryButton';
 import Screen from '@/components/Screen';
 import { authenticatedFetch } from '@/lib/authClient';
 import { beginAuthTransition, getSessionToken, setActiveAuthUserId } from '@/lib/authHeaders';
-import { resetGuestId, storedGuestId } from '@/lib/guestIdentity';
+import { commitGuestId, isTemporaryGuestId, resetGuestId, storedGuestId } from '@/lib/guestIdentity';
+import { drainOutbox, flushOutboxLater, holdOutbox, moveOutbox } from '@/lib/answerOutbox';
 import { clearLocalSession } from '@/context/LearningSessionContext';
 import { useLearningContext } from '@/context/LearningContext';
 import { ios, spacing, textStyle, warm } from '@/theme';
+import { addBackListener } from '@/lib/expiredPrompt';
 
-const LANGUAGES = ['English', 'Español', 'Français', 'Deutsch', '日本語', '한국어'];
+// 读当前凭证（确认没有登录用）；钥匙串偶发读错 getSessionToken 自己会重试，还是读不出来返回 'unreadable'
+const readTokenForCheck = () => getSessionToken().catch(() => 'unreadable' as const);
+
+// 提交英文值、显示本族语写法（同网页 <option value>）：以前提交的是显示文字，和网页注册的账号对不上
+const LANGUAGES = [
+  { value: 'English', label: 'English' },
+  { value: 'Spanish', label: 'Español' },
+  { value: 'French', label: 'Français' },
+  { value: 'German', label: 'Deutsch' },
+  { value: 'Japanese', label: '日本語' },
+  { value: 'Korean', label: '한국어' },
+];
 
 export default function Register() {
   const { userId, setUserId } = useLearningContext();
@@ -42,7 +55,7 @@ export default function Register() {
 
   useFocusEffect(
     useCallback(() => {
-      const sub = BackHandler.addEventListener('hardwareBackPress', () => {
+      const sub = addBackListener(() => {
         if (submittingRef.current) return true;
         router.replace('/');
         return true;
@@ -69,7 +82,48 @@ export default function Register() {
     }
     submittingRef.current = true;
     setLoading(true);
-    const submittedGuestId = await storedGuestId();
+    let releaseOutbox: () => void = () => undefined;
+    let pendingGuest: string | null = null;
+    try {
+      const submittedGuestId = await storedGuestId();
+      // 这次启动时存储读不出来、用的是临时访客 ID：存储里可能还有原来的访客（之前学的都在它名下），
+      // 这时注册只会把临时的这个并进账号。先不注册，重开 App 读到原来的访客再注册
+      if (isTemporaryGuestId(submittedGuestId)) {
+        setError('We couldn’t load your progress on this device. Close and reopen the app, then try again.');
+        return;
+      }
+      // 注册期间这个访客的待传作答由这里交接：回前台、启动的普通补传先停（注册请求在路上、服务器已经并完时
+      // 再按访客补传，就落在没人用的访客名下了）
+      if (submittedGuestId) releaseOutbox = holdOutbox(submittedGuestId);
+      // 访客还有没传上的作答（离线练过）：先全部传上（正在补传的等它停，期间新记下的也传，最多等十几秒），
+      // 注册时服务器才能把它们并进新账号。没传完就先不注册：注册时队列空着、也没有在途的补传，
+      // 才不会有作答在服务器合并之后才按访客到达（落在没人用的访客名下，或者被当成别人的会话拒收删掉）。
+      // 本机记下的作答读不出来时也先不注册：不知道里面有没有没传上的
+      if (submittedGuestId) {
+        const drained = await drainOutbox(submittedGuestId).catch(() => 'unreadable' as const);
+        if (drained !== 'done') pendingGuest = submittedGuestId;
+        if (!mountedRef.current) return;
+        if (drained === 'stopped') {
+          setError('Some of your answers haven’t been saved yet. Check your connection and try again.');
+          return;
+        }
+        if (drained === 'unreadable') {
+          setError('We couldn’t read the answers saved on this device. Please try again.');
+          return;
+        }
+      }
+      await submitRegistration(submittedGuestId);
+    } finally {
+      releaseOutbox();
+      // 没传完就不注册了：交接结束后让补传接着在后台传（等注册那轮停下再开一轮，不受注册的时限），
+      // 下次点注册时多半已经传完
+      if (pendingGuest) void flushOutboxLater(pendingGuest);
+      submittingRef.current = false;
+      if (mountedRef.current) setLoading(false);
+    }
+  };
+
+  const submitRegistration = async (submittedGuestId: string | null) => {
     try {
       // 还没登录：请求头只有 X-Guest-Id，后端据此把访客期间的学习记录并入新账号
       const response = await authenticatedFetch('/api/auth/register', {
@@ -82,22 +136,37 @@ export default function Register() {
         }),
       });
       const result = await response.json();
+      // 账号建好了，但访客记录没并进去（后端只在注册时合并一次，之后登录不会再并）：
+      // 这时不能清访客缓存、换访客 ID，否则访客的学习记录就再也找不回来。留着原访客身份，
+      // 以后从账号退出时会回到这个访客，进度还在
+      const mergeFailed = result.success && result.data?.guest_merge === 'failed';
+      const newUserId = result.success && typeof result.data?.user_id === 'string' ? result.data.user_id : null;
+      // 兜底：注册前已经传空，正常没有剩的；万一有（传空之后又记下的）改记到新账号名下，用这个账号登录后补传
+      // （服务器上这些会话已经属于新账号，按访客再发会被拒；之后换了新访客 ID，旧访客的队列也没人补传了）。
+      // 页面已经关了也要挪：服务器那边已经并完了
+      // 最多等 10 秒：本机存储卡住时不能让注册页一直转圈（服务器那边账号已经建好了）
+      if (submittedGuestId && !mergeFailed && newUserId) {
+        await Promise.race([moveOutbox(submittedGuestId, newUserId), new Promise(resolve => setTimeout(resolve, 10_000))]);
+      }
       if (!mountedRef.current) return;
       if (result.success) {
-        // 账号建好了，但访客记录没并进去（后端只在注册时合并一次，之后登录不会再并）：
-        // 这时不能清访客缓存、换访客 ID，否则访客的学习记录就再也找不回来。留着原访客身份，
-        // 以后从账号退出时会回到这个访客，进度还在
-        const mergeFailed = result.data?.guest_merge === 'failed';
         // 仅当页面仍挂载、尚未登录且仍为原访客时才清理旧访客缓存并轮换 ID，避免慢请求覆盖已登录账号
         // 读不出钥匙串时当作已经有登录：宁可不清访客缓存，也不冒险覆盖注册期间登上的账号
-        const activeToken = await getSessionToken().catch(() => 'unreadable');
+        const activeToken = await readTokenForCheck();
         if (mountedRef.current) setGuestKept(mergeFailed);
         if (submittedGuestId && !mergeFailed && !activeToken && userIdRef.current === submittedGuestId) {
           const endTransition = beginAuthTransition();
           try {
             await clearLocalSession(submittedGuestId);
-            const freshGuestId = await resetGuestId();
-            if (mountedRef.current && !(await getSessionToken().catch(() => 'unreadable'))) {
+            // 新访客 ID 先生成、存好，再确认一次没有登录才换上（请求头、身份、界面一起换）。
+            // 确认不了（读不出钥匙串）就不换：请求头和界面都还是原来的，不会对不上
+            const freshGuestId = await resetGuestId({ commit: false });
+            if (
+              mountedRef.current
+              && !(await readTokenForCheck())
+              // 新 ID 写进存储了才换（写不进就都还是原来的：这次和重启后都是同一个访客）
+              && (await commitGuestId(freshGuestId, { requirePersisted: true }))
+            ) {
               setActiveAuthUserId(freshGuestId);
               endTransition();
               setUserId(freshGuestId);
@@ -113,9 +182,6 @@ export default function Register() {
     } catch {
       // 超时、断网：请求可能已经到了服务器、账号已经建好（只是响应没回来），再点注册会说用户名已被占用
       if (mountedRef.current) setError('We couldn’t confirm your sign-up. Check your connection. If the account was created, sign in with this username and password.');
-    } finally {
-      submittingRef.current = false;
-      if (mountedRef.current) setLoading(false);
     }
   };
 
@@ -198,17 +264,17 @@ export default function Register() {
               {/* 选中样式同练习选项：靛蓝细框加浅靛蓝底 */}
               <View style={styles.langWrap} accessibilityRole="radiogroup">
                 {LANGUAGES.map(lang => {
-                  const active = nativeLanguage === lang;
+                  const active = nativeLanguage === lang.value;
                   return (
                     <Pressable
-                      key={lang}
+                      key={lang.value}
                       style={[styles.langChip, active && styles.langChipActive]}
                       disabled={loading}
-                      onPress={() => setNativeLanguage(lang)}
+                      onPress={() => setNativeLanguage(lang.value)}
                       accessibilityRole="radio"
                       accessibilityState={{ selected: active }}
                     >
-                      <Text style={[styles.langText, active && styles.langTextActive]}>{lang}</Text>
+                      <Text style={[styles.langText, active && styles.langTextActive]}>{lang.label}</Text>
                     </Pressable>
                   );
                 })}

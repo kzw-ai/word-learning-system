@@ -8,6 +8,8 @@ import * as SplashScreen from 'expo-splash-screen';
 import { LearningProvider } from '@/context/LearningContext';
 import { LearningSessionProvider, UserActivityView } from '@/context/LearningSessionContext';
 import { FollowServerMove } from '@/hooks/useLearningNavigation';
+import ExpiredSignInAlert, { ExpiredPromptGate } from '@/components/ExpiredSignInAlert';
+import AnswerOutboxFlusher from '@/components/AnswerOutboxFlusher';
 import { HANZI_FONT } from '@/theme';
 
 // 楷体加载完再收起启动画面，免得汉字先用黑体显示、再跳成楷体
@@ -36,8 +38,12 @@ export default function RootLayout() {
           {/* 学习流程是线性的，用 Stack 导航；各页自带顶栏，隐藏原生 header。
               学习页禁用 iOS 边缘右滑返回手势：手写横笔会被系统误判成返回手势，把练习页滑走 */}
           <UserActivityView>
-            <Stack screenOptions={{ headerShown: false, gestureEnabled: false }} />
+            <ExpiredPromptGate>
+              <Stack screenOptions={{ headerShown: false, gestureEnabled: false }} />
+            </ExpiredPromptGate>
             <FollowServerMove />
+            <ExpiredSignInAlert />
+            <AnswerOutboxFlusher />
           </UserActivityView>
         </LearningSessionProvider>
       </LearningProvider>

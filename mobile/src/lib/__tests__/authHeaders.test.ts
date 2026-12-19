@@ -80,6 +80,24 @@ describe('getAuthHeaders', () => {
     }
   });
 
+  it('请求在路上时退出、换号（认证代次变了）：回来的 401 是上一个身份的，不通知（第十八轮 P2）', async () => {
+    setInMemorySession('old_tok', 'alice');
+    const onExpired = jest.fn();
+    registerUnauthorizedHandler(onExpired);
+    const origFetch = globalThis.fetch;
+    globalThis.fetch = jest.fn().mockImplementation(async () => {
+      bumpAuthEpoch();
+      return { status: 401 };
+    }) as any;
+    try {
+      await authenticatedFetch('/api/review/user/u1/due');
+      await expect(fetchJson('/words')).rejects.toThrow('401');
+      expect(onExpired).not.toHaveBeenCalled();
+    } finally {
+      globalThis.fetch = origFetch;
+    }
+  });
+
   it('apiClient.fetchJson 收到 401 同样触发过期登录态清理回调', async () => {
     setInMemorySession('expired_tok2', 'bob');
     const onExpired = jest.fn();

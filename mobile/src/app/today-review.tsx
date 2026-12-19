@@ -1,17 +1,19 @@
 // 源文件：pages/today-review.tsx（网页版）。RN 版：跳转用 router.replace。
 import { router } from 'expo-router';
 import { useEffect, useRef, useState } from 'react';
-import { ActivityIndicator, BackHandler, Pressable, ScrollView, StyleSheet, Text, View } from 'react-native';
+import { ActivityIndicator, Pressable, ScrollView, StyleSheet, Text, View } from 'react-native';
 import Icon from '@/components/Icon';
 import NavBar, { NavButton, NavNote } from '@/components/NavBar';
 import PrimaryButton from '@/components/PrimaryButton';
 import Screen from '@/components/Screen';
 import SecondaryButton from '@/components/SecondaryButton';
 import { authenticatedFetch } from '@/lib/authClient';
+import { useForegroundRefresh } from '@/hooks/useForegroundRefresh';
 import type { ReviewItem } from '@/lib/types';
 import { useLearningContext } from '@/context/LearningContext';
-import { reviewedToday, useLearningSession, useNotStudyingPage } from '@/context/LearningSessionContext';
+import { reviewedToday, todayReviewKey, useLearningSession, useNotStudyingPage } from '@/context/LearningSessionContext';
 import { hanzi, ios, pinyinColor, spacing, textStyle, warm } from '@/theme';
+import { addBackListener } from '@/lib/expiredPrompt';
 
 const REVIEW_TYPE_LABELS: Record<string, string> = {
   definition: 'meaning',
@@ -53,33 +55,54 @@ export default function TodayReview() {
   // 隐藏今天已经复习完的词（当天有效；中途退出的词不隐藏）
   const reviewed = reviewedToday(session);
   const reviews = dueReviews.filter(r => !reviewed.includes(r.word_id));
+  // 正在静默重取（回到前台）：显示的还是上次的列表。上次是空的（「复习完了」）时，新词按钮等它回来再放开：
+  // 第二天回来，上次的空列表是昨天的，直接去学新词会跳过今天到期的复习
+  const [refreshing, setRefreshing] = useState(false);
+  // 静默重取失败时看显示的是不是空列表（闭包里的 reviews 是发请求时的）
+  const shownCountRef = useRef(0);
+  shownCountRef.current = reviews.length;
+  // 列表是哪天取到的：一直停在前台过了午夜，点新词按钮时先重取（昨天的空列表不含今天到期的）
+  const loadedDayRef = useRef<string | null>(null);
 
-  const fetchDueReviews = async () => {
+  // 请求序号：重取（回到前台、点重试）时旧请求晚到的结果不覆盖新的
+  const requestSeqRef = useRef(0);
+  /** quiet：回到前台时的静默重取，列表照常显示、不转圈；取不到就留着原来的 */
+  const fetchDueReviews = async ({ quiet = false }: { quiet?: boolean } = {}) => {
     const requestUser = userId;
     if (!requestUser) return;
+    const seq = ++requestSeqRef.current;
+    const current = () => currentUserRef.current === requestUser && requestSeqRef.current === seq;
     try {
-      setLoading(true);
-      setError(null);
-      setLoadedFor(null);
-      setReviews([]);
+      setRefreshing(quiet);
+      if (!quiet) {
+        setLoading(true);
+        setError(null);
+        setLoadedFor(null);
+        setReviews([]);
+      }
+      // 列表算哪天的按发请求这一刻：午夜前查、午夜后才回来的空列表是昨天的
+      const requestedDay = todayReviewKey();
       // limit 取足：前端还要再滤掉今天复习过的词，后端只给前 N 个的话，排在后面的到期词会被挡住
       const response = await authenticatedFetch(`/api/review/user/${requestUser}/due?limit=200`);
       const result = await response.json();
-      if (currentUserRef.current !== requestUser) return;
+      if (!current()) return;
       if (response.ok && result.success) {
+        loadedDayRef.current = requestedDay;
         setError(null);
         setReviews(result.data);
         setLoadedFor(requestUser);
-      } else {
+      } else if (!quiet || shownCountRef.current === 0) {
+        // 静默重取失败、显示的是空列表：不能接着说「复习完了」（可能是昨天的），报错让学习者重试
         setError(result.error || 'The service is unavailable');
       }
     } catch {
-      if (currentUserRef.current === requestUser) {
+      if (current() && (!quiet || shownCountRef.current === 0)) {
         setError('Couldn’t connect. Please try again later.');
       }
     } finally {
-      if (currentUserRef.current === requestUser) {
+      if (current()) {
         setLoading(false);
+        setRefreshing(false);
       }
     }
   };
@@ -88,9 +111,20 @@ export default function TodayReview() {
     fetchDueReviews();
   }, [userId]);
 
+  // 常驻后台久了再回来：到期列表静默重取（第二天回来不能还是昨天的）
+  const refreshKey = useForegroundRefresh();
+  useEffect(() => {
+    // 还没成功取到过（首次加载还在路上或失败了）：照常加载，有转圈、失败报错；取到过才静默重取。
+    // 列表是别的日子取的（过了午夜）也照常加载：昨天的列表已经过时，按今天过滤还会把昨天复习过的词放出来
+    if (refreshKey > 0) {
+      void fetchDueReviews({ quiet: loadedFor === userId && loadedDayRef.current === todayReviewKey() });
+    }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [refreshKey]);
+
   // 安卓返回键离开本轮复习、回首页
   useEffect(() => {
-    const sub = BackHandler.addEventListener('hardwareBackPress', () => {
+    const sub = addBackListener(() => {
       updateSession({ reviewMode: null });
       router.replace('/');
       return true;
@@ -106,6 +140,12 @@ export default function TodayReview() {
   }, [hydrated, loadedFor, userId, reviews.length, session.reviewMode, updateSession]);
 
   const startReview = (review: ReviewItem) => {
+    // 列表不是今天（或不是这个身份）取的：一直停在这页过了午夜，昨天的列表里可能有昨天复习过的词（今天的过滤不再藏它们）、
+    // 也没有今天新到期的。先照常重取，学习者看到今天的列表再点
+    if (loadedFor !== userId || loadedDayRef.current !== todayReviewKey()) {
+      void fetchDueReviews();
+      return;
+    }
     leavingRef.current = true;
     updateSession({
       wordId: review.word_id,
@@ -223,7 +263,19 @@ export default function TodayReview() {
             onPress={() => reviews[0] && startReview(reviews[0])}
           />
         ) : !error ? (
-          <PrimaryButton title="Learn a new word" onPress={() => router.replace('/word-learning-entrance')} />
+          <PrimaryButton
+            title="Learn a new word"
+            loading={refreshing}
+            disabled={refreshing}
+            onPress={() => {
+              if (loadedDayRef.current !== todayReviewKey()) {
+                // 跨了午夜：先重取（照常加载，清掉昨天的列表），取回来还是空的再点就去学新词
+                void fetchDueReviews();
+                return;
+              }
+              router.replace('/word-learning-entrance');
+            }}
+          />
         ) : null}
       </View>
     </Screen>

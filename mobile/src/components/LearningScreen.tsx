@@ -1,5 +1,5 @@
 import React, { useEffect } from 'react';
-import { BackHandler, ScrollView, StyleSheet, Text, View } from 'react-native';
+import { ScrollView, StyleSheet, Text, View } from 'react-native';
 import { GestureDetector } from 'react-native-gesture-handler';
 import { router } from 'expo-router';
 import { SafeAreaView } from 'react-native-safe-area-context';
@@ -8,6 +8,7 @@ import StepProgress from './StepProgress';
 import NavBar, { NavButton } from './NavBar';
 import { useSwipeNavigation } from '@/hooks/useSwipeNavigation';
 import { ios, spacing } from '@/theme';
+import { addBackListener } from '@/lib/expiredPrompt';
 
 interface LearningScreenProps {
   /** 这一步的名字：给读屏用 */
@@ -47,7 +48,7 @@ export default function LearningScreen({
 
   // 安卓返回键退出学习流（复习回待复习列表，普通学习回首页）
   useEffect(() => {
-    const sub = BackHandler.addEventListener('hardwareBackPress', () => {
+    const sub = addBackListener(() => {
       router.replace(exitRoute);
       return true;
     });

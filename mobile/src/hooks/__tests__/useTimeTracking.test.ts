@@ -296,7 +296,7 @@ describe('useTimeTracking + LearningContext auth transition recovery', () => {
 
     // 过渡期尚未归零，不建立任何 guest_G 或 account_A 的 tracker，避免永久 disabled
     expect(isAuthTransitioning()).toBe(true);
-    expect(await hookResult.trackExercise(sampleExercise)).toBe(false);
+    expect(await hookResult.trackExercise(sampleExercise)).toBe('retryable');
 
     // 第二段彻底结束，且 currentUserId 仍然是同一个 guest_G（未再变化）
     end2();
@@ -305,8 +305,8 @@ describe('useTimeTracking + LearningContext auth transition recovery', () => {
     // useTimeTracking 通过 subscribeAuthTransition 自动重建可用 tracker，首次保存与重试均成功
     const firstSave = await hookResult.trackExercise(sampleExercise);
     const retrySave = await hookResult.trackExercise({ ...sampleExercise, questionId: 'q2' });
-    expect(firstSave).toBe(true);
-    expect(retrySave).toBe(true);
+    expect(firstSave).toBe('saved');
+    expect(retrySave).toBe('saved');
 
     const recordReqs = requests.filter(r => r.url.endsWith('/api/learning/exercise/record'));
     expect(recordReqs).toHaveLength(2);
@@ -351,7 +351,7 @@ describe('useTimeTracking + LearningContext auth transition recovery', () => {
     // 访客 G 的 tracker 正常建好并工作
     setActiveAuthUserId('guest_G12345678901234');
     RenderTrackingHook();
-    expect(await hookResult.trackExercise(sampleExercise)).toBe(true);
+    expect(await hookResult.trackExercise(sampleExercise)).toBe('saved');
 
     // 同一访客下触发快速二次清理（false -> true -> false），期间不渲染中间帧
     const endRapid = beginAuthTransition();
@@ -363,9 +363,9 @@ describe('useTimeTracking + LearningContext auth transition recovery', () => {
     expect(isAuthTransitioning()).toBe(false);
 
     // 重建后的 tracker 首次保存与连续重试全部成功
-    expect(await hookResult.trackExercise({ ...sampleExercise, questionId: 'q2' })).toBe(true);
-    expect(await hookResult.trackExercise({ ...sampleExercise, questionId: 'q3' })).toBe(true);
-    expect(await hookResult.trackExercise({ ...sampleExercise, questionId: 'q4' })).toBe(true);
+    expect(await hookResult.trackExercise({ ...sampleExercise, questionId: 'q2' })).toBe('saved');
+    expect(await hookResult.trackExercise({ ...sampleExercise, questionId: 'q3' })).toBe('saved');
+    expect(await hookResult.trackExercise({ ...sampleExercise, questionId: 'q4' })).toBe('saved');
 
     const recordReqs = requests.filter(r => r.url.endsWith('/api/learning/exercise/record'));
     expect(recordReqs).toHaveLength(4);

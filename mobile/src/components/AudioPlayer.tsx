@@ -239,9 +239,10 @@ export default function AudioPlayer({
     [clearLoadTimer, speak]
   );
 
-  // 文件播放状态驱动：开始播放时收起 loading、置播放中并 onPlay；自然播完复位
+  // 文件播放状态驱动：开始播放时收起 loading、置播放中并 onPlay；自然播完复位。
+  // 这次已改用朗读（fellBackRef，比朗读 onStart 才置的 speechMode 早）：文件的状态变化不再理会
   useEffect(() => {
-    if (!mountedRef.current || speechMode) return;
+    if (!mountedRef.current || speechMode || fellBackRef.current === attemptRef.current) return;
     if (status.playing) {
       clearLoadTimer();
       startedThisAttemptRef.current = true;
@@ -280,6 +281,8 @@ export default function AudioPlayer({
     if (!status.playing && !status.didJustFinish) {
       try {
         player.pause();
+        // 音源换成空的（同 stopSelf）：只暂停的话，还在加载的文件之后加载好可能自己开始放，和朗读叠在一起
+        player.replace(null);
       } catch {
         /* 没在放文件 */
       }
@@ -324,6 +327,8 @@ export default function AudioPlayer({
           if (mountedRef.current && attempt === attemptRef.current && !startedThisAttemptRef.current) {
             try {
               player.pause();
+              // 加载超时的文件作废（同 stopSelf）：不然它之后加载好会自己放，和朗读叠在一起
+              player.replace(null);
             } catch {
               /* ignore */
             }

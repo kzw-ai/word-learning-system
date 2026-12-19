@@ -24,7 +24,10 @@ export async function authenticatedFetch(
     throw new Error('Auth session changed');
   }
 
+  // 拿请求头前后的认证代次：拿的过程中身份变了（不知道拿到的是哪个身份的凭证）记 -1，这次的 401 不通知
+  const epochBefore = getAuthEpoch();
   const authHeaders = await getAuthHeaders();
+  const sentEpoch = getAuthEpoch() === epochBefore ? epochBefore : -1;
   if (expectedAuthEpoch !== undefined && (isAuthTransitioning() || getAuthEpoch() !== expectedAuthEpoch)) {
     throw new Error('Auth session changed');
   }
@@ -41,7 +44,7 @@ export async function authenticatedFetch(
     credentials: 'omit',
   });
 
-  notifyIfUnauthorized(url, headers, response.status);
+  notifyIfUnauthorized(url, headers, response.status, sentEpoch);
   return response;
 }
 

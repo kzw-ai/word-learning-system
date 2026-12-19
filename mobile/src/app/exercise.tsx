@@ -5,7 +5,6 @@ import {
   ActivityIndicator,
   Alert,
   Animated,
-  BackHandler,
   KeyboardAvoidingView,
   Pressable,
   ScrollView,
@@ -23,6 +22,8 @@ import { hapticError, hapticLight, hapticSelection, hapticSuccess, hapticWarning
 import { gradeHandwriting, type Stroke } from '@/lib/handwriting';
 import { formatReviewTime } from '@/lib/reviewTime';
 import { loadCharacterData } from '@/lib/strokeData';
+import { activeNow } from '@/lib/activeClock';
+import { isRealWordForm } from '@/lib/wordForm';
 import type { ExerciseQuestionPayload } from '@/lib/types';
 import type { ExerciseData } from '@/lib/timeTracker';
 import HandwritingPad, { HandwritingThumb } from '@/components/HandwritingPad';
@@ -35,10 +36,12 @@ import Screen from '@/components/Screen';
 import SecondaryButton from '@/components/SecondaryButton';
 import NoWordNotice from '@/components/NoWordNotice';
 import { useLearningContext } from '@/context/LearningContext';
-import { afterWordRoute, reviewedToday, todayReviewKey, useLearningSession, useStudyingMark } from '@/context/LearningSessionContext';
+import { afterWordRoute, reviewedToday, todayReviewKey, useFollowingAway, useLearningSession, useStudyingMark } from '@/context/LearningSessionContext';
 import { useComprehensiveTracking } from '@/hooks/useTimeTracking';
 import { useWordData } from '@/hooks/useWordData';
 import { fontSize, hanzi, ios, pinyinColor, spacing, textStyle, warm } from '@/theme';
+import { addBackListener, isExpiredPromptVisible } from '@/lib/expiredPrompt';
+import { flushOutbox, recordOutcome } from '@/lib/answerOutbox';
 
 const DEFAULT_WORD_ID = 1;
 
@@ -47,6 +50,9 @@ let attemptSeq = 0;
 const newAttemptId = (): string =>
   `${Date.now().toString(36)}-${(attemptSeq++).toString(36)}-${Math.random().toString(36).slice(2, 12)}`;
 const DEFAULT_WORD_NAME = '发生';
+
+// 作答传不上之后多久内的新作答不逐题重试（见 lastRecordFailAtRef）
+const RECORD_RETRY_GAP_MS = 15_000;
 
 type ExerciseQuestion = ExerciseQuestionPayload;
 type RoundQuestion = ExerciseQuestion & { originIndex: number };
@@ -65,6 +71,8 @@ interface WordSummary {
   correctFirstTry: number;
   totalBase: number;
   nextReviewAt: string | null;
+  /** 有作答被服务器拒收、没存上：不说「做完了」，告诉学习者这个词还会再出现 */
+  unsaved: boolean;
 }
 
 /** 归一化作答后再比对：去首尾空白、全角转半角、英文统一小写。 */
@@ -99,6 +107,12 @@ export default function Exercise() {
   // 没有学习词时不拿 1 号词顶上：登录失效退回访客、新设备还没取回学习位置时，那样会给这个身份
   // 出 1 号词的题，还把它写进学习进度（和服务器上的真实位置）。等恢复完，仍没有就提示回首页
   const wordId = session.wordId;
+  // 另一台设备换了个还没自评的新词，正把这一页带去自评页：这期间不给新词取题，Check 也点不了（同网页）
+  const followingAway = useFollowingAway(wordId, 'exercise');
+  // 取题的 effect 只在换词、换身份时重跑：用 ref 读，免得同一个词被带去别的步骤时把正在做的一轮清掉
+  const followingAwayRef = useRef(followingAway);
+  followingAwayRef.current = followingAway;
+  const deferredFetchRef = useRef(false);
   // 取题接口按这个词的字拼出的词形：学习位置里的词形可能是空的（服务器换了词却没带词形），以它为准
   const [loadedWord, setLoadedWord] = useState<{ wordId: number; word: string } | null>(null);
   const wordLabel = (loadedWord && loadedWord.wordId === wordId ? loadedWord.word : null) ?? session.word ?? DEFAULT_WORD_NAME;
@@ -116,6 +130,10 @@ export default function Exercise() {
   const [selected, setSelected] = useState('');
   const [fillAnswer, setFillAnswer] = useState('');
   const [fillMode, setFillMode] = useState<'write' | 'type'>('write');
+  // 取不到答案字的笔画数据、没法判手写：这道题先改打字并说明原因；换下一题回到手写（同网页）。
+  // 只复位这种被迫的改打字，学习者自己点的 Type instead 照旧
+  const [writeUnavailable, setWriteUnavailable] = useState(false);
+  const forcedTypeRef = useRef(false);
   const [handStrokes, setHandStrokes] = useState<Stroke[]>([]);
   const [writing, setWriting] = useState(false);
   const [showFeedback, setShowFeedback] = useState(false);
@@ -142,12 +160,25 @@ export default function Exercise() {
   const [roundId, setRoundId] = useState(0);
   const roundIdRef = useRef(0);
   roundIdRef.current = roundId;
+  // 哪一轮做完了（收尾时作答都已存上）：卸载时按它决定这节会话算不算做完
+  const roundDoneRef = useRef<number | null>(null);
+  // 哪一轮有作答被服务器明确拒收（不再重试，但没存上）：这一轮不按做完结束，也不记成今天复习过
+  const rejectedRoundRef = useRef<number | null>(null);
   const mountedRef = useRef(true);
   const userIdRef = useRef(userId);
   userIdRef.current = userId;
   const pendingRecordRef = useRef<Promise<void>>(Promise.resolve());
-  const inFlightRecordsRef = useRef(0);
+  // 这一轮还在路上的作答（已排进发送队列、还没有结果）：退出时按 attemptId 问一下后台补传是不是已经存上了。
+  // 每轮换一个新集合（换身份、换词、重新取题）：旧一轮的由它自己的集合收尾，不算进新一轮
+  const inFlightRecordsRef = useRef(new Set<ExerciseData>());
+  // 发送队列属于哪个身份：换了身份从头排（旧身份的作答不再发，新身份的不用等它们的请求超时）
+  const chainOwnerRef = useRef(userId);
+  // 这一轮最后一次作答是哪天（复习日）：收尾拖过了午夜（切到后台过夜）时，不能把昨天的复习记成今天复习过
+  const lastAnswerDayRef = useRef<string | null>(null);
   const failedRecordsRef = useRef<ExerciseData[]>([]);
+  // 最近一次传不上的时刻：之后 RECORD_RETRY_GAP_MS 内的新作答不逐题重试前面没存上的（弱网下每次要等到超时，
+  // 一题等一次，最后点 Continue 要等几分钟），直接排在它们后面；收尾时照常统一再试
+  const lastRecordFailAtRef = useRef(0);
   // 这道题已经填了答案还没判（hasAnswer 在下面才算出来，用 ref 给上面的登记读）
   const answerPendingRef = useRef(false);
   const [saveError, setSaveError] = useState<string | null>(null);
@@ -160,15 +191,60 @@ export default function Exercise() {
   // 题目显示出来了：登记「正在学」（服务器位置重试才到、又是另一个词时，不把做到一半的练习换掉）。做完停在小结页也算。
   // 切到后台久了也还算的：停在小结页、有作答没存上、正在提交或收尾、这道题已经填了答案还没判（换词都会丢掉）
   useStudyingMark(stateIsCurrent && questions.length > 0 && wordId ? wordId : null,
-    () => Boolean(summary) || failedRecordsRef.current.length > 0 || inFlightRecordsRef.current > 0
-      || submittingRef.current || finishingRef.current || answerPendingRef.current);
+    () => Boolean(summary) || failedRecordsRef.current.length > 0 || inFlightRecordsRef.current.size > 0
+      || submittingRef.current || finishingRef.current || answerPendingRef.current
+      // 这一轮有作答被明确拒收：要学习者看到说明（离开时的提示或小结）才算完，另一台设备换了词也不直接换掉
+      || rejectedRoundRef.current === roundIdRef.current);
 
   const requestExit = useCallback(() => {
+    // 页面上的状态还是上一个身份（或上一个词）的：刚换了身份、新状态还没恢复好（最长 3 秒）。
+    // 那些作答不属于现在的学习者，也不会因为离开而丢（在上一个身份的本机队列里），直接离开
+    if (!stateIsCurrent) {
+      leavingRef.current = true;
+      router.replace(exitRoute);
+      return;
+    }
+    // 后台补传已经有了结论的（网络恢复后传上了、被明确拒收）先对账：不然传上了还提示「没存上」
+    const owner = userIdRef.current;
+    const outcomeOf = (rec: ExerciseData) => (owner && rec.attemptId ? recordOutcome(owner, rec.attemptId) : undefined);
+    if (failedRecordsRef.current.length > 0) {
+      failedRecordsRef.current = failedRecordsRef.current.filter(rec => {
+        const outcome = outcomeOf(rec);
+        if (outcome === 'rejected') rejectedRoundRef.current = roundIdRef.current;
+        return !outcome;
+      });
+    }
+    // 这一轮还在路上的：原请求慢、后台补传先拿到了答复的不算没存上（原请求的结果回来时自己会再记）
+    let inFlightUnsettled = 0;
+    for (const rec of inFlightRecordsRef.current) {
+      const outcome = outcomeOf(rec);
+      if (outcome === 'rejected') rejectedRoundRef.current = roundIdRef.current;
+      if (!outcome) inFlightUnsettled += 1;
+    }
+    // 收尾（点了 Continue）本身不算：它重传的作答还在上面两项里，作答都有了结论以后只剩查辨析、结束会话，离开不丢作答
     const hasPendingOrUnsaved =
       failedRecordsRef.current.length > 0 ||
-      inFlightRecordsRef.current > 0 ||
-      submittingRef.current ||
-      finishingRef.current;
+      inFlightUnsettled > 0 ||
+      submittingRef.current;
+    // 有作答被服务器明确拒收（重试也存不上）：小结出来之前离开的，离开前说一次（小结里也是这么说的）
+    const rejected = rejectedRoundRef.current === roundIdRef.current;
+    if (!hasPendingOrUnsaved && rejected && !summary) {
+      Alert.alert(
+        'Some answers weren’t saved',
+        'Some of your answers couldn’t be saved, so this word isn’t marked as done. It will come up again.',
+        [
+          { text: 'Stay', style: 'cancel' },
+          {
+            text: 'Leave',
+            onPress: () => {
+              leavingRef.current = true;
+              router.replace(exitRoute);
+            },
+          },
+        ]
+      );
+      return;
+    }
     if (hasPendingOrUnsaved && !summary) {
       Alert.alert(
         'Unsaved answers',
@@ -189,13 +265,13 @@ export default function Exercise() {
     }
     leavingRef.current = true;
     router.replace(exitRoute);
-  }, [exitRoute, summary]);
+  }, [exitRoute, summary, stateIsCurrent]);
 
   // 安卓返回键退出练习（复习回待复习列表，普通学习回首页；有未保存作答时弹确认）
   useFocusEffect(
     useCallback(() => {
       leavingRef.current = false;
-      const sub = BackHandler.addEventListener('hardwareBackPress', () => {
+      const sub = addBackListener(() => {
         requestExit();
         return true;
       });
@@ -225,7 +301,20 @@ export default function Exercise() {
     recommendationId: session.wordId === wordId ? session.recommendationId ?? undefined : undefined,
     // 要有学习词：身份刚切换时题目还是上一轮的、学习词已经没了，不能拿占位词建会话
     ready: hydrated && restored && Boolean(wordId) && questions.length > 0 && stateIsCurrent,
+    // 这一轮做完（收尾时作答都存上了）才算做完：只答了几道就离开、有作答没存上（含正在存的）都不算。
+    // 以前卸载一律按做完结束
+    isComplete: () =>
+      roundDoneRef.current === roundIdRef.current
+      && rejectedRoundRef.current !== roundIdRef.current
+      && failedRecordsRef.current.length === 0
+      && inFlightRecordsRef.current.size === 0,
   });
+
+  // 进练习页先把这个身份没传上的旧作答补传一次：旧的先到服务器，新一轮的作答尽量不抢在它们前面
+  // （后端按会话建立的先后定哪节排复习，旧会话要是这时才建，就会排在新会话后面）
+  useEffect(() => {
+    if (userId) void flushOutbox(userId);
+  }, [userId]);
 
   useEffect(() => {
     mountedRef.current = true;
@@ -247,11 +336,18 @@ export default function Exercise() {
     setCopyMode(false);
     setHandwritingHint(null);
     setSaveError(null);
+    setWriteUnavailable(false);
+    if (forcedTypeRef.current) {
+      forcedTypeRef.current = false;
+      setFillMode('write');
+    }
   }, []);
 
   useEffect(() => {
     // 等服务器上的学习位置恢复完（最多 3 秒）再取题：先取会把本地旧位置的更新时间刷成现在，
     // 随后到达的另一台设备上的新进度就被当成旧的丢掉
+    // 每次重跑先清掉上次「没取题」的记号：只补取这一次被跳过的
+    deferredFetchRef.current = false;
     if (!hydrated || !restored) return;
     // 换了身份或词：上一个身份、上一个词这一轮的状态全清掉，旧题不能留到新题取回来（会拿它建会话）
     setStateOwner(`${userId}:${wordId ?? ''}`);
@@ -259,11 +355,27 @@ export default function Exercise() {
     setSummary(null);
     // 停在反馈上时重新取题（另一台设备换了词、换了身份）：新题集出来的第一帧不能还开着反馈（会露出新题的答案）
     clearAnswerState();
+    // 上一轮的提交、收尾、没存上的作答、在途集合都不带进来（没有学习词时也一样：退回的访客停在这页，
+    // 按返回不能因为上一个身份的收尾还挂着就提示没存上）
+    finishingRef.current = false;
+    setFinishing(false);
+    submittingRef.current = false;
+    setSubmitting(false);
+    submitSeqRef.current += 1;
+    failedRecordsRef.current = [];
+    inFlightRecordsRef.current = new Set();
+    lastAnswerDayRef.current = null;
+    // 上一轮（上一个身份）的拒收、做完标记：没有学习词时轮次不推进，留着会让退回的访客按返回时看到上一个身份的拒收提示
+    rejectedRoundRef.current = null;
+    roundDoneRef.current = null;
+    if (chainOwnerRef.current !== userId) {
+      chainOwnerRef.current = userId;
+      pendingRecordRef.current = Promise.resolve();
+    }
     if (!wordId) {
       // 没有学习词（新访客、401 退回访客）：小结和错误页也不能留着
       setError(null);
       setSaveError(null);
-      failedRecordsRef.current = [];
       setLoading(false);
       return;
     }
@@ -271,14 +383,13 @@ export default function Exercise() {
     setLoading(true);
     setError(null);
     setSaveError(null);
-    finishingRef.current = false;
-    setFinishing(false);
-    submittingRef.current = false;
-    setSubmitting(false);
-    submitSeqRef.current += 1;
-    failedRecordsRef.current = [];
     // 新一轮或新身份立即推进 roundId，使仍在途的手写异步判分自动失效
     setRoundId(r => r + 1);
+    // 正被带去自评页：不取这个词的题（跳走就卸载；没跳成、守卫到点解除后由下面的 effect 再取）
+    if (followingAwayRef.current) {
+      deferredFetchRef.current = true;
+      return;
+    }
     fetchWordExercises(wordId, { limit: 5, options: 4 })
       .then(data => {
         if (cancelled) return;
@@ -294,12 +405,15 @@ export default function Exercise() {
         setQuestions(data.questions.map((q, i) => ({ ...q, originIndex: i })));
         setLoadedWord(data.word ? { wordId: data.wordId, word: data.word } : null);
         if (serverStateLoadedRef.current) {
-          updateSession({ wordId: data.wordId, word: data.word ?? wordLabel, module: 'exercise' });
+          // 只写取题接口给的真词形：没给时不拿会话里的、更不拿默认词顶上（会写进别的词的词形）
+          updateSession({ wordId: data.wordId, module: 'exercise', ...(isRealWordForm(data.word) ? { word: data.word } : {}) });
         }
       })
       .catch(err => {
         if (cancelled) return;
-        setError(err instanceof Error ? err.message : 'Failed to load the exercises');
+        // 原始报错（状态码、超时的英文原文）只记日志，给学习者看的是能照着做的话（同网页）
+        console.warn('Failed to load the exercises:', err);
+        setError('Couldn’t load the exercises. Check your connection and tap Try again.');
       })
       .finally(() => {
         if (!cancelled) setLoading(false);
@@ -309,13 +423,20 @@ export default function Exercise() {
     };
   }, [hydrated, restored, userId, wordId, reloadKey, clearAnswerState]);
 
+  // 被带走、但没跳成（守卫到点解除）：补取刚才没取的题
+  useEffect(() => {
+    if (followingAway || !deferredFetchRef.current) return;
+    deferredFetchRef.current = false;
+    setReloadKey(k => k + 1);
+  }, [followingAway]);
+
   // 取题时服务器的学习位置还没返回、当时没记的「练习」位置：返回后补记（已经是练习就什么也不改），
   // 连同取题接口给的词形一起补上
   const loadedLabel = loadedWord && loadedWord.wordId === wordId ? loadedWord.word : null;
   // 已经做完、停在小结页的不再补记：那时补记的时间是现在，会盖过这期间另一台设备上更新的进度
   useEffect(() => {
     if (!serverStateLoaded || !stateIsCurrent || !wordId || questions.length === 0 || summary) return;
-    updateSession({ module: 'exercise', ...(loadedLabel ? { word: loadedLabel } : {}) });
+    updateSession({ module: 'exercise', ...(isRealWordForm(loadedLabel) ? { word: loadedLabel } : {}) });
   }, [serverStateLoaded, stateIsCurrent, wordId, questions.length, loadedLabel, summary, updateSession]);
 
   // 点了 Continue、切题还没生效：同一批送到的第二次点击还拿着旧的 index 和 showFeedback（闭包），不再往下走。
@@ -336,7 +457,9 @@ export default function Exercise() {
   answerPendingRef.current = !showFeedback && (selected.length > 0 || fillAnswer.trim().length > 0 || handStrokes.length > 0);
 
   const handleSubmit = async () => {
-    if (!current || !hasAnswer || showFeedback || submittingRef.current || finishingRef.current) return;
+    if (!current || !hasAnswer || showFeedback || submittingRef.current || finishingRef.current || followingAway) return;
+    // 登录失效提示开着（键盘的 Done、读屏还能点到底下）：先等学习者在提示里选
+    if (isExpiredPromptVisible()) return;
     const submitUserId = userIdRef.current;
     const submitRoundId = roundIdRef.current;
     const mySubmitSeq = ++submitSeqRef.current;
@@ -352,7 +475,12 @@ export default function Exercise() {
     setWriting(false);
     try {
       const startTime = tracking.exerciseTimer.startTime;
+      // 用时在点 Check 这一刻定下：手写判分要等笔画数据，等的时候切到后台、等下载都不算进这道题
       const endTime = new Date();
+      // 作答算哪天和用时一样在这一刻定：手写判分等下载跨过午夜的，仍是昨天的作答
+      const answerDay = todayReviewKey();
+      const activeSeconds = tracking.exerciseTimer.getActiveSeconds();
+      const waitFrom = activeNow();
 
       let correct = false;
       let userAnswer = '';
@@ -365,21 +493,35 @@ export default function Exercise() {
           const data = await loadCharacterData(current.correctAnswer).catch(() => null);
           if (isSubmitStale()) return;
           if (!data) {
-            // 取不到笔画数据：回退打字作答
+            // 取不到笔画数据：这道题改打字作答，说明原因；接着计时，等数据的这段不算进用时
+            tracking.exerciseTimer.excludeSince(waitFrom);
+            forcedTypeRef.current = true;
+            setWriteUnavailable(true);
             setFillMode('type');
             return;
           }
           handwriting = gradeHandwriting(handStrokes, data);
           const alsoCorrect = current.options ?? [];
+          let altMissing = false;
           for (const alt of alsoCorrect) {
             if (handwriting.correct) break;
             const altData = await loadCharacterData(alt).catch(() => null);
             if (isSubmitStale()) return;
+            if (!altData) altMissing = true;
             const altResult = altData && gradeHandwriting(handStrokes, altData);
             if (altResult?.correct) {
               handwriting = altResult;
               writtenAs = alt;
             }
+          }
+          if (!handwriting.correct && altMissing) {
+            // 没对上答案字，另一种也对的写法的笔画又取不到：判不了是不是写的它，不能按错记。
+            // 同取不到答案字时：这道题改打字作答并说明，等数据的这段不算进用时
+            tracking.exerciseTimer.excludeSince(waitFrom);
+            forcedTypeRef.current = true;
+            setWriteUnavailable(true);
+            setFillMode('type');
+            return;
           }
           correct = handwriting.correct;
           userAnswer = correct
@@ -483,10 +625,16 @@ export default function Exercise() {
         confidenceLevel: tracking.exerciseTimer.hesitationCount === 0 ? 5 : Math.max(1, 5 - tracking.exerciseTimer.hesitationCount),
         attemptCount,
         attemptId: newAttemptId(),
+        responseTimeSeconds: activeSeconds,
       };
 
+      // 判完分就记进本机待传队列，不等前面的作答存上：网络发送照旧串行，但前面的没传上、页面被关、
+      // App 被回收时，这一条也不丢（下次打开补传）
+      void tracking.persistExercise(recordPayload);
+      lastAnswerDayRef.current = answerDay;
       // 把上报挂到 pendingRecordRef 串行队列；实际发送前再次校验身份与轮次，绝不把旧账号答案发给新身份
-      inFlightRecordsRef.current += 1;
+      const roundInFlight = inFlightRecordsRef.current;
+      roundInFlight.add(recordPayload);
       const sameRound = () => userIdRef.current === submitUserId && roundIdRef.current === submitRoundId;
       const recordTask = pendingRecordRef.current
         .then(async () => {
@@ -494,15 +642,21 @@ export default function Exercise() {
             return;
           }
           // 前面有没存上的作答：先按顺序重传；还传不上，这条也排到它们后面，不抢先入库。
-          // 后端按到达顺序认一道题的第一次作答，抢先入库会把第二次当成第一次，掌握度和复习日程都算错
-          if (!(await flushFailedRecords(() => mountedRef.current && sameRound()))) {
+          // 后端按到达顺序认一道题的第一次作答，抢先入库会把第二次当成第一次，掌握度和复习日程都算错。
+          // 刚传失败过（RECORD_RETRY_GAP_MS 内）就不再试，直接排到后面
+          const recentlyFailed = failedRecordsRef.current.length > 0
+            && Date.now() - lastRecordFailAtRef.current < RECORD_RETRY_GAP_MS;
+          if (recentlyFailed || !(await flushFailedRecords(() => mountedRef.current && sameRound()))) {
             if (sameRound()) failedRecordsRef.current.push(recordPayload);
             return;
           }
-          const saved = await tracking.trackExercise(recordPayload);
-          if (!saved && sameRound()) {
+          const outcome = await tracking.trackExercise(recordPayload);
+          if (!sameRound()) return;
+          if (outcome === 'retryable') {
+            lastRecordFailAtRef.current = Date.now();
             failedRecordsRef.current.push(recordPayload);
           }
+          else if (outcome === 'rejected') rejectedRoundRef.current = submitRoundId;
         })
         .catch(() => {
           if (userIdRef.current === submitUserId && roundIdRef.current === submitRoundId) {
@@ -510,10 +664,11 @@ export default function Exercise() {
           }
         })
         .finally(() => {
-          inFlightRecordsRef.current = Math.max(0, inFlightRecordsRef.current - 1);
+          roundInFlight.delete(recordPayload);
         });
+      // 不等这条存完：排进队列就让 Check 可以再点（同网页）。慢网下以前每题都要等上一题的保存，最长 20 秒，
+      // 像卡死了。后面的作答照样排在它后面按顺序发；收尾（finishRound）会等整个队列并报告没存上的
       pendingRecordRef.current = recordTask;
-      await recordTask;
     } finally {
       if (submitSeqRef.current === mySubmitSeq) {
         submittingRef.current = false;
@@ -529,8 +684,11 @@ export default function Exercise() {
   const flushFailedRecords = async (stillMine: () => boolean): Promise<boolean> => {
     for (const rec of [...failedRecordsRef.current]) {
       if (!stillMine()) return false;
-      const ok = await tracking.trackExercise(rec).catch(() => false);
-      if (!stillMine() || !ok) return false;
+      const round = roundIdRef.current;
+      const outcome = await tracking.trackExercise(rec).catch(() => 'retryable' as const);
+      if (outcome === 'retryable') lastRecordFailAtRef.current = Date.now();
+      if (!stillMine() || outcome === 'retryable') return false;
+      if (outcome === 'rejected') rejectedRoundRef.current = round;
       failedRecordsRef.current = failedRecordsRef.current.filter(item => item !== rec);
     }
     return true;
@@ -595,12 +753,16 @@ export default function Exercise() {
         setSaveError('Couldn’t save your answers. Check your connection and tap Continue to try again.');
         return;
       }
+      roundDoneRef.current = roundIdRef.current;
+      // 有作答被服务器拒收：照常看小结，但这节不按做完结束，复习也不记成今天复习过（服务器上没有这些作答）
+      const allSaved = rejectedRoundRef.current !== roundIdRef.current;
 
       // 3. 主线收尾环节：若本词存在易混淆词，先进入辨析再看学习分析。
       // 必须在 endSession 之前查询并埋点：endSession 会发出最后一批事件并把追踪器标记为已结束。
       let confusablePairId: number | null = null;
       let confusableAttempted = false;
-      try {
+      // 有作答没存上：不去辨析（先看小结，辨析下次再练），也就不用查
+      if (allSaved) try {
         // 带上身份：后端只在两个词分别掌握到一定程度、这一对还没练过关时才带出
         const resp = await authenticatedGet(`/api/confusable/for-word/${wordId}`);
         const result = await resp.json();
@@ -615,11 +777,12 @@ export default function Exercise() {
       }
 
       if (isStale()) return;
-      await tracking.endSession(true);
+      await tracking.endSession(allSaved);
       if (isStale()) return;
 
       // 复习模式下这个词的练习已确认保存：今天的复习列表不再显示它
-      if (session.reviewMode && wordId) {
+      // 只在最后一次作答就是今天时记：收尾拖过了午夜的，作答是昨天的，服务器按昨天排了今天的复习，不能把它藏掉
+      if (session.reviewMode && wordId && allSaved && lastAnswerDayRef.current === todayReviewKey()) {
         updateSession({
           reviewedWordIds: [...reviewedToday(session).filter(id => id !== wordId), wordId],
           reviewDate: todayReviewKey(),
@@ -653,8 +816,8 @@ export default function Exercise() {
       if (isStale()) return;
       const totalBase = baseCount || questions.length;
       const correctFirstTry = firstTryRef.current.slice(0, totalBase).filter(v => v === true).length;
-      hapticSuccess();
-      setSummary({ correctFirstTry, totalBase, nextReviewAt });
+      if (allSaved) hapticSuccess();
+      setSummary({ correctFirstTry, totalBase, nextReviewAt, unsaved: !allSaved });
     } finally {
       // 换了人或换了一轮：新一轮开始时已经复位过这把锁，之后它自己的收尾可能正锁着，这里不替它解开
       const otherRound = userIdRef.current !== startUserId || roundIdRef.current !== startRoundId;
@@ -702,7 +865,7 @@ export default function Exercise() {
     return (
       <Screen>
         <NavBar
-          title="Complete"
+          title={summary.unsaved ? 'Practice' : 'Complete'}
           left={
             <NavButton
               label={exitLabel}
@@ -715,8 +878,8 @@ export default function Exercise() {
 
         <ScrollView style={styles.content} contentContainerStyle={styles.summaryContent}>
           <View style={styles.summaryHero}>
-            <Icon name="done" size={44} color={warm.icon} />
-            <Text style={styles.summaryTitle}>Word complete</Text>
+            <Icon name={summary.unsaved ? 'warning' : 'done'} size={44} color={summary.unsaved ? ios.secondaryLabel : warm.icon} />
+            <Text style={styles.summaryTitle}>{summary.unsaved ? 'Practice finished' : 'Word complete'}</Text>
             <Text style={styles.summaryWord} numberOfLines={1} adjustsFontSizeToFit minimumFontScale={0.5}>
               {word?.hanzi ?? wordLabel}
             </Text>
@@ -747,6 +910,11 @@ export default function Exercise() {
               </View>
             ) : null}
           </View>
+          {summary.unsaved ? (
+            <Text style={styles.summaryNote} accessibilityRole="alert">
+              Some of your answers couldn’t be saved, so this word isn’t marked as done. It will come up again.
+            </Text>
+          ) : null}
         </ScrollView>
 
         <View style={styles.summaryFooter}>
@@ -799,7 +967,7 @@ export default function Exercise() {
     <View style={styles.root}>
     <SafeAreaView style={styles.safe}>
       <NavBar
-        title="Practice"
+        title={session.reviewMode ? 'Review' : 'Practice'}
         // 左上「‹ Home / ‹ Review」退出：iOS 关了边缘右滑返回，没有它练习页中途出不去。
         // 已经答过的题都已提交，照常算；中间不放词，免得提示答案
         left={
@@ -882,21 +1050,22 @@ export default function Exercise() {
           <View style={styles.writeArea}>
             {!showFeedback && (
               <>
+                {/* 判分（等笔画数据）期间不能再改：反馈卡显示的笔迹、输入方式要和判的那份一致 */}
                 <HandwritingPad
                   strokes={handStrokes}
                   onChange={setHandStrokes}
-                  disabled={showFeedback}
+                  disabled={showFeedback || submitting}
                   result={showFeedback ? (isCorrect ? 'correct' : 'wrong') : null}
                   onWritingChange={setWriting}
                 />
                 <View style={styles.writeTools}>
-                  <Pressable style={styles.toolBtn} onPress={() => { hapticLight(); setHandStrokes(handStrokes.slice(0, -1)); }} disabled={handStrokes.length === 0} accessibilityRole="button" accessibilityState={{ disabled: handStrokes.length === 0 }}>
+                  <Pressable style={styles.toolBtn} onPress={() => { hapticLight(); setHandStrokes(handStrokes.slice(0, -1)); }} disabled={handStrokes.length === 0 || submitting} accessibilityRole="button" accessibilityState={{ disabled: handStrokes.length === 0 || submitting }}>
                     <Text style={[styles.toolText, handStrokes.length === 0 && styles.toolTextDisabled]}>Undo</Text>
                   </Pressable>
-                  <Pressable style={styles.toolBtn} onPress={() => { hapticLight(); setHandStrokes([]); }} disabled={handStrokes.length === 0} accessibilityRole="button" accessibilityState={{ disabled: handStrokes.length === 0 }}>
+                  <Pressable style={styles.toolBtn} onPress={() => { hapticLight(); setHandStrokes([]); }} disabled={handStrokes.length === 0 || submitting} accessibilityRole="button" accessibilityState={{ disabled: handStrokes.length === 0 || submitting }}>
                     <Text style={[styles.toolText, handStrokes.length === 0 && styles.toolTextDisabled]}>Clear</Text>
                   </Pressable>
-                  <Pressable style={[styles.toolBtn, styles.toolBtnPrimary]} onPress={() => { hapticLight(); setWriting(false); setFillMode('type'); }}>
+                  <Pressable style={[styles.toolBtn, styles.toolBtnPrimary]} disabled={submitting} onPress={() => { hapticLight(); setWriting(false); setFillMode('type'); }}>
                     <Text style={[styles.toolText, styles.toolTextPrimary]}>Type instead</Text>
                   </Pressable>
                 </View>
@@ -911,7 +1080,7 @@ export default function Exercise() {
                   style={[styles.fillInput, showFeedback && (isCorrect ? styles.inputCorrect : styles.inputWrong)]}
                   value={fillAnswer}
                   onChangeText={setFillAnswer}
-                  editable={!showFeedback}
+                  editable={!showFeedback && !submitting}
                   placeholder="Type here"
                   autoCapitalize="none"
                   autoCorrect={false}
@@ -922,7 +1091,16 @@ export default function Exercise() {
                     handleSubmit();
                   }}
                 />
-                <Pressable style={[styles.toolBtn, styles.toolBtnPrimary, styles.toolBtnCenter]} onPress={() => { hapticLight(); setFillMode('write'); }}>
+                {writeUnavailable && (
+                  <Text style={styles.error} accessibilityRole="alert">
+                    Couldn’t check handwriting right now. Type the character instead.
+                  </Text>
+                )}
+                <Pressable
+                  style={[styles.toolBtn, styles.toolBtnPrimary, styles.toolBtnCenter]}
+                  disabled={submitting}
+                  onPress={() => { hapticLight(); forcedTypeRef.current = false; setWriteUnavailable(false); setFillMode('write'); }}
+                >
                   <Text style={[styles.toolText, styles.toolTextPrimary]}>Write instead</Text>
                 </Pressable>
               </>
@@ -952,6 +1130,8 @@ export default function Exercise() {
                   onPress={() => {
                     if (showFeedback || isEliminated) return;
                     hapticSelection();
+                    // 已经选了一项又改选别的：记一次犹豫（同网页），上报的信心由犹豫次数推出
+                    if (selected && selected !== option) tracking.exerciseTimer.recordHesitation();
                     setSelected(option);
                   }}
                   disabled={showFeedback || isEliminated}
@@ -1089,7 +1269,7 @@ export default function Exercise() {
             </View>
           ) : null}
           {!showFeedback ? (
-            <PrimaryButton title="Check" onPress={handleSubmit} disabled={!hasAnswer || submitting || finishing} loading={submitting} />
+            <PrimaryButton title="Check" onPress={handleSubmit} disabled={!hasAnswer || submitting || finishing || followingAway} loading={submitting} />
           ) : !isCorrect && isFill ? (
             <View style={styles.footerStack}>
               <PrimaryButton title={isWriting ? 'Write it again' : 'Type it again'} onPress={handleCopyAgain} disabled={finishing} />
@@ -1303,6 +1483,7 @@ const styles = StyleSheet.create({
   },
   summaryRowDivider: { borderTopWidth: StyleSheet.hairlineWidth, borderTopColor: ios.separator },
   summaryRowLabel: { ...textStyle.callout, color: ios.secondaryLabel },
+  summaryNote: { ...textStyle.subheadline, color: ios.secondaryLabel, textAlign: 'center', paddingHorizontal: spacing.lg },
   summaryRowValue: { ...textStyle.callout, fontWeight: '600', color: ios.label, fontVariant: ['tabular-nums'], flexShrink: 1, textAlign: 'right' },
   summaryFooter: { paddingHorizontal: spacing.xl, paddingVertical: spacing.sm, gap: spacing.sm },
   wide: { alignSelf: 'stretch' },

@@ -1,7 +1,7 @@
 // 源文件：pages/confusable-words.tsx（网页版）。RN 版：跳转用 router.replace，音频 M8 补。
 import { router, useFocusEffect, useLocalSearchParams } from 'expo-router';
 import { useCallback, useEffect, useRef, useState } from 'react';
-import { ActivityIndicator, BackHandler, Pressable, ScrollView, StyleSheet, Text, View } from 'react-native';
+import { ActivityIndicator, Alert, Pressable, ScrollView, StyleSheet, Text, View } from 'react-native';
 import * as Crypto from 'expo-crypto';
 import { authenticatedFetch } from '@/lib/authClient';
 import { getActiveAuthUserId, getAuthEpoch, isAuthTransitioning } from '@/lib/authHeaders';
@@ -17,7 +17,9 @@ import PrimaryButton from '@/components/PrimaryButton';
 import Screen from '@/components/Screen';
 import SecondaryButton from '@/components/SecondaryButton';
 import SectionHeader from '@/components/SectionHeader';
+import { activeNow } from '@/lib/activeClock';
 import { hanzi, ios, pinyinColor, spacing, textStyle, warm } from '@/theme';
+import { addBackListener } from '@/lib/expiredPrompt';
 
 // 辨析页的英文讲解比学习页长，两次操作之间最多算 180 秒有效时长
 const CONTRAST_IDLE_CAP_SECONDS = 180;
@@ -29,7 +31,16 @@ type SaveState = 'saving' | 'saved' | 'failed' | 'stale' | 'locked';
 const newAttemptId = () => Crypto.randomUUID();
 
 /** 辨析题：每题选一次，选完即把题号和所选答案交给后端判分记录（不计入论文表 4.2 的复习次数）。 */
-function ContrastQuiz({ pair, onReload }: { pair: ConfusablePair; onReload: () => void }) {
+function ContrastQuiz({
+  pair,
+  onReload,
+  onUnsavedChange,
+}: {
+  pair: ConfusablePair;
+  onReload: () => void;
+  /** 有作答正在保存或没存上时为 true：外层离开前据此弹确认（同练习页） */
+  onUnsavedChange: (unsaved: boolean) => void;
+}) {
   const questions: ContrastQuestion[] = pair.questions ?? [];
   // 这组题属于哪个身份（外层按身份给了 key，身份一换就重建）
   const { userId: ownerUserId } = useLearningContext();
@@ -37,29 +48,52 @@ function ContrastQuiz({ pair, onReload }: { pair: ConfusablePair; onReload: () =
   const [saved, setSaved] = useState<Record<number, SaveState>>({});
   // 后端判分结果（对错与正确答案），以它为准；没返回之前先按本地答案显示
   const [judged, setJudged] = useState<Record<number, { ok: boolean; answer: string }>>({});
-  const shownAt = useRef(Date.now());
+  // 用时只算 App 在前台的时间（见 activeClock）
+  const shownAt = useRef(activeNow());
   const elapsed = useRef<Record<number, number>>({});
   const attempts = useRef<Record<number, string>>({});
+  // 各题保存状态的同步副本：改状态时当场告诉外层有没有没存上的（等渲染后再告诉的话，刚选完马上离开会漏掉确认）
+  const savedRef = useRef<Record<number, SaveState>>({});
+  const mountedRef = useRef(true);
+
+  const setSaveState = (index: number, state: SaveState) => {
+    // 这组题已经卸载（换了一对、离开了）：迟到的保存结果不再报给外层，免得外层以为现在这对有没存上的
+    if (!mountedRef.current) return;
+    savedRef.current = { ...savedRef.current, [index]: state };
+    onUnsavedChange(Object.values(savedRef.current).some(s => s === 'saving' || s === 'failed'));
+    setSaved(prev => ({ ...prev, [index]: state }));
+  };
 
   useEffect(() => {
     setPicked({});
     setSaved({});
     setJudged({});
+    savedRef.current = {};
+    onUnsavedChange(false);
     elapsed.current = {};
     attempts.current = {};
-    shownAt.current = Date.now();
-  }, [pair.id]);
+    shownAt.current = activeNow();
+  }, [pair.id, onUnsavedChange]);
+
+  // 这组题卸载（换一对、换身份、离开）时不再算没存上
+  useEffect(() => {
+    mountedRef.current = true;
+    return () => {
+      mountedRef.current = false;
+      onUnsavedChange(false);
+    };
+  }, [onUnsavedChange]);
 
   if (questions.length === 0) return null;
 
   const save = async (index: number, option: string) => {
-    setSaved(prev => ({ ...prev, [index]: 'saving' }));
+    setSaveState(index, 'saving');
     try {
       // 只以这组题的主人身份发：退出、登录失效清理的那一小段里，凭证已删、新身份还没生效，
       // 这时请求头会退成访客，账号的作答就写进了访客名下。身份不对或正在切换就不发，
       // 发之前认证代次一变也不发（authenticatedFetch 会再核一次）
       if (isAuthTransitioning() || getActiveAuthUserId() !== ownerUserId) {
-        setSaved(prev => ({ ...prev, [index]: 'failed' }));
+        setSaveState(index, 'failed');
         return;
       }
       const resp = await authenticatedFetch('/api/confusable/exercise/record', {
@@ -76,18 +110,18 @@ function ContrastQuiz({ pair, onReload }: { pair: ConfusablePair; onReload: () =
       });
       const result = await resp.json().catch(() => null);
       if (resp.status === 409) {
-        setSaved(prev => ({ ...prev, [index]: 'stale' }));
+        setSaveState(index, 'stale');
         return;
       }
       const locked = resp.status === 403 && result?.code === 'CONTRAST_LOCKED';
       const ok = resp.ok && result?.success;
-      setSaved(prev => ({ ...prev, [index]: locked ? 'locked' : ok ? 'saved' : 'failed' }));
+      setSaveState(index, locked ? 'locked' : ok ? 'saved' : 'failed');
       if ((ok || locked) && typeof result.is_correct === 'boolean') {
         const answer = typeof result.correct_answer === 'string' ? result.correct_answer : questions[index].correct_answer;
         setJudged(prev => ({ ...prev, [index]: { ok: result.is_correct, answer } }));
       }
     } catch {
-      setSaved(prev => ({ ...prev, [index]: 'failed' }));
+      setSaveState(index, 'failed');
     }
   };
 
@@ -99,9 +133,10 @@ function ContrastQuiz({ pair, onReload }: { pair: ConfusablePair; onReload: () =
       hapticError();
     }
     setPicked(prev => ({ ...prev, [index]: option }));
-    elapsed.current[index] = (Date.now() - shownAt.current) / 1000;
+    // 后端拒收负用时，拒了重试也是同一个数：钳到不小于 0
+    elapsed.current[index] = Math.max(0, (activeNow() - shownAt.current) / 1000);
     attempts.current[index] = newAttemptId();
-    shownAt.current = Date.now();
+    shownAt.current = activeNow();
     void save(index, option);
   };
 
@@ -281,15 +316,41 @@ export default function ConfusableWordsPage() {
     if (currentPair) trackEvent('contrast_pair', String(currentPair.id), { revisit });
   }, [currentPair, trackEvent, revisit]);
 
+  // 辨析题有作答正在保存或没存上：离开（回主页、Done、Skip、换一对）前先确认，同练习页
+  const quizUnsavedRef = useRef(false);
+  const noteQuizUnsaved = useCallback((unsaved: boolean) => {
+    quizUnsavedRef.current = unsaved;
+  }, []);
+  const confirmLeave = useCallback((leave: () => void) => {
+    if (!quizUnsavedRef.current) {
+      leave();
+      return;
+    }
+    Alert.alert(
+      'Unsaved answers',
+      'Some answers are still saving or haven’t been saved yet. If you leave now, they may be lost.',
+      [
+        { text: 'Stay', style: 'cancel' },
+        { text: 'Leave anyway', style: 'destructive', onPress: leave },
+      ]
+    );
+  }, []);
+
   const leaveToHome = useCallback(() => {
-    if (session.reviewMode) updateSession({ reviewMode: null });
-    router.replace('/');
-  }, [session.reviewMode, updateSession]);
+    confirmLeave(() => {
+      if (session.reviewMode) updateSession({ reviewMode: null });
+      router.replace('/');
+    });
+  }, [confirmLeave, session.reviewMode, updateSession]);
+
+  const leaveToNextStep = useCallback(() => {
+    confirmLeave(() => router.replace(afterWordRoute(session) as any));
+  }, [confirmLeave, session]);
 
   // 安卓返回键回上一页（学习流程中回主页并清掉复习态）
   useFocusEffect(
     useCallback(() => {
-      const sub = BackHandler.addEventListener('hardwareBackPress', () => {
+      const sub = addBackListener(() => {
         leaveToHome();
         return true;
       });
@@ -304,15 +365,21 @@ export default function ConfusableWordsPage() {
 
   const handleNext = () => {
     if (currentIndex < pairs.length - 1) {
-      setCurrentIndex(currentIndex + 1);
-      setShowAnswer(false);
+      const next = currentIndex + 1;
+      confirmLeave(() => {
+        setCurrentIndex(next);
+        setShowAnswer(false);
+      });
     }
   };
 
   const handlePrevious = () => {
     if (currentIndex > 0) {
-      setCurrentIndex(currentIndex - 1);
-      setShowAnswer(false);
+      const previous = currentIndex - 1;
+      confirmLeave(() => {
+        setCurrentIndex(previous);
+        setShowAnswer(false);
+      });
     }
   };
 
@@ -440,7 +507,12 @@ export default function ConfusableWordsPage() {
               </View>
             ) : null}
 
-            <ContrastQuiz key={`${userId}-${currentPair.id}`} pair={currentPair} onReload={loadConfusablePairs} />
+            <ContrastQuiz
+              key={`${userId}-${currentPair.id}`}
+              pair={currentPair}
+              onReload={() => confirmLeave(loadConfusablePairs)}
+              onUnsavedChange={noteQuizUnsaved}
+            />
           </>
         )}
 
@@ -456,7 +528,7 @@ export default function ConfusableWordsPage() {
         ) : fromExercise ? (
           <PrimaryButton
             title={session.reviewMode ? 'Done · continue reviewing' : 'Done · see my progress'}
-            onPress={() => router.replace(afterWordRoute(session) as any)}
+            onPress={leaveToNextStep}
           />
         ) : null}
         {/* 从练习流程进来时只专注当前这一对，不显示上一对/下一对避免把学习者带离主线 */}
@@ -469,7 +541,7 @@ export default function ConfusableWordsPage() {
             {fromExercise && !showAnswer && (
               <NavButton
                 label="Skip"
-                onPress={() => router.replace(afterWordRoute(session) as any)}
+                onPress={leaveToNextStep}
                 accessibilityLabel={session.reviewMode ? 'Skip and continue reviewing' : 'Skip and see my progress'}
               />
             )}

@@ -7,7 +7,7 @@ import Svg, { ClipPath, Defs, G, Line, Path } from 'react-native-svg';
 import Icon from './Icon';
 import { loadCharacterData } from '@/lib/strokeData';
 import type { CharacterData, Point } from '@/lib/handwriting';
-import { ios, radius } from '@/theme';
+import { hanzi, ios, radius } from '@/theme';
 import { useNoteUserActivity } from '@/context/LearningSessionContext';
 
 const AnimatedPath = Animated.createAnimatedComponent(Path);
@@ -55,6 +55,10 @@ export default function StrokeOrderAnimation({
   const animRef = useRef<Animated.CompositeAnimation | null>(null);
   const onCompleteRef = useRef(onComplete);
   onCompleteRef.current = onComplete;
+  // 加载失败后点 Try again 重取；同一个字重取时不复位「通知过完成」（失败时已通知，多字词不能再推进一次），
+  // 但「播过」要复位：取到了就自动播一遍（通知那一步见 play，通知过的不再通知）
+  const [reloadKey, setReloadKey] = useState(0);
+  const loadedCharRef = useRef<string | null>(null);
 
   useEffect(() => {
     let cancelled = false;
@@ -64,7 +68,10 @@ export default function StrokeOrderAnimation({
     setLoadFailed(false);
     setProgress([]);
     playedRef.current = false;
-    completedNotifiedRef.current = false;
+    if (loadedCharRef.current !== character) {
+      loadedCharRef.current = character;
+      completedNotifiedRef.current = false;
+    }
     loadCharacterData(character)
       .then(d => {
         if (!cancelled) {
@@ -83,7 +90,7 @@ export default function StrokeOrderAnimation({
       animRef.current?.stop();
       animRef.current = null;
     };
-  }, [character]);
+  }, [character, reloadKey]);
 
   const play = useCallback(
     (notifyComplete = false) => {
@@ -129,6 +136,36 @@ export default function StrokeOrderAnimation({
       play(true);
     }
   }, [autoPlay, data, loadFailed, progress, play]);
+
+  if (!data && loadFailed) {
+    // 笔画数据取不到（新增字、备选字没打包又断网）：字学习卡不另印汉字，空格子就看不到字形。
+    // 用楷体把字显示在格子里，给一个重试
+    return (
+      <View style={styles.wrap}>
+        <View
+          style={[styles.frame, styles.fallback, { width: size, height: size }]}
+          accessible
+          accessibilityLabel={character}
+        >
+          <Text style={[styles.fallbackChar, { fontSize: Math.round(size * 0.68), lineHeight: Math.round(size * 0.9) }]}>
+            {character}
+          </Text>
+        </View>
+        <Pressable
+          style={({ pressed }) => [styles.replay, pressed && styles.replayPressed]}
+          onPress={() => {
+            noteUserActivity();
+            setReloadKey(k => k + 1);
+          }}
+          accessibilityRole="button"
+          accessibilityLabel="Try loading the stroke animation again"
+        >
+          <Icon name="replay" size={14} color={ios.tint} />
+          <Text style={styles.replayText}>Try again</Text>
+        </Pressable>
+      </View>
+    );
+  }
 
   if (!data) {
     return (
@@ -226,5 +263,7 @@ const styles = StyleSheet.create({
     justifyContent: 'center',
   },
   replayPressed: { opacity: 0.5 },
+  fallback: { alignItems: 'center', justifyContent: 'center' },
+  fallbackChar: { ...hanzi, color: ios.label, textAlign: 'center' },
   replayText: { fontSize: 15, fontWeight: '600', color: ios.tint },
 });

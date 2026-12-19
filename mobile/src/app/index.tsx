@@ -1,20 +1,30 @@
 import { router, useFocusEffect } from 'expo-router';
-import { useCallback, useEffect, useRef, useState } from 'react';
+import { useCallback, useEffect, useRef, useState, useSyncExternalStore } from 'react';
 import { Pressable, ScrollView, StyleSheet, Text, useWindowDimensions, View } from 'react-native';
 import Icon, { type IconName } from '@/components/Icon';
 import { NavButton } from '@/components/NavBar';
 import PrimaryButton from '@/components/PrimaryButton';
 import Screen from '@/components/Screen';
 import SectionHeader from '@/components/SectionHeader';
-import { fetchWord, saveHskLevel } from '@/lib/apiClient';
+import { fetchWord } from '@/lib/apiClient';
+import {
+  acknowledgeLevelFailure,
+  beginLevelRead,
+  chooseLevel,
+  getLevelState,
+  levelSaved,
+  noteServerLevel,
+  shownLevel,
+  subscribeLevel,
+  type Level,
+} from '@/lib/levelStore';
+import { useForegroundRefresh } from '@/hooks/useForegroundRefresh';
 import { authenticatedFetch } from '@/lib/authClient';
 import type { DashboardData } from '@/lib/types';
 import { useLearningContext } from '@/context/LearningContext';
-import { reviewedToday, useLearningSession, useNotStudyingPage } from '@/context/LearningSessionContext';
+import { reviewedToday, todayReviewKey, useLearningSession, useNotStudyingPage } from '@/context/LearningSessionContext';
 import { hanzi, ios, pinyinColor, spacing, textStyle } from '@/theme';
 import { hapticSelection } from '@/lib/haptics';
-
-type Level = 3 | 4;
 
 const LEVELS: { level: Level; words: number; example: { chars: string; pinyin: string; meaning: string } }[] = [
   { level: 3, words: 300, example: { chars: '礼物', pinyin: 'lǐwù', meaning: 'gift; present' } },
@@ -29,11 +39,35 @@ export default function HomeScreen() {
   const { hydrated, restored, session } = useLearningSession();
   // 不在学的页面：刚离开的学习页不用等交接时间，暂存的服务器位置马上按时间比较
   useNotStudyingPage();
-  const [level, setLevel] = useState<Level>(4);
-  const levelTouched = useRef(false);
-  // 切换等级立刻保存（同网页版）：只改本地的话，点进看板读到的还是服务器上的旧等级。等它存完再跳转
-  const savingLevel = useRef<Promise<void> | null>(null);
+  // 切换等级立刻保存（同网页版）：只改本地的话，点进看板读到的还是服务器上的旧等级。等它存完再跳转。
+  // 选择、保存、服务器上的等级都在 levelStore（模块级、按身份分开）：离开首页再回来，新首页接着用
+  const levelState = useSyncExternalStore(
+    useCallback((listener: () => void) => subscribeLevel(userId, listener), [userId]),
+    () => getLevelState(userId)
+  );
+  const level = shownLevel(levelState);
+  // Start、进度行每点一次加一：等保存的时候又点了另一个，只按最后点的那个跳
+  const navIntent = useRef(0);
   const [saving, setSaving] = useState(false);
+  const userIdRef = useRef(userId);
+  userIdRef.current = userId;
+  const mountedRef = useRef(true);
+  useEffect(() => {
+    mountedRef.current = true;
+    return () => {
+      mountedRef.current = false;
+    };
+  }, []);
+  // 失焦、卸载时加一：Start、进度行等保存期间学习者点了别处（App 全用 replace，首页会卸载）、退出、换号，都不再跳
+  const focusSeq = useRef(0);
+  useFocusEffect(
+    useCallback(
+      () => () => {
+        focusSeq.current += 1;
+      },
+      []
+    )
+  );
   const [error, setError] = useState(false);
   // 连同是哪个词一起记：学习位置换了词（服务器上的晚到）、新词的详情还没取到或取失败时，不能把新词配上旧词的拼音和释义
   const [lastWordData, setLastWord] = useState<{ wordId: number; pinyin: string; definition: string } | null>(null);
@@ -41,127 +75,174 @@ export default function HomeScreen() {
   const [overview, setOverview] = useState<DashboardData | null>(null);
   const [dueIds, setDueIds] = useState<number[] | null>(null);
   const [dueFailed, setDueFailed] = useState(false);
+  // 到期列表正在重取（回前台、回到首页）：显示的还是上次的。学过的人这时点主按钮先去复习页（那里重新取），
+  // 不按上次的「没有到期」去学新词（第二天回来，上次取的是昨天的）
+  const [dueStale, setDueStale] = useState(false);
+  // 到期列表是哪天取到的：一直停在前台过了午夜（没有回前台的重取），点主按钮时按「不知道今天的到期」处理
+  const dueDayRef = useRef<string | null>(null);
+  const [overviewFailed, setOverviewFailed] = useState(false);
   const compact = useWindowDimensions().height < 700;
 
   // 切换账号 / 退回访客时立刻清掉上一个用户的首页缓存
   useEffect(() => {
-    levelTouched.current = false;
+    // 上一个身份的 Start 还在等也一并作废（它等完核对身份就不跳了，转圈要在这里收起）。等级按身份分开存，不用清
+    setSaving(false);
     setLastWord(null);
     setOverview(null);
+    setOverviewFailed(false);
     setDueIds(null);
     setDueFailed(false);
+    setDueStale(false);
+    dueDayRef.current = null;
     setError(false);
   }, [userId]);
 
   const levelInfo = LEVELS.find(l => l.level === level)!;
-  const returning = Boolean(session.wordId);
+  // 学过的人（同网页）：有学习位置，或有到期复习，或服务器上学过词。只看学习位置的话，新设备上（服务器没有位置、
+  // 或位置 3 秒内没回来）老用户会被当成新用户，主按钮直接去学新词，到期复习被跳过
+  const returning =
+    Boolean(session.wordId) || (dueIds?.length ?? 0) > 0 || (overview?.overallProgress?.studiedWords ?? 0) > 0;
   const isGuest = !userId || userId.startsWith('guest_');
 
-  // 学过的人：取上次那个词的拼音和释义、到期复习、本级进度；已登录账号即使暂无学习位置也查 dashboard 以读取服务端已存 HSK 等级。
+  // 常驻后台久了再回来：到期数、本级进度重取（第二天回来不能还是昨天的）
+  const refreshKey = useForegroundRefresh();
+
+  // 取上次那个词的拼音和释义；到期复习和统计（本级进度、服务端已存的 HSK 等级）对每个身份都取：
+  // 是不是学过的人要靠它们判断（见 returning）
   useFocusEffect(
     useCallback(() => {
       if (!userId) return;
       let alive = true;
-      if (returning) {
-        const lastWordId = session.wordId;
-        if (lastWordId) {
-          fetchWord(lastWordId)
-            .then(w => alive && setLastWord({ wordId: lastWordId, pinyin: w.pinyin, definition: w.definition }))
-            .catch(() => {});
-        }
-        setDueFailed(false);
-        authenticatedFetch(`/api/review/user/${userId}/due?limit=200`)
-          .then(r => r.json())
-          .then(result => {
-            if (!alive) return;
-            if (result?.success && Array.isArray(result.data)) {
-              setDueFailed(false);
-              setDueIds((result.data as { word_id: number }[]).map(r => r.word_id));
-            } else {
-              setDueFailed(true);
-              setDueIds(null);
-            }
-          })
-          .catch(() => {
-            if (!alive) return;
-            setDueFailed(true);
-            setDueIds(null);
-          });
-      }
-      if (returning || !isGuest) {
-        authenticatedFetch(`/api/analytics/user/${userId}/dashboard`)
-          .then(r => r.json())
-          .then(result => {
-            if (!alive || !result?.success) return;
-            const data = result.data as DashboardData;
-            setOverview(data);
-            // 分段控件默认显示用户存过的等级（用户在这一页动过就不覆盖）
-            const saved = data.overallProgress?.hskLevel;
-            if (!levelTouched.current && (saved === 3 || saved === 4)) setLevel(saved);
-          })
+      const lastWordId = session.wordId;
+      if (lastWordId) {
+        fetchWord(lastWordId)
+          .then(w => alive && setLastWord({ wordId: lastWordId, pinyin: w.pinyin, definition: w.definition }))
           .catch(() => {});
       }
+      setDueFailed(false);
+      setDueStale(true);
+      // 列表算哪天的按发请求这一刻：午夜前查、午夜后才回来的空列表是昨天的
+      const requestedDay = todayReviewKey();
+      authenticatedFetch(`/api/review/user/${userId}/due?limit=200`)
+        .then(r => r.json())
+        .then(result => {
+          if (!alive) return;
+          setDueStale(false);
+          if (result?.success && Array.isArray(result.data)) {
+            dueDayRef.current = requestedDay;
+            setDueFailed(false);
+            setDueIds((result.data as { word_id: number }[]).map(r => r.word_id));
+          } else {
+            setDueFailed(true);
+            setDueIds(null);
+          }
+        })
+        .catch(() => {
+          if (!alive) return;
+          setDueStale(false);
+          setDueFailed(true);
+          setDueIds(null);
+        });
       return () => {
         alive = false;
       };
-    }, [returning, isGuest, userId, session.wordId])
+    }, [userId, session.wordId, refreshKey])
   );
 
-  const chooseLevel = (next: Level) => {
-    if (next === level) return;
-    const previous = level;
-    const previousTouched = levelTouched.current;
-    levelTouched.current = true;
-    setLevel(next);
+  // 统计（本级进度、服务器上存的等级）。等级保存每完成一次（成没成）也重取：发出时有保存在路上的，
+  // 读到的等级可能是存之前的，不用（见 noteServerLevel）；没存上时服务器其实可能已经改了，重取才知道
+  useFocusEffect(
+    useCallback(() => {
+      if (!userId) return;
+      let alive = true;
+      const read = beginLevelRead(userId);
+      authenticatedFetch(`/api/analytics/user/${userId}/dashboard`)
+        .then(r => r.json())
+        .then(result => {
+          if (!alive) return;
+          if (!result?.success) {
+            setOverviewFailed(true);
+            return;
+          }
+          const data = result.data as DashboardData;
+          setOverviewFailed(false);
+          setOverview(data);
+          // 分段控件显示用户存过的等级（正在存的选择优先；后端没存过的按 4 返回）。不认识的值不当成确认过
+          const saved = data.overallProgress?.hskLevel;
+          if (saved === 3 || saved === 4) noteServerLevel(userId, read, saved);
+        })
+        .catch(() => {
+          if (alive) setOverviewFailed(true);
+        });
+      return () => {
+        alive = false;
+      };
+    }, [userId, refreshKey, levelState.version])
+  );
+
+  const pickLevel = (next: Level) => {
+    // 点的就是现在显示的：正在存它，或者服务器上就是它（还不知道服务器的时候是默认显示的，不拿它去改服务器）。
+    // 正提示没存上时例外：学习者点哪个就存哪个（重试）
+    if (!userId || (next === level && !levelState.failed)) return;
     setError(false);
-    if (!userId) return;
-    const pending = saveHskLevel(userId, next).catch(() => {
-      // 没存上：退回原来的等级和 touched 状态，避免失败回滚后把默认等级误当用户主动选择
-      setLevel(previous);
-      levelTouched.current = previousTouched;
-      setError(true);
-      throw new Error('level not saved');
-    });
-    savingLevel.current = pending;
-    pending
-      .catch(() => undefined)
-      .finally(() => {
-        if (savingLevel.current === pending) savingLevel.current = null;
-      });
+    // 排队保存，没存上时 levelStore 会退回显示、记下没存上（下面的提示）
+    void chooseLevel(userId, next);
   };
 
-  /** 等切换等级的保存完成；没存上返回 false，留在首页（出错提示已经显示） */
-  const levelSaved = async () => {
-    if (!savingLevel.current) return true;
-    try {
-      await savingLevel.current;
-      return true;
-    } catch {
-      return false;
-    }
+  /**
+   * 点下时记下身份、第几次进入这一页、第几次点跳转：等完以后学习者已经去了别处、换了号，
+   * 或者又点了另一个跳转（Start 和进度行），就不再跳
+   */
+  const stayingHere = () => {
+    const owner = userId;
+    const focus = focusSeq.current;
+    const intent = ++navIntent.current;
+    return () => userIdRef.current === owner && focusSeq.current === focus && navIntent.current === intent;
   };
 
   // 今天已经复习过的词不算到期，和复习页的过滤一致
   const reviewed = reviewedToday(session);
   const due = dueIds === null ? null : dueIds.filter(id => !reviewed.includes(id)).length;
   const hasDue = (due ?? 0) > 0;
+  // 到期列表和统计都有了结果（取到或明确失败）才知道是不是学过的人：之前 returning 为假只是还不知道
+  const historyKnown = (dueIds !== null || dueFailed) && (overview !== null || overviewFailed);
+  // Start 等保存时这些可能变了（到期列表、统计晚到）：等完读最新的
+  const latest = useRef({ returning, hasDue, dueFailed, dueStale, due, overview, overviewFailed });
+  latest.current = { returning, hasDue, dueFailed, dueStale, due, overview, overviewFailed };
+  // 到期列表和统计都没取到、也没有学习位置：不知道是不是学过的人。主按钮先去复习页（那里重取），不直接学新词
+  const historyUnknown = !returning && dueFailed && overviewFailed;
 
   // 主按钮（同网页版）：有到期复习先复习，没有就学新词。新访客先把所选等级存上
+  // Start 进行中等级分段锁住（saving）：新访客那次保存用的就是这时显示的等级，不会和等待期间新选的并发
   const handleStart = async () => {
     if (!userId) return;
+    const owner = userId;
+    const here = stayingHere();
     setSaving(true);
     setError(false);
+    acknowledgeLevelFailure(owner);
     try {
-      if (!(await levelSaved())) return;
-      // 已登录账号手动切换等级已在 chooseLevel 中保存；这里仅给新访客保存初始等级，绝不覆盖老账号服务端等级
-      if (!returning && isGuest) {
-        await saveHskLevel(userId, level);
-      }
-      router.replace(returning && hasDue ? '/today-review' : '/word-learning-entrance');
+      // 等级没存上：提示由 levelStore 管（重取统计读到其实存上了会清掉），这里不另记一份
+      if (!(await levelSaved(owner))) return;
+      if (!here()) return;
+      const now = latest.current;
+      // 等级在选择时就存了（上面等它存完）。没选过的新访客不用存：服务器没存过等级时按 4 算，和默认显示的一样
+      // 学过的人：到期列表没取到（或还在取）时先去复习页，那里会重新取；不能按「没有到期」直接去学新词，
+      // 那会跳过到期的复习（同网页）。新用户只在确实有到期时才去；到期列表和统计都没取到的，不知道是不是新用户，也先去复习页
+      const dueFromAnotherDay = dueDayRef.current !== null && dueDayRef.current !== todayReviewKey();
+      // 统计没取到（不知道是不是学过的人），到期列表也说不准（没取到、正在重取、或是别的日子取的）：先去复习页
+      const unsure = !now.returning && now.overviewFailed && (now.dueFailed || now.dueStale || dueFromAnotherDay);
+      // 到期列表正在重取的（显示的是上次的）、别的日子取的也先去复习页。确知的新用户不这样：上次取到的没学过、没到期，
+      // 去复习页只会看到「复习完了」
+      const reviewFirst = now.returning
+        ? now.hasDue || now.dueFailed || now.due === null || now.dueStale || dueFromAnotherDay
+        : now.hasDue || unsure;
+      router.replace(reviewFirst ? '/today-review' : '/word-learning-entrance');
     } catch {
-      setError(true);
+      if (here()) setError(true);
     } finally {
-      setSaving(false);
+      // 收起转圈只看页面还在、身份没变（又点了进度行也要收起：进度行没跳成时不能一直转）
+      if (mountedRef.current && userIdRef.current === owner) setSaving(false);
     }
   };
 
@@ -175,7 +256,8 @@ export default function HomeScreen() {
     <Screen>
       {/* 右上角账号入口（单色，同 iOS 导航栏）；隐私政策放在账号页和登录页，不抢首页视觉 */}
       <View style={styles.toolbar}>
-        {isGuest ? (
+        {/* 身份还没读出来（启动的头几十毫秒）时不显示：按访客显示 Sign in，已登录的人点了会进登录页 */}
+        {!userId ? null : isGuest ? (
           <NavButton label="Sign in" onPress={() => router.replace('/login')} />
         ) : (
           <NavButton label="Account" onPress={() => router.replace('/account')} />
@@ -241,8 +323,10 @@ export default function HomeScreen() {
                 detail={overview ? `${levelStudied} / ${levelWords}` : undefined}
                 accessibilityLabel={`HSK ${level} progress: ${levelStudied} of ${levelWords} words learned`}
                 onPress={async () => {
-                  // 看板读服务器上的等级：刚切换的要先存上
-                  if (await levelSaved()) router.replace('/learning-dashboard');
+                  // 看板读服务器上的等级：刚切换的要先存上；等的时候去了别处、换了号就不再跳
+                  if (!userId) return;
+                  const here = stayingHere();
+                  if ((await levelSaved(userId)) && here()) router.replace('/learning-dashboard');
                 }}
                 divider
               />
@@ -277,12 +361,13 @@ export default function HomeScreen() {
                 <Pressable
                   key={l}
                   style={[styles.segment, active && styles.segmentActive]}
+                  disabled={saving}
                   onPress={() => {
                     hapticSelection();
-                    chooseLevel(l);
+                    pickLevel(l);
                   }}
                   accessibilityRole="radio"
-                  accessibilityState={{ selected: active }}
+                  accessibilityState={{ selected: active, disabled: saving }}
                   accessibilityLabel={`HSK ${l}, ${words} words`}
                 >
                   <Text style={[styles.segmentTitle, !active && styles.segmentTitleIdle]}>HSK {l}</Text>
@@ -293,7 +378,7 @@ export default function HomeScreen() {
           </View>
         </View>
 
-        {error && (
+        {(error || levelState.failed) && (
           <View style={styles.errorRow} accessibilityRole="alert">
             <Icon name="warning" size={17} color={ios.red} />
             <Text style={styles.error}>Couldn’t save your level. Check your connection and try again.</Text>
@@ -304,7 +389,9 @@ export default function HomeScreen() {
       <View style={styles.footer}>
         <PrimaryButton
           title={
-            !returning
+            historyUnknown
+              ? 'Start'
+              : !returning
               ? 'Start my first word'
               : hasDue
                 ? `Review ${due} ${due === 1 ? 'word' : 'words'}`
@@ -313,7 +400,9 @@ export default function HomeScreen() {
           onPress={handleStart}
           loading={saving}
           // 等本地与服务端状态恢复完毕再放开主按钮；复习接口失败（dueFailed）时放开按钮避免卡死
-          disabled={!hydrated || !restored || (returning && dueIds === null && !dueFailed)}
+          disabled={
+            !hydrated || !restored || (returning ? dueIds === null && !dueFailed : !historyKnown)
+          }
         />
       </View>
     </Screen>

@@ -42,10 +42,11 @@ export default function PrimaryButton({
       disabled={disabled || loading}
       accessibilityRole="button"
       accessibilityLabel={title}
-      accessibilityState={{ disabled, busy: loading }}
+      accessibilityState={{ disabled: disabled || loading, busy: loading }}
       style={({ pressed }) => [styles.wrap, style, pressed && !GLASS && styles.pressed]}
     >
-      {disabled ? (
+      {/* 提交中（loading）同时也传了 disabled 时仍用主色：灰底上的白色转圈几乎看不见，像一条空灰条 */}
+      {disabled && !loading ? (
         <View style={[styles.shape, styles.disabled]}>{label}</View>
       ) : GLASS ? (
         <GlassView style={styles.shape} glassEffectStyle="regular" tintColor={ios.tint} isInteractive>

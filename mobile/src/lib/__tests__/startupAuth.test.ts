@@ -30,6 +30,11 @@ import { keepNewGuestIdInMemoryThisRun, probeStoredGuestId, storedGuestId } from
 import { prepareStoredAuth } from '../startupAuth';
 import { AUTH_CLEAR_PENDING_KEY, INSTALL_MARKER_KEY } from '../storage';
 
+/** 让 mock 接下来连续失败 times 次（存储读写出错会重试 3 次，连续 3 次才算真读不出来） */
+const failTimes = (fn: unknown, times: number, error = new Error('storage')) => {
+  for (let i = 0; i < times; i += 1) (fn as jest.Mock).mockRejectedValueOnce(error);
+};
+
 describe('prepareStoredAuth', () => {
   beforeEach(() => {
     jest.clearAllMocks();
@@ -57,7 +62,7 @@ describe('prepareStoredAuth', () => {
   });
 
   it('读安装标记出错：不当成新装、不删凭证，但这次也不用它（可能是重装留下的）', async () => {
-    (AsyncStorage.getItem as jest.Mock).mockRejectedValueOnce(new Error('storage'));
+    failTimes(AsyncStorage.getItem, 3);
     (storedGuestId as jest.Mock).mockResolvedValue('guest_tmp123');
     await expect(prepareStoredAuth()).resolves.toBe('signed-out');
     expect(SecureStore.deleteItemAsync).not.toHaveBeenCalled();
@@ -75,7 +80,7 @@ describe('prepareStoredAuth', () => {
 
   it('新装、凭证删不掉、待清理记号也写不上：不写安装标记，下次启动还当新装处理', async () => {
     (SecureStore.deleteItemAsync as jest.Mock).mockRejectedValue(new Error('keychain'));
-    (AsyncStorage.setItem as jest.Mock).mockRejectedValueOnce(new Error('disk full'));
+    failTimes(AsyncStorage.setItem, 3, new Error('disk full'));
     await expect(prepareStoredAuth()).resolves.toBe('signed-out');
     expect(local[INSTALL_MARKER_KEY]).toBeUndefined();
     expect(local[AUTH_CLEAR_PENDING_KEY]).toBeUndefined();
@@ -85,8 +90,8 @@ describe('prepareStoredAuth', () => {
   it('读待清理记号出错：这次不用凭证，也不删', async () => {
     local[INSTALL_MARKER_KEY] = '1';
     (AsyncStorage.getItem as jest.Mock)
-      .mockImplementationOnce((k: string) => Promise.resolve(k in local ? local[k] : null))
-      .mockRejectedValueOnce(new Error('storage'));
+      .mockImplementationOnce((k: string) => Promise.resolve(k in local ? local[k] : null));
+    failTimes(AsyncStorage.getItem, 3);
     (storedGuestId as jest.Mock).mockResolvedValue('guest_tmp789');
     await expect(prepareStoredAuth()).resolves.toBe('signed-out');
     expect(SecureStore.deleteItemAsync).not.toHaveBeenCalled();
@@ -94,13 +99,33 @@ describe('prepareStoredAuth', () => {
   });
 
   it('平常运行时钥匙串读出错：请求失败，不改用访客身份发', async () => {
-    (SecureStore.getItemAsync as jest.Mock).mockRejectedValueOnce(new Error('device locked'));
+    failTimes(SecureStore.getItemAsync, 3, new Error('device locked'));
     (storedGuestId as jest.Mock).mockResolvedValue('guest_should_not_be_used');
     await expect(getAuthHeaders()).rejects.toThrow();
   });
 
+  it('读安装标记偶发出错一次：重试读到，照常按新装处理（访客 ID 能落盘）', async () => {
+    failTimes(AsyncStorage.getItem, 1);
+    await expect(prepareStoredAuth()).resolves.toBe('signed-out');
+    expect(keepNewGuestIdInMemoryThisRun).not.toHaveBeenCalled();
+    expect(SecureStore.deleteItemAsync).toHaveBeenCalled();
+    expect(local[INSTALL_MARKER_KEY]).toBe('1');
+  });
+
+  it('写安装标记偶发出错一次：重试写上，访客 ID 照常落盘', async () => {
+    (AsyncStorage.setItem as jest.Mock)
+      .mockImplementationOnce((k: string, v: string) => {
+        local[k] = v;
+        return Promise.resolve();
+      })
+      .mockRejectedValueOnce(new Error('busy'));
+    await expect(prepareStoredAuth()).resolves.toBe('signed-out');
+    expect(local[INSTALL_MARKER_KEY]).toBe('1');
+    expect(keepNewGuestIdInMemoryThisRun).not.toHaveBeenCalled();
+  });
+
   it('判断不清是不是新装（读标记出错、读访客 ID 出错）：这次的访客 ID 只放内存', async () => {
-    (AsyncStorage.getItem as jest.Mock).mockRejectedValueOnce(new Error('io'));
+    failTimes(AsyncStorage.getItem, 3, new Error('io'));
     await expect(prepareStoredAuth()).resolves.toBe('signed-out');
     expect(keepNewGuestIdInMemoryThisRun).toHaveBeenCalledTimes(1);
     (probeStoredGuestId as jest.Mock).mockResolvedValue('unknown');

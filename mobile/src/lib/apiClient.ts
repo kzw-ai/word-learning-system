@@ -7,7 +7,7 @@ import type {
   WordResponse,
   WordSummary,
 } from './types';
-import { getAuthHeaders, notifyIfUnauthorized } from './authHeaders';
+import { getAuthEpoch, getAuthHeaders, notifyIfUnauthorized } from './authHeaders';
 import { fetchWithTimeout } from './fetchWithTimeout';
 
 // 开发期（__DEV__）默认连本地后端（iOS 模拟器 127.0.0.1；安卓模拟器先 adb reverse tcp:5014 tcp:5014）；
@@ -44,8 +44,12 @@ export const buildApiUrl = (path: string) => {
 
 // makeBody：请求体在拿到请求头以后、发出前一刻才生成（见 saveLearningState）
 export const fetchJson = async <T>(path: string, init?: RequestInit, makeBody?: () => string): Promise<T> => {
+  // 拿请求头前后的认证代次：拿的过程中身份变了记 -1，这次的 401 不通知（见 notifyIfUnauthorized）
+  const epochBefore = getAuthEpoch();
+  const authHeaders = await getAuthHeaders();
+  const sentEpoch = getAuthEpoch() === epochBefore ? epochBefore : -1;
   const headers: Record<string, string> = {
-    ...(await getAuthHeaders()),
+    ...authHeaders,
     ...(init?.headers as Record<string, string> | undefined),
   };
   // 不带 Cookie，身份只看请求头（原因见 authClient.ts 开头）
@@ -55,7 +59,7 @@ export const fetchJson = async <T>(path: string, init?: RequestInit, makeBody?: 
     headers,
     credentials: 'omit',
   });
-  notifyIfUnauthorized(path, headers, response.status);
+  notifyIfUnauthorized(path, headers, response.status, sentEpoch);
   if (!response.ok) {
     throw new Error(`Request failed with status ${response.status}`);
   }

@@ -76,11 +76,17 @@ jest.mock('@/lib/apiClient', () => ({
   saveLearningState: jest.fn(async () => undefined),
 }));
 
-jest.mock('@/lib/storage', () => ({
-  getLocal: jest.fn(async () => null),
-  setLocal: jest.fn(async () => undefined),
-  removeLocal: jest.fn(async () => undefined),
-}));
+jest.mock('@/lib/storage', () => {
+  const getLocal = jest.fn(async (_key?: string): Promise<string | null> => null);
+  return {
+    getLocal,
+    // 带重试的读在这里就是读一次（重试本身见 authStorage 的测试），测试照旧通过 getLocal 控制
+    getLocalWithRetry: (key: string) => getLocal(key),
+    setLocal: jest.fn(async () => undefined),
+    removeLocal: jest.fn(async () => undefined),
+    removeLocalWithRetry: jest.fn(async () => undefined),
+  };
+});
 
 import { AppState } from 'react-native';
 import { getLocal } from '@/lib/storage';

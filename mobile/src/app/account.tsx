@@ -1,17 +1,20 @@
 // 账号页：登录后从这里退出登录 / 删除账号（Apple 5.1.1(v) 要求 App 内可删账号）。
 import { router, useFocusEffect } from 'expo-router';
 import { useCallback, useEffect, useState } from 'react';
-import { Alert, BackHandler, StyleSheet, Text, View } from 'react-native';
+import { Alert, StyleSheet, Text, View } from 'react-native';
 import { FormError } from '@/components/Form';
 import NavBar, { NavButton } from '@/components/NavBar';
 import Screen from '@/components/Screen';
 import SecondaryButton from '@/components/SecondaryButton';
 import SectionHeader from '@/components/SectionHeader';
 import { authenticatedFetch } from '@/lib/authClient';
-import { getInMemoryUsername } from '@/lib/authHeaders';
+import { clearOutbox } from '@/lib/answerOutbox';
+import { getActiveAuthUserId, getAuthEpoch, getInMemoryUsername } from '@/lib/authHeaders';
 import { getSecure } from '@/lib/storage';
 import { useLearningContext } from '@/context/LearningContext';
+import { clearLocalSession } from '@/context/LearningSessionContext';
 import { ios, spacing, textStyle } from '@/theme';
+import { addBackListener, clearExpiredChoice, takeExpiredChoice } from '@/lib/expiredPrompt';
 
 export default function Account() {
   const { userId, clearAuth } = useLearningContext();
@@ -23,11 +26,13 @@ export default function Account() {
   // 仅在账号页位于栈顶获得焦点时处理访客拦截和实体返回键，避免打开隐私页期间触发 401 时误替换隐私页
   useFocusEffect(
     useCallback(() => {
+      // 退回了访客：登录失效时选了重新登录的去登录页（提示层已经在带过去，这里不抢着回首页），
+      // 选了以访客继续、或别处退出的回首页
       if (userId && userId.startsWith('guest_')) {
-        router.replace('/login');
+        router.replace(takeExpiredChoice() === 'signIn' ? '/login' : '/');
         return;
       }
-      const sub = BackHandler.addEventListener('hardwareBackPress', () => {
+      const sub = addBackListener(() => {
         if (signingOut || deleting) return true;
         router.replace('/');
         return true;
@@ -45,32 +50,67 @@ export default function Account() {
     getSecure('username').then(u => setUsername(u ?? ''));
   }, []);
 
+  /**
+   * 发请求前记下身份和认证代次，请求回来后还是同一个才接着清理、跳转：请求慢的时候，登录失效提示可能已经清掉了这个身份、
+   * 学习者又重新登录了（同一个账号也算：代次变了），迟到的这次退出不能把新登录清掉
+   */
+  const identitySnapshot = () => {
+    const epoch = getAuthEpoch();
+    const owner = getActiveAuthUserId();
+    return () => getAuthEpoch() === epoch && getActiveAuthUserId() === owner;
+  };
+
   const handleSignOut = async () => {
+    // 自己退出：之前登录失效提示里的选择作废（不然退回访客时按它跳去登录页）
+    clearExpiredChoice();
     setSigningOut(true);
+    const stillSame = identitySnapshot();
     try {
       // 先让服务端凭证失效（失败不阻塞退出，和网页版 useAuth.logout 一致）
       await authenticatedFetch('/api/auth/logout', { method: 'POST' }).catch(() => {});
     } finally {
-      await clearAuth({ clearLocalUserId: userId });
-      router.replace('/');
+      if (stillSame()) {
+        await clearAuth({ clearLocalUserId: userId });
+        router.replace('/');
+      } else if (getActiveAuthUserId() !== userId) {
+        // 身份已经换成别的（登录失效提示退回了访客、登了别的账号）：新身份不动，但原账号留在本机的学习位置照样清掉。
+        // 同一个账号又登回来了就不清（新登录可能已经写了它）
+        await clearLocalSession(userId);
+      }
     }
   };
 
   const handleDeleteAccount = async () => {
+    clearExpiredChoice();
     setDeleting(true);
     setDeleteError(null);
+    const stillSame = identitySnapshot();
     try {
-      const response = await authenticatedFetch('/api/auth/account/delete', { method: 'POST' });
+      // 带上界面上的账号：钥匙串里的凭证和界面对不上时（凭证写到一半被打断之类），服务器拒绝，不删错号（同网页）
+      const response = await authenticatedFetch('/api/auth/account/delete', {
+        method: 'POST',
+        body: JSON.stringify({ confirm_user_id: userId }),
+      });
       const result = await response.json();
       if (response.ok && result.success) {
-        // 后端删账号时会一并删 session；清掉该账号的本地缓存并退回原有独立访客身份（不轮换访客 ID，避免丢失未合并的访客记录）
-        await clearAuth({ clearLocalUserId: userId });
-        router.replace('/');
+        // 后端删账号时会一并删 session；清掉该账号的本地缓存并退回原有独立访客身份（不轮换访客 ID，避免丢失未合并的访客记录）。
+        // 本机还没传上的这个账号的作答也删掉（账号已经没了，传不上；隐私页说删号会删掉全部学习记录）
+        await clearOutbox(userId);
+        // 等删号响应的时候身份已经换了（登录失效提示清掉、重新登录了）：新身份不动
+        if (stillSame()) {
+          await clearAuth({ clearLocalUserId: userId });
+          router.replace('/');
+        } else {
+          // 账号已经删了：它留在本机的学习位置照样清掉（新身份不动）
+          await clearLocalSession(userId);
+        }
       } else {
         setDeleteError(
           response.status === 401
             ? 'Sign in first to delete your account.'
-            : (result.error || 'Could not delete the account.')
+            : response.status === 409
+              ? 'This device is signed in to a different account than shown. Sign out, sign in again, and try again.'
+              : (result.error || 'Could not delete the account.')
         );
       }
     } catch {
@@ -95,7 +135,11 @@ export default function Account() {
 
   return (
     <Screen>
-      <NavBar title="Account" left={<NavButton label="Home" direction="back" onPress={() => router.replace('/')} />} />
+      {/* 退出、删号进行中不能离开（同安卓返回键）：离开后删号失败的提示就看不到了 */}
+      <NavBar
+        title="Account"
+        left={<NavButton label="Home" direction="back" disabled={signingOut || deleting} onPress={() => router.replace('/')} />}
+      />
 
       <View style={styles.content}>
         <View style={styles.section}>

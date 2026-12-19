@@ -13,6 +13,7 @@ import { useFollowingAway, useLearningSession, useStudyingMark } from '@/context
 import { isSingleCharacter, useLearningNavigation } from '@/hooks/useLearningNavigation';
 import { useComprehensiveTracking } from '@/hooks/useTimeTracking';
 import { ios, pinyinColor, spacing, textStyle } from '@/theme';
+import { isRealWordForm } from '@/lib/wordForm';
 
 export default function CharacterLearning() {
   const { userId } = useLearningContext();
@@ -37,7 +38,9 @@ export default function CharacterLearning() {
     sessionType: session.reviewMode ? 'review' : 'learning',
     initialLevel: session.vksLevel ?? undefined,
     recommendationId: session.recommendationId ?? undefined,
-    ready: hydrated && restored && Boolean(session.wordId),
+    // 等词取到、而且就是学习位置里那个词才建计时会话：取词失败的页面不记一条什么都没学的会话（同网页）
+    // 单字词马上转去词页，也不在这里记一条极短的会话
+    ready: hydrated && restored && Boolean(word) && word?.id === session.wordId && !singleChar,
   });
 
   // 等服务器上的学习位置真正返回了再记模块（serverStateLoaded）：提前记会把本地旧位置的时间刷成现在，
@@ -45,8 +48,9 @@ export default function CharacterLearning() {
   useEffect(() => {
     // 这个词的数据取到了才知道是不是单字词（单字词转去词页，不记字页）
     if (singleChar || !hydrated || !restored || !serverStateLoaded || !session.wordId || word?.id !== session.wordId) return;
-    updateSession({ module: 'character' });
-  }, [singleChar, hydrated, restored, serverStateLoaded, session.wordId, word?.id, updateSession]);
+    // 顺带补写词形（真的汉字词形才写）：服务器的学习位置只带词号时，首页「Last word」会退回示例词
+    updateSession({ module: 'character', ...(word && isRealWordForm(word.hanzi) ? { word: word.hanzi } : {}) });
+  }, [singleChar, hydrated, restored, serverStateLoaded, session.wordId, word?.id, updateSession, word?.hanzi]);
 
   // 单字词没有可拆的字，字页和词页内容一样：直接转到词页（同网页版）。自评入口已经这样分流，
   // 这里接住复习列表、看板推荐、恢复上次进度这些直接送进字页的入口。只跳不记：词页取到词的数据后自己记上 word，

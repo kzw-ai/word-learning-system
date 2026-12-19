@@ -1,7 +1,7 @@
 // 源文件：pages/learning-dashboard.tsx（网页版）。RN 版：跳转用 router.replace。
 import { router } from 'expo-router';
 import { useEffect, useRef, useState } from 'react';
-import { ActivityIndicator, BackHandler, Pressable, ScrollView, StyleSheet, Text, View } from 'react-native';
+import { ActivityIndicator, Pressable, ScrollView, StyleSheet, Text, View } from 'react-native';
 import Icon from '@/components/Icon';
 import NavBar, { NavButton } from '@/components/NavBar';
 import PrimaryButton from '@/components/PrimaryButton';
@@ -9,11 +9,13 @@ import SecondaryButton from '@/components/SecondaryButton';
 import Screen from '@/components/Screen';
 import SectionHeader from '@/components/SectionHeader';
 import { authenticatedFetch, sendRecommendationFeedback } from '@/lib/authClient';
+import { useForegroundRefresh } from '@/hooks/useForegroundRefresh';
 import type { DashboardData, Recommendation } from '@/lib/types';
 import { formatReviewTime } from '@/lib/reviewTime';
 import { useLearningContext } from '@/context/LearningContext';
 import { useLearningSession, useNotStudyingPage } from '@/context/LearningSessionContext';
 import { hanzi, ios, spacing, textStyle, warm } from '@/theme';
+import { addBackListener } from '@/lib/expiredPrompt';
 
 const MODULE_ROUTES: Record<string, string> = {
   character: '/character-learning',
@@ -56,14 +58,21 @@ export default function LearningDashboard() {
   const [recommendation, setRecommendation] = useState<Recommendation | null>(null);
   const currentUserRef = useRef(userId);
   currentUserRef.current = userId;
+  // 请求序号：重取（回到前台、点重试）时旧请求晚到的结果不覆盖新的
+  const dashboardSeqRef = useRef(0);
+  const recommendationSeqRef = useRef(0);
+  // 推荐是给哪个身份取到的：回前台重取时只有这个身份取到过才静默（换号和回前台挤在同一帧时，
+  // 渲染里的 recommendation 还是上一个身份的）
+  const recommendationForRef = useRef<string | null>(null);
 
   const fetchDashboardData = async (requestUser = userId) => {
     if (!requestUser) return;
+    const seq = ++dashboardSeqRef.current;
     try {
       // 带上本地时区偏移：「今天」的数字按用户的本地日期算（后端默认按 UTC，同网页）
       const response = await authenticatedFetch(`/api/analytics/user/${requestUser}/dashboard?tzOffset=${new Date().getTimezoneOffset()}`);
       const result = await response.json();
-      if (currentUserRef.current !== requestUser) return;
+      if (currentUserRef.current !== requestUser || dashboardSeqRef.current !== seq) return;
       if (response.ok && result.success) {
         setDashboardData(result.data);
       }
@@ -72,26 +81,32 @@ export default function LearningDashboard() {
     }
   };
 
-  const fetchRecommendation = async (requestUser = userId) => {
+  /** quiet：回到前台时的静默重取，推荐照常显示、不转圈；取不到就留着原来的 */
+  const fetchRecommendation = async (requestUser = userId, { quiet = false }: { quiet?: boolean } = {}) => {
     if (!requestUser) return;
+    const seq = ++recommendationSeqRef.current;
+    const current = () => currentUserRef.current === requestUser && recommendationSeqRef.current === seq;
     try {
-      setLoading(true);
-      setError(null);
+      if (!quiet) {
+        setLoading(true);
+        setError(null);
+      }
       const response = await authenticatedFetch(`/api/adaptive/recommendation/${requestUser}`);
       const result = await response.json();
-      if (currentUserRef.current !== requestUser) return;
+      if (!current()) return;
       if (response.ok && result.success) {
         setError(null);
+        recommendationForRef.current = requestUser;
         setRecommendation(result.data);
-      } else {
+      } else if (!quiet) {
         setError(result.error || 'The service is unavailable');
       }
     } catch {
-      if (currentUserRef.current === requestUser) {
+      if (current() && !quiet) {
         setError('Couldn’t connect. Please try again later.');
       }
     } finally {
-      if (currentUserRef.current === requestUser) {
+      if (current()) {
         setLoading(false);
       }
     }
@@ -105,15 +120,26 @@ export default function LearningDashboard() {
   useEffect(() => {
     if (!userId) return;
     setDashboardData(null);
+    recommendationForRef.current = null;
     setRecommendation(null);
     setError(null);
     fetchDashboardData(userId);
     fetchRecommendation(userId);
   }, [userId]);
 
+  // 常驻后台久了再回来：统计和推荐静默重取（第二天回来不能还是昨天的）
+  const refreshKey = useForegroundRefresh();
+  useEffect(() => {
+    if (refreshKey === 0 || !userId) return;
+    void fetchDashboardData(userId);
+    // 还没成功取到过推荐：照常加载（有转圈、失败给 Reload）；取到过才静默重取
+    void fetchRecommendation(userId, { quiet: recommendationForRef.current === userId });
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [refreshKey]);
+
   // 安卓返回键回首页
   useEffect(() => {
-    const sub = BackHandler.addEventListener('hardwareBackPress', () => {
+    const sub = addBackListener(() => {
       router.replace('/');
       return true;
     });

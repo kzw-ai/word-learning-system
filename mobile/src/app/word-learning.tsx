@@ -12,6 +12,7 @@ import { useLearningSession, useStudyingMark } from '@/context/LearningSessionCo
 import { isSingleCharacter, useLearningNavigation } from '@/hooks/useLearningNavigation';
 import { useComprehensiveTracking } from '@/hooks/useTimeTracking';
 import { hanzi, ios, pinyinColor, spacing, textStyle } from '@/theme';
+import { isRealWordForm } from '@/lib/wordForm';
 
 export default function WordLearning() {
   const { userId } = useLearningContext();
@@ -29,7 +30,8 @@ export default function WordLearning() {
     sessionType: session.reviewMode ? 'review' : 'learning',
     initialLevel: session.vksLevel ?? undefined,
     recommendationId: session.recommendationId ?? undefined,
-    ready: hydrated && restored && Boolean(session.wordId),
+    // 等词取到、而且就是学习位置里那个词才建计时会话：取词失败的页面不记一条什么都没学的会话（同网页）
+    ready: hydrated && restored && Boolean(word) && word?.id === session.wordId,
   });
 
   // 等服务器上的学习位置真正返回了再记模块（serverStateLoaded）：提前记会把本地旧位置的时间刷成现在，
@@ -45,7 +47,10 @@ export default function WordLearning() {
   useEffect(() => {
     // 仅当返回的词仍与当前会话词一致时补写词形，防止切账号后旧请求污染新用户会话
     // 同样要等服务器的学习位置返回：补写也会刷新本地位置的时间
-    if (restored && serverStateLoaded && word && session.wordId === word.id) updateSession({ wordId: word.id, word: word.hanzi });
+    // 占位词形（没有字表的词显示的英文 Word）不写：首页「Last word」会显示成 Word
+    if (restored && serverStateLoaded && word && session.wordId === word.id && isRealWordForm(word.hanzi)) {
+      updateSession({ wordId: word.id, word: word.hanzi });
+    }
   }, [restored, serverStateLoaded, word, session.wordId, updateSession]);
 
   const handleNavigate = (direction: 'previous' | 'next') => {

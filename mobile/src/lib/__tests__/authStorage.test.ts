@@ -11,13 +11,14 @@ jest.mock('@react-native-async-storage/async-storage', () => ({
 }));
 jest.mock('../guestIdentity', () => ({
   storedGuestId: jest.fn(() => Promise.resolve(null)),
+  isGuestId: (id: string | null | undefined) => typeof id === 'string' && id.startsWith('guest_'),
 }));
 
 import * as SecureStore from 'expo-secure-store';
-import { getAuthHeaders, setInMemorySession, setStoredTokenIgnored } from '../authHeaders';
+import { getAuthHeaders, setActiveAuthUserId, setInMemorySession, setStoredTokenIgnored } from '../authHeaders';
 import { fetchWithTimeout } from '../fetchWithTimeout';
 import { storedGuestId } from '../guestIdentity';
-import { removeAuthKeys, setSecure } from '../storage';
+import { readSecureWithRetry, removeAuthKeys, setSecure } from '../storage';
 
 describe('凭证存取的成败', () => {
   beforeEach(() => {
@@ -38,6 +39,28 @@ describe('凭证存取的成败', () => {
       .mockResolvedValueOnce(undefined);
     await expect(removeAuthKeys()).resolves.toBe(false);
     expect(SecureStore.deleteItemAsync).toHaveBeenCalledTimes(3);
+  });
+
+  it('启动读凭证偶发出错一次：重试读到；一直出错返回 undefined（不当成没有）', async () => {
+    (SecureStore.getItemAsync as jest.Mock).mockRejectedValueOnce(new Error('keychain busy')).mockResolvedValueOnce('tok');
+    await expect(readSecureWithRetry('session_token')).resolves.toBe('tok');
+    for (let i = 0; i < 3; i += 1) (SecureStore.getItemAsync as jest.Mock).mockRejectedValueOnce(new Error('locked'));
+    await expect(readSecureWithRetry('session_token')).resolves.toBeUndefined();
+  });
+
+  it('当前身份是访客：不读钥匙串，钥匙串读错也照常按访客发请求', async () => {
+    (SecureStore.getItemAsync as jest.Mock).mockClear();
+    (SecureStore.getItemAsync as jest.Mock).mockRejectedValueOnce(new Error('keychain busy'));
+    (storedGuestId as jest.Mock).mockResolvedValue('guest_abc123');
+    setActiveAuthUserId('guest_abc123');
+    try {
+      await expect(getAuthHeaders()).resolves.toEqual({ 'X-Guest-Id': 'guest_abc123' });
+      expect(SecureStore.getItemAsync).not.toHaveBeenCalled();
+    } finally {
+      setActiveAuthUserId(null);
+      (SecureStore.getItemAsync as jest.Mock).mockReset();
+      (SecureStore.getItemAsync as jest.Mock).mockResolvedValue(null);
+    }
   });
 
   it('全删掉时返回 true', async () => {

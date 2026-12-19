@@ -2,21 +2,21 @@
 import AsyncStorage from '@react-native-async-storage/async-storage';
 import { keepNewGuestIdInMemoryThisRun, probeStoredGuestId } from './guestIdentity';
 import { setStoredTokenIgnored } from './authHeaders';
-import { AUTH_CLEAR_PENDING_KEY, INSTALL_MARKER_KEY, removeAuthKeys, removeLocal, setLocal } from './storage';
+import { AUTH_CLEAR_PENDING_KEY, INSTALL_MARKER_KEY, removeAuthKeys, withStorageRetry, setLocalWithRetry, removeLocalWithRetry } from './storage';
 
-/** 读出错返回 undefined（不知道），和「没有」（null）分开 */
+/** 读出错返回 undefined（不知道），和「没有」（null）分开。偶发出错先重试：一次读错就会让这次运行判断不清是不是新装 */
 const probeLocal = async (key: string): Promise<string | null | undefined> => {
   try {
-    return await AsyncStorage.getItem(key);
+    return await withStorageRetry(() => AsyncStorage.getItem(key));
   } catch {
     return undefined;
   }
 };
 
-/** 写成功返回 true（setLocal 吞掉了错误，这里要知道记号到底写没写上） */
+/** 写成功返回 true（setLocal 吞掉了错误，这里要知道记号到底写没写上）。偶发出错先重试 */
 const trySetLocal = async (key: string, value: string): Promise<boolean> => {
   try {
-    await AsyncStorage.setItem(key, value);
+    await withStorageRetry(() => AsyncStorage.setItem(key, value));
     return true;
   } catch {
     return false;
@@ -55,20 +55,25 @@ export const prepareStoredAuth = async (): Promise<'signed-out' | 'ok'> => {
       setStoredTokenIgnored(true);
       const pendingSaved = await trySetLocal(AUTH_CLEAR_PENDING_KEY, '1');
       const removed = await removeAuthKeys();
-      if (removed) await removeLocal(AUTH_CLEAR_PENDING_KEY);
-      // 删掉了，或者记下了下次再删，才算处理完这次新装；都没做到（或安装标记写不上）就不算，
-      // 下次启动还当新装，这次的访客 ID 也只放内存
-      const markerSaved = (removed || pendingSaved) && (await trySetLocal(INSTALL_MARKER_KEY, '1'));
-      if (!markerSaved) keepNewGuestIdInMemoryThisRun();
+      if (removed) await removeLocalWithRetry(AUTH_CLEAR_PENDING_KEY);
+      // 删掉了，或者记下了下次再删，才算处理完这次新装，再写安装标记。都没做到：下次启动还要当新装处理，
+      // 这次的访客 ID 只放内存（写进去的话下次会被当成老版本升级，用上钥匙串里上次安装的凭证）。
+      // 处理完了只是标记写不上：访客 ID 照常保存。下次启动看到「有访客 ID、没有安装标记」按升级处理、补写标记，
+      // 旧凭证已经删了，或者有待清理记号、会先删掉
+      if (!(removed || pendingSaved)) {
+        keepNewGuestIdInMemoryThisRun();
+        return 'signed-out';
+      }
+      await trySetLocal(INSTALL_MARKER_KEY, '1');
       return 'signed-out';
     }
-    await setLocal(INSTALL_MARKER_KEY, '1');
+    await setLocalWithRetry(INSTALL_MARKER_KEY, '1');
   }
   const pending = await probeLocal(AUTH_CLEAR_PENDING_KEY);
   if (pending === undefined) return signedOutThisRun();
   if (pending) {
     if (await removeAuthKeys()) {
-      await removeLocal(AUTH_CLEAR_PENDING_KEY);
+      await removeLocalWithRetry(AUTH_CLEAR_PENDING_KEY);
     } else {
       setStoredTokenIgnored(true);
     }

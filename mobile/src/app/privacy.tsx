@@ -1,9 +1,10 @@
 import { router, useFocusEffect } from 'expo-router';
 import { useCallback } from 'react';
-import { BackHandler, ScrollView, StyleSheet, Text, View } from 'react-native';
+import { ScrollView, StyleSheet, Text, View } from 'react-native';
 import NavBar, { NavButton } from '@/components/NavBar';
 import Screen from '@/components/Screen';
 import { ios, spacing, textStyle } from '@/theme';
+import { addBackListener } from '@/lib/expiredPrompt';
 
 const SECTIONS: { title: string; paragraphs: string[] }[] = [
   {
@@ -67,7 +68,7 @@ export default function PrivacyPolicy() {
 
   useFocusEffect(
     useCallback(() => {
-      const sub = BackHandler.addEventListener('hardwareBackPress', () => {
+      const sub = addBackListener(() => {
         handleBack();
         return true;
       });

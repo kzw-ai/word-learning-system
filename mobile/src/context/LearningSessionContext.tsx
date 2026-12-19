@@ -3,7 +3,8 @@ import React, { createContext, useCallback, useContext, useEffect, useMemo, useR
 import { AppState, View } from 'react-native';
 import { useLearningContext } from './LearningContext';
 import { fetchLearningState, saveLearningState } from '@/lib/apiClient';
-import { getLocal, removeLocal, setLocal } from '@/lib/storage';
+import { getLocalWithRetry, removeLocalWithRetry, setLocal } from '@/lib/storage';
+import { todayReviewKey } from '@/lib/reviewDay';
 
 export interface LearningSessionState {
   wordId?: number | null;
@@ -40,7 +41,8 @@ interface LearningSessionContextValue {
    * 服务器上的学习位置并了进来、词或步骤变了（seq 每次加一）。停在学习步骤页上的要跟到服务器记的那一步
    * （见 useFollowServerMove）：不然那一页取到新词的数据后会按自己的步骤记位置，把另一台设备上的进度退回去
    */
-  serverMove: { seq: number; module: string | null; guardId: number } | null;
+  /** selfCheck：换到了另一个词、那边还没自评（服务器上这个词没有步骤），要跟到这个词的自评页 */
+  serverMove: { seq: number; module: string | null; guardId: number; wordId: number | null; selfCheck: boolean } | null;
   /** 跟随组件处理完一次 serverMove（跳完、离开了原页或不用跳）时调用：解除这一次的「步骤页不记自己的步骤」 */
   settleServerMove: (guardId: number) => void;
   /** 正在跟随到哪个词、哪一步（还没跟过去）；没有时为 null。见 useFollowingAway */
@@ -71,12 +73,13 @@ const storageKeyForUser = (userId: string) => `learningSession:${userId}`;
 /** 清理某个用户的本地学习位置镜像（注册并库、退出或永久删号时调用） */
 export const clearLocalSession = async (userId: string | null | undefined) => {
   if (!userId) return;
-  await removeLocal(storageKeyForUser(userId));
+  // 偶发删不掉先重试：留下的话，再登这个账号会恢复本该清掉的位置
+  await removeLocalWithRetry(storageKeyForUser(userId));
 };
 
 const loadSessionFromStorage = async (userId: string): Promise<LearningSessionState> => {
   try {
-    const raw = await getLocal(storageKeyForUser(userId));
+    const raw = await getLocalWithRetry(storageKeyForUser(userId));
     if (!raw) return DEFAULT_SESSION;
     const parsed = JSON.parse(raw) as LearningSessionState;
     if (parsed && typeof parsed === 'object') {
@@ -133,11 +136,11 @@ export const LearningSessionProvider: React.FC<React.PropsWithChildren<{}>> = ({
   const restored = Boolean(userId) && restoredFor === userId;
   const [serverStateFor, setServerStateFor] = useState<string | null>(null);
   const serverStateLoaded = Boolean(userId) && serverStateFor === userId;
-  const [serverMove, setServerMove] = useState<{ seq: number; module: string | null; guardId: number } | null>(null);
+  const [serverMove, setServerMove] = useState<{ seq: number; module: string | null; guardId: number; wordId: number | null; selfCheck: boolean } | null>(null);
   // 守卫解除了几次：各页据此重新看要不要建计时会话（见 useFollowingAway）
   const [followEpoch, setFollowEpoch] = useState(0);
   // 刚并进来的服务器位置（词或步骤变了的），提交后由下面的 effect 发出 serverMove
-  const serverMergedRef = useRef<{ state: LearningSessionState; guardId: number } | null>(null);
+  const serverMergedRef = useRef<{ state: LearningSessionState; guardId: number; selfCheck: boolean } | null>(null);
   const saveTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   // 防抖中、还没发出的那次保存（见 syncToBackend）：App 切走时立刻发出
   const pendingSaveRef = useRef<(() => void) | null>(null);
@@ -227,7 +230,9 @@ export const LearningSessionProvider: React.FC<React.PropsWithChildren<{}>> = ({
         wordId,
         // 词形跟着词走：服务器换了词又没带词形时不能沿用本地那个词的，不然词和词形对不上还会被传上去
         word: serverState.word ?? (sameWord ? prev.word : null),
-        module: serverState.module ?? prev.module,
+        // 步骤也跟着词走：服务器换了词又没带步骤（那边在看板选了新词、停在自评页），不能沿用本地那个词的步骤，
+        // 不然这边停在旧词的练习页就直接练起新词、跳过自评（见 useFollowServerMove 的 selfCheck，同网页）
+        module: serverState.module ?? (sameWord ? prev.module : null),
         vksLevel: serverState.vksLevel ?? (sameWord ? prev.vksLevel : null),
         recommendationId: serverState.recommendationId ?? null,
         // 入口步骤（这一轮从哪一步开始）也跟着词走：换了词不能沿用上一个词的
@@ -239,8 +244,14 @@ export const LearningSessionProvider: React.FC<React.PropsWithChildren<{}>> = ({
       if (merged.wordId !== prev.wordId || merged.module !== prev.module) {
         guardIdRef.current += 1;
         const guardId = guardIdRef.current;
-        serverMergedRef.current = { state: merged, guardId };
-        followGuardRef.current = { id: guardId, wordId: merged.wordId ?? null, module: merged.module ?? null, until: Date.now() + FOLLOW_GUARD_MS };
+        const selfCheck = !sameWord && !merged.module && merged.wordId != null;
+        serverMergedRef.current = { state: merged, guardId, selfCheck };
+        // 要跟去自评页时，守卫里的目标步骤记成 entrance（学习位置本身仍是没有步骤）：各步骤页据此知道自己正被带走，
+        // 不给新词取题、建计时会话，字页不做单字词跳转（见 useFollowingAway）
+        followGuardRef.current = {
+          id: guardId, wordId: merged.wordId ?? null, module: merged.module ?? (selfCheck ? 'entrance' : null),
+          until: Date.now() + FOLLOW_GUARD_MS,
+        };
       }
       return merged;
     });
@@ -684,7 +695,10 @@ export const LearningSessionProvider: React.FC<React.PropsWithChildren<{}>> = ({
       releaseGuard();
       return;
     }
-    setServerMove(prev => ({ seq: (prev?.seq ?? 0) + 1, module: session.module ?? null, guardId: pendingMove.guardId }));
+    setServerMove(prev => ({
+      seq: (prev?.seq ?? 0) + 1, module: session.module ?? null, guardId: pendingMove.guardId,
+      wordId: session.wordId ?? null, selfCheck: pendingMove.selfCheck,
+    }));
     // 跟随组件没处理到：守卫到点也解除，并让各页重新看（建计时会话、单字词分流）（同网页）
     const guard = followGuardRef.current;
     if (guard?.id === pendingMove.guardId) {
@@ -733,16 +747,11 @@ export const LearningSessionProvider: React.FC<React.PropsWithChildren<{}>> = ({
   );
 };
 
-const localDateKey = () => {
-  const d = new Date();
-  return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
-};
-
 /** 今天已复习过的词；记录不是今天的就视为空 */
 export const reviewedToday = (session: LearningSessionState): number[] =>
-  session.reviewDate === localDateKey() ? session.reviewedWordIds ?? [] : [];
+  session.reviewDate === todayReviewKey() ? session.reviewedWordIds ?? [] : [];
 
-export const todayReviewKey = localDateKey;
+export { todayReviewKey };
 
 /** 学完一个词之后去哪：复习模式回到复习列表，否则去学习看板 */
 export const afterWordRoute = (session: LearningSessionState) =>

@@ -11,6 +11,7 @@ import { useLearningSession, useStudyingMark } from '@/context/LearningSessionCo
 import { isSingleCharacter, useLearningNavigation } from '@/hooks/useLearningNavigation';
 import { useComprehensiveTracking } from '@/hooks/useTimeTracking';
 import { ios, pinyinColor, spacing, textStyle } from '@/theme';
+import { isRealWordForm } from '@/lib/wordForm';
 
 /**
  * 例句拼音：素材是「汉字/拼音」一词一段、中文标点前后带空格（「对/duì  ， 我/wǒ」）。
@@ -59,7 +60,8 @@ export default function SentenceLearning() {
     sessionType: session.reviewMode ? 'review' : 'learning',
     initialLevel: session.vksLevel ?? undefined,
     recommendationId: session.recommendationId ?? undefined,
-    ready: hydrated && restored && Boolean(session.wordId),
+    // 等词取到、而且就是学习位置里那个词才建计时会话：取词失败的页面不记一条什么都没学的会话（同网页）
+    ready: hydrated && restored && Boolean(word) && word?.id === session.wordId,
   });
 
   // 等服务器上的学习位置真正返回了再记模块（serverStateLoaded）：提前记会把本地旧位置的时间刷成现在，
@@ -67,8 +69,9 @@ export default function SentenceLearning() {
   // 页面上的词也要就是学习位置里的那个：学习位置刚换了词、新词还在加载（或加载失败）时，用户并没有看到它的这一步
   useEffect(() => {
     if (!hydrated || !restored || !serverStateLoaded || !session.wordId || word?.id !== session.wordId) return;
-    updateSession({ module: 'sentence' });
-  }, [hydrated, restored, serverStateLoaded, session.wordId, word?.id, updateSession]);
+    // 顺带补写词形（真的汉字词形才写）：服务器的学习位置只带词号时，首页「Last word」会退回示例词
+    updateSession({ module: 'sentence', ...(word && isRealWordForm(word.hanzi) ? { word: word.hanzi } : {}) });
+  }, [hydrated, restored, serverStateLoaded, session.wordId, word?.id, updateSession, word?.hanzi]);
 
   const handleNavigate = (direction: 'previous' | 'next') => {
     const target = direction === 'previous' ? previous : next;

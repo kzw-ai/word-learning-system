@@ -140,14 +140,20 @@ export const useFollowServerMove = () => {
     handledRef.current = serverMove.seq;
     finish();
     const { guardId } = serverMove;
-    const path = serverMove.module ? moduleRouteMap[normaliseModule(serverMove.module)] : undefined;
+    // 换到了另一个还没自评的词：去这个词的自评页（它认参数里的 wordId）。不跟的话这一页取到新词的数据，
+    // 会按自己的步骤给新词记位置，跳过自评（同网页）
+    const selfCheck = serverMove.selfCheck && serverMove.wordId != null;
+    const path = selfCheck
+      ? moduleRouteMap.entrance
+      : serverMove.module ? moduleRouteMap[normaliseModule(serverMove.module)] : undefined;
     if (!STEP_ROUTES.has(pathname) || !path || path === pathname) {
       settleServerMove(guardId);
       return;
     }
     // 一直没离开（跳转没成）：守卫到点也解除，各页照常记步骤、建计时会话
     awaitingRef.current = { from: pathname, guardId, timer: setTimeout(finish, 10_000) };
-    router.replace(path as any);
+    if (selfCheck) router.replace({ pathname: path, params: { wordId: String(serverMove.wordId) } } as any);
+    else router.replace(path as any);
   }, [serverMove, pathname, router, settleServerMove, finish]);
 };
 

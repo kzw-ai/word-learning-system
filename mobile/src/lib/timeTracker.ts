@@ -5,6 +5,15 @@ import { getApiBaseUrl } from './apiClient';
 import { authenticatedFetch } from './authClient';
 import { getActiveAuthUserId, getAuthEpoch, isAuthTransitioning } from './authHeaders';
 import { DEFAULT_IDLE_CAP_SECONDS, splitGap } from './activeTime';
+import {
+  addToOutbox,
+  canTrustForbidden,
+  isAppRejection,
+  noteRecordOutcome,
+  recordOutcome,
+  removeFromOutbox,
+  type OutboxItem,
+} from './answerOutbox';
 
 export interface TimeTrackingConfig {
   userId: string;
@@ -19,6 +28,8 @@ export interface TimeTrackingConfig {
   idleCapSeconds?: number;
   /** 同一个词换了内容要另记一个会话时改变它。 */
   sessionKey?: string | number;
+  /** 页面卸载时这节算不算做完（练习页：有作答没存上就离开不算）。不给就算做完（同网页）。 */
+  isComplete?: (owner: { userId: string; wordId: number }) => boolean;
 }
 
 export interface LearningEvent {
@@ -42,7 +53,16 @@ export interface ExerciseData {
   attemptCount?: number;
   /** 这次作答的编号，重传沿用同一个：服务器存好了、响应却丢了时，重传不会多记一条 */
   attemptId?: string;
+  /** 只算 App 在前台的用时（秒，见 activeClock）；没有时按结束减开始 */
+  responseTimeSeconds?: number;
 }
+
+/** 上报一次作答的结果。saved：服务器存上了；rejected：服务器明确拒收（重传也没用）；retryable：没送到或出错，要重传 */
+export type RecordResult = 'saved' | 'rejected' | 'retryable';
+
+/** 上报的单题用时：有前台用时就用它，不会是负数 */
+export const responseSeconds = (data: ExerciseData): number =>
+  Math.max(0, data.responseTimeSeconds ?? (data.endTime.getTime() - data.startTime.getTime()) / 1000);
 
 export class TimeTracker {
   private static readonly MAX_QUEUED_EVENTS = 500;
@@ -58,9 +78,22 @@ export class TimeTracker {
   private batchEventTimer: ReturnType<typeof setInterval> | null = null;
   private disabled: boolean;
   private ended = false;
+  // 服务器确认结束了：之后再调 endSession（卸载时还会调一次）直接返回，不把做完的会话改写成没做完
+  private endConfirmed = false;
+  // 结束请求还在路上：再调就跟着它的结果走
+  private ending: Promise<boolean> | null = null;
+  // 第一次结束时定下的结束时间、时长（请求体）：没确认、再结束时原样重发，不把等网络、停在小结页的时间算进去
+  private endBody: string | null = null;
+  // 判完分还没记进本机队列的作答（按作答先后）。前面的没记上（存储一时出错）时后面的也先不记：
+  // 不然队列里只有后一条，补传时它先到服务器，第二次作答就被当成了第一次
+  private unpersisted: ExerciseData[] = [];
+  private persistedIds = new Set<string>();
+  private persistTail: Promise<void> = Promise.resolve();
   private disposed = false;
   private readonly authEpoch: number;
   private sessionStarted: Promise<boolean> = Promise.resolve(false);
+  // 建会话被服务器明确拒收（会话属于别人、身份对不上）：再建也没用，这节的作答按拒收处理
+  private startRejected = false;
   private readonly boundAppState = this.handleAppState.bind(this);
   private subscription: { remove: () => void } | null = null;
 
@@ -79,6 +112,21 @@ export class TimeTracker {
       return;
     }
     this.initializeTracking();
+  }
+
+  /** 建这节会话的请求体：建会话、待传队列补传时重放（服务器对同一会话号幂等）都用它 */
+  private sessionStartBody(): Record<string, unknown> {
+    return {
+      sessionId: this.sessionId,
+      userId: this.config.userId,
+      wordId: this.config.wordId,
+      sessionType: this.config.sessionType,
+      moduleType: this.config.moduleType,
+      initialLevel: this.config.initialLevel,
+      recommendationId: this.config.recommendationId,
+      startTime: this.startTime.toISOString(),
+      deviceType: 'mobile',
+    };
   }
 
   private generateSessionId(): string {
@@ -119,26 +167,23 @@ export class TimeTracker {
       const response = await authenticatedFetch('/api/learning/session/start', {
         method: 'POST',
         expectedAuthEpoch: this.authEpoch,
-        body: JSON.stringify({
-          sessionId: this.sessionId,
-          userId: this.config.userId,
-          wordId: this.config.wordId,
-          sessionType: this.config.sessionType,
-          moduleType: this.config.moduleType,
-          initialLevel: this.config.initialLevel,
-          recommendationId: this.config.recommendationId,
-          startTime: this.startTime.toISOString(),
-          deviceType: 'mobile',
-        }),
+        body: JSON.stringify(this.sessionStartBody()),
       });
-      const result = await response.json();
-      if (result.success) {
+      const result = await response.json().catch(() => null);
+      // 只认后端自己的拒收（见 isAppRejection）；403 还要身份确认过才当真（见 canTrustForbidden）：钥匙串里的凭证可能属于别的账号
+      if (!response.ok && isAppRejection(response.status, result, 'start')
+        && (response.status !== 403 || canTrustForbidden(this.config.userId))) {
+        this.startRejected = true;
+        console.error('❌ Session start rejected:', response.status);
+        return false;
+      }
+      if (response.ok && result?.success === true) {
         if (!this.disposed && this.isIdentityActive()) {
           this.trackEvent('session_start', 'timetracker', { config: this.config, deviceType: 'mobile' });
         }
         return true;
       }
-      console.error('❌ Failed to start session:', result.error);
+      console.error('❌ Failed to start session:', result?.error ?? response.status);
     } catch (error) {
       console.error('❌ Failed to start session:', error);
     }
@@ -152,6 +197,7 @@ export class TimeTracker {
     const ok = await prev;
     if (this.disposed || !this.isIdentityActive()) return false;
     if (ok) return true;
+    if (this.startRejected) return false;
     // 仅当还没有其他并发调用替换掉失败的 promise 时才发起新的一次 startSession
     if (this.sessionStarted === prev) {
       this.sessionStarted = this.startSession();
@@ -195,45 +241,136 @@ export class TimeTracker {
     this.events.push(event);
   }
 
-  public async trackExercise(exerciseData: ExerciseData): Promise<boolean> {
+  private buildRecord(exerciseData: ExerciseData) {
+    return {
+      sessionId: this.sessionId,
+      userId: this.config.userId,
+      questionId: exerciseData.questionId,
+      questionType: exerciseData.questionType,
+      questionContent: exerciseData.questionContent,
+      userAnswer: exerciseData.userAnswer,
+      correctAnswer: exerciseData.correctAnswer,
+      isCorrect: exerciseData.isCorrect,
+      startTime: exerciseData.startTime.toISOString(),
+      endTime: exerciseData.endTime.toISOString(),
+      responseTimeSeconds: responseSeconds(exerciseData),
+      hesitationCount: exerciseData.hesitationCount || 0,
+      confidenceLevel: exerciseData.confidenceLevel,
+      attemptCount: exerciseData.attemptCount ?? 1,
+      isFirstAttempt: (exerciseData.attemptCount ?? 1) === 1,
+      attemptId: exerciseData.attemptId,
+    };
+  }
+
+  private outboxItem(exerciseData: ExerciseData): OutboxItem {
+    return {
+      attemptId: exerciseData.attemptId!,
+      owner: this.config.userId,
+      sessionStart: this.sessionStartBody(),
+      record: this.buildRecord(exerciseData),
+      savedAt: Date.now(),
+    };
+  }
+
+  /** 服务器对这次作答有了最终答复：不用再记进本机（还没记的不记了，记了的删掉） */
+  private settle(attemptId: string) {
+    this.unpersisted = this.unpersisted.filter(item => item.attemptId !== attemptId);
+    void removeFromOutbox(this.config.userId, attemptId);
+  }
+
+  /**
+   * 判完分就把这次作答记进本机的待传队列（见 answerOutbox），不等网络：前面的作答还没存上、页面被关、
+   * App 被系统回收时都不丢，下次打开由 AnswerOutboxFlusher 补传。按作答先后记：前面有没记上的先补记它，
+   * 补不上这条也不记（见 unpersisted）。返回这条记上了没有
+   */
+  public persistExercise(exerciseData: ExerciseData): Promise<boolean> {
+    const attemptId = exerciseData.attemptId;
+    if (this.disabled || this.disposed || !this.isIdentityActive() || !attemptId) {
+      return Promise.resolve(false);
+    }
+    if (this.persistedIds.has(attemptId)) return Promise.resolve(true);
+    if (!this.unpersisted.some(item => item.attemptId === attemptId)) this.unpersisted.push(exerciseData);
+    const owner = this.config.userId;
+    const run = this.persistTail.then(async () => {
+      while (this.unpersisted.length > 0) {
+        const head = this.unpersisted[0];
+        const headId = head.attemptId!;
+        // 服务器已经答复过的（练习页直接发存上了）不用再记
+        if (!recordOutcome(owner, headId) && !(await addToOutbox(this.outboxItem(head)))) return;
+        this.unpersisted = this.unpersisted.filter(item => item !== head);
+        this.persistedIds.add(headId);
+      }
+    });
+    this.persistTail = run.catch(() => undefined);
+    return run.then(
+      () => this.persistedIds.has(attemptId),
+      () => false
+    );
+  }
+
+  /** 后台补传已经拿到这条的答复（练习页这边还没收到响应、或者超时了）：照它算 */
+  private knownOutcome(attemptId: string | undefined): RecordResult | null {
+    if (!attemptId) return null;
+    const known = recordOutcome(this.config.userId, attemptId);
+    if (!known) return null;
+    this.settle(attemptId);
+    return known;
+  }
+
+  /** 上报一次作答（结果见 RecordResult） */
+  public async trackExercise(exerciseData: ExerciseData): Promise<RecordResult> {
     if (this.isActive && !this.ended) {
       this.accrue(new Date());
     }
-    if (this.disabled || this.disposed || !this.isIdentityActive()) return false;
-    if (!(await this.ensureSessionStarted())) return false;
-    if (this.disposed || !this.isIdentityActive()) return false;
+    if (this.disabled || this.disposed || !this.isIdentityActive()) return 'retryable';
+    const record = this.buildRecord(exerciseData);
+    const owner = this.config.userId;
+    const attemptId = exerciseData.attemptId;
+    // 后台补传已经有了答复：照它算，不用再发。等本机、建会话、网络的时候后台也可能拿到答复，每一步之后再看一眼
+    const known = this.knownOutcome(attemptId);
+    if (known) return known;
+    // 练习页判完分时已经记过（persistExercise）；这里再记一次兜底（同一个 attemptId 只记一次）
+    if (attemptId) await this.persistExercise(exerciseData);
+    if (!(await this.ensureSessionStarted())) {
+      if (this.startRejected && attemptId && this.isIdentityActive()) {
+        // 后台补传已经存上的照它算（noteRecordOutcome 不改写已存上的）
+        noteRecordOutcome(owner, attemptId, 'rejected');
+        return this.knownOutcome(attemptId) ?? 'rejected';
+      }
+      return this.knownOutcome(attemptId) ?? 'retryable';
+    }
+    if (this.disposed || !this.isIdentityActive()) return 'retryable';
+    const knownBeforeSend = this.knownOutcome(attemptId);
+    if (knownBeforeSend) return knownBeforeSend;
     try {
       const response = await authenticatedFetch('/api/learning/exercise/record', {
         method: 'POST',
         expectedAuthEpoch: this.authEpoch,
-        body: JSON.stringify({
-          sessionId: this.sessionId,
-          userId: this.config.userId,
-          questionId: exerciseData.questionId,
-          questionType: exerciseData.questionType,
-          questionContent: exerciseData.questionContent,
-          userAnswer: exerciseData.userAnswer,
-          correctAnswer: exerciseData.correctAnswer,
-          isCorrect: exerciseData.isCorrect,
-          startTime: exerciseData.startTime.toISOString(),
-          endTime: exerciseData.endTime.toISOString(),
-          responseTimeSeconds: (exerciseData.endTime.getTime() - exerciseData.startTime.getTime()) / 1000,
-          hesitationCount: exerciseData.hesitationCount || 0,
-          confidenceLevel: exerciseData.confidenceLevel,
-          attemptCount: exerciseData.attemptCount ?? 1,
-          isFirstAttempt: (exerciseData.attemptCount ?? 1) === 1,
-          attemptId: exerciseData.attemptId,
-        }),
+        body: JSON.stringify(record),
       });
-      const result = await response.json();
-      if (!response.ok || !result?.success) {
-        console.error('❌ Failed to track exercise:', result?.error ?? response.status);
-        return false;
+      const result = await response.json().catch(() => null);
+      if (response.ok && result?.success === true) {
+        if (attemptId) {
+          noteRecordOutcome(owner, attemptId, 'saved');
+          this.settle(attemptId);
+        }
+        return 'saved';
       }
-      return true;
+      console.error('❌ Failed to track exercise:', result?.error ?? response.status);
+      // 服务器明确拒收的（题不属于这节、会话不存在之类）重传也没用：从待传队列删掉，告诉练习页不用再重试，
+      // 否则它一直排在前面，后面的作答都传不上、收尾也过不去。但它没存上：练习页不能按做完算
+      // 等响应的时候换了身份：这次的拒收不一定是真拒收（可能是按新身份认的），不记、不删，留着重传
+      if (isAppRejection(response.status, result, 'record') && (response.status !== 403 || canTrustForbidden(owner))
+        && this.isIdentityActive()) {
+        if (!attemptId) return 'rejected';
+        // 后台补传已经存上的，不按这次的拒收算（noteRecordOutcome 不改写已存上的）
+        noteRecordOutcome(owner, attemptId, 'rejected');
+        return this.knownOutcome(attemptId) ?? 'rejected';
+      }
+      return this.knownOutcome(attemptId) ?? 'retryable';
     } catch (error) {
       console.error('❌ Failed to track exercise:', error);
-      return false;
+      return this.knownOutcome(attemptId) ?? 'retryable';
     }
   }
 
@@ -268,59 +405,85 @@ export class TimeTracker {
     }
   }
 
-  public async endSession(completed: boolean = true) {
-    if (this.ended) return;
-    this.ended = true;
+  /**
+   * 结束会话；返回服务器是否确认结束。没确认（断网、出错）时留着再结束一次的机会：练习页收尾再点、页面卸载时都会再调。
+   * 结束时间、时长在第一次调时定下，再调原样重发
+   */
+  public async endSession(completed: boolean = true): Promise<boolean> {
+    if (this.endConfirmed) return true;
+    if (this.ending) return this.ending;
 
-    const endTime = new Date();
-    if (this.isActive) this.accrue(endTime);
-    const totalDuration = Math.round((endTime.getTime() - this.startTime.getTime()) / 1000);
-    const activeDuration = Math.round(this.activeTime / 1000);
+    if (this.endBody === null) {
+      this.ended = true;
+      const endTime = new Date();
+      if (this.isActive) this.accrue(endTime);
+      const totalDuration = Math.round((endTime.getTime() - this.startTime.getTime()) / 1000);
+      const activeDuration = Math.round(this.activeTime / 1000);
 
-    this.trackEvent('session_end', 'timetracker', {
-      completed,
-      totalDuration,
-      activeDuration,
-      eventCount: this.events.length,
-    });
+      this.trackEvent('session_end', 'timetracker', {
+        completed,
+        totalDuration,
+        activeDuration,
+        eventCount: this.events.length,
+      });
+      this.endBody = JSON.stringify({
+        sessionId: this.sessionId,
+        userId: this.config.userId,
+        endTime: endTime.toISOString(),
+        durationSeconds: totalDuration,
+        activeTimeSeconds: activeDuration,
+        completed,
+        eventCount: this.events.length,
+      });
+    }
 
     if (this.disabled || !this.isIdentityActive()) {
       if (this.batchEventTimer) {
         clearInterval(this.batchEventTimer);
         this.batchEventTimer = null;
       }
-      return;
+      this.endConfirmed = true;
+      return true;
     }
-    try {
-      const started = await this.sessionStarted;
-      // 等待 session/start 期间若身份已切换，绝不携带新身份凭证发送旧账号的 end / batch
-      if (started && this.isIdentityActive()) {
+    const body = this.endBody;
+    // 会话建好了就直接结束（卸载时紧接着 dispose，不能再经过 ensureSessionStarted，它见 dispose 了会放弃）；
+    // 建会话失败过、页面还在（练习收尾）：先重建（同一会话号，服务器幂等）再结束
+    const ending = this.sessionStarted
+      .catch(() => false)
+      .then(ok => (ok || this.disposed ? ok : this.ensureSessionStarted().catch(() => false)))
+      .then(async started => {
+        // 等待 session/start 期间若身份已切换，绝不携带新身份凭证发送旧账号的 end / batch
+        if (!started || !this.isIdentityActive()) return false;
+        // 剩下的事件另外发，不等它：它挂住时练习收尾、自评 Continue 会一直等（同网页）。
+        // 放在会话确认建好之后：建会话失败过、刚重建的，早发就按旧的失败结果放弃了
+        void this.sendBatchEvents();
         const response = await authenticatedFetch('/api/learning/session/end', {
           method: 'POST',
           expectedAuthEpoch: this.authEpoch,
-          body: JSON.stringify({
-            sessionId: this.sessionId,
-            userId: this.config.userId,
-            endTime: endTime.toISOString(),
-            durationSeconds: totalDuration,
-            activeTimeSeconds: activeDuration,
-            completed,
-            eventCount: this.events.length,
-          }),
+          body,
         });
-        const result = await response.json();
-        if (!result.success) {
-          console.error('❌ Failed to end session:', result.error);
+        const result = await response.json().catch(() => null);
+        if (response.ok && result?.success === true) return true;
+        console.error('❌ Failed to end session:', result?.error);
+        return false;
+      })
+      .catch(error => {
+        console.error('❌ Failed to end session:', error);
+        return false;
+      })
+      .then(confirmed => {
+        this.ending = null;
+        // 没确认结束：留着再结束一次的机会（同一份请求体）。以前不论成败都记成已结束，失败的会话就永远没有结束时间和时长
+        if (!confirmed) return false;
+        this.endConfirmed = true;
+        if (this.batchEventTimer) {
+          clearInterval(this.batchEventTimer);
+          this.batchEventTimer = null;
         }
-        await this.sendBatchEvents();
-      }
-    } catch (error) {
-      console.error('❌ Failed to end session:', error);
-    }
-    if (this.batchEventTimer) {
-      clearInterval(this.batchEventTimer);
-      this.batchEventTimer = null;
-    }
+        return true;
+      });
+    this.ending = ending;
+    return ending;
   }
 
   private async sendBatchEvents() {
@@ -345,7 +508,7 @@ export class TimeTracker {
         }),
       });
       const result = await response.json();
-      if (!response.ok || !result?.success) {
+      if (!response.ok || result?.success !== true) {
         this.requeueFailed(eventsToSend);
       }
     } catch {
