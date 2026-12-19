@@ -86,7 +86,7 @@ export class TimeTracker {
   private readonly boundUserActivity = this.handleUserActivity.bind(this);
   private readonly boundPageUnload = this.handlePageUnload.bind(this);
 
-  /** 已开始结束（停止累计时长）；结束请求没得到确认时会复位 */
+  /** 已开始结束（停止累计时长）。结束请求没确认时也不复位：再结束沿用第一次的请求体（见 endBody） */
   private ended: boolean = false;
   /** 服务器已确认结束：之后再调 endSession 直接返回，不会把做完的会话改写成未完成 */
   private endConfirmed: boolean = false;
@@ -357,8 +357,10 @@ export class TimeTracker {
   }
 
   private handlePageUnload() {
-    // 页面卸载时标记为未完成；keepalive：页面关掉后请求还能发完
-    this.endSession(false, { keepalive: true });
+    // 页面关掉（关标签页、刷新）：按页面说的算不算做完（练习页：这一轮收尾、作答都存上了才算），没说的按没做完。
+    // 结束请求体在第一次结束时定下，关页面先到的话就以这次为准。keepalive：页面关掉后请求还能发完
+    const completed = this.config.isComplete?.({ userId: this.config.userId, wordId: this.config.wordId }) ?? false;
+    this.endSession(completed, { keepalive: true });
   }
 
   /**
