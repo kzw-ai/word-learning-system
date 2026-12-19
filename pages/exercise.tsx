@@ -169,6 +169,8 @@ const Exercise = () => {
   // 同上，给界面用：判分期间（手写题第一次要等笔画数据）锁住作答区，判的是点 CHECK 时的那份答案，
   // 这期间改了笔迹、清空或换成打字，反馈就对不上了
   const [gradingKey, setGradingKey] = useState<string | null>(null);
+  // 哪个人、哪个词的这一轮做完了（收尾时作答都已存上）：卸载时按它决定这节会话算不算做完。取到新一轮题时清掉
+  const finishedOwnerRef = useRef<string | null>(null);
   // 只看这个人、这个词的：换了词以后，上一个词没存上的作答已经发不出去，不该让新词的离开也弹提醒
   const hasUnsavedAnswers = (owner: { userId: string; wordId: number } = ownerRef.current) =>
     (inFlightRecordsRef.current.get(ownerKey(owner)) ?? 0) > 0
@@ -260,7 +262,8 @@ const Exercise = () => {
     // 提前建追踪器会先给默认词写一条 0 秒的幽灵会话
     ready: sessionHydrated && sessionRestored && questionsReady,
     // 有作答没存上（含还在排队、在途的）就离开了：会话不算做完
-    isComplete: (owner) => !hasUnsavedAnswers(owner)
+    // 这一轮做完（收尾时作答都存上了）才算做完：只答了几道就离开、有作答没存上都不算
+    isComplete: (owner) => finishedOwnerRef.current === ownerKey(owner) && !hasUnsavedAnswers(owner)
   });
   const { trackPageEnter, trackPageLeave } = pageTracking;
   const { trackButtonClick, trackSelectionChange, trackAudioPlay } = interactionTracking;
@@ -300,6 +303,7 @@ const Exercise = () => {
       const effectiveWordLabel = data.word ?? overrideLabel ?? DEFAULT_WORD_NAME;
       setWordLabel(effectiveWordLabel);
       setWordDefinition(data.definition ?? '');
+      finishedOwnerRef.current = null;
       setExerciseQuestions(normalizedQuestions);
       setQuestionsOwner(owner);
       setBaseCount(normalizedQuestions.length);
@@ -506,15 +510,25 @@ const Exercise = () => {
         return;
       }
       handwriting = gradeHandwriting(handStrokes, data);
+      let altMissing = false;
       for (const alt of alsoCorrect) {
         if (handwriting.correct) break;
         const altData = await loadCharacterData(alt).catch(() => null);
         if (!stillHere()) return;
+        if (!altData) altMissing = true;
         const altResult = altData && gradeHandwriting(handStrokes, altData);
         if (altResult?.correct) {
           handwriting = altResult;
           writtenAs = alt;
         }
+      }
+      if (!handwriting.correct && altMissing) {
+        // 没对上答案字，另一种也对的写法的笔画又取不到：判不了是不是写的它，不能按错记。
+        // 同取不到答案字时：改打字，这道题接着计时，等笔画数据的这段不算进用时
+        excludeSince(waitFrom);
+        setFillMode('type');
+        setWriteUnavailable(true);
+        return;
       }
     }
 
@@ -711,6 +725,7 @@ const Exercise = () => {
       setSaveError('Couldn’t save your answers. Check your connection and tap Continue to try again.');
       return false;
     }
+    finishedOwnerRef.current = ownerKey(owner);
 
     trackEvent('exercise_complete', 'exercise-end', {
       totalQuestions: exerciseQuestions.length,
