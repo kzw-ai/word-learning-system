@@ -376,40 +376,44 @@ export class TimeTracker {
       }
       return this.ending;
     }
-    this.ended = true;
+    // 结束时间、时长在第一次结束时定下：没确认、再结束时（收尾重试、页面卸载）原样重发，
+    // 不把等网络、停在小结页的时间算进去
+    if (this.endBody === null) {
+      this.ended = true;
 
-    const endTime = new Date();
-    // 最后一次操作到结束的那段（离开页面时不一定有操作）
-    if (this.isActive) this.accrue(endTime);
-    const totalDuration = Math.round((endTime.getTime() - this.startTime.getTime()) / 1000);
-    const activeDuration = Math.round(this.activeTime / 1000);
+      const endTime = new Date();
+      // 最后一次操作到结束的那段（离开页面时不一定有操作）
+      if (this.isActive) this.accrue(endTime);
+      const totalDuration = Math.round((endTime.getTime() - this.startTime.getTime()) / 1000);
+      const activeDuration = Math.round(this.activeTime / 1000);
 
-    this.trackEvent('session_end', 'timetracker', {
-      completed,
-      totalDuration,
-      activeDuration,
-      eventCount: this.events.length
-    });
+      this.trackEvent('session_end', 'timetracker', {
+        completed,
+        totalDuration,
+        activeDuration,
+        eventCount: this.events.length
+      });
 
-    if (this.disabled) {
-      if (this.batchEventTimer) {
-        clearInterval(this.batchEventTimer);
-        this.batchEventTimer = null;
+      if (this.disabled) {
+        if (this.batchEventTimer) {
+          clearInterval(this.batchEventTimer);
+          this.batchEventTimer = null;
+        }
+        this.endConfirmed = true;
+        return true;
       }
-      this.endConfirmed = true;
-      return true;
+      this.endBody = JSON.stringify({
+        sessionId: this.sessionId,
+        userId: this.config.userId,
+        endTime: endTime.toISOString(),
+        durationSeconds: totalDuration,
+        activeTimeSeconds: activeDuration,
+        completed,
+        eventCount: this.events.length
+      });
     }
-    this.endBody = JSON.stringify({
-      sessionId: this.sessionId,
-      userId: this.config.userId,
-      endTime: endTime.toISOString(),
-      durationSeconds: totalDuration,
-      activeTimeSeconds: activeDuration,
-      completed,
-      eventCount: this.events.length
-    });
     this.endKeepalive = keepalive;
-    const endBody = this.endBody;
+    const endBody = this.endBody!;
     // 建会话的请求还在路上（页面一打开就翻走、单字词转页）：等它落库再结束，否则结束请求可能先到，
     // 后端查不到会话回 404，随后建成的会话永远没有结束时间。页面要关了（keepalive）不能等，照旧马上发
     const posting = keepalive
@@ -423,9 +427,8 @@ export class TimeTracker {
       .then(confirmed => {
         this.ending = null;
         if (!confirmed) {
-          // 服务器没确认结束：留着再结束一次的机会（练习页收尾再试一次，页面卸载时还会再调一次）。
+          // 服务器没确认结束：留着再结束一次的机会（练习页收尾再试一次，页面卸载时还会再调一次），用同一份请求体。
           // 以前不论成败都记成已结束，结束请求失败的会话就永远没有结束时间和时长
-          this.ended = false;
           return false;
         }
         this.endConfirmed = true;
