@@ -318,8 +318,15 @@ def apply_frequency_tiers(db_path=DB_PATH, tiers_path=FREQUENCY_TIERS, hsk3_tier
     """按汉字给词库里的新 HSK 四级、三级词写上加权词频排名、档位和等级（学习资料制作第 1 步的产出，论文 5.3.1），
     推荐新词时只看学习者所选的等级，按档位轮流。批次的词和论文词库里的旧词一样处理：排名、档位、等级是词表信息，
     不是学习内容。不在两张词表里的词清空。返回改动的词数，重复运行是幂等的。"""
-    tiers = read_tiers(hsk3_tiers_path, 3)
-    tiers.update(read_tiers(tiers_path, 4))  # 汉办三级、四级词表没有重复的词
+    hsk3_tiers, hsk4_tiers = read_tiers(hsk3_tiers_path, 3), read_tiers(tiers_path, 4)
+    # 哪张表没了或是空的（部署漏了文件）：不同步。照常往下走会把那一级所有词的排名、档位、等级都清空，
+    # 首页的总词数、推荐顺序跟着变；表补回来以后重启就会同步
+    if not hsk3_tiers or not hsk4_tiers:
+        print(f'⚠️  词频分级表缺失或为空，跳过分级同步：{hsk3_tiers_path}（{len(hsk3_tiers)} 个词）、'
+              f'{tiers_path}（{len(hsk4_tiers)} 个词）')
+        return 0
+    tiers = dict(hsk3_tiers)
+    tiers.update(hsk4_tiers)  # 汉办三级、四级词表没有重复的词
     conn = sqlite3.connect(db_path, timeout=30)
     try:
         ensure_schema(conn)

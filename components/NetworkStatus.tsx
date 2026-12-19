@@ -30,14 +30,16 @@ export default function NetworkStatus() {
     return cleanup;
   }, []);
 
-  if (isOnline && !showToast) {
-    return null; // 在线且不显示提示时隐藏
+  // 不显示提示时不渲染：以前一打开就离线时会留一个透明的框盖在右上角，挡住顶栏按钮（Dashboard、Reviews）
+  if (!showToast) {
+    return null;
   }
 
   return (
     <div
+      // 只是提示，不接点击：显示的几秒里也不挡顶栏按钮；避开刘海
       className={`
-        fixed top-4 right-4 z-50
+        fixed top-[max(1rem,env(safe-area-inset-top))] right-4 z-50 pointer-events-none
         px-4 py-2 rounded-lg shadow-lg
         flex items-center gap-2
         transition-all duration-300

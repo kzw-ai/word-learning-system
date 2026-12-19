@@ -59,6 +59,8 @@ const TodayReview = () => {
       setLoading(true);
       setLoadedFor(null);
       setReviews([]);
+      // 重试时清掉上次的错误：不清的话取到空列表也一直停在出错页，取到列表则错误和卡片同时显示
+      setError(null);
       // limit 取足：前端还要再滤掉今天复习过的词，后端只给前 N 个的话，
       // 排在后面的到期词会被这批挡住、永远轮不到（词库目前约 70 个词）
       const response = await authenticatedFetch(`/api/review/user/${requestUser}/due?limit=200`);
@@ -72,9 +74,11 @@ const TodayReview = () => {
         setError(result.error || 'The service is unavailable');
       }
     } catch (err) {
+      // 换了身份以后才失败的旧请求：不给新身份的页面报错
+      if (currentUserRef.current !== requestUser) return;
       setError('Couldn’t connect. Please try again later.');
     } finally {
-      setLoading(false);
+      if (currentUserRef.current === requestUser) setLoading(false);
     }
   };
 

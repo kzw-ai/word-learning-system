@@ -7,6 +7,7 @@ import { authenticatedFetch, authenticatedPost } from '@/src/lib/authClient';
 import { afterWordRoute, useLearningSession } from '@/src/context/LearningSessionContext';
 import { isIdentityCurrent, useLearningContext } from '@/src/context/LearningContext';
 import useTimeTracking from '@/hooks/useTimeTracking';
+import { canGoBackInApp } from '@/src/lib/inAppHistory';
 
 // 辨析页的英文讲解比学习页长（150–250 个词），两次操作之间最多算 180 秒有效时长（见 utils/activeTime.ts）
 const CONTRAST_IDLE_CAP_SECONDS = 180;
@@ -479,7 +480,8 @@ export default function ConfusableWordsPage() {
             <div className="flex items-center justify-between">
               <Button
                 variant="ghost"
-                onClick={() => window.history.back()}
+                // 直接打开这一页（书签、新标签页）时站内没有上一页：回首页，不退出本站
+                onClick={() => (canGoBackInApp() ? router.back() : router.push('/'))}
                 className="h-9 px-3 rounded-xl bg-white/80 hover:bg-white border border-slate-200/70 shadow-sm text-indigo-700 text-sm font-semibold"
               >
                 <ArrowLeft size={16} className="mr-1" /> Back

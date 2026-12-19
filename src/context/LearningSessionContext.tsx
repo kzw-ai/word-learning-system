@@ -63,7 +63,8 @@ interface LearningSessionContextValue {
    * 服务器上的学习位置并了进来、词或步骤变了（seq 每次加一）。停在学习步骤页上的要跟到服务器记的那一步
    * （见 useFollowServerMove）：不然那一页取到新词的数据后会按自己的步骤记位置，把另一台设备上的进度退回去
    */
-  serverMove: { seq: number; module: string | null; guardId: number } | null;
+  /** selfCheck：换到了另一个词、那边还没自评（服务器上这个词没有步骤），要跟到这个词的自评页 */
+  serverMove: { seq: number; module: string | null; guardId: number; wordId: number | null; selfCheck: boolean } | null;
   /** 跟随组件处理完一次 serverMove（跳完、跳不成或不用跳）时调用：解除这一次的「步骤页不记自己的步骤」 */
   settleServerMove(guardId: number): void;
   /** 正在跟随到哪个词、哪一步（还没跟过去）；没有时为 null。见 useFollowingAway */
@@ -167,11 +168,11 @@ export const LearningSessionProvider: React.FC<React.PropsWithChildren<{}>> = ({
   const [restoredFor, setRestoredFor] = useState<string | null>(null);
   const restored = Boolean(userId) && restoredFor === userId;
   const [serverStateFor, setServerStateFor] = useState<string | null>(null);
-  const [serverMove, setServerMove] = useState<{ seq: number; module: string | null; guardId: number } | null>(null);
+  const [serverMove, setServerMove] = useState<{ seq: number; module: string | null; guardId: number; wordId: number | null; selfCheck: boolean } | null>(null);
   // 守卫解除了几次：各页据此重新看要不要建计时会话（见 useFollowingAway）
   const [followEpoch, setFollowEpoch] = useState(0);
   // 刚并进来的服务器位置（词或步骤变了的），提交后由下面的 effect 发出 serverMove
-  const serverMergedRef = useRef<{ state: LearningSessionState; guardId: number } | null>(null);
+  const serverMergedRef = useRef<{ state: LearningSessionState; guardId: number; selfCheck: boolean } | null>(null);
   const serverStateLoaded = Boolean(userId) && serverStateFor === userId;
   const saveTimerRef = useRef<TimerRef>(null);
   // 防抖中、还没发出的那次保存（见 syncToBackend）：页面切到后台时立刻发出
@@ -260,7 +261,10 @@ export const LearningSessionProvider: React.FC<React.PropsWithChildren<{}>> = ({
       // 或页面切到了后台的，照常按时间合并。第一次请求晚到的也照旧按时间比较
       // 同一个词、服务器记的是另一步，也一样：采用了就会把页面带到那一步（见 useFollowServerMove），打断正在学的这一步
       const otherStep = Boolean(serverState.module) && serverState.module !== prev.module;
-      if (studying && serverState.wordId && (serverState.wordId !== studying.wordId || otherStep)) {
+      // 服务器上这个词还没有步骤、和本机学习位置不是同一个词：采用了就会把页面带去自评页。正在学的恰好也是这个词
+      // （本机没有学习位置、页面在练默认词）时同样会被带走，一样先存着
+      const toSelfCheck = !serverState.module && serverState.wordId != null && serverState.wordId !== prev.wordId;
+      if (studying && serverState.wordId && (serverState.wordId !== studying.wordId || otherStep || toSelfCheck)) {
         pendingServerRef.current = { userId: uid, state: serverState };
         console.log('📥 服务器上的学习位置晚到且是另一个词，先保留本机正在学的词');
         return prev;
@@ -274,7 +278,9 @@ export const LearningSessionProvider: React.FC<React.PropsWithChildren<{}>> = ({
         wordId,
         // 词形跟着词走：服务器换了词又没带词形时不能沿用本地那个词的，不然词和词形对不上还会被传上去
         word: serverState.word ?? (sameWord ? prev.word : null),
-        module: serverState.module ?? prev.module,
+        // 步骤也跟着词走：服务器换了词又没带步骤（那边在看板选了新词、停在自评页），不能沿用本地那个词的步骤，
+        // 不然这边停在旧词的练习页就直接练起新词、跳过自评（见 useFollowServerMove 的 selfCheck）
+        module: serverState.module ?? (sameWord ? prev.module : null),
         // VKS 是对某个词的自评：服务器上是另一个词时不能沿用本地这个词的档位，
         // 否则新词的会话会把旧词的档位记成 initial_level（与 updateSession 的规则一致）
         vksLevel: serverState.vksLevel ?? (sameWord ? prev.vksLevel : null),
@@ -290,8 +296,14 @@ export const LearningSessionProvider: React.FC<React.PropsWithChildren<{}>> = ({
       if (merged.wordId !== prev.wordId || merged.module !== prev.module) {
         guardIdRef.current += 1;
         const guardId = guardIdRef.current;
-        serverMergedRef.current = { state: merged, guardId };
-        followGuardRef.current = { id: guardId, wordId: merged.wordId ?? null, module: merged.module ?? null, until: Date.now() + FOLLOW_GUARD_MS };
+        const selfCheck = !sameWord && !merged.module && merged.wordId != null;
+        serverMergedRef.current = { state: merged, guardId, selfCheck };
+        // 要跟去自评页时，守卫里的目标步骤记成 entrance（学习位置本身仍是没有步骤）：各步骤页据此知道自己正被带走，
+        // 不给新词建计时会话、字页不做单字词跳转（见 useFollowingAway）
+        followGuardRef.current = {
+          id: guardId, wordId: merged.wordId ?? null, module: merged.module ?? (selfCheck ? 'entrance' : null),
+          until: Date.now() + FOLLOW_GUARD_MS
+        };
       }
       console.log('📥 学习进度已从服务器恢复');
       return merged;
@@ -811,7 +823,10 @@ export const LearningSessionProvider: React.FC<React.PropsWithChildren<{}>> = ({
       releaseGuard();
       return;
     }
-    setServerMove(prev => ({ seq: (prev?.seq ?? 0) + 1, module: session.module ?? null, guardId: pendingMove.guardId }));
+    setServerMove(prev => ({
+      seq: (prev?.seq ?? 0) + 1, module: session.module ?? null, guardId: pendingMove.guardId,
+      wordId: session.wordId ?? null, selfCheck: pendingMove.selfCheck
+    }));
     // 跟随组件没处理到（跳转一直没结束）：守卫到点也解除，并让各页重新看（建计时会话、单字词分流）
     const guard = followGuardRef.current;
     if (guard?.id === pendingMove.guardId) {
@@ -886,14 +901,16 @@ export const useLearningSession = () => {
  * 后台打开、从没被切到前台的标签页不算。离开页面、换词时撤销
  */
 export const useStudyingMark = (wordId: number | null, keepWhenHidden?: () => boolean) => {
-  const { markStudying } = useLearningSession();
+  const { markStudying, hydrated } = useLearningSession();
   const ownerRef = useRef({});
   // 用最新的回调，不因为每次渲染换了函数就重新登记
   const keepRef = useRef(keepWhenHidden);
   keepRef.current = keepWhenHidden;
   useEffect(() => {
     const owner = ownerRef.current;
-    if (wordId === null) {
+    // 这个身份的学习位置还没读出来（刚打开、刚换了身份）时不登记，读出来以后再登记：换身份时上层会清掉登记，
+    // 新旧身份的页面上恰好是同一个词（都是默认的 1 号词）时词号不变，不看这个就不会再登记
+    if (wordId === null || !hydrated) {
       markStudying(owner, null);
       return;
     }
@@ -907,7 +924,7 @@ export const useStudyingMark = (wordId: number | null, keepWhenHidden?: () => bo
       document.removeEventListener('visibilitychange', mark);
       markStudying(owner, null);
     };
-  }, [wordId, markStudying]);
+  }, [wordId, markStudying, hydrated]);
 };
 
 /**

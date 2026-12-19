@@ -140,7 +140,11 @@ export const useFollowServerMove = () => {
     if (!serverMove || serverMove.seq === handledRef.current) return;
     handledRef.current = serverMove.seq;
     const { guardId } = serverMove;
-    const path = serverMove.module ? moduleRouteMap[normaliseModule(serverMove.module)] : undefined;
+    // 换到了另一个还没自评的词：去这个词的自评页（它认地址里的 wordId）。不跟的话这一页取到新词的数据，
+    // 会按自己的步骤给新词记位置，跳过自评
+    const path = serverMove.selfCheck && serverMove.wordId != null
+      ? `${moduleRouteMap.entrance}?wordId=${serverMove.wordId}`
+      : serverMove.module ? moduleRouteMap[normaliseModule(serverMove.module)] : undefined;
     if (!STEP_ROUTES.has(router.pathname) || !path || path === router.pathname) {
       settleServerMove(guardId);
       return;

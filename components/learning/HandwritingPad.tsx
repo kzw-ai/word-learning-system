@@ -66,20 +66,28 @@ export default function HandwritingPad({ strokes, onChange, disabled = false, re
     return [((event.clientX - rect.left) / rect.width) * SIZE, ((event.clientY - rect.top) / rect.height) * SIZE];
   };
 
+  // 正在写的这一笔是哪根手指（哪支笔）的：写的时候另一根手指、手掌碰到格子，它的点不能混进这一笔
+  // （混进来会拉出横穿格子的长线，判成写错），也不能把这一笔丢掉另起一笔
+  const activePointer = useRef<number | null>(null);
+
   const onPointerDown = (event: React.PointerEvent<HTMLCanvasElement>) => {
     if (disabled) return;
+    if (current.current && activePointer.current !== null && activePointer.current !== event.pointerId) return;
     event.currentTarget.setPointerCapture(event.pointerId);
+    activePointer.current = event.pointerId;
     current.current = [point(event)];
     draw([...strokesRef.current, current.current]);
   };
 
   const onPointerMove = (event: React.PointerEvent<HTMLCanvasElement>) => {
-    if (!current.current || disabled) return;
+    if (!current.current || disabled || event.pointerId !== activePointer.current) return;
     current.current.push(point(event));
     draw([...strokesRef.current, current.current]);
   };
 
-  const finishStroke = () => {
+  const finishStroke = (event: React.PointerEvent<HTMLCanvasElement>) => {
+    if (event.pointerId !== activePointer.current) return;
+    activePointer.current = null;
     if (!current.current || disabled) return;
     const stroke = current.current;
     current.current = null;

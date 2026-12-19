@@ -26,6 +26,13 @@ export const useTimeTracking = (config: TimeTrackingConfig): UseTimeTrackingRetu
   // 追踪器建好之前的作答，连同作答时的身份与词：补发时只发给同一身份、同一个词的会话
   // resolve：把补发的结果交还给当初作答的地方（练习页据此决定要不要重传）
   const pendingExercisesRef = useRef<{ userId: string; wordId: number; exercise: ExerciseData; resolve: (saved: boolean) => void }[]>([]);
+  // 追踪器建好之前记的「进入页面」（各页一挂上就记，那时身份、学习位置都还没读出来，追踪器要等词取到才建）：
+  // 先存着，这一页的追踪器建好时补记进去。这个 hook 只属于一页、一步，所以只认身份：记的时候身份还没定的算给
+  // 定下来的这个，已经是别人的（换了号）就丢掉。只存这一种：题目、作答这些事件属于某个词，那时还说不准是哪个词，
+  // 照旧不补记
+  const pendingEventsRef = useRef<{ userId: string; eventType: string; target?: string; data?: any }[]>([]);
+  // 这一页已经建过追踪器：之后（换词、重新加载期间）没有追踪器时记的事件不再缓存，免得记进下一个词的会话
+  const trackedOnceRef = useRef(false);
   const configRef = useRef(config);
   configRef.current = config;
   const [isTracking, setIsTracking] = useState(false);
@@ -50,8 +57,13 @@ export const useTimeTracking = (config: TimeTrackingConfig): UseTimeTrackingRetu
 
     // 开始追踪
     trackerRef.current = new TimeTracker(config);
+    trackedOnceRef.current = true;
     setIsTracking(true);
     setLiveKey(`${config.userId}|${config.wordId}|${config.sessionKey ?? ''}|${config.moduleType}|${config.sessionType}`);
+    // 补记追踪器建好之前的事件
+    pendingEventsRef.current.splice(0).forEach((item) => {
+      if (!item.userId || item.userId === config.userId) trackerRef.current?.trackEvent(item.eventType, item.target, item.data);
+    });
     // 补发追踪器建好之前的作答（TimeTracker 会先等会话在后端建好）。身份或词对不上的
     // 丢弃：那是用户已经离开的那个词的题，不能记进这个词的会话
     const pending = pendingExercisesRef.current.splice(0);
@@ -102,7 +114,10 @@ export const useTimeTracking = (config: TimeTrackingConfig): UseTimeTrackingRetu
   const trackEvent = useCallback((eventType: string, target?: string, data?: any) => {
     if (trackerRef.current) {
       trackerRef.current.trackEvent(eventType, target, data);
+      return;
     }
+    if (eventType !== 'page_enter' || trackedOnceRef.current || pendingEventsRef.current.length >= 5) return;
+    pendingEventsRef.current.push({ userId: configRef.current.userId, eventType, target, data });
   }, []);
 
   const trackExercise = useCallback(async (exerciseData: ExerciseData): Promise<boolean> => {
