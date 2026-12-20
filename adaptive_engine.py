@@ -35,6 +35,8 @@ class AdaptiveRecommendationEngine:
         self.ease_factor_default = 2.5
         self.min_ease_factor = 1.3
         self.max_ease_factor = 5.0
+        # 吃力通过（见 app_phase.session_struggled）的间隔上限：不然间隔到了一年封顶时，吃力与否排出来一样
+        self.struggled_max_interval_days = 180
         self.mastery_threshold = 0.8
         
         # 学习模式阈值
@@ -503,6 +505,9 @@ class AdaptiveRecommendationEngine:
         """
         # 计算质量因子（0-5）
         quality = self.calculate_quality_factor(exercise_result)
+        is_correct = bool(exercise_result.get('is_correct', False))
+        # 通过了、但不是全对或选择题改选多（吃力）：不拿「答得快」的间隔加成，间隔不超过上限
+        struggled = is_correct and bool(exercise_result.get('struggled', False))
         
         # 获取或计算ease factor
         ease_factor = self.get_ease_factor(mastery_level, consecutive_correct)
@@ -512,7 +517,7 @@ class AdaptiveRecommendationEngine:
         ease_factor = max(self.min_ease_factor, min(self.max_ease_factor, ease_factor))
         
         # 计算间隔
-        if quality < 3:  # 答错了
+        if not is_correct:  # 答错了（按对错分支，不靠质量分间接判断）
             interval_days = 1  # 重新开始
             consecutive_correct = 0
             consecutive_incorrect += 1
@@ -535,13 +540,15 @@ class AdaptiveRecommendationEngine:
             
             # 基于响应时间调整
             response_time = exercise_result.get('response_time', 5.0)
-            if response_time < 3.0:  # 快速回答
+            if response_time < 3.0 and not struggled:  # 快速回答
                 interval_days = int(interval_days * 1.2)
             elif response_time > 10.0:  # 慢速回答
                 interval_days = int(interval_days * 0.8)
         
         # 限制最大最小间隔
         interval_days = max(1, min(365, interval_days))
+        if struggled:
+            interval_days = min(interval_days, self.struggled_max_interval_days)
         
         # 计算下次复习时间
         # UTC：到期判断用的是 SQLite 的 datetime('now')（UTC）。此前用服务器本地时间，
@@ -557,7 +564,7 @@ class AdaptiveRecommendationEngine:
         hesitation_count = exercise_result.get('hesitation_count', 0)
         
         if not is_correct:
-            return max(0, 2 - hesitation_count * 0.5)  # 错误答案，质量0-2
+            return min(2, max(0, 2 - hesitation_count * 0.5))  # 错误答案，质量0-2（改选次数异常为负也不到 3）
         
         # 正确答案的质量计算
         base_quality = 3.0

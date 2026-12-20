@@ -1410,29 +1410,283 @@ class TestSessionReviewScheduling:
         self._answer(anon_client, learner, 's-whole-2', 'q3', False)
         progress = self._progress(app, learner)
         assert progress['count'] == 2, '同一节里每题都重算，复习次数只算一次'
-        assert progress['days'] <= 1.01
+        assert 0.99 <= progress['days'] <= 1.01
+
+    def _climb(self, app, client, learner, plan):
+        """按 plan 逐节作答（会话号, 隔几天, 每题的作答参数列表），返回每节之后的档位、是否重学、离下次复习天数"""
+        import app_phase as mod
+        out = []
+        for session_id, wait_days, answers in plan:
+            if wait_days:
+                _wait_until_due(learner, wait_days)
+            self._session(client, learner, session_id)
+            for index, answer in enumerate(answers):
+                answer = dict(answer)
+                self._answer(client, learner, session_id, f'q{index + 1}', answer.pop('correct', True), **answer)
+            with app.app_context():
+                state = mod.review_state(learner, self.WORD)
+            out.append((state['consolidation_level'], state['relearning'], self._progress(app, learner)['days']))
+        return out
 
     def test_failed_session_sends_consolidation_back_to_the_bottom(self, app, anon_client):
-        """巩固期没通过的一节让档位回到底部：之后再通过，从巩固期第一档重新拉长，不按累计节数排到几个月后"""
-        import app_phase as mod
+        """巩固期没通过的一节让档位回到底部：之后先重学（3 天），再通过从巩固期第一档重新拉长，
+        不按累计节数排到几个月后"""
         learner = _learner('sm2lapse')
-        days, levels = {}, []
-        # 第一节达标（档位 0），通过、通过、没通过、通过、通过
-        plan = [('s-lapse-1', True), ('s-lapse-2', True), ('s-lapse-3', True), ('s-lapse-4', False),
-                ('s-lapse-5', True), ('s-lapse-6', True)]
-        for session_id, passed in plan:
-            _wait_until_due(learner, 1)  # 每节隔一天（同一天再练不升档）
-            self._session(anon_client, learner, session_id)
-            for q in ('q1', 'q2', 'q3'):
-                self._answer(anon_client, learner, session_id, q, passed)
-            days[session_id] = self._progress(app, learner)['days']
+        ok, bad = [{}] * 3, [{'correct': False}] * 3
+        # 第一节达标（档位 0），通过、通过、没通过、通过（重学）、通过、通过；每节隔一天（同一天再练不升档），
+        # 重学之后隔三天
+        result = self._climb(app, anon_client, learner, [
+            ('s-lapse-1', 1, ok), ('s-lapse-2', 1, ok), ('s-lapse-3', 1, ok), ('s-lapse-4', 1, bad),
+            ('s-lapse-5', 1, ok), ('s-lapse-6', 3, ok), ('s-lapse-7', 1, ok)])
+        levels = [(level, relearning) for level, relearning, _ in result]
+        days = [d for _, _, d in result]
+        assert levels == [(0, False), (1, False), (2, False), (0, False), (0, True), (0, False), (1, False)], \
+            '没通过回到底部，下一次通过先重学，再通过从第一档重新升'
+        assert days[2] > days[1] > days[0], '连续通过逐档拉长'
+        assert 0.99 <= days[3] <= 1.01, '没通过的一节排到明天'
+        assert 2.99 <= days[4] <= 3.01, '没通过之后的第一次通过：3 天后再复习一次'
+        assert days[4] < days[5] < days[2], '重学之后再通过：从巩固期第一档重新拉长'
+        assert days[6] > days[5]
+
+    def test_relearning_step_is_not_skipped_by_practising_early(self, app, anon_client):
+        """重学台阶排了 3 天：隔天主动再练一遍（超过 20 小时、不到 3 天）并通过，不算数，日程不动；
+        到了 3 天再通过才回到第一档"""
+        learner = _learner('sm2relearnearly')
+        ok, bad = [{}] * 3, [{'correct': False}] * 3
+        result = self._climb(app, anon_client, learner, [
+            ('s-early-1', 1, ok), ('s-early-2', 1, bad), ('s-early-3', 1, ok)])
+        assert result[-1][:2] == (0, True), '(前提) 在重学台阶上'
+        before = self._progress(app, learner)
+        result = self._climb(app, anon_client, learner, [('s-early-4', 1, ok)])
+        after = self._progress(app, learner)
+        assert result[-1][:2] == (0, True), '隔天加练不算数：仍在重学台阶'
+        assert (after['next'], after['count']) == (before['next'], before['count']), '日程和复习次数不动'
+        result = self._climb(app, anon_client, learner, [('s-early-5', 2, ok)])
+        assert result[-1][:2] == (0, False), '离重学那节满 3 天再通过：回到第一档'
+
+    def test_struggled_pass_holds_the_step_once(self, app, anon_client):
+        """巩固期吃力的通过（选择题平均改选 1.5 次以上）：算一次复习、按本档重排，但不升档；
+        同一档最多停一次，再吃力也升。另一个学习者同样的进度流畅通过，间隔更长"""
+        hesitant, fluent = _learner('sm2hesitant'), _learner('sm2fluent')
+        ok = [{}] * 3
+        unsure = [{'hesitationCount': 2, 'confidenceLevel': 3}] * 3
+        base = [('s-{}-1', 1, ok), ('s-{}-2', 1, ok)]
+        prefix = lambda who: [(sid.format(who), wait, answers) for sid, wait, answers in base]
+        a = self._climb(app, anon_client, hesitant, prefix('hes') + [('s-hes-3', 1, unsure), ('s-hes-4', 1, unsure)])
+        b = self._climb(app, anon_client, fluent, prefix('flu') + [('s-flu-3', 1, ok)])
+        assert [level for level, _, _ in a] == [0, 1, 1, 2], '吃力停一次，第二次吃力也升档'
+        assert b[-1][0] == 2
+        assert a[2][2] < b[2][2] * 0.75, ('吃力的按第 1 档重排，比流畅升到第 2 档的近得多', a[2][2], b[2][2])
+        assert abs(a[2][2] - a[1][2]) < a[1][2] * 0.25, '按同一档重排，间隔和上次相近'
+        assert self._progress(app, hesitant)['count'] == self._progress(app, fluent)['count'] + 1, \
+            '停档的那节也算一次有效复习'
+
+    def test_hesitation_threshold_and_per_question_cap(self, app, anon_client):
+        """平均每题改选 1 次不算犹豫多；一道题来回切换很多次、其余不改选，每题最多按 3 次算，也不算"""
+        ok = [{}] * 3
+        for name, answers in (('sm2hesone', [{'hesitationCount': 1}] * 3),
+                              ('sm2hescap', [{'hesitationCount': 9}, {}, {}])):
+            learner = _learner(name)
+            result = self._climb(app, anon_client, learner,
+                                 [(f's-{name}-1', 1, ok), (f's-{name}-2', 1, ok), (f's-{name}-3', 1, answers)])
+            assert [level for level, _, _ in result] == [0, 1, 2], name
+
+    def test_imperfect_pass_is_a_struggle_whichever_question_was_wrong(self, app, anon_client):
+        """五道题错一道（正确率 0.8）也算通过，但算吃力、不升档；错的是第一道还是最后一道，档位和复习次数一样。
+        间隔可以不同：难度系数用到逐题累计的连对次数，与先后有关（以前就是这样）"""
+        ok = [{}] * 5
+        results = {}
+        for name, wrong in (('sm2imperfirst', 0), ('sm2imperlast', 4)):
+            learner = _learner(name)
+            answers = [{'correct': False} if i == wrong else {} for i in range(5)]
+            result = self._climb(app, anon_client, learner,
+                                 [(f's-{name}-1', 1, ok), (f's-{name}-2', 1, ok), (f's-{name}-3', 1, answers)])
+            assert [level for level, _, _ in result] == [0, 1, 1], name
+            results[name] = self._progress(app, learner)['count']
+        assert len(set(results.values())) == 1, results
+
+    def test_bad_hesitation_counts_cannot_make_a_failed_session_look_passed(self, app, anon_client):
+        """改选次数报成负数、不是数：入库当 0；没通过的一节照样排明天（负数曾能把质量分抬到「答对」）"""
+        import app_phase as mod
+        learner = _learner('sm2badhes')
+        ok = [{}] * 3
+        self._climb(app, anon_client, learner, [('s-badhes-1', 1, ok), ('s-badhes-2', 1, ok)])
+        _wait_until_due(learner, 1)
+        self._session(anon_client, learner, 's-badhes-3')
+        for q, value in (('q1', -10), ('q2', 'abc'), ('q3', None)):
+            self._answer(anon_client, learner, 's-badhes-3', q, False, hesitationCount=value)
+        with app.app_context():
+            stored = [r.hesitation_count for r in mod.ExerciseRecord.query.filter_by(session_id='s-badhes-3')]
+        assert stored == [0, 0, 0]
+        assert 0.99 <= self._progress(app, learner)['days'] <= 1.01
+        # 库里已有的异常旧值（入库时还没校验）：排期时同样当 0
+        with app.app_context():
+            for r in mod.ExerciseRecord.query.filter_by(session_id='s-badhes-3'):
+                r.hesitation_count = -10
+            mod.db.session.flush()
+            session = mod.LearningSession.query.filter_by(session_id='s-badhes-3').one()
+            progress = mod.UserProgress.query.filter_by(user_id=learner, word_id=self.WORD).one()
+            assert mod.schedule_review_from_session(session, progress)
+            assert 86400 - 60 <= (progress.next_review_suggested - mod.datetime.utcnow()).total_seconds() <= 86400 + 60
+            mod.db.session.rollback()
+
+    def test_relearning_step_holds_once_for_a_struggle(self, app, anon_client):
+        """重学台阶上吃力的通过停留一次（再排 3 天），第二次吃力也回到第一档；进重学那次不算停留"""
+        learner = _learner('sm2relhold')
+        ok, bad, unsure = [{}] * 3, [{'correct': False}] * 3, [{'hesitationCount': 2}] * 3
+        result = self._climb(app, anon_client, learner, [
+            ('s-relh-1', 1, ok), ('s-relh-2', 1, bad), ('s-relh-3', 1, unsure), ('s-relh-4', 3, unsure),
+            ('s-relh-5', 3, unsure)])
+        assert [(level, relearning) for level, relearning, _ in result] == [
+            (0, False), (0, False), (0, True), (0, True), (0, False)]
+        days = [d for _, _, d in result]
+        assert 0.99 <= days[1] <= 1.01 and 2.99 <= days[2] <= 3.01 and 2.99 <= days[3] <= 3.01 and days[4] > 3.5
+
+    def test_failing_early_on_the_relearning_step_goes_back_to_tomorrow(self, app, anon_client):
+        """重学台阶上提前加练（不到 3 天）没通过：照样回底、排明天；之后的通过重新进重学"""
+        learner = _learner('sm2relfail')
+        ok, bad = [{}] * 3, [{'correct': False}] * 3
+        result = self._climb(app, anon_client, learner, [
+            ('s-relf-1', 1, ok), ('s-relf-2', 1, bad), ('s-relf-3', 1, ok), ('s-relf-4', 1, bad),
+            ('s-relf-5', 1, ok)])
+        assert [(level, relearning) for level, relearning, _ in result][2:] == [(0, True), (0, False), (0, True)]
+        assert 0.99 <= result[3][2] <= 1.01
+
+    def test_relearning_gap_is_68_hours_exactly(self, app, anon_client):
+        """重学台阶上的一节离上次正好 68 小时才算：差 1 微秒不算，正好、多 1 微秒都算。
+        把各节作答时间直接设成确定的值再推（作答接口用的是当前时间，测不准边界）"""
+        import app_phase as mod
+        from datetime import datetime, timedelta
+        learner = _learner('sm2rel68exact')
+        ok, bad = [{}] * 3, [{'correct': False}] * 3
+        self._climb(app, anon_client, learner, [('s-r68x-1', 1, ok), ('s-r68x-2', 1, bad), ('s-r68x-3', 1, ok),
+                                                ('s-r68x-4', 3, ok)])
+        base = datetime.utcnow() - timedelta(days=10)
+        gap = mod.RELEARNING_MIN_GAP
+        for delta, counted in ((gap - timedelta(microseconds=1), False), (gap, True),
+                               (gap + timedelta(microseconds=1), True)):
+            times = {'s-r68x-1': base, 's-r68x-2': base + timedelta(days=1), 's-r68x-3': base + timedelta(days=2),
+                     's-r68x-4': base + timedelta(days=2) + delta}
             with app.app_context():
-                levels.append(mod.review_state(learner, self.WORD)['consolidation_level'])
-        assert levels == [0, 1, 2, 0, 0, 1], '没通过回到底部，之后再通过从第一档重新升'
-        assert days['s-lapse-3'] > days['s-lapse-2'] > days['s-lapse-1'], '连续通过逐档拉长'
-        assert days['s-lapse-4'] <= 1.01, '没通过的一节排到明天'
-        assert 2 < days['s-lapse-5'] < days['s-lapse-3'], '没通过之后再通过：往后排，但从底部重新拉长'
-        assert days['s-lapse-6'] > days['s-lapse-5']
+                for session_id, at in times.items():
+                    for record in mod.ExerciseRecord.query.filter_by(session_id=session_id):
+                        record.created_at = at
+                mod.db.session.commit()
+                state = mod.review_state(learner, self.WORD)
+            assert gap == timedelta(hours=68)
+            assert state['relearning'] is (not counted), delta
+
+    def test_resubmitted_question_keeps_its_first_hesitation_count(self, app, anon_client):
+        """同一题再交（重选、重传）带了不同的改选次数：只按第一次作答算"""
+        for name, first, again, climbs in (('sm2hesfirst0', 0, 3, True), ('sm2hesfirst3', 3, 0, False)):
+            learner = _learner(name)
+            ok = [{}] * 3
+            self._climb(app, anon_client, learner, [(f's-{name}-1', 1, ok), (f's-{name}-2', 1, ok)])
+            _wait_until_due(learner, 1)
+            self._session(anon_client, learner, f's-{name}-3')
+            for q in ('q1', 'q2', 'q3'):
+                self._answer(anon_client, learner, f's-{name}-3', q, True, hesitationCount=first)
+            for q in ('q1', 'q2', 'q3'):
+                self._answer(anon_client, learner, f's-{name}-3', q, True, hesitationCount=again)
+            import app_phase as mod
+            with app.app_context():
+                level = mod.review_state(learner, self.WORD)['consolidation_level']
+            assert level == (2 if climbs else 1), name
+
+    def test_old_bad_hesitation_values_count_as_zero(self, app, anon_client, monkeypatch):
+        """库里已有的异常改选次数（入库时还没校验）：档位推算和排期都当 0。两道选择题 [3, 0] 平均正好 1.5，
+        算犹豫多；第二道改成 -10 或空值也一样（不能把平均拉低，也不能报错）"""
+        import app_phase as mod
+        learner = _learner('sm2oldhes')
+        ok = [{}] * 3
+        self._climb(app, anon_client, learner, [('s-oldh-1', 1, ok), ('s-oldh-2', 1, ok)])
+        result = self._climb(app, anon_client, learner,
+                             [('s-oldh-3', 1, [{'hesitationCount': 3, 'confidenceLevel': 4}, {}])])
+        assert result[-1][0] == 1, '(前提) 平均正好 1.5 算犹豫多，停在第 1 档'
+        seen = []
+        real = mod.spaced_repetition.engine.next_review_from
+        monkeypatch.setattr(mod.spaced_repetition.engine, 'next_review_from',
+                            lambda *args: seen.append(args[-1]) or real(*args))
+        for stored, bad_confidence in ((-10, 6), (None, 0), (0, 6)):
+            seen.clear()
+            with app.app_context():
+                record = mod.ExerciseRecord.query.filter_by(
+                    session_id='s-oldh-3', question_id=self.QUESTION_IDS['q2']).one()
+                record.hesitation_count = stored
+                # 越界的旧信心也不算进平均（另一道是 4）：都不算会落到默认的 3，截到边界会是 4.5 或 2.5
+                record.confidence_level = bad_confidence
+                mod.db.session.commit()
+                state = mod.review_state(learner, self.WORD)
+                session = mod.LearningSession.query.filter_by(session_id='s-oldh-3').one()
+                progress = mod.UserProgress.query.filter_by(user_id=learner, word_id=self.WORD).one()
+                assert mod.schedule_review_from_session(session, progress)
+                mod.db.session.rollback()
+            assert (state['consolidation_level'], state['struggled']) == (1, True), stored
+            # 排期引擎拿到的（质量分用的）平均改选次数也把异常值当 0：(3 + 0) / 2
+            assert len(seen) == 1, stored
+            assert seen[-1]['hesitation_count'] == 1.5, stored
+            assert seen[-1]['confidence'] == 4, stored
+
+    def test_struggle_reaches_the_engine_and_caps_the_interval(self, app, anon_client, monkeypatch):
+        """吃力的标记从档位推算一路传到排期引擎：流畅地升到间隔一年的高档后，吃力的一节最多排 180 天"""
+        import app_phase as mod
+        learner = _learner('sm2cap180')
+        fast = [{'responseTimeSeconds': 2}] * 3
+        seen = []
+        real = mod.spaced_repetition.engine.next_review_from
+        monkeypatch.setattr(mod.spaced_repetition.engine, 'next_review_from',
+                            lambda *args: seen.append(args[-1]) or real(*args))
+        result = self._climb(app, anon_client, learner, [(f's-cap-{i}', 1, fast) for i in range(1, 8)])
+        assert result[-1][2] > 364, ('(前提) 流畅地升到一年', result)
+        assert seen[-1]['struggled'] is False
+        result = self._climb(app, anon_client, learner, [('s-cap-8', 1, [{'responseTimeSeconds': 2, 'hesitationCount': 2}] * 3)])
+        assert seen[-1]['struggled'] is True
+        assert 179 < result[-1][2] <= 180.01, result
+
+    def test_bad_answer_fields_are_stored_as_missing(self, app, anon_client):
+        """作答里的用时、信心、改选次数在入库时就校验：布尔、字符串、数组、越界的存成没报（改选次数存 0、
+        大数按上限），整条作答照样存上，不报错"""
+        import app_phase as mod
+        learner = _learner('sm2badfields')
+        self._session(anon_client, learner, 's-badf-1')
+        cases = [  # (用时, 信心, 改选) → 存下的 (用时, 信心, 改选)
+            (True, True, True, (None, None, 0)),
+            ('2', 'x', '3', (None, None, 0)),
+            ([1], 0, -1, (None, None, 0)),
+            (7.5, 4.0, 1e30, (7.5, 4, 1000)),
+            (-3, 6, 10 ** 30, (None, None, 1000)),
+            (None, None, None, (None, None, 0)),
+            (10 ** 400, 4.9, 2.9, (None, 4, 2)),   # 大到转不成浮点数的整数当没报；信心、改选取整（不是四舍五入）
+            (3, 2.9, 1001, (3, 2, 1000)),
+            (10 ** 30, 5, 0, (1e30, 5, 0)),   # 超出整数列范围但转得成浮点数的用时：按浮点数存，不让作答存不上
+        ]
+        for index, (seconds, confidence, hesitation, _) in enumerate(cases):
+            self._answer(anon_client, learner, 's-badf-1', f'q{index}', True, responseTimeSeconds=seconds,
+                         confidenceLevel=confidence, hesitationCount=hesitation)
+        with app.app_context():
+            stored = {r.question_id: (r.response_time_seconds, r.confidence_level, r.hesitation_count)
+                      for r in mod.ExerciseRecord.query.filter_by(session_id='s-badf-1')}
+        assert [stored[self.QUESTION_IDS[f'q{i}']] for i in range(len(cases))] == [c[-1] for c in cases]
+        # JSON 送不来的 NaN、无穷：校验函数本身也不收
+        assert type(mod.finite_number(3)) is float and type(mod.finite_number(10 ** 30)) is float
+        assert mod.finite_number(10 ** 400) is None
+        for value in (float('nan'), float('inf'), float('-inf')):
+            assert mod.finite_number(value) is None and mod.seconds_value(value) is None
+            assert mod.hesitation_value(value) == 0 and mod.confidence_value(value) is None
+
+    def test_review_state_is_the_same_with_the_request_prefetch(self, app, anon_client):
+        """到期列表一次查齐的数据（含改选次数）推出的状态，与逐词查询的完全相同"""
+        import app_phase as mod
+        learner = _learner('sm2prefetch')
+        ok, unsure = [{}] * 3, [{'hesitationCount': 3}] * 3
+        self._climb(app, anon_client, learner, [('s-pre-1', 1, ok), ('s-pre-2', 1, unsure),
+                                                ('s-pre-3', 1, [{'correct': False}] * 3), ('s-pre-4', 1, unsure)])
+        with app.app_context():
+            single = mod.review_state(learner, self.WORD)
+        with app.test_request_context():
+            mod.prefetch_review_inputs(learner, [self.WORD])
+            batched = mod.review_state(learner, self.WORD)
+        assert batched == single and single['relearning'] and single['struggled']
 
     def test_old_negative_times_in_the_database_count_as_missing(self, app, anon_client):
         """以前存进库里的负用时（入库时还没钳）：排期时也当作没报，不当 0"""
@@ -1734,7 +1988,7 @@ class TestSessionReviewScheduling:
         progress = self._progress(app, learner)
         assert progress['attempts'] == 1 + len(answers), '并发累加不能丢计数'
         assert progress['count'] == 2
-        assert progress['days'] <= 1.01, '最后写入的日程必须基于整节 4/6 的作答'
+        assert 0.99 <= progress['days'] <= 1.01, '最后写入的日程必须基于整节 4/6 的作答'
 
     def test_answer_is_kept_when_scheduling_fails(self, app, anon_client, monkeypatch):
         import app_phase as mod
@@ -1783,7 +2037,7 @@ class TestSessionReviewScheduling:
         progress = self._progress(app, learner)
         assert progress['attempts'] == 3, '后到的请求读到了先到者提交前的进度，计数丢了'
         assert progress['count'] == 2
-        assert progress['days'] <= 1.01, '最终日程必须基于整节两道题（1/2 未过）'
+        assert 0.99 <= progress['days'] <= 1.01, '最终日程必须基于整节两道题（1/2 未过）'
 
 
 # ================================================
@@ -2029,9 +2283,81 @@ class TestThesisReviewPlan:
         self._session(anon_client, learner, 's-cf-3', wrong_types={'collocation', 'fill_word'})
         targets, remaining, _, days = self._plan(app, learner)
         assert not any(remaining.values()), '(前提) 这节让词达标'
-        assert days <= 1.01, '没通过的一节排到明天'
+        assert 0.99 <= days <= 1.01, '没通过的一节排到明天'
         self._session(anon_client, learner, 's-cf-4')
-        assert self._level(app, learner) == 0, '之后第一次通过是巩固期第一档'
+        import app_phase as mod
+        with app.app_context():
+            state = mod.review_state(learner, 1)
+        *_, days = self._plan(app, learner)
+        assert state['relearning'] and 2.99 <= days <= 3.01, '之后第一次通过先重学：3 天后再复习'
+        self._session(anon_client, learner, 's-cf-5')
+        with app.app_context():
+            state = mod.review_state(learner, 1)
+        *_, days = self._plan(app, learner)
+        assert (state['consolidation_level'], state['relearning']) == (0, False), '再通过是巩固期第一档'
+        assert days > 3.5
+
+    def test_fill_word_time_counts_on_the_choice_scale(self, app, anon_client, monkeypatch):
+        """排期看的整节用时：填词题（打字或手写）按 25 秒折成选择题的 10 秒再平均，手写 20 秒不算慢；
+        没报、负数的用时不算进平均"""
+        import app_phase as mod
+        learner = _learner('planfilltime')
+        self._session(anon_client, learner, 's-ft-1', level='E')
+        self._session(anon_client, learner, 's-ft-2')
+        self._session(anon_client, learner, 's-ft-3')
+        _, remaining, _, _ = self._plan(app, learner)
+        assert not any(remaining.values()), '(前提) 已达标'
+        seen = []
+        real = mod.spaced_repetition.engine.next_review_from
+        monkeypatch.setattr(mod.spaced_repetition.engine, 'next_review_from',
+                            lambda *args: seen.append(args[-1]) or real(*args))
+        _wait_until_due(learner)
+        anon_client.post('/api/learning/session/start', json={
+            'sessionId': 's-ft-4', 'wordId': 1, 'sessionType': 'exercise', 'moduleType': 'exercise',
+            'startTime': '2026-01-01T10:00:00'}, headers=guest_headers(learner))
+        questions, _ = self._questions(anon_client, learner)
+        choice_times = iter([4, -3, None, 6, 8])
+        expected = []
+        for q in questions:
+            seconds = 20 if q['type'] == 'fill_word' else next(choice_times)
+            resp = anon_client.post('/api/learning/exercise/record', json=_answer_body(
+                's-ft-4', q, True, responseTimeSeconds=seconds), headers=guest_headers(learner))
+            assert resp.get_json()['success'] is True, resp.get_json()
+            if q['type'] == 'fill_word':
+                expected.append(8.0)
+            elif isinstance(seconds, (int, float)) and seconds >= 0:
+                expected.append(seconds)
+        assert any(q['type'] == 'fill_word' for q in questions), '(前提) 有填词题'
+        assert seen and seen[-1]['response_time'] == pytest.approx(sum(expected) / len(expected))
+        assert seen[-1]['response_time'] < 10, '手写 20 秒折算后不算慢'
+
+    def test_fill_word_is_left_out_of_the_hesitation_average(self, app, anon_client):
+        """犹豫多只看选择题：释义、两道搭配各改选 2、2、1 次（平均 1.67），填词题不会记改选（0）、不拉低平均。
+        算进去是 1.25，就不算犹豫多了"""
+        import app_phase as mod
+        learner = _learner('planfillhes')
+        self._session(anon_client, learner, 's-fh-1', level='E')
+        self._session(anon_client, learner, 's-fh-2')
+        self._session(anon_client, learner, 's-fh-3')
+        with app.app_context():
+            state = mod.review_state(learner, 1)
+        assert state['completed'] and state['consolidation_level'] == 0, '(前提) 已达标，第 0 档'
+        _wait_until_due(learner)
+        anon_client.post('/api/learning/session/start', json={
+            'sessionId': 's-fh-4', 'wordId': 1, 'sessionType': 'exercise', 'moduleType': 'exercise',
+            'startTime': '2026-01-01T10:00:00'}, headers=guest_headers(learner))
+        questions, _ = self._questions(anon_client, learner)
+        assert sorted(q['type'] for q in questions) == ['collocation', 'collocation', 'definition', 'fill_word']
+        collocation_hesitations = iter([2, 1])
+        for q in questions:
+            hesitation = {'definition': 2, 'fill_word': 0}.get(q['type']) if q['type'] != 'collocation' \
+                else next(collocation_hesitations)
+            resp = anon_client.post('/api/learning/exercise/record', json=_answer_body(
+                's-fh-4', q, True, hesitationCount=hesitation), headers=guest_headers(learner))
+            assert resp.get_json()['success'] is True
+        with app.app_context():
+            state = mod.review_state(learner, 1)
+        assert (state['consolidation_level'], state['struggled']) == (0, True)
 
     def test_partial_consolidation_session_leaves_level_and_schedule(self, app, anon_client):
         """巩固期只答了一部分题型就退出：不升档，日程不动（词留在今日复习里）"""
