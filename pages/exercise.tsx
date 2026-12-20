@@ -358,8 +358,11 @@ const Exercise = () => {
 
   useEffect(() => {
     // 等会话从 localStorage 恢复后再加载：恢复前 desiredWordId 是默认词 1，
-    // 提前请求会先拿到「发生」并写回会话
-    if (!sessionHydrated) return;
+    // 提前请求会先拿到「发生」并写回会话。也等服务器上的位置取回（最多 3 秒）：本机的可能是旧词，
+    // 先按它出了题、用户答了几道，随后取到另一台设备上更新的词就得打断或者先存着
+    if (!sessionHydrated || !sessionRestored) return;
+    // 正被带去别处（另一台设备上的位置换了词或步骤，见 useFollowingAway）：不取新词的题，跳走就卸载；没跳成、守卫解除后再看（同 App）
+    if (followingAway) return;
     // 这套题是给谁取的也要对上：登录失效退回访客时词可能相同，旧身份下选的、写的答案不能留给新身份提交
     if (desiredWordId !== wordId || exerciseQuestions.length === 0 || questionsForRef.current !== userId) {
       questionsForRef.current = userId;
@@ -370,7 +373,7 @@ const Exercise = () => {
       // 只传学习位置里真有的词形作后备：传兜底的「发生」会把它当成这个词的词形记下来
       loadExercises(desiredWordId, learningSession.word);
     }
-  }, [sessionHydrated, desiredWordId, desiredWordLabel, learningSession.word, wordId, exerciseQuestions.length, loadExercises, userId]);
+  }, [sessionHydrated, sessionRestored, followingAway, desiredWordId, desiredWordLabel, learningSession.word, wordId, exerciseQuestions.length, loadExercises, userId]);
 
   useEffect(() => {
     updateConfig({ userId });
@@ -863,6 +866,8 @@ const Exercise = () => {
   };
 
   const handleRetry = () => {
+    // 正被带去别处（学习位置换了词、或被清空正回首页）：不取这一页的题
+    if (followingAway) return;
     trackButtonClick('retry-button', 'Reload');
     // 用会话里的目标词：加载失败时本地 wordId 没有更新，可能还是初始值 1
     loadExercises(desiredWordId, learningSession.word);
@@ -888,7 +893,9 @@ const Exercise = () => {
     }
   };
 
-  if (loading) {
+  // 恢复还没完、这个身份还没开始取题（上一个身份的报错、题目还在）、或手上的题不是这个身份这个词的（身份或词刚变、
+  // 新题还没回来的那一帧）：都先显示加载中，不让人答别的身份、别的词的题
+  if (loading || !sessionRestored || questionsForRef.current !== userId || (exerciseQuestions.length > 0 && !questionsReady)) {
     return (
       <div className="min-h-[100dvh] flex items-center justify-center bg-gray-50">
         <div className="w-full max-w-[430px] h-[100dvh] modern-gradient-bg flex items-center justify-center">

@@ -668,14 +668,31 @@ class TestGuestIdentity:
         assert anon_client.put(url, json={'wordId': 9, 'word': '而', 'module': 'word', 'ageMs': 60_000},
                                headers=headers).get_json()['applied'] is False
         assert state()['wordId'] == 2
-        # 库里的时间比现在晚好几个小时（旧数据回填混进了本地时间）：不作数，照常写
+        # 库里的时间比现在晚好几个小时（旧数据回填混进了本地时间；旧行没有操作时刻）：不作数，照常写
         with app_phase.app.app_context():
             profile = app_phase.UserProfile.query.filter_by(user_id=guest).first()
             profile.learning_state_updated_at = datetime.utcnow() + timedelta(hours=8)
+            profile.learning_state_action_at = None
             app_phase.db.session.commit()
         assert anon_client.put(url, json={'wordId': 3, 'word': '而', 'module': 'word', 'ageMs': 1000},
                                headers=headers).get_json()['applied'] is True
         assert state()['wordId'] == 3
+        # 坏的是参与判先后的操作时刻：一样不作数
+        with app_phase.app.app_context():
+            profile = app_phase.UserProfile.query.filter_by(user_id=guest).first()
+            profile.learning_state_action_at = datetime.utcnow() + timedelta(hours=8)
+            app_phase.db.session.commit()
+        assert anon_client.put(url, json={'wordId': 4, 'word': '而', 'module': 'word', 'ageMs': 1000},
+                               headers=headers).get_json()['applied'] is True
+        assert state()['wordId'] == 4
+        # 只有推算的时间坏了、操作时刻正常：照常按操作时刻比，迟到的旧写入不能借坏数据写进去
+        with app_phase.app.app_context():
+            profile = app_phase.UserProfile.query.filter_by(user_id=guest).first()
+            profile.learning_state_updated_at = datetime.utcnow() + timedelta(hours=8)
+            app_phase.db.session.commit()
+        assert anon_client.put(url, json={'wordId': 5, 'word': '而', 'module': 'word', 'ageMs': 60_000},
+                               headers=headers).get_json()['applied'] is False
+        assert state()['wordId'] == 4
 
     def test_learning_state_same_client_goes_by_sequence(self, anon_client):
         """同一个页面的保存按它自己的顺序号定先后（前一次在网络上走得慢，下一步不能被当成更早的拒掉）；
@@ -706,10 +723,272 @@ class TestGuestIdentity:
         # 另一个页面：比记下的时刻
         assert put('sentence', 'tab2', 1, age=120_000) is False and module() == 'collocation'
         time.sleep(0.05)
-        assert put('sentence', 'tab2', 1) is True and module() == 'sentence'
+        # 判过的保存（tab2 的第 1 次）再来不再判；它的下一次照常比时刻
+        assert put('sentence', 'tab2', 1) is False and module() == 'collocation'
+        assert put('sentence', 'tab2', 2) is True and module() == 'sentence'
         # 不合法的来源、顺序号：当作没带，只比时刻
         assert put('exercise', 'tab1', 'x') is True and module() == 'exercise'
         assert put('word', 'x' * 65, 99, age=600_000) is False and module() == 'exercise'
+
+    def test_learning_state_version_orders_writes_from_different_sources(self, anon_client):
+        """不同来源（两台设备、两个标签页）的写入：记下时依据的正是库里这一份（baseVersion 等于库里的版本号）就写；
+        互相没见过的，按各自的操作时刻（actionAt，客户端按服务器时钟校正过）判先后，晚于库里的才写，不按到达推算的时间
+        （它把路上的时间也算成了新）。判过的保存重放时不再判。响应都带库里现在的位置、版本号和服务器时刻"""
+        import time as _time
+        from datetime import datetime as _dt
+        guest = 'guest_' + 'v3rs10nv3rs10nv3rs10'
+        headers = guest_headers(guest)
+        url = f'/api/users/{guest}/learning-state'
+        now_ms = lambda: int(_time.time() * 1000)
+        ms = lambda iso: int(_dt.fromisoformat(iso).timestamp() * 1000)
+
+        def put(word_id, client, seq, base=None, action=None, age=0):
+            body = {'wordId': word_id, 'word': '发生', 'module': 'word', 'clientId': client, 'seq': seq, 'ageMs': age}
+            if base is not None:
+                body['baseVersion'] = base
+            if action is not None:
+                body['actionAt'] = action
+            return anon_client.put(url, json=body, headers=headers).get_json()
+
+        def state():
+            return anon_client.get(url, headers=headers).get_json()['data']
+        assert state()['version'] == 0
+        start = now_ms() - 60_000
+        r = put(1, 'A', 1, base=0, action=start)
+        v1 = r['version']
+        # 版本号含此刻的微秒数；lastUpdated 是操作时刻；响应带服务器时刻
+        assert r['applied'] is True and v1 >= (now_ms() - 5000) * 1000 and r['state'] == state()
+        assert ms(r['state']['lastUpdated']) == start and r['state']['client'] == 'A' and r['state']['seq'] == 1
+        assert abs(r['serverNow'] - now_ms()) < 5000
+        assert abs(anon_client.get(url, headers=headers).get_json()['serverNow'] - now_ms()) < 5000
+        # 慢网的例子：A 在 t0 记下词 3 发出，路上走了很久；B 在 t0 + 8 秒记下词 2，先到、写入了
+        t0 = start + 20_000
+        r = put(2, 'B', 1, base=v1, action=t0 + 8000)
+        assert r['applied'] is True and r['version'] > v1
+        v2 = r['version']
+        # A 现在才到（ageMs 只算了发出前等的 0 毫秒，推算的时刻比 B 的晚）：按操作时刻 A 在先，不写；返回库里的位置
+        r = put(3, 'A', 2, base=v1, action=t0)
+        assert r['applied'] is False and r['conflict'] is True and r['version'] == v2
+        assert r['state'] == state() and r['state']['wordId'] == 2
+        # 反过来的顺序：C 在 t1 记下、D 在 t1 + 8 秒记下，都走得慢，C 先到写入了；D 后到，D 在后，写入
+        t1 = start + 40_000
+        assert put(4, 'C', 1, base=v1, action=t1)['applied'] is True
+        assert put(5, 'D', 1, base=v1, action=t1 + 8000)['applied'] is True and state()['wordId'] == 5
+        # 操作时刻相等：不写（后到的不算晚）
+        assert put(6, 'E', 1, base=v1, action=ms(state()['lastUpdated']))['applied'] is False
+        v5 = state()['version']
+        # 记下时依据的正是库里这一份（版本号相等）：操作时刻再早也写（设备时钟偏慢）；存下的操作时刻仍往后走
+        before = ms(state()['lastUpdated'])
+        r = put(6, 'A', 3, base=v5, action=start - 3_600_000)
+        assert r['applied'] is True and state()['wordId'] == 6 and ms(state()['lastUpdated']) == before + 1
+        v6 = r['version']
+        # 版本号比库里的大（档案重建、恢复备份后才会有）：不算见过，按时刻判（这里早，不写）
+        assert put(7, 'B', 2, base=v6 + 10, action=t0)['applied'] is False
+        # 判过的保存重放不再判，版本号不变：A 的第 3 次（写入过的）、B 的第 2 次（判输过的）
+        r = put(6, 'A', 3, base=v5, action=start)
+        assert r['applied'] is False and r['conflict'] is False and r['version'] == v6
+        assert put(7, 'B', 2, base=v6, action=now_ms())['applied'] is False and state()['version'] == v6
+        # 同一来源的旧顺序号：不写，conflict 为假
+        r = put(9, 'A', 1, base=v6, action=now_ms())
+        assert r['applied'] is False and r['conflict'] is False and r['state']['wordId'] == 6
+        # 不合法的 baseVersion、actionAt：当作没带（按推算值判，刚记下的写）
+        for i, bad in enumerate(('9', -1, True, 1.5, 2 ** 53)):
+            r = put(10 + i, 'G', 1 + i, base=bad, action=bad)
+            assert r['applied'] is True and state()['wordId'] == 10 + i, bad
+            _time.sleep(0.002)
+        # 不带来源（部署前还开着的旧页面）：照旧按推算的时间
+        old = {'wordId': 20, 'module': 'word', 'ageMs': 600_000}
+        assert anon_client.put(url, json=old, headers=headers).get_json()['applied'] is False
+        assert anon_client.put(url, json={**old, 'ageMs': 0}, headers=headers).get_json()['applied'] is True
+        # 清空（不带来源）也让版本号往后走；之前依据的版本就对不上了
+        v = state()['version']
+        assert anon_client.put(url, json={'wordId': None, 'word': None, 'module': None, 'vksLevel': None,
+                                          'recommendationId': None}, headers=headers).get_json()['applied'] is True
+        assert state()['version'] > v
+        r = put(21, 'B', 3, base=v, action=now_ms() - 60_000)
+        assert r['applied'] is False and r['conflict'] is True and r['state']['wordId'] is None
+        assert put(21, 'B', 4, base=r['version'], action=now_ms() - 60_000)['applied'] is True
+        # 异常值保护：操作时刻最多比推算值晚 30 秒（设备时钟快一小时、5 分钟前记下的，比不过 B 刚才那次）
+        assert put(8, 'F', 1, action=now_ms() + 3_600_000, age=300_000)['applied'] is False
+        assert put(8, 'F', 2, action=now_ms() + 3_600_000)['applied'] is True and state()['wordId'] == 8
+        assert ms(state()['lastUpdated']) <= now_ms() + 31_000
+
+    def test_learning_state_sources_are_forgotten_after_a_month(self, app, anon_client):
+        """来源表只记一个月内出现过的来源（客户端超过 30 天的保存不再发）"""
+        import app_phase as mod
+        from datetime import datetime, timedelta
+        guest = 'guest_' + 's0urc3s0urc3s0urc3s0'
+        url = f'/api/users/{guest}/learning-state'
+        for client in ('old', 'new'):
+            anon_client.put(url, json={'wordId': 1, 'module': 'word', 'clientId': client, 'seq': 1},
+                            headers=guest_headers(guest))
+        with app.app_context():
+            mod.db.session.execute(mod.text("UPDATE learning_state_source SET seen_at = :t WHERE client_id = 'old'"),
+                                   {'t': datetime.utcnow() - timedelta(days=32)})
+            mod.db.session.commit()
+        anon_client.put(url, json={'wordId': 2, 'module': 'word', 'clientId': 'new', 'seq': 2},
+                        headers=guest_headers(guest))
+        with app.app_context():
+            rows = mod.db.session.execute(mod.text("SELECT client_id, max_seq FROM learning_state_source "
+                                                   "WHERE user_id = :u"), {'u': guest}).fetchall()
+        assert sorted(map(tuple, rows)) == [('new', 2)]
+
+    def test_learning_state_same_source_older_step_never_wins(self, app, anon_client):
+        """库里那份是某个来源第 5 步写的，来源表里却没有它（升级前写下的、一个月没出现被清掉的）：
+        这个来源迟到的第 4 步不能凭操作时刻或版本号写进去，来源表也不被它拉低"""
+        import app_phase as mod
+        guest = 'guest_' + 's4m3s0urc3s4m3s0urc3'
+        url = f'/api/users/{guest}/learning-state'
+        h = guest_headers(guest)
+        first = anon_client.put(url, json={'wordId': 27, 'module': 'word', 'clientId': 'A', 'seq': 5},
+                                headers=h).get_json()
+        assert first['applied'] is True
+
+        def sources():
+            with app.app_context():
+                return dict(mod.db.session.execute(mod.text(
+                    "SELECT client_id, max_seq FROM learning_state_source WHERE user_id = :u"), {'u': guest}).fetchall())
+
+        later = int(time.time() * 1000) + 5_000
+        for body in ({'actionAt': later}, {'baseVersion': first['version'], 'actionAt': later}):
+            with app.app_context():
+                mod.db.session.execute(mod.text("DELETE FROM learning_state_source WHERE user_id = :u"), {'u': guest})
+                mod.db.session.commit()
+            resp = anon_client.put(url, json={'wordId': 1, 'module': 'word', 'clientId': 'A', 'seq': 4, **body},
+                                   headers=h).get_json()
+            # 按判过处理：不写，不算冲突；来源表补成库里的 5
+            assert resp['applied'] is False and resp['conflict'] is False, body
+            assert resp['state']['wordId'] == 27
+            assert sources() == {'A': 5}
+        # 另一个来源写入以后，A 判过的第 5 步重放：照样挡住（来源表没被拉低）
+        assert anon_client.put(url, json={'wordId': 9, 'module': 'word', 'clientId': 'B', 'seq': 1},
+                               headers=h).get_json()['applied'] is True
+        replay = anon_client.put(url, json={'wordId': 27, 'module': 'word', 'clientId': 'A', 'seq': 5, 'actionAt': later},
+                                 headers=h).get_json()
+        assert replay['applied'] is False and replay['conflict'] is False and replay['state']['wordId'] == 9
+        # 来源表缺行时先到的是更早的第 3 步也一样：来源表补成 5，B 写入以后 A 的第 4 步照样挡住
+        with app.app_context():
+            mod.db.session.execute(mod.text("DELETE FROM learning_state_source WHERE user_id = :u"), {'u': guest})
+            mod.db.session.execute(mod.text("UPDATE user_profile SET learning_state_client = 'A', learning_state_seq = 5 "
+                                            "WHERE user_id = :u"), {'u': guest})
+            mod.db.session.commit()
+        assert anon_client.put(url, json={'wordId': 1, 'module': 'word', 'clientId': 'A', 'seq': 3, 'actionAt': later},
+                               headers=h).get_json()['conflict'] is False
+        assert sources() == {'A': 5}
+        assert anon_client.put(url, json={'wordId': 9, 'module': 'word', 'clientId': 'B', 'seq': 2},
+                               headers=h).get_json()['applied'] is True
+        a4 = anon_client.put(url, json={'wordId': 4, 'module': 'word', 'clientId': 'A', 'seq': 4, 'actionAt': later + 10_000},
+                             headers=h).get_json()
+        assert a4['applied'] is False and a4['state']['wordId'] == 9
+        # 这个来源之后的一步照常写
+        assert anon_client.put(url, json={'wordId': 2, 'module': 'word', 'clientId': 'A', 'seq': 6, 'actionAt': later + 1},
+                               headers=h).get_json()['applied'] is True
+
+    def test_learning_state_with_an_expired_sign_in_is_401(self, app):
+        """网页登录凭证失效、浏览器里还有访客 cookie：学习位置的读写回 401 SESSION_EXPIRED，不改按访客认人后
+        因为网址里是账号回 403（客户端把 401 当作「留着、等重新登录」，把别的 4xx 当作再试也没用）"""
+        guest = 'guest_' + 'st4l3t0k3nst4l3t0k3n'
+        browser = app.test_client()
+        browser.set_cookie('guest_id', guest)
+        stale = {'X-Session-Token': 'expired-or-revoked-token'}
+        url = '/api/users/user_someaccount/learning-state'
+        got = browser.get(url, headers=stale)
+        put = browser.put(url, json={'wordId': 1, 'module': 'word'}, headers=stale)
+        for resp in (got, put):
+            assert resp.status_code == 401 and resp.get_json()['code'] == 'SESSION_EXPIRED', resp.get_json()
+        # 不带登录凭证的访客照常
+        assert browser.get(f'/api/users/{guest}/learning-state').status_code == 200
+
+    def test_learning_state_reply_is_read_before_anyone_else_can_write(self, anon_client, monkeypatch):
+        """返回的版本号要是这一次写下的：写入以后、提交以前在同一个事务里读回，这期间别的连接写不进来。
+        （提交以后再读的话，中间可能进了另一台设备的写入，客户端会把没见过的那一版当成自己的）"""
+        import sqlite3
+        import app_phase as mod
+        guest = 'guest_' + 'r34dr34dr34dr34dr34d'
+        headers = guest_headers(guest)
+        url = f'/api/users/{guest}/learning-state'
+        anon_client.put(url, json={'wordId': 1, 'module': 'word', 'clientId': 'a', 'seq': 1}, headers=headers)
+        real = mod.read_learning_state
+        blocked = []
+
+        def read_while_someone_writes(user_id):
+            conn = sqlite3.connect(mod._db_path, timeout=0.2)
+            try:
+                conn.execute("UPDATE user_profile SET learning_state_version = learning_state_version + 7 "
+                             "WHERE user_id = ?", (user_id,))
+                conn.commit()
+            except sqlite3.OperationalError as exc:
+                blocked.append(str(exc))
+            finally:
+                conn.close()
+            return real(user_id)
+        monkeypatch.setattr(mod, 'read_learning_state', read_while_someone_writes)
+        for seq, base in ((2, None), (3, 0)):
+            body = {'wordId': 2, 'module': 'word', 'clientId': 'a' if seq == 2 else 'b', 'seq': seq}
+            if base is not None:
+                body.update(baseVersion=base, actionAt=1)  # 没见过、时刻又早：不写，也一样在事务里读
+            r = anon_client.put(url, json=body, headers=headers).get_json()
+            monkeypatch.setattr(mod, 'read_learning_state', real)
+            assert r['version'] == anon_client.get(url, headers=headers).get_json()['data']['version']
+            monkeypatch.setattr(mod, 'read_learning_state', read_while_someone_writes)
+        assert len(blocked) == 2 and all('locked' in b for b in blocked), blocked
+
+    def test_learning_state_version_survives_guest_registration(self, app):
+        """访客注册、位置并进账号：账号的版本号往后走（账号的其他设备之前依据的版本对不上了），操作时刻随位置一起过来"""
+        client = app.test_client()
+        guest = 'guest_' + 'v3rm3rg3v3rm3rg3v3rm'
+        url = f'/api/users/{guest}/learning-state'
+        for seq in (1, 2):
+            client.put(url, json={'wordId': seq, 'module': 'word', 'clientId': 'g', 'seq': seq, 'baseVersion': seq - 1},
+                       headers=guest_headers(guest))
+        reg = client.post('/api/auth/register', json={'username': 'version_merge_user', 'password': 'secret123'},
+                          headers=guest_headers(guest)).get_json()
+        assert reg['success'], reg
+        account = reg['data']['user_id']
+        token = client.post('/api/auth/login', json={'username': 'version_merge_user', 'password': 'secret123'}
+                            ).get_json()['data']['session_token']
+        auth = {'X-Session-Token': token}
+        data = client.get(f'/api/users/{account}/learning-state', headers=auth).get_json()['data']
+        assert data['wordId'] == 2 and data['version'] >= 1
+        # 来源换了身份，账号这边不认
+        assert data['client'] is None and data['seq'] is None
+        r = client.put(f'/api/users/{account}/learning-state', headers=auth,
+                       json={'wordId': 9, 'module': 'word', 'clientId': 'other', 'seq': 1, 'baseVersion': data['version'] - 1,
+                             'actionAt': int(time.time() * 1000) - 300_000}).get_json()
+        assert r['applied'] is False and r['conflict'] is True and r['state']['wordId'] == 2
+
+    def test_guest_with_only_a_level_does_not_clear_the_account_position(self, app, anon_client):
+        """访客只选过等级、没有学习位置：并进账号时只带等级，账号的学习位置和版本号不动"""
+        import app_phase as mod
+        # 「账号」用另一个访客 ID 充当：并入函数不看前缀，这样两边都能用访客请求头读写
+        guest, account = 'guest_' + 'l3v3l0nlyl3v3l0nlyl3', 'guest_' + 'acc0untacc0untacc0unt'
+        anon_client.put(f'/api/users/{guest}/hsk-level', json={'level': 3}, headers=guest_headers(guest))
+        anon_client.put(f'/api/users/{account}/learning-state', json={'wordId': 7, 'module': 'word', 'clientId': 'acc',
+                                                                     'seq': 1}, headers=guest_headers(account))
+        before = anon_client.get(f'/api/users/{account}/learning-state', headers=guest_headers(account)).get_json()['data']
+        assert mod.merge_guest_into_user(guest, account) is not None
+        after = anon_client.get(f'/api/users/{account}/learning-state', headers=guest_headers(account)).get_json()['data']
+        assert after == before and after['wordId'] == 7
+        with app.app_context():
+            assert mod.UserProfile.query.filter_by(user_id=account).one().hsk_level == 3
+
+    def test_guest_position_does_not_replace_a_position_the_account_already_has(self, app, anon_client):
+        """注册以后、并入之前，另一台设备已经登上新账号记下了位置：以账号的为准，访客的不盖上去；访客的来源记录一起删掉"""
+        import app_phase as mod
+        guest, account = 'guest_' + 'n3wacc0untn3wacc0unt', 'guest_' + 'acc0unth4sp0s1t10n00'
+        anon_client.put(f'/api/users/{guest}/learning-state', json={'wordId': 1, 'module': 'sentence', 'clientId': 'g',
+                                                                   'seq': 3}, headers=guest_headers(guest))
+        anon_client.put(f'/api/users/{account}/learning-state', json={'wordId': 27, 'module': 'word', 'clientId': 'acc',
+                                                                     'seq': 1}, headers=guest_headers(account))
+        before = anon_client.get(f'/api/users/{account}/learning-state', headers=guest_headers(account)).get_json()['data']
+        assert mod.merge_guest_into_user(guest, account) is not None
+        after = anon_client.get(f'/api/users/{account}/learning-state', headers=guest_headers(account)).get_json()['data']
+        assert after == before and after['wordId'] == 27
+        # 访客的来源表留着（并号前发出、之后才到的访客保存按它判过），访客位置清空
+        with app.app_context():
+            assert mod.db.session.execute(mod.text("SELECT COUNT(*) FROM learning_state_source WHERE user_id = :u"),
+                                          {'u': guest}).scalar() == 1
+        assert anon_client.get(f'/api/users/{guest}/learning-state', headers=guest_headers(guest)).get_json()['data']['wordId'] is None
 
     def test_learning_state_time_moves_on_within_the_same_millisecond(self, anon_client, monkeypatch):
         """另一个来源的写入推算出的时刻比库里的晚、但在同一毫秒里：存下的时间按毫秒也要往后走（客户端按毫秒比较）"""
@@ -724,6 +1003,7 @@ class TestGuestIdentity:
         with app_phase.app.app_context():
             profile = app_phase.UserProfile.query.filter_by(user_id=guest).first()
             profile.learning_state_updated_at = base + timedelta(microseconds=100)
+            profile.learning_state_action_at = base + timedelta(microseconds=100)
             app_phase.db.session.commit()
 
         class SameMillisecond(datetime):
@@ -773,6 +1053,12 @@ class TestGuestIdentity:
 
         mod.ensure_user_profile_columns(db)
         assert times() == {'a': '2026-12-01 08:00:00', 'b': None}
+        c = sqlite3.connect(db)
+        assert {'learning_state_version', 'learning_state_action_at'} <= {
+            row[1] for row in c.execute("PRAGMA table_info(user_profile)")}
+        # 已有学习位置的旧行版本号记为 1（0 只表示库里还没有学习位置），没有的留空
+        assert dict(c.execute("SELECT user_id, learning_state_version FROM user_profile")) == {'a': 1, 'b': None}
+        c.close()
         # 上次补了列、回填没做完：再启动时补上
         c = sqlite3.connect(db)
         c.execute("UPDATE user_profile SET learning_state_updated_at = NULL")
@@ -788,6 +1074,112 @@ class TestGuestIdentity:
         c.close()
         mod.ensure_user_profile_columns(db)
         assert times() == {'a': '2026-12-01 08:00:00', 'b': None}
+
+    def test_learning_state_replay_after_sources_alternate(self, app, anon_client):
+        """A 写入、B 写入以后，A 判过的那一步重放（带着更晚的操作时刻）：不写、不算冲突，版本号不变"""
+        guest = 'guest_' + 'a1t3rnat3a1t3rnat3a1'
+        url = f'/api/users/{guest}/learning-state'
+        h = guest_headers(guest)
+        now_ms = int(time.time() * 1000)
+        assert anon_client.put(url, json={'wordId': 1, 'module': 'word', 'clientId': 'A', 'seq': 1, 'actionAt': now_ms - 2000},
+                               headers=h).get_json()['applied'] is True
+        b = anon_client.put(url, json={'wordId': 2, 'module': 'word', 'clientId': 'B', 'seq': 1, 'actionAt': now_ms - 1000},
+                            headers=h).get_json()
+        assert b['applied'] is True
+        replay = anon_client.put(url, json={'wordId': 1, 'module': 'word', 'clientId': 'A', 'seq': 1, 'actionAt': now_ms + 5000},
+                                 headers=h).get_json()
+        assert replay['applied'] is False and replay['conflict'] is False
+        assert replay['state']['wordId'] == 2 and replay['version'] == b['version']
+
+    def test_learning_state_action_time_is_clamped_to_a_month(self, app, anon_client):
+        """报的操作时刻早于一个月以前：按一个月以前算（之后照样能被更晚的写入盖过，也不会被当成坏数据）"""
+        from datetime import datetime, timedelta, timezone
+        import app_phase as mod
+        guest = 'guest_' + 'c1amp3dc1amp3dc1amp3'
+        url = f'/api/users/{guest}/learning-state'
+        h = guest_headers(guest)
+        assert anon_client.put(url, json={'wordId': 1, 'module': 'word', 'clientId': 'A', 'seq': 1, 'actionAt': 1000},
+                               headers=h).get_json()['applied'] is True
+        with app.app_context():
+            stored = mod.db.session.execute(mod.text(
+                "SELECT learning_state_action_at FROM user_profile WHERE user_id = :u"), {'u': guest}).scalar()
+        stored_at = datetime.strptime(str(stored)[:19], '%Y-%m-%d %H:%M:%S')
+        expected = datetime.utcnow() - timedelta(milliseconds=mod.LEARNING_STATE_MAX_AGE_MS)
+        assert abs((stored_at - expected).total_seconds()) < 60
+
+    def test_learning_state_old_row_after_upgrade(self, app, anon_client):
+        """升级时回填的旧行（版本号 1、没有操作时刻）：依据 0 版（没见过它）、操作时刻又早于它的不写；依据 1 版的写"""
+        from datetime import datetime, timedelta, timezone
+        import app_phase as mod
+        guest = 'guest_' + '01dr0w01dr0w01dr0w01'
+        url = f'/api/users/{guest}/learning-state'
+        h = guest_headers(guest)
+        assert anon_client.put(url, json={'wordId': 1, 'module': 'word'}, headers=h).get_json()['applied'] is True
+        then = datetime.utcnow() - timedelta(minutes=5)
+        with app.app_context():
+            mod.db.session.execute(mod.text(
+                "UPDATE user_profile SET learning_state_version = 1, learning_state_action_at = NULL, "
+                "learning_state_updated_at = :t, learning_state_client = 'OLD', learning_state_seq = 2 WHERE user_id = :u"),
+                {'u': guest, 't': then.strftime('%Y-%m-%d %H:%M:%S.%f')})
+            mod.db.session.commit()
+        earlier = int((then - timedelta(minutes=1)).replace(tzinfo=timezone.utc).timestamp() * 1000)
+        unseen = anon_client.put(url, json={'wordId': 2, 'module': 'word', 'clientId': 'X', 'seq': 1, 'baseVersion': 0,
+                                            'actionAt': earlier}, headers=h).get_json()
+        assert unseen['applied'] is False and unseen['conflict'] is True and unseen['state']['wordId'] == 1
+        seen = anon_client.put(url, json={'wordId': 3, 'module': 'word', 'clientId': 'Y', 'seq': 1, 'baseVersion': 1,
+                                          'actionAt': earlier}, headers=h).get_json()
+        assert seen['applied'] is True and seen['state']['wordId'] == 3
+
+    def test_learning_state_sources_are_filled_from_old_rows(self, app, tmp_path):
+        """升级时把旧行记着的来源和顺序号放进来源表（判过的最大顺序号）：升级前发出、升级后才到的这个来源更早的一步
+        会被当成判过的。只做这次回填版本号的旧行；来源表里已有的取较大的；重复跑不变"""
+        import sqlite3
+        import app_phase as mod
+        db = str(tmp_path / 'old-sources.db')
+        conn = sqlite3.connect(db)
+        conn.execute("""CREATE TABLE user_profile (id INTEGER PRIMARY KEY, user_id VARCHAR(50) UNIQUE NOT NULL,
+                        current_word_id INTEGER, current_module VARCHAR(30), created_at DATETIME, updated_at DATETIME,
+                        learning_state_client VARCHAR(64), learning_state_seq INTEGER)""")
+        conn.execute("""CREATE TABLE learning_state_source (user_id VARCHAR(50) NOT NULL, client_id VARCHAR(64) NOT NULL,
+                        max_seq BIGINT NOT NULL, seen_at DATETIME NOT NULL, PRIMARY KEY (user_id, client_id))""")
+        rows = [('a', 1, 'word', 'A', 5), ('b', 2, 'word', 'B', 7), ('c', None, None, 'C', 9), ('d', 3, 'word', None, None)]
+        conn.executemany("INSERT INTO user_profile (user_id, current_word_id, current_module, learning_state_client, "
+                         "learning_state_seq, updated_at) VALUES (?, ?, ?, ?, ?, '2026-12-01 08:00:00')", rows)
+        conn.execute("INSERT INTO learning_state_source VALUES ('b', 'B', 3, '2026-12-01 08:00:00')")
+        conn.commit()
+        conn.close()
+
+        def sources():
+            c = sqlite3.connect(db)
+            try:
+                return {(u, cl): m for u, cl, m in c.execute("SELECT user_id, client_id, max_seq FROM learning_state_source")}
+            finally:
+                c.close()
+
+        mod.ensure_user_profile_columns(db)
+        # c 没有学习位置、d 没有来源：不记
+        assert sources() == {('a', 'A'): 5, ('b', 'B'): 7}
+        # 来源表还没建（单独先跑补列）：建表并回填
+        db2 = str(tmp_path / 'old-sources-no-table.db')
+        c = sqlite3.connect(db2)
+        c.execute("""CREATE TABLE user_profile (id INTEGER PRIMARY KEY, user_id VARCHAR(50) UNIQUE NOT NULL,
+                     current_word_id INTEGER, current_module VARCHAR(30), created_at DATETIME, updated_at DATETIME,
+                     learning_state_client VARCHAR(64), learning_state_seq INTEGER)""")
+        c.execute("INSERT INTO user_profile (user_id, current_word_id, current_module, learning_state_client, learning_state_seq, "
+                  "updated_at) VALUES ('a', 1, 'word', 'A', 5, '2026-12-01 08:00:00')")
+        c.commit()
+        c.close()
+        mod.ensure_user_profile_columns(db2)
+        c = sqlite3.connect(db2)
+        assert c.execute("SELECT user_id, client_id, max_seq FROM learning_state_source").fetchall() == [('a', 'A', 5)]
+        c.close()
+        # 版本号已经回填过的行不再碰（之后的写入都经过来源表；被清掉的不会在重启时又补回来）
+        c = sqlite3.connect(db)
+        c.execute("DELETE FROM learning_state_source WHERE user_id = 'a'")
+        c.commit()
+        c.close()
+        mod.ensure_user_profile_columns(db)
+        assert sources() == {('b', 'B'): 7}
 
     def test_learning_session_columns_migrate_old_databases(self, app, tmp_path):
         """旧库启动时给 learning_session 补上新列（含巩固期的日程快照两列）；重复跑不出错"""
@@ -1085,6 +1477,65 @@ class TestGuestIdentity:
         assert calls == ['HSK4', 'HSK3', 'HSK4 pairs', 'thesis']
         assert '有 1 个归属批次的词找不到审核通过的批次素材，不会再同步：壬癸（第09批）' in capsys.readouterr().out
 
+    def test_register_blocks_late_saves_of_a_guest_without_a_profile(self, app):
+        """访客从没建过档案（保存都没传上）：并号以后，并号前记下、之后才到的保存不建起访客位置；之后接着学的照常写"""
+        guest = 'guest_' + 'n0pr0f1l3n0pr0f1l3n0'
+        c = app.test_client()
+        before = int(time.time() * 1000) - 5_000
+        reg = c.post('/api/auth/register', json={'username': 'noprofile_user', 'password': 'secret123'},
+                     headers=guest_headers(guest)).get_json()
+        assert reg['success'], reg
+        url = f'/api/users/{guest}/learning-state'
+        stale = c.put(url, json={'wordId': 7, 'module': 'word', 'clientId': 'tab', 'seq': 1, 'actionAt': before},
+                      headers=guest_headers(guest)).get_json()
+        assert stale['applied'] is False and stale['state']['wordId'] is None
+        # 接着学的：依据的是带回来的这一版（墓碑），照常写入
+        fresh = c.put(url, json={'wordId': 8, 'module': 'word', 'clientId': 'tab', 'seq': 2,
+                                 'baseVersion': stale['state']['version'],
+                                 'actionAt': int(time.time() * 1000) + 1_000}, headers=guest_headers(guest)).get_json()
+        assert fresh['applied'] is True
+
+    def test_register_tombstone_time_does_not_go_back_and_later_steps_still_count(self, app):
+        """墓碑的操作时刻不比库里原有的早（原有的略超前时留着它）；并号前记下的判输；别的标签页还以访客身份开着、
+        并号以后才学的下一步（还不知道墓碑那一版）照常写入"""
+        import sqlite3
+        guest = 'guest_' + 'ah3adah3adah3adah3ad'
+        c = app.test_client()
+        url = f'/api/users/{guest}/learning-state'
+        now_ms = int(time.time() * 1000)
+        # 库里原有的操作时刻超前 2 秒（时钟估快了，在 30 秒容差以内）
+        first = c.put(url, json={'wordId': 3, 'module': 'word', 'clientId': 'a', 'seq': 1, 'actionAt': now_ms + 2_000},
+                      headers=guest_headers(guest)).get_json()
+        assert first['applied'] is True
+        db = app.config['SQLALCHEMY_DATABASE_URI'].replace('sqlite:///', '')
+        conn = sqlite3.connect(db)
+        try:
+            ahead = conn.execute("SELECT learning_state_action_at FROM user_profile WHERE user_id=?", (guest,)).fetchone()[0]
+        finally:
+            conn.close()
+        recorded = time.time()
+        reg = c.post('/api/auth/register', json={'username': 'ahead_user', 'password': 'secret123'},
+                     headers=guest_headers(guest)).get_json()
+        assert reg['success'], reg
+        conn = sqlite3.connect(db)
+        try:
+            tomb = conn.execute("SELECT learning_state_action_at FROM user_profile WHERE user_id=?", (guest,)).fetchone()[0]
+        finally:
+            conn.close()
+        assert tomb >= ahead
+        # 另一个来源并号前记下、之后才到的（操作时刻准确）：判输
+        age_ms = int((time.time() - recorded) * 1000)
+        late = c.put(url, json={'wordId': 9, 'module': 'word', 'clientId': 'b', 'seq': 1, 'ageMs': age_ms,
+                                'baseVersion': first['state']['version'], 'actionAt': int(recorded * 1000) - 50},
+                     headers=guest_headers(guest)).get_json()
+        assert late['applied'] is False and late['state']['wordId'] is None
+        # 并号以后（原有的超前时刻过去以后）才学的下一步，还带着并号前的版本：照常写入
+        time.sleep(2.2)
+        step = c.put(url, json={'wordId': 3, 'module': 'collocation', 'clientId': 'b', 'seq': 2,
+                                'baseVersion': first['state']['version'], 'actionAt': int(time.time() * 1000)},
+                     headers=guest_headers(guest)).get_json()
+        assert step['applied'] is True
+
     def test_register_merges_guest_data(self, app):
         import sqlite3
         guest = 'guest_' + 'm3rg3m3rg3m3rg3m3rg3'
@@ -1110,9 +1561,21 @@ class TestGuestIdentity:
             word = conn.execute("SELECT current_word FROM user_profile WHERE user_id=?",
                                 (reg['data']['user_id'],)).fetchone()[0]
             assert word == '发生'
-            assert conn.execute("SELECT COUNT(*) FROM user_profile WHERE user_id=?", (guest,)).fetchone()[0] == 0
+            # 访客档案留一条空位置（见 merge_guest_into_user）
+            assert conn.execute("SELECT current_word_id, current_module, hsk_level FROM user_profile WHERE user_id=?",
+                                (guest,)).fetchall() == [(None, None, None)]
         finally:
             conn.close()
+        # 并号前发出、并号以后才到的访客保存：不把已经并走的位置写回访客名下；并号以后接着学的照常写
+        url = f'/api/users/{guest}/learning-state'
+        stale = c.put(url, json={'wordId': 7, 'module': 'word', 'clientId': 'old-tab', 'seq': 3,
+                                 'actionAt': int(time.time() * 1000) - 5_000}, headers=guest_headers(guest)).get_json()
+        assert stale['applied'] is False and stale['state']['wordId'] is None
+        # 接着学的依据带回来的墓碑那一版
+        fresh = c.put(url, json={'wordId': 8, 'module': 'word', 'clientId': 'old-tab', 'seq': 4,
+                                 'baseVersion': stale['state']['version'],
+                                 'actionAt': int(time.time() * 1000) + 1_000}, headers=guest_headers(guest)).get_json()
+        assert fresh['applied'] is True
 
 
 class TestCors:
@@ -1184,6 +1647,45 @@ class TestLogoutAndLogin:
 class TestDeleteAccount:
     """删除账号：账号与全部学习记录一并删除，会话随之失效。"""
 
+    def test_learning_state_save_does_not_recreate_a_deleted_account(self, app, client, monkeypatch):
+        """保存在删号前验过身份、删号以后才写：不重建账号档案，也不留下来源记录"""
+        import app_phase as mod
+        reg = client.post('/api/auth/register', json={'username': 'gone_user', 'password': 'secret123'}).get_json()
+        assert reg['success'], reg
+        user_id = reg['data']['user_id']
+        token = client.post('/api/auth/login', json={'username': 'gone_user', 'password': 'secret123'}).get_json()['data']['session_token']
+        headers = {'X-Session-Token': token}
+        url = f'/api/users/{user_id}/learning-state'
+        assert client.put(url, json={'wordId': 1, 'module': 'word', 'clientId': 'tab-1', 'seq': 1},
+                          headers=headers).get_json()['applied'] is True
+        # 删号在这个请求验过身份以后才提交：验身份照常通过，到保存这一步档案和来源表已经删掉
+        import user_data_isolation as iso
+        real = iso.get_auth_manager()
+
+        class PassedBeforeDeletion:
+            def validate_session(self, tok):
+                return {'valid': True, 'user_id': user_id} if tok == token else real.validate_session(tok)
+        monkeypatch.setattr(iso, 'get_auth_manager', lambda: PassedBeforeDeletion())
+        with app.app_context():
+            mod.db.session.execute(mod.text("DELETE FROM learning_state_source WHERE user_id = :u"), {'u': user_id})
+            mod.db.session.execute(mod.text("DELETE FROM user_profile WHERE user_id = :u"), {'u': user_id})
+            mod.db.session.commit()
+        r = client.put(url, json={'wordId': 2, 'module': 'word', 'clientId': 'tab-1', 'seq': 2}, headers=headers)
+        # 登录记录还在、验身份通过，档案却没了：回 404，不重建
+        assert r.status_code == 404 and r.get_json()['code'] == 'ACCOUNT_NOT_FOUND', r.get_json()
+        with app.app_context():
+            assert mod.db.session.execute(mod.text("SELECT 1 FROM user_profile WHERE user_id = :u"), {'u': user_id}).first() is None
+            assert mod.db.session.execute(mod.text("SELECT 1 FROM learning_state_source WHERE user_id = :u"), {'u': user_id}).first() is None
+        # 选等级也一样
+        r = client.put(f'/api/users/{user_id}/hsk-level', json={'level': 4}, headers=headers)
+        assert r.status_code == 404 and r.get_json()['code'] == 'ACCOUNT_NOT_FOUND', r.get_json()
+        with app.app_context():
+            assert mod.db.session.execute(mod.text("SELECT 1 FROM user_profile WHERE user_id = :u"), {'u': user_id}).first() is None
+        # 访客照常自动建档
+        guest = 'guest_' + 'n3wg0e5tn3wg0e5tn3wg'
+        assert client.put(f'/api/users/{guest}/learning-state', json={'wordId': 1, 'module': 'word', 'clientId': 'g', 'seq': 1},
+                          headers=guest_headers(guest)).get_json()['applied'] is True
+
     def test_delete_account_removes_everything(self, app, client):
         import sqlite3
         import app_phase as mod
@@ -1215,6 +1717,10 @@ class TestDeleteAccount:
         r = client.post('/api/learning/events/batch', json={
             'sessionId': session_id, 'events': [{'type': 'click'}]}, headers=headers)
         assert r.status_code == 200, r.get_json()
+        # 学习位置（记下来源）
+        r = client.put(f'/api/users/{user_id}/learning-state', json={
+            'wordId': 1, 'module': 'word', 'clientId': 'tab-1', 'seq': 1}, headers=headers)
+        assert r.get_json()['applied'] is True, r.get_json()
 
         with app.app_context():
             # 进度、推荐、辨析作答直接造一行（word_id 2 与上面会话的 1 错开，避免唯一约束冲突）
@@ -1275,7 +1781,7 @@ class TestDeleteAccount:
         try:
             for table in ('user_profile', 'user_session', 'learning_session',
                           'user_progress', 'adaptive_recommendation',
-                          'confusable_exercise_records'):
+                          'confusable_exercise_records', 'learning_state_source'):
                 assert conn.execute(
                     f"SELECT COUNT(*) FROM {table} WHERE user_id=?", (user_id,)
                 ).fetchone()[0] == 0, table
@@ -2464,6 +2970,44 @@ class TestSessionReviewScheduling:
             assert (row.next_review_suggested, row.review_count) == \
                 mod.planned_review(mod.review_state(learner, self.WORD), row.next_review_suggested)
         assert self._progress(app, learner)['days'] > 1
+
+    def test_recommendation_written_then_failing_does_not_undo_the_schedule(self, app, anon_client, monkeypatch):
+        """用真实的推荐效果函数：它已经把效果分写进库（flush）之后又出错，只撤销它自己的保存点（效果分回到空），
+        这次的日程、累加照存，接口照常答成功；下一题它正常算的时候效果分照写"""
+        import app_phase as mod
+        learner = _learner('scorewritten')
+        with app.app_context():
+            rec = mod.AdaptiveRecommendation(user_id=learner, recommendation_type='new_word', target_word_id=self.WORD)
+            mod.db.session.add(rec)
+            mod.db.session.commit()
+            rec_id = rec.id
+        resp = anon_client.post('/api/learning/session/start', json={
+            'sessionId': 's-sw', 'wordId': self.WORD, 'sessionType': 'learning', 'moduleType': 'exercise',
+            'startTime': '2026-01-01T10:00:00', 'recommendationId': rec_id,
+        }, headers=guest_headers(learner))
+        assert resp.get_json()['success'] is True
+        real = mod.score_recommendation_from_session
+        calls = []
+
+        def written_then_broken(session):
+            real(session)
+            mod.db.session.flush()
+            calls.append(mod.db.session.get(mod.AdaptiveRecommendation, rec_id).effectiveness_score)
+            raise RuntimeError('boom')
+        monkeypatch.setattr(mod, 'score_recommendation_from_session', written_then_broken)
+        self._answer(anon_client, learner, 's-sw', 'q1', True)
+        assert calls == [1.0], '(前提) 真实函数已经把效果分写进了库'
+        with app.app_context():
+            assert mod.db.session.get(mod.AdaptiveRecommendation, rec_id).effectiveness_score is None
+            row = mod.UserProgress.query.filter_by(user_id=learner, word_id=self.WORD).one()
+            assert row.total_attempts == 1
+            assert (row.next_review_suggested, row.review_count) == \
+                mod.planned_review(mod.review_state(learner, self.WORD), row.next_review_suggested)
+        assert self._progress(app, learner)['days'] > 1
+        monkeypatch.setattr(mod, 'score_recommendation_from_session', real)
+        self._answer(anon_client, learner, 's-sw', 'q2', False)
+        with app.app_context():
+            assert mod.db.session.get(mod.AdaptiveRecommendation, rec_id).effectiveness_score == 0.5
 
     def test_engine_missing_keeps_a_past_schedule(self, app, anon_client, monkeypatch):
         """引擎没加载时巩固期排到现在，但已经是过去的日程不动（不每交一题往后挪）"""
@@ -5498,10 +6042,14 @@ class TestInternalErrorsDoNotLeak:
         # query 是从 db.Model 继承来的描述符，monkeypatch 读旧值要应用上下文：直接在子类上遮住它，测完删掉就恢复继承
         assert 'query' not in vars(mod.UserProfile)
         mod.UserProfile.query = Boom()
+        # 学习位置按列读（read_learning_state，不经过 UserProfile.query）：它也出错
+        read_state = mod.read_learning_state
+        mod.read_learning_state = Boom().read
         try:
             resp = getattr(anon_client, method)(path, json=body, headers=guest_headers())
         finally:
             del mod.UserProfile.query
+            mod.read_learning_state = read_state
         _assert_generic_500(resp, capsys, where)
 
     def test_native_sqlite_error_keeps_its_reason_in_the_log(self, anon_client, monkeypatch, capsys):

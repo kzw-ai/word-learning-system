@@ -19,7 +19,7 @@ import sqlite3
 import rate_limit
 from api_errors import INTERNAL_ERROR_MESSAGE, error_summary as _error_summary, internal_error as _internal_error
 import hashlib
-from sqlalchemy import and_, case, func, or_, text
+from sqlalchemy import and_, case, func, not_, or_, text
 from sqlalchemy.exc import IntegrityError
 from werkzeug.exceptions import HTTPException
 
@@ -190,8 +190,25 @@ class UserProfile(db.Model):
     # 这个学习位置是哪个页面（或哪次打开的 App）发来的、是它的第几次保存：同一个来源的保存按顺序号判断先后（见 save_learning_state）
     learning_state_client = db.Column(db.String(64))
     learning_state_seq = db.Column(db.Integer)
+    # 学习位置的版本号（空算 0）：每写入一次取「原值 + 1」和「当前时刻的微秒数」中较大的，同一个档案里严格递增，
+    # 档案删掉重建（访客并进账号后又用回这个访客）后也不会和以前的相同。客户端保存时带上本机位置依据的版本号
+    # （baseVersion），等于库里的说明是在库里这一份之后的操作（见 save_learning_state）
+    learning_state_version = db.Column(db.BigInteger)
+    # 库里这份位置的操作时刻（服务器时钟，不带时区的 UTC），每写入一次严格往后走：不同来源互相没见过时，按它判断谁先谁后。
+    # 客户端按服务器时钟校正后报上来（见 save_learning_state）；旧行为空，用 learning_state_updated_at
+    learning_state_action_at = db.Column(db.DateTime)
     created_at = db.Column(db.DateTime, default=datetime.utcnow)
     updated_at = db.Column(db.DateTime, default=datetime.utcnow, onupdate=datetime.utcnow)
+
+class LearningStateSource(db.Model):
+    """学习位置的每个来源（一个页面、一次打开的 App）已经判过的最大顺序号。判过的保存（写入了，或判输了）重放时
+    不再判一次：服务器每次按收到时间推算，重放时推算出的可能不同，来源交替以后旧保存还可能又写进去（见 save_learning_state）"""
+    __tablename__ = 'learning_state_source'
+    user_id = db.Column(db.String(50), primary_key=True)
+    client_id = db.Column(db.String(64), primary_key=True)
+    max_seq = db.Column(db.BigInteger, nullable=False)
+    seen_at = db.Column(db.DateTime, nullable=False)
+
 
 class LearningSession(db.Model):
     __tablename__ = 'learning_session'
@@ -2364,6 +2381,9 @@ def save_hsk_level(user_id, current_user_id=None, **kwargs):
         return jsonify({'success': False, 'error': 'level must be 3 or 4'}), 400
     try:
         profile = UserProfile.query.filter_by(user_id=user_id).first()
+        if not profile and g.get('session_user_id') == user_id:
+            # 登录账号的档案注册时就建好：没有就是刚删了号（这个请求在删号前验过身份），不重建（同 save_learning_state）
+            return jsonify({'success': False, 'error': 'This account no longer exists', 'code': 'ACCOUNT_NOT_FOUND'}), 404
         if not profile:
             # 新访客第一次选等级时，保存学习位置的请求可能同时在建档（两边都查到没有档案）：
             # 撞上唯一约束说明别的请求刚建好，回滚后改它建的那一行（同 save_learning_state）
@@ -2389,44 +2409,69 @@ def save_hsk_level(user_id, current_user_id=None, **kwargs):
 # ================================================
 
 @app.route('/api/users/<user_id>/learning-state', methods=['GET'])
-@require_authentication(allow_url_param=True)
+# 带着失效的登录凭证时回 401，不退回按访客认人：那样会因为网址里的账号和访客对不上回 403，客户端分不清是登录过期
+@require_authentication(allow_url_param=True, reject_stale_token=True)
 def get_learning_state(user_id, current_user_id=None, **kwargs):
     """获取用户当前学习状态（用于跨设备恢复）"""
     if user_id != current_user_id:
         return jsonify({'success': False, 'error': 'You can only access your own data', 'code': 'PERMISSION_DENIED'}), 403
     try:
-        profile = UserProfile.query.filter_by(user_id=user_id).first()
-        if not profile:
-            return jsonify({
-                'success': True,
-                'data': {'wordId': None, 'word': None, 'module': None, 'vksLevel': None,
-                         'recommendationId': None, 'lastUpdated': None}
-            })
-        
-        return jsonify({
-            'success': True,
-            'data': {
-                'wordId': profile.current_word_id,
-                'word': profile.current_word,
-                'module': profile.current_module,
-                'vksLevel': profile.current_vks_level,
-                'recommendationId': profile.current_recommendation_id,
-                # 存的是不带时区的 UTC；不标时区的话浏览器按本地时间解析，
-                # 东八区会把服务器状态看早 8 小时，另一台设备 8 小时内的进度恢复不过来
-                'lastUpdated': profile.learning_state_updated_at.replace(tzinfo=timezone.utc).isoformat()
-                if profile.learning_state_updated_at else None
-            }
-        })
+        return jsonify({'success': True, 'data': read_learning_state(user_id)[0], 'serverNow': server_now_ms()})
     except Exception as exc:
         return _internal_error('learning-state GET', exc)
 
 
 # 学习位置写入带的「多久以前记下的」最多认 30 天（再久的按 30 天算）
 LEARNING_STATE_MAX_AGE_MS = 30 * 24 * 3600 * 1000
+# 客户端报的操作时刻（已按服务器时钟校正）只做异常值保护：最多比推算值晚这么多（推算值含路上的时间，
+# 校正过的正常不会更晚）；最早不早于推算值 30 天（同 ageMs 的上限）
+LEARNING_STATE_CLOCK_AHEAD = timedelta(seconds=30)
+
+
+def learning_state_version_after(old_version, now):
+    """写入一次以后的版本号（SQL 表达式或数）：「原值 + 1」和「此刻的微秒数」中较大的"""
+    now_us = int(now.replace(tzinfo=timezone.utc).timestamp() * 1_000_000)
+    return func.max(func.coalesce(old_version, 0) + 1, now_us)
+
+
+def read_learning_state(user_id):
+    """库里这个人现在的学习位置（GET 和保存没写入时的响应用），和记下它的来源。
+    按列查询、不取 UserProfile 对象：同一个数据库会话里先前载入过的对象不会被这里刷新，读到的可能是旧值"""
+    P = UserProfile
+    row = (db.session.query(P.current_word_id, P.current_word, P.current_module, P.current_vks_level,
+                            P.current_recommendation_id, func.coalesce(P.learning_state_action_at, P.learning_state_updated_at),
+                            P.learning_state_version, P.learning_state_client, P.learning_state_seq)
+           .filter(P.user_id == user_id).first())
+    if row is None:
+        return {'wordId': None, 'word': None, 'module': None, 'vksLevel': None, 'recommendationId': None,
+                'lastUpdated': None, 'version': 0, 'client': None, 'seq': None}, None
+    moment = row[5]
+    if isinstance(moment, str):  # coalesce 出来的是库里原样的文本
+        moment = datetime.fromisoformat(moment)
+    return {
+        'wordId': row[0],
+        'word': row[1],
+        'module': row[2],
+        'vksLevel': row[3],
+        'recommendationId': row[4],
+        # 这份位置的操作时刻（服务器判先后用的那个）。存的是不带时区的 UTC；不标时区的话浏览器按本地时间解析，
+        # 东八区会把服务器状态看早 8 小时，另一台设备 8 小时内的进度恢复不过来
+        'lastUpdated': moment.replace(tzinfo=timezone.utc).isoformat(timespec='milliseconds') if moment else None,
+        # 版本号：客户端记下本机位置依据的是哪一版，保存时带上（baseVersion，见 save_learning_state）
+        'version': row[6] or 0,
+        # 这份是哪个来源的第几次保存：客户端据此认出是不是自己更早的一次
+        'client': row[7],
+        'seq': row[8],
+    }, row[7]
+
+
+def server_now_ms():
+    """服务器此刻的毫秒数：客户端据此估计本机时钟和服务器差多少，报操作时刻时校正"""
+    return int(datetime.now(timezone.utc).timestamp() * 1000)
 
 
 @app.route('/api/users/<user_id>/learning-state', methods=['PUT'])
-@require_authentication(allow_url_param=True)
+@require_authentication(allow_url_param=True, reject_stale_token=True)
 def save_learning_state(user_id, current_user_id=None, **kwargs):
     """保存用户当前学习状态（跨设备持久化）"""
     if user_id != current_user_id:
@@ -2449,6 +2494,26 @@ def save_learning_state(user_id, current_user_id=None, **kwargs):
         client_id, seq = data.get('clientId'), data.get('seq')
         if not (isinstance(client_id, str) and 0 < len(client_id) <= 64 and type(seq) is int and 0 <= seq < 2 ** 53):
             client_id, seq = None, None
+        # 客户端记下这个位置的那一刻已经知道的服务器版本号（见过的最新一版）。版本号要等服务器写入以后才能被客户端得知，
+        # 所以记下时已经见过库里这一版的，一定是在它之后的操作：不同来源之间按它判断先后，不比时间。
+        # 时间是「收到时间 − ageMs」推算的，请求在路上走的时间算不进去：慢网下早先发出、晚到的旧位置会被当成新的，
+        # 盖掉另一台设备在这期间存上的新位置。不带的（部署前还开着的旧页面）照旧按时间比
+        base_version = data.get('baseVersion')
+        if client_id is None or not (type(base_version) is int and 0 <= base_version < 2 ** 53):
+            base_version = None
+        # 操作时刻：判断互相没见过的两次写入谁先谁后。推算值（收到时间 − ageMs）把请求在路上的时间也算了进去：
+        # 慢网下早先记下、晚到的会显得新，两边都慢时先到的又会显得比后操作的晚。客户端报的操作时刻（actionAt）已经按
+        # 服务器时钟校正过、没有路上的时间，这里只挡异常值（截到推算值的话又把路上的时间带回来了）
+        action_at = recorded_at
+        claimed = data.get('actionAt')
+        if client_id is not None and type(claimed) is int and 0 < claimed < 2 ** 53:
+            try:
+                claimed_at = datetime.fromtimestamp(claimed / 1000, timezone.utc).replace(tzinfo=None)
+            except (OverflowError, OSError, ValueError):
+                claimed_at = None
+            if claimed_at is not None:
+                action_at = min(max(claimed_at, recorded_at - timedelta(milliseconds=LEARNING_STATE_MAX_AGE_MS)),
+                                recorded_at + LEARNING_STATE_CLOCK_AHEAD)
 
         values = {}
         if 'wordId' in data:
@@ -2467,7 +2532,15 @@ def save_learning_state(user_id, current_user_id=None, **kwargs):
         values['learning_state_client'] = client_id
         values['learning_state_seq'] = seq
 
+        # 登录账号的档案注册时就建好：没有就是刚删了号（这个请求在删号前验过身份）。不重建，也不写来源表
+        is_account = g.get('session_user_id') == user_id
+
+        def account_gone():
+            return jsonify({'success': False, 'error': 'This account no longer exists', 'code': 'ACCOUNT_NOT_FOUND'}), 404
+
         if not UserProfile.query.filter_by(user_id=user_id).first():
+            if is_account:
+                return account_gone()
             # 自动创建用户 profile（同一个人两台设备同时第一次保存时，另一个请求可能抢先建好了）
             try:
                 db.session.add(UserProfile(user_id=user_id))
@@ -2475,45 +2548,99 @@ def save_learning_state(user_id, current_user_id=None, **kwargs):
             except IntegrityError:
                 db.session.rollback()
 
-        # 比较和写入在同一条 UPDATE 里：两个请求同时到达时不会都按旧的时间判断、再一前一后写入
+        # 这个来源判过这个顺序号没有：先插入或更新来源表（同时拿到写锁，之后的判断、写入、读回都在这个锁里）。
+        # 判过的（写入了，或判输了）再来就不写也不判：重放时推算出的时刻可能不同，来源交替以后还可能又写进去
+        fresh = True
+        if client_id is not None:
+            fresh = db.session.execute(text("""
+                INSERT INTO learning_state_source (user_id, client_id, max_seq, seen_at) VALUES (:u, :c, :s, :now)
+                ON CONFLICT (user_id, client_id) DO UPDATE SET max_seq = excluded.max_seq, seen_at = excluded.seen_at
+                WHERE learning_state_source.max_seq < excluded.max_seq
+            """), {'u': user_id, 'c': client_id, 's': seq, 'now': now}).rowcount == 1
+            if fresh:
+                # 来源表里没有、库里那份却正是这个来源写的、顺序号不比这次小（来源表缺了这一行：升级前写下的、一个月没出现
+                # 被清掉的）：这次是它判过的、更早的一步。按判过处理，来源表补成库里的顺序号（不被这次拉低）
+                known = db.session.execute(text(
+                    "SELECT learning_state_seq FROM user_profile WHERE user_id = :u AND learning_state_client = :c"
+                ), {'u': user_id, 'c': client_id}).scalar()
+                if known is not None and known >= seq:
+                    fresh = False
+                    db.session.execute(text(
+                        "UPDATE learning_state_source SET max_seq = :k WHERE user_id = :u AND client_id = :c AND max_seq < :k"
+                    ), {'u': user_id, 'c': client_id, 'k': known})
+            # 一个月没出现的来源不再记（客户端超过 30 天的保存不再发）
+            db.session.execute(text("DELETE FROM learning_state_source WHERE user_id = :u AND seen_at < :cutoff"),
+                               {'u': user_id, 'cutoff': now - timedelta(days=31)})
+            # 已经拿到写锁：账号的档案这时还在，删号就只能排在这次之后（删号会连来源表一起删）。上面查过以后才删掉的，
+            # 这里撤回，不留下孤立的来源记录
+            if is_account and db.session.execute(text("SELECT 1 FROM user_profile WHERE user_id = :u"),
+                                                 {'u': user_id}).first() is None:
+                db.session.rollback()
+                return account_gone()
+
+        # 比较和写入在同一条 UPDATE 里：两个请求同时到达时不会都按旧的状态判断、再一前一后写入
         P = UserProfile
         stored = P.learning_state_updated_at
-        # 存着的时间比现在晚很多（旧数据回填时混进了本地时间，差好几个小时）不作数：不然这个账号之后的保存全被拒掉。
-        # 留 10 分钟余量：并发时另一个请求刚写下的时间可能比这个请求进来时的「现在」晚一点，那不是坏数据
+        # 库里那份的操作时刻；旧行没有，用推算的时间
+        stored_action = func.coalesce(P.learning_state_action_at, stored)
+        # 存着的时刻比现在晚很多（旧数据回填时混进了本地时间，差好几个小时）不作数：不然这个账号之后的保存全被拒掉。
+        # 看的是参与判先后的那个时刻。留 10 分钟余量：并发时另一个请求刚写下的时间可能比这个请求进来时的「现在」晚一点，
+        # 那不是坏数据
         bad_future = now + timedelta(minutes=10)
         newer = or_(
             stored.is_(None),
-            stored > bad_future,
+            stored_action > bad_future,
         )
+        stored_version = func.coalesce(P.learning_state_version, 0)
         if client_id is not None:
             same_client = P.learning_state_client == client_id
-            newer = or_(newer,
-                        and_(same_client, P.learning_state_seq < seq),
-                        and_(or_(P.learning_state_client.is_(None), ~same_client), stored <= recorded_at))
+            newer = or_(
+                newer,
+                # 库里那份就是这个来源写的：这是它的更新一步（判过的已经在上面挡掉）
+                and_(same_client, or_(P.learning_state_seq.is_(None), P.learning_state_seq < seq)),
+                # 记下这一步时依据的正是库里这一份（版本号相等）：一定在它之后。用「相等」而不是「不小于」：
+                # 版本号倒退过（档案重建、恢复备份）时，旧请求不能凭大号码通过
+                *([stored_version == base_version] if base_version is not None else []),
+                # 互相没见过：操作时刻晚于库里的才写（相等不写）
+                stored_action < action_at,
+            )
+            # 库里那份就是这个来源写的、顺序号不比这次小：这次是它更早的一步，怎样都不写。来源表一般已经挡掉了，
+            # 这里再挡一次：来源表缺了这一行（升级前写下的、一个月没出现被清掉的）时，不能凭操作时刻或版本号写进去
+            newer = and_(newer, not_(and_(same_client, P.learning_state_seq.isnot(None), P.learning_state_seq >= seq)))
         else:
-            newer = or_(newer, stored <= recorded_at)
-        # 记下的时间每写一次都严格往后走：同一来源按顺序号写入的这一步，推算出的时刻可能不晚于上一步（上一步在路上走得慢、
-        # 推算偏晚）；存成相同或更早的时间的话，已经取到上一步的设备按时间比较（相同也不用）会一直不接受这一步。
-        # 这时存「原来的时间 + 1 毫秒」（客户端按毫秒比较：推算的时刻比原来的晚、但落在同一毫秒里也算），在 SQL 里算，
-        # 格式和 SQLAlchemy 写的一样（6 位小数）
+            # 不带来源的（部署前还开着的旧页面、清空）：照旧按推算的时间
+            newer = or_(newer, stored_action <= action_at)
+        values['learning_state_version'] = learning_state_version_after(P.learning_state_version, now)
+        # 操作时刻每写一次至少往后走 1 毫秒：这次的不比库里的晚 1 毫秒以上时取「库里的 + 1 毫秒」（按版本号、顺序号写入的
+        # 一定在库里那份之后；客户端按毫秒比较，相同也不用）。库里的是坏数据时只取这次的。格式同 SQLAlchemy 写的（6 位小数）
+        values['learning_state_action_at'] = case(
+            (and_(stored_action.isnot(None), stored_action <= bad_future,
+                  stored_action > action_at - timedelta(milliseconds=1)),
+             func.strftime('%Y-%m-%d %H:%M:%f', stored_action, '+0.001 seconds').concat('000')),
+            else_=action_at.strftime('%Y-%m-%d %H:%M:%S.%f'),
+        )
+        # 记下的时间（推算值）每写一次都严格往后走：同一来源按顺序号写入的这一步，推算出的时刻可能不晚于上一步（上一步在路上走得慢、
+        # 推算偏晚）。这时存「原来的时间 + 1 毫秒」，在 SQL 里算，格式和 SQLAlchemy 写的一样（6 位小数）
         values['learning_state_updated_at'] = case(
             (and_(stored.isnot(None), stored > recorded_at - timedelta(milliseconds=1), stored <= bad_future),
              func.strftime('%Y-%m-%d %H:%M:%f', stored, '+0.001 seconds').concat('000')),
             else_=recorded_at.strftime('%Y-%m-%d %H:%M:%S.%f'),
         )
-        updated = P.query.filter(P.user_id == user_id, newer).update(values, synchronize_session=False)
+        updated = P.query.filter(P.user_id == user_id, newer).update(values, synchronize_session=False) if fresh else 0
+        # 写入后、提交前在同一个事务里读回：这时别的请求写不进来，读到的版本号就是这一次写下的（没写入时就是库里现在的）。
+        # 提交以后再读的话，中间可能又进了另一台设备的写入，客户端会把没见过的那一版当成自己的
+        state, _ = read_learning_state(user_id)
         db.session.commit()
-        if not updated:
-            return jsonify({
-                'success': True,
-                'applied': False,
-                'message': 'A newer learning position is already saved'
-            })
-
+        # conflict：这次是新的保存，但库里那份是别的来源在这次记下之后写的、判定比这次晚（客户端按 state 处理）。
+        # 为假：写入了，或这次保存已经判过（重放）
         return jsonify({
             'success': True,
-            'applied': True,
-            'message': 'Learning state saved successfully'
+            'applied': bool(updated),
+            'conflict': fresh and not updated,
+            'version': state['version'],
+            'state': state,
+            'serverNow': server_now_ms(),
+            'message': 'Learning state saved successfully' if updated else 'A newer learning position is already saved'
         })
     except Exception as exc:
         db.session.rollback()
@@ -3121,7 +3248,7 @@ def merge_guest_into_user(guest_id, user_id):
     """把访客名下的学习数据转到刚注册的账号，返回迁移的行数；失败返回 None。
 
     learning_event / exercise_record 挂在 session_id 上，随 learning_session 一起转移。
-    访客的档案（当前学习位置等）复制到新账号后删除。
+    访客的学习位置复制到新账号（账号还没有位置时），访客档案留一条清空了位置的「墓碑」（见下）。
     """
     # 连不上库也算「没并过来」：账号已经建好了，不能让注册接口回 503（用户再提交会被告知用户名已占用）。
     # 等锁最多 5 秒：客户端的注册请求 20 秒超时，等太久的话客户端先放弃，收不到「没并过来」的说明
@@ -3137,6 +3264,11 @@ def merge_guest_into_user(guest_id, user_id):
             moved += conn.execute(
                 f"UPDATE {table} SET user_id = ? WHERE user_id = ?", (user_id, guest_id)
             ).rowcount
+        # 学习位置只在访客确实有的时候才复制（只选过等级的访客不能把账号的位置清空）
+        conn.execute("""
+            UPDATE user_profile SET hsk_level = COALESCE((SELECT hsk_level FROM user_profile WHERE user_id = :g), hsk_level)
+            WHERE user_id = :u AND EXISTS (SELECT 1 FROM user_profile WHERE user_id = :g)
+        """, {'g': guest_id, 'u': user_id})
         conn.execute("""
             UPDATE user_profile SET
                 current_word_id = (SELECT current_word_id FROM user_profile WHERE user_id = :g),
@@ -3145,12 +3277,43 @@ def merge_guest_into_user(guest_id, user_id):
                 current_vks_level = (SELECT current_vks_level FROM user_profile WHERE user_id = :g),
                 current_recommendation_id = (SELECT current_recommendation_id FROM user_profile WHERE user_id = :g),
                 learning_state_updated_at = (SELECT learning_state_updated_at FROM user_profile WHERE user_id = :g),
-                learning_state_client = (SELECT learning_state_client FROM user_profile WHERE user_id = :g),
-                learning_state_seq = (SELECT learning_state_seq FROM user_profile WHERE user_id = :g),
-                hsk_level = COALESCE((SELECT hsk_level FROM user_profile WHERE user_id = :g), hsk_level)
-            WHERE user_id = :u AND EXISTS (SELECT 1 FROM user_profile WHERE user_id = :g)
-        """, {'g': guest_id, 'u': user_id})
-        conn.execute("DELETE FROM user_profile WHERE user_id = ?", (guest_id,))
+                learning_state_action_at = (SELECT learning_state_action_at FROM user_profile WHERE user_id = :g),
+                -- 来源换了身份，账号这边不认（访客页面之后以账号身份接着记，按版本号或操作时刻判）
+                learning_state_client = NULL,
+                learning_state_seq = NULL,
+                -- 账号的位置换成了访客的：版本号往后走（同 learning_state_version_after），账号的其他设备之前依据的版本都对不上了
+                learning_state_version = MAX(COALESCE(learning_state_version, 0) + 1, :now_us)
+            WHERE user_id = :u AND EXISTS (SELECT 1 FROM user_profile WHERE user_id = :g
+                                          AND (current_word_id IS NOT NULL OR current_module IS NOT NULL))
+              -- 账号已经有位置（注册以后、并入之前，另一台设备登上这个新账号记下的）：以账号的为准
+              AND current_word_id IS NULL AND current_module IS NULL
+        """, {'g': guest_id, 'u': user_id,
+              'now_us': int(datetime.now(timezone.utc).timestamp() * 1_000_000)})
+        # 访客档案不删，留一条空位置（「墓碑」）：位置清空、时刻记成并号这一刻、版本号往后走，来源表也留着。
+        # 删掉的话，并号前发出、并号以后才到的访客保存（别的标签页退避中的、在途的）会自动重建档案，把已经并走的旧位置
+        # 又写回访客名下。留着它，这些保存按来源表判过、按时刻判输；并号以后这个访客真正接着学的照常写入。
+        # 访客从没建过档案（没选过等级、保存都没传上）也补一条：不然那些保存到了照样自动建档写入。
+        # 墓碑的操作时刻取并号这一刻，库里原有的更晚（客户端时钟估得略快、每次写入往后走 1 毫秒累积的）就留着原有的，不往回走。
+        # 不再往后多留余量：别的标签页还以这个访客身份开着、并号以后才真正学的下一步（操作时刻在并号之后）照常写入；
+        # 并号前记下的，只有时钟估计误差恰好把它推到并号之后才会写进来，那和并号后接着学写下的是同一类位置。超前 10 分钟的坏数据不留
+        now = datetime.utcnow()
+        fmt = '%Y-%m-%d %H:%M:%S.%f'
+        conn.execute("INSERT OR IGNORE INTO user_profile (user_id, created_at, updated_at) VALUES (?, ?, ?)",
+                     (guest_id, now, now))
+        conn.execute("""
+            UPDATE user_profile SET current_word_id = NULL, current_word = NULL, current_module = NULL,
+                current_vks_level = NULL, current_recommendation_id = NULL, hsk_level = NULL,
+                learning_state_client = NULL, learning_state_seq = NULL,
+                learning_state_updated_at = :at,
+                learning_state_action_at = CASE
+                    WHEN learning_state_action_at > :ahead AND learning_state_action_at <= :bad THEN learning_state_action_at
+                    ELSE :ahead END,
+                learning_state_version = MAX(COALESCE(learning_state_version, 0) + 1, :now_us)
+            WHERE user_id = :g
+        """, {'g': guest_id, 'at': now.strftime(fmt),
+              'ahead': now.strftime(fmt),
+              'bad': (now + timedelta(minutes=10)).strftime(fmt),
+              'now_us': int(datetime.now(timezone.utc).timestamp() * 1_000_000)})
         conn.commit()
         return moved
     except sqlite3.Error as e:
@@ -3493,6 +3656,7 @@ def delete_account():
             conn.execute("DELETE FROM adaptive_recommendation WHERE user_id = ?", (user_id,))
             conn.execute("DELETE FROM confusable_exercise_records WHERE user_id = ?", (user_id,))
             conn.execute("DELETE FROM user_session WHERE user_id = ?", (user_id,))
+            conn.execute("DELETE FROM learning_state_source WHERE user_id = ?", (user_id,))
             conn.execute("DELETE FROM user_profile WHERE user_id = ?", (user_id,))
             conn.commit()
         except sqlite3.Error:
@@ -3610,6 +3774,8 @@ def ensure_user_profile_columns(db_path=None):
         'learning_state_updated_at': 'DATETIME',
         'learning_state_client': 'VARCHAR(64)',
         'learning_state_seq': 'INTEGER',
+        'learning_state_version': 'BIGINT',
+        'learning_state_action_at': 'DATETIME',
     }
     try:
         conn = sqlite3.connect(db_path or _db_path, timeout=30, isolation_level=None)
@@ -3633,6 +3799,27 @@ def ensure_user_profile_columns(db_path=None):
             ).rowcount
             if filled:
                 print(f"   ➕ 已为 {filled} 条学习位置补上时间")
+            # 升级前写下的位置记着来源和顺序号：放进来源表（判过的最大顺序号），不然升级前发出、升级后才到的这个来源
+            # 更早的一步不会被当成判过的。只做这次要回填版本号的旧行（之后的写入都会经过来源表）。来源表平时由 create_all
+            # 建好，这里也建（同模型 LearningStateSource）：单独先跑这一步时不会跳过回填、又把版本号填上
+            conn.execute("CREATE TABLE IF NOT EXISTS learning_state_source (user_id VARCHAR(50) NOT NULL, "
+                         "client_id VARCHAR(64) NOT NULL, max_seq BIGINT NOT NULL, seen_at DATETIME NOT NULL, "
+                         "PRIMARY KEY (user_id, client_id))")
+            sources = conn.execute(
+                "INSERT INTO learning_state_source (user_id, client_id, max_seq, seen_at) "
+                "SELECT user_id, learning_state_client, learning_state_seq, :now FROM user_profile "
+                "WHERE learning_state_version IS NULL AND learning_state_client IS NOT NULL "
+                "AND learning_state_seq IS NOT NULL AND (current_word_id IS NOT NULL OR current_module IS NOT NULL) "
+                "ON CONFLICT (user_id, client_id) DO UPDATE SET max_seq = MAX(max_seq, excluded.max_seq)",
+                {'now': datetime.utcnow().strftime('%Y-%m-%d %H:%M:%S.%f')}).rowcount
+            if sources:
+                print(f"   ➕ 已为 {sources} 条学习位置记下来源")
+            # 已有学习位置的旧行版本号记为 1：0（空）只表示库里还没有学习位置。不回填的话，没见过这份位置的客户端
+            # （带着 0）会被当成见过
+            conn.execute(
+                "UPDATE user_profile SET learning_state_version = 1 "
+                "WHERE learning_state_version IS NULL "
+                "AND (current_word_id IS NOT NULL OR current_module IS NOT NULL)")
         conn.execute("COMMIT")
     except sqlite3.Error as e:
         try:

@@ -79,6 +79,8 @@ def get_current_user_from_request():
             except sqlite3.Error as e:
                 raise AuthBackendUnavailable() from e
             if validation['valid']:
+                # 这个请求是登录账号发的（不是访客、不是开发期参数）：账号的档案注册时就建好，删号以后不能被自动重建
+                g.session_user_id = validation['user_id']
                 return validation['user_id'], True
             if request.headers.get('X-Session-Token'):
                 # 页面明说自己登录着、凭证却已失效（过期、在别的设备上退出了）：下面会按访客认人，
