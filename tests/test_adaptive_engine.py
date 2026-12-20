@@ -252,6 +252,26 @@ class TestNextReviewTime:
         # 慢的也要往后排（不是答错的 1 天），只是比快的近
         assert datetime.utcnow() + timedelta(days=2) < slow < quick
 
+    def test_failed_session_is_one_day_whatever_the_hesitation_count(self, engine):
+        # 改选次数异常为负（旧记录、改过的请求）：质量分曾能被抬到 3，没通过的一节被当成答对排到很远
+        for hesitation in (-10, -2, 0, 3):
+            assert engine.calculate_quality_factor({'is_correct': False, 'hesitation_count': hesitation}) <= 2
+            next_review = engine.next_review_from(
+                0.9, 5, 4, 0, {'is_correct': False, 'response_time': 5.0, 'hesitation_count': hesitation})
+            assert timedelta(days=1, minutes=-1) < next_review - datetime.utcnow() < timedelta(days=1, minutes=1), hesitation
+
+    def test_struggled_pass_gets_no_fast_bonus_and_at_most_180_days(self, engine):
+        quick = {'is_correct': True, 'response_time': 2.0, 'confidence': 5, 'hesitation_count': 0}
+        days = lambda level, result: (engine.next_review_from(0.9, 2 + level, 6, 0, result)
+                                      - datetime.utcnow()).total_seconds() / 86400
+        # 快的加成：流畅的有，吃力的没有（同样的用时）
+        assert days(1, quick) > days(1, {**quick, 'struggled': True}) * 1.15
+        # 间隔到了一年封顶：吃力的最多 180 天
+        assert days(6, quick) > 364
+        assert 179 < days(6, {**quick, 'struggled': True}) <= 180
+        # 没通过时「吃力」不起作用，照样排明天
+        assert 0.99 < days(6, {**quick, 'is_correct': False, 'struggled': True}) < 1.01
+
     def test_wrong_answer_resets_to_one_day(self, engine, db_path):
         insert_progress(db_path, mastery_level=0.9, review_count=5, consecutive_correct=4)
         next_review = engine.calculate_next_review_time(

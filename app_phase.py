@@ -13,6 +13,7 @@ import sys
 import unicodedata
 import re
 import json
+import math
 import random
 import sqlite3
 import rate_limit
@@ -451,6 +452,25 @@ LEARNING_PHASE_INTERVALS = (1, 2, 2, 3, 3, 3)
 # 巩固期两节练习至少隔这么久，后一节通过才升一档（同一天多练几遍不算多复习了几次）。
 # 不到一整天：没通过排到明天的，第二天稍早一点来做也算
 CONSOLIDATION_MIN_GAP = timedelta(hours=20)
+# 巩固期档位的两个特殊值（≥ 0 是巩固期各档）：没通过（排明天），以及没通过之后的「重学」台阶
+CONSOLIDATION_FAILED, CONSOLIDATION_RELEARNING = -2, -1
+# 没通过之后的下一节通过先进重学台阶：隔这么多天再复习一次，再通过才回到巩固期第一档（约 9 到 14 天）。
+# SM-2 答错后从 1 天、6 天重来，Anki 默认重学后约 1 天、2.5 天；以前没通过 → 明天 → 约 10 天，跳得比两者都快
+RELEARNING_INTERVAL_DAYS = 3
+# 重学台阶上的一节隔这么久才算（3 天留 4 小时余量）：只要求 20 小时的话，隔天主动加练一遍就跳过了 3 天
+RELEARNING_MIN_GAP = timedelta(days=RELEARNING_INTERVAL_DAYS) - timedelta(hours=4)
+# 吃力的通过（见 session_struggled）在同一台阶最多停留几次：再吃力也升一档，习惯性改选的学习者不会一直卡住
+MAX_STRUGGLE_HOLDS = 1
+# 选择题平均每题改选几次算犹豫多；每题最多按 3 次算，免得一道题来回切换就决定整节。
+# 前端每切换一次选项记一次，释义题又有易混淆干扰项，认真比较时改选一次很常见，门槛不能太低
+HESITANT_MEAN = 1.5
+HESITATION_CAP_PER_QUESTION = 3
+# 库里改选次数的上限：异常的大数（1e30 之类）存不进整数列，会让整条作答存不上
+HESITATION_STORE_MAX = 1000
+# 填词题（打字或手写）比选择题天然慢：用时先乘这个系数，再和选择题一起平均。
+# 排期的两个「慢」门槛（间隔打 0.8 折的 10 秒、质量分减 0.5 的 15 秒）对填词题相当于 25 秒、37.5 秒；
+# 「快」的 3 秒、5 秒相当于 7.5 秒、12.5 秒
+FILL_WORD_TIME_SCALE = 10 / 25
 
 # 到期复习列表一次最多返回多少个词（首页、今日复习都要 200 条）
 DUE_LIST_MAX_LIMIT = 200
@@ -519,7 +539,8 @@ def prefetch_review_inputs(user_id, word_ids):
         chunk = word_ids[start:start + 500]
         for word_id, *row in (
             db.session.query(LearningSession.word_id, LearningSession.id, ExerciseRecord.question_id,
-                             ExerciseRecord.question_type, ExerciseRecord.is_correct, ExerciseRecord.created_at)
+                             ExerciseRecord.question_type, ExerciseRecord.is_correct, ExerciseRecord.created_at,
+                             ExerciseRecord.hesitation_count)
             .join(ExerciseRecord, ExerciseRecord.session_id == LearningSession.session_id)
             .filter(LearningSession.user_id == user_id, LearningSession.word_id.in_(chunk))
             .order_by(LearningSession.id, ExerciseRecord.id)
@@ -587,7 +608,8 @@ def review_state(user_id, word_id):
     else:
         rows = (
             db.session.query(LearningSession.id, ExerciseRecord.question_id,
-                             ExerciseRecord.question_type, ExerciseRecord.is_correct, ExerciseRecord.created_at)
+                             ExerciseRecord.question_type, ExerciseRecord.is_correct, ExerciseRecord.created_at,
+                             ExerciseRecord.hesitation_count)
             .join(ExerciseRecord, ExerciseRecord.session_id == LearningSession.session_id)
             .filter(LearningSession.user_id == user_id, LearningSession.word_id == word_id)
             .order_by(LearningSession.id, ExerciseRecord.id)
@@ -596,14 +618,16 @@ def review_state(user_id, word_id):
     if not rows:
         return None
     sessions = {}  # 会话 id → {题目 id: (题型, 对错)}，dict 保持插入顺序即会话先后
+    hesitations = {}  # 会话 id → {题目 id: 第一次作答的改选次数}
     answered_at = {}  # 会话 id → (第一次作答时间, 最后一次作答时间)，按服务器写入时间
-    for session_pk, question_id, question_type, is_correct, created_at in rows:
+    for session_pk, question_id, question_type, is_correct, created_at, hesitation in rows:
         answers = sessions.setdefault(session_pk, {})
         if question_id in answers:
-            # 同一题再交（照写、重选、重传）：对错和作答时间都按第一次。作答接口对重放不重排日程，
+            # 同一题再交（照写、重选、重传）：对错、作答时间、改选次数都按第一次。作答接口对重放不重排日程，
             # 这里要是按再交的时间算到期，会比已排的日程晚几分钟，那几分钟里开始的复习不算数
             continue
         answers[question_id] = (question_type, bool(is_correct))
+        hesitations.setdefault(session_pk, {})[question_id] = hesitation
         first, _ = answered_at.get(session_pk, (created_at, None))
         answered_at[session_pk] = (first, created_at)
 
@@ -620,28 +644,41 @@ def review_state(user_id, word_id):
 
     targets, remaining = {}, {}
     reviews_done, after_completion, completed = 0, 0, False
-    # 巩固期的档位：达标那节是 0（那节本身没通过是 -1），之后每通过一节升一档；没通过的那节回到底部（-1），
-    # 之后再通过从 0 重新升。以前用「达标以后的全部节数」当档位，没通过的节也算，连续没通过之后一次通过
+    # 巩固期的档位：达标那节是 0，之后每通过一节升一档。没通过的一节回到底部（CONSOLIDATION_FAILED，排明天；
+    # 达标那节本身没通过也是），之后的通过先进重学台阶（CONSOLIDATION_RELEARNING，排 RELEARNING_INTERVAL_DAYS 天），
+    # 再通过才回到 0 重新升。以前用「达标以后的全部节数」当档位，没通过的节也算，连续没通过之后一次通过
     # 就按很高的档位排到几个月后。
-    # 通过的一节要把这个词出得了的题型都答满（搭配两道，同学习期）、而且离上次档位变化至少 CONSOLIDATION_MIN_GAP，才升档：
-    # 只答一道题就退出、同一天又练一遍都不升（日程也不动，见 schedule_review_from_session）。没通过的一律回底
+    # 通过的一节要把这个词出得了的题型都答满（搭配两道，同学习期）、而且离上次档位变化至少 CONSOLIDATION_MIN_GAP
+    # （重学台阶上是 RELEARNING_MIN_GAP），才算数：只答一道题就退出、同一天又练一遍都不算（日程也不动，
+    # 见 schedule_review_from_session）。没通过的一律回底。
+    # 算数的通过里吃力的（不是全对，或选择题改选多，见 session_struggled）在本台阶停留一次、不升，
+    # 仍算一次有效复习（按本台阶重排日程）；同一台阶最多停 MAX_STRUGGLE_HOLDS 次，之后再吃力也升
     consolidation_level = 0
-    last_change_session, last_change_at = None, None
+    held = 0  # 在当前台阶因吃力已经停留的次数
+    last_change_session, last_change_at, last_change_struggled = None, None, False
     for index, (session_pk, answers) in enumerate(sessions.items()):
         first_answer, last_answer = answered_at[session_pk]
         outcomes = [ok for _, ok in answers.values()]
         passed = sum(outcomes) / len(outcomes) >= SESSION_PASS_ACCURACY
+        struggled = passed and session_struggled(
+            [(kind, ok, hesitations[session_pk][question_id]) for question_id, (kind, ok) in answers.items()])
         if completed:
             after_completion += 1
+            min_gap = RELEARNING_MIN_GAP if consolidation_level == CONSOLIDATION_RELEARNING else CONSOLIDATION_MIN_GAP
             if not passed:
-                consolidation_level = -1
+                consolidation_level, held = CONSOLIDATION_FAILED, 0
             elif (all(sum(1 for t, _ in answers.values() if t == kind) >= required.get(kind, 1) for kind in available)
                   and (last_change_at is None or first_answer is None
-                       or first_answer >= last_change_at + CONSOLIDATION_MIN_GAP)):
-                consolidation_level = max(consolidation_level, -1) + 1
+                       or first_answer >= last_change_at + min_gap)):
+                if consolidation_level == CONSOLIDATION_FAILED:
+                    consolidation_level, held = CONSOLIDATION_RELEARNING, 0  # 没通过之后的通过：吃力与否都先重学
+                elif struggled and held < MAX_STRUGGLE_HOLDS:
+                    held += 1
+                else:
+                    consolidation_level, held = consolidation_level + 1, 0
             else:
                 continue
-            last_change_session, last_change_at = session_pk, last_answer
+            last_change_session, last_change_at, last_change_struggled = session_pk, last_answer, struggled
             continue
         due_at = None
         if last_change_at is not None:
@@ -670,12 +707,12 @@ def review_state(user_id, word_id):
         if index > 0 and reviewed:
             reviews_done += 1
         if changed:
-            last_change_session, last_change_at = session_pk, last_answer
+            last_change_session, last_change_at, last_change_struggled = session_pk, last_answer, struggled
         # 只看现在还出得了的题型：素材删掉的题型复习不了，剩下的次数不能挡住达标
         completed = available <= set(targets) and not any(remaining.get(t, 0) for t in available)
         if completed and not passed:
             # 达标的那节本身没通过：按答错排到明天（见 schedule_review_from_session），档位也在底部
-            consolidation_level = -1
+            consolidation_level = CONSOLIDATION_FAILED
 
     last_answers = list(sessions.values())[-1].values()
     return {
@@ -687,13 +724,17 @@ def review_state(user_id, word_id):
         'pending': sorted(available - set(targets)),
         'reviews_done': reviews_done,
         'after_completion': after_completion,
-        # 巩固期排日程用的档位（见上）；最近一节没通过时是 0（那节按答错排，档位用不上）
+        # 巩固期排日程用的档位（见上）；最近一节没通过、在重学台阶上时是 0（那节按答错排、按重学间隔排，档位用不上）
         'consolidation_level': max(consolidation_level, 0),
+        # 在没通过之后的重学台阶上：下次复习排 RELEARNING_INTERVAL_DAYS 天后
+        'relearning': consolidation_level == CONSOLIDATION_RELEARNING,
         'completed': completed,
         'last_wrong_types': sorted({t for t, ok in last_answers if not ok}),
         # 最后一节让进度有变化的练习（LearningSession.id）和它最后一次作答的时间，复习日程从这里排
         'last_change_session': last_change_session,
         'last_change_at': last_change_at,
+        # 那节练习通过了、但吃力（见 session_struggled）：排期不拿「答得快」的加成，间隔有上限
+        'struggled': last_change_struggled,
     }
 
 
@@ -785,12 +826,54 @@ def review_entry_module(user_id, word_id, state=None):
     return min(modules, key=MODULE_ORDER.index) if modules else 'exercise'
 
 
-def non_negative(value):
-    """前端报的用时：负数（设备时钟往回调过）是错的，存成没报（None），不存成 0（0 秒会被当成答得快）；
-    不是数的原样交给数据库（同以前）"""
-    if isinstance(value, (int, float)) and not isinstance(value, bool) and value < 0:
+def finite_number(value):
+    """前端报的数：是有限的数（不是布尔、字符串、数组、NaN、无穷，也不是大到转不成浮点数的整数）才返回，否则 None"""
+    if isinstance(value, bool) or not isinstance(value, (int, float)):
         return None
-    return value
+    try:
+        number = float(value)  # 一律交出浮点数，下游（入库、求平均）只看到一种类型
+    except OverflowError:
+        return None
+    return number if math.isfinite(number) else None
+
+
+def seconds_value(value):
+    """前端报的用时：非负的数才算，负数（设备时钟往回调过）、不是数的存成没报（None）。
+    不存成 0（0 秒会被当成答得快）；不把字符串、布尔交给数据库（布尔会被存成 0、1 秒，字符串会让作答存不进去）"""
+    number = finite_number(value)
+    return number if number is not None and number >= 0 else None
+
+
+def hesitation_value(value):
+    """改选次数：非负的数才算（取整），空值、负数、不是数的（旧记录、异常请求）当 0。
+    排期和档位推算都经过这里，两处口径一致；负数不能让没通过的一节质量分抬到「答对」"""
+    number = finite_number(value)
+    return min(int(number), HESITATION_STORE_MAX) if number is not None and number >= 0 else 0
+
+
+def confidence_value(value):
+    """信心 1 到 5 才算（取整，库里是整数列），否则当没报（None）"""
+    number = finite_number(value)
+    return int(number) if number is not None and 1 <= number <= 5 else None
+
+
+def comparable_seconds(question_type, seconds):
+    """一道题的用时折算成选择题的口径（填词题乘 FILL_WORD_TIME_SCALE）；没报、负数、不是数的返回 None"""
+    number = seconds_value(seconds)
+    if number is None:
+        return None
+    return number * FILL_WORD_TIME_SCALE if question_type == 'fill_word' else number
+
+
+def session_struggled(answers):
+    """通过的一节练习算不算吃力：不是全对，或者选择题平均改选次数多。
+
+    answers：这节每道题第一次作答的 (题型, 对错, 改选次数)。答错一道比改选更说明吃力：
+    五道题错一道（正确率 0.8）也算通过，不能照样升档。填词题不会记改选，只看选择题；没有选择题时只看对错"""
+    if not all(ok for _, ok, _ in answers):
+        return True
+    choice = [min(hesitation_value(h), HESITATION_CAP_PER_QUESTION) for kind, _, h in answers if kind != 'fill_word']
+    return bool(choice) and sum(choice) / len(choice) >= HESITANT_MEAN
 
 
 # 一节练习按多少正确率算「答对」进入下一个复习间隔。三四道题的一节里错一道就不算
@@ -886,11 +969,13 @@ def schedule_review_from_session(session, progress):
     accuracy = sum(1 for r in records if r.is_correct) / len(records)
     exercise_result = {
         'is_correct': accuracy >= SESSION_PASS_ACCURACY,
-        # 用时是前端报的：负数（设备时钟往回调过、旧数据）当作没报，不能拿到「答得快」的加分
-        'response_time': mean([r.response_time_seconds for r in records
-                               if r.response_time_seconds is None or r.response_time_seconds >= 0], 5.0),
-        'confidence': mean([r.confidence_level for r in records], 3),
-        'hesitation_count': mean([r.hesitation_count for r in records], 0),
+        # 用时是前端报的：负数（设备时钟往回调过、旧数据）、不是数的当作没报，不能拿到「答得快」的加分。
+        # 填词题折算成选择题的口径（见 FILL_WORD_TIME_SCALE），手写、打字不会因为天然慢被当成吃力
+        'response_time': mean([comparable_seconds(r.question_type, r.response_time_seconds) for r in records], 5.0),
+        # 质量分里的信心和改选次数照旧按全部题平均（前端的信心由改选次数推出：不改选 5，否则 max(1, 5 − 改选次数)）；
+        # 「犹豫多」另由 review_state 只看选择题判断
+        'confidence': mean([confidence_value(r.confidence_level) for r in records], 3),
+        'hesitation_count': mean([hesitation_value(r.hesitation_count) for r in records], 0),
     }
     prior_reviews = (
         db.session.query(func.count(func.distinct(LearningSession.session_id)))
@@ -924,14 +1009,18 @@ def schedule_review_from_session(session, progress):
             # 结果不随错题的先后变（中途排过的明天要撤回）
             return keep_session_start()
         # 巩固期从 SM-2 的第 3 次复习起算（首个间隔约一周），之后每通过一节拉长一档；没通过的一节排到明天、
-        # 档位回到底部（同 SM-2 答错时复习次数清零），之后再通过从巩固期第一档重新拉长
-        progress.next_review_suggested = spaced_repetition.engine.next_review_from(
-            progress.mastery_level or 0.0,
-            2 + state['consolidation_level'],
-            progress.consecutive_correct or 0,
-            progress.consecutive_incorrect or 0,
-            exercise_result,
-        )
+        # 档位回到底部（同 SM-2 答错时复习次数清零），之后的通过先重学（排 RELEARNING_INTERVAL_DAYS 天），
+        # 再通过从巩固期第一档重新拉长。吃力的通过按本台阶排（见 review_state）
+        if exercise_result['is_correct'] and state['relearning']:
+            progress.next_review_suggested = datetime.utcnow() + timedelta(days=RELEARNING_INTERVAL_DAYS)
+        else:
+            progress.next_review_suggested = spaced_repetition.engine.next_review_from(
+                progress.mastery_level or 0.0,
+                2 + state['consolidation_level'],
+                progress.consecutive_correct or 0,
+                progress.consecutive_incorrect or 0,
+                {**exercise_result, 'struggled': state['struggled']},
+            )
         # 复习次数 = 这节开始前的次数加一：没让档位变化的加练、半截节不算（它们的次数已恢复），
         # 下一次有效复习不能把它们补算回来（按会话数算会一下跳好几）。
         # 让词达标的那一节沿用学习期的算法（按会话数），和它前半段在学习期分支里算的一致
@@ -1463,11 +1552,11 @@ def record_exercise_result(current_user_id=None, **kwargs):
             user_answer=user_answer,
             correct_answer=correct_answer,
             is_correct=is_correct,
-            confidence_level=data.get('confidenceLevel'),
+            confidence_level=confidence_value(data.get('confidenceLevel')),
             question_start_time=datetime.fromisoformat(data['startTime'].replace('Z', '+00:00')),
             question_end_time=datetime.fromisoformat(data['endTime'].replace('Z', '+00:00')),
-            response_time_seconds=non_negative(data.get('responseTimeSeconds')),
-            hesitation_count=data.get('hesitationCount', 0),
+            response_time_seconds=seconds_value(data.get('responseTimeSeconds')),
+            hesitation_count=hesitation_value(data.get('hesitationCount')),
             attempt_count=data.get('attemptCount', 1),
             is_first_attempt=data.get('isFirstAttempt', True)
         )
