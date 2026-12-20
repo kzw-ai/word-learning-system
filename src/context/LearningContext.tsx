@@ -114,6 +114,18 @@ export const isIdentityCurrent = (id: string): boolean => {
  */
 export const forgetAccountLocally = (accountId: string) => {
   safeRemoveItem(`learningSession:${accountId}`);
+  // 还没传上的学习位置保存也不留：每次保存一个键（见 LearningSessionContext 的 unsyncedKey），按前缀全删
+  try {
+    const prefix = `learningStateUnsynced:${accountId}:`;
+    const keys: string[] = [];
+    for (let i = 0; i < window.localStorage.length; i += 1) {
+      const key = window.localStorage.key(i);
+      if (key?.startsWith(prefix)) keys.push(key);
+    }
+    keys.forEach(safeRemoveItem);
+  } catch {
+    // 存储不可用：本来也存不进去
+  }
   try {
     const users = JSON.parse(safeGetItem(USERS_STORAGE_KEY) || '[]');
     if (Array.isArray(users)) {

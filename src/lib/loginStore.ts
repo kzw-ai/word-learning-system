@@ -66,6 +66,9 @@ export const clearLoginStorage = () => {
   }
 };
 
+/** 登录凭证存好以后在这一页发的通知：这一页自己写存储收不到 storage 事件（学习位置据此重发因登录失效没发出去的保存） */
+export const LOGIN_SAVED_EVENT = 'learning-login-saved';
+
 /** 存登录凭证；存不进去（浏览器禁用了网站存储）返回 false */
 export const saveLogin = (
   data: { session_token: string; user_id: string; username: string },
@@ -87,6 +90,11 @@ export const saveLogin = (
     store.setItem('session_token', data.session_token);
     if (remember) {
       document.cookie = `${ALIVE_COOKIE}=; Path=/; Max-Age=0`;
+    }
+    try {
+      window.dispatchEvent(new Event(LOGIN_SAVED_EVENT));
+    } catch {
+      // 只是通知：发不出去不影响登录
     }
     return true;
   } catch {

@@ -142,9 +142,13 @@ export const useFollowServerMove = () => {
     const { guardId } = serverMove;
     // 换到了另一个还没自评的词：去这个词的自评页（它认地址里的 wordId）。不跟的话这一页取到新词的数据，
     // 会按自己的步骤给新词记位置，跳过自评
-    const path = serverMove.selfCheck && serverMove.wordId != null
-      ? `${moduleRouteMap.entrance}?wordId=${serverMove.wordId}`
-      : serverMove.module ? moduleRouteMap[normaliseModule(serverMove.module)] : undefined;
+    // 学习位置被清空了（注册并号后访客名下的空位置）：回首页重新选词。留在步骤页的话，这一页没了学习词，会按兜底的
+    // 默认词取题、建会话、记作答（App 的步骤页这时显示「没有学习词」）
+    const cleared = serverMove.wordId == null && !serverMove.module;
+    const path = cleared ? '/'
+      : serverMove.selfCheck && serverMove.wordId != null
+        ? `${moduleRouteMap.entrance}?wordId=${serverMove.wordId}`
+        : serverMove.module ? moduleRouteMap[normaliseModule(serverMove.module)] : undefined;
     if (!STEP_ROUTES.has(router.pathname) || !path || path === router.pathname) {
       settleServerMove(guardId);
       return;
