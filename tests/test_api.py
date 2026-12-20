@@ -806,6 +806,81 @@ class TestGuestIdentity:
         conn.close()
         assert {'recommendation_id', 'prior_next_review', 'prior_review_count'} <= columns
 
+    def test_exercise_record_columns_migrate_old_databases(self, app, tmp_path, capsys):
+        """旧库的 exercise_record 补上 attempt_id、answered_at 两列和作答编号的唯一索引；重复跑不出错。
+        表不存在、列补不上时 /api/stats 的 learningSessionSchema 为假"""
+        import sqlite3
+        import app_phase as mod
+        db = str(tmp_path / 'old-record.db')
+        conn = sqlite3.connect(db)
+        conn.execute("""CREATE TABLE exercise_record (id INTEGER PRIMARY KEY, session_id VARCHAR(100) NOT NULL,
+                        question_id VARCHAR(50) NOT NULL, created_at DATETIME)""")
+        conn.commit()
+        conn.close()
+        mod.ensure_exercise_record_columns(db)
+        mod.ensure_exercise_record_columns(db)
+        assert mod.EXERCISE_RECORD_SCHEMA_READY
+        conn = sqlite3.connect(db)
+        assert {'attempt_id', 'answered_at'} <= {row[1] for row in conn.execute("PRAGMA table_info(exercise_record)")}
+        assert 'uq_exercise_record_attempt' in {row[1] for row in conn.execute("PRAGMA index_list(exercise_record)")}
+        conn.close()
+        # 同名的唯一索引建在别的列上：CREATE ... IF NOT EXISTS 不管它，核对列以后算没就绪
+        wrong = str(tmp_path / 'wrong-index.db')
+        conn = sqlite3.connect(wrong)
+        conn.execute("""CREATE TABLE exercise_record (id INTEGER PRIMARY KEY, session_id VARCHAR(100) NOT NULL,
+                        question_id VARCHAR(50) NOT NULL, attempt_id VARCHAR(64), answered_at DATETIME)""")
+        conn.execute("CREATE UNIQUE INDEX uq_exercise_record_attempt ON exercise_record (id)")
+        conn.commit()
+        conn.close()
+        mod.ensure_exercise_record_columns(wrong)
+        assert not mod.EXERCISE_RECORD_SCHEMA_READY
+        # 列对、也是唯一部分索引，但条件写错了（带编号的作答没有约束）：也算没就绪
+        condition = str(tmp_path / 'wrong-condition.db')
+        conn = sqlite3.connect(condition)
+        conn.execute("""CREATE TABLE exercise_record (id INTEGER PRIMARY KEY, session_id VARCHAR(100) NOT NULL,
+                        question_id VARCHAR(50) NOT NULL, attempt_id VARCHAR(64), answered_at DATETIME)""")
+        conn.execute("CREATE UNIQUE INDEX uq_exercise_record_attempt ON exercise_record (session_id, attempt_id) "
+                     "WHERE attempt_id IS NULL")
+        conn.commit()
+        conn.close()
+        mod.ensure_exercise_record_columns(condition)
+        assert not mod.EXERCISE_RECORD_SCHEMA_READY
+        # 条件对、列的先后反了：也算没就绪；等价的写法（括号、引号、大小写、NOTNULL）算对
+        for name, sql, ready in (
+                ('swapped', 'ON exercise_record (attempt_id, session_id) WHERE attempt_id IS NOT NULL', False),
+                ('paren', 'ON exercise_record (session_id, attempt_id) WHERE ("attempt_id" IS NOT NULL)', True),
+                ('notnull', 'on exercise_record (session_id, attempt_id) where attempt_id notnull', True)):
+            path = str(tmp_path / f'index-{name}.db')
+            conn = sqlite3.connect(path)
+            conn.execute("""CREATE TABLE exercise_record (id INTEGER PRIMARY KEY, session_id VARCHAR(100) NOT NULL,
+                            question_id VARCHAR(50) NOT NULL, attempt_id VARCHAR(64), answered_at DATETIME)""")
+            conn.execute(f"CREATE UNIQUE INDEX uq_exercise_record_attempt {sql}")
+            conn.commit()
+            conn.close()
+            mod.ensure_exercise_record_columns(path)
+            assert mod.EXERCISE_RECORD_SCHEMA_READY is ready, name
+        # 库里已有重复的作答编号：唯一索引建不成，也算没就绪
+        dup = str(tmp_path / 'dup-attempt.db')
+        conn = sqlite3.connect(dup)
+        conn.execute("""CREATE TABLE exercise_record (id INTEGER PRIMARY KEY, session_id VARCHAR(100) NOT NULL,
+                        question_id VARCHAR(50) NOT NULL, attempt_id VARCHAR(64), answered_at DATETIME)""")
+        conn.executemany("INSERT INTO exercise_record (session_id, question_id, attempt_id) VALUES ('s', 'q', 'a1')",
+                         [(), ()])
+        conn.commit()
+        conn.close()
+        try:
+            mod.ensure_exercise_record_columns(dup)
+            assert not mod.EXERCISE_RECORD_SCHEMA_READY
+            assert '唯一索引' in capsys.readouterr().err
+            mod.ensure_exercise_record_columns(str(tmp_path / 'no-record-table.db'))
+            assert not mod.EXERCISE_RECORD_SCHEMA_READY
+            assert '表不存在' in capsys.readouterr().err
+            with app.app_context():
+                assert app.test_client().get('/api/stats').get_json()['data']['learningSessionSchema'] is False
+        finally:
+            mod.ensure_exercise_record_columns(db)
+        assert mod.EXERCISE_RECORD_SCHEMA_READY
+
     def test_learning_session_columns_partly_there_or_failing(self, app, tmp_path, capsys, monkeypatch):
         """已经有一部分新列（别的进程先加上了）：只补缺的；补列真的失败（库只读）：每列都记错误、不往外抛，
         启动时后面的迁移照常跑；列不齐时 /api/stats 报 learningSessionSchema 为假"""
@@ -1296,16 +1371,30 @@ def _learner(name):
 
 
 def _wait_until_due(learner, days=30):
-    """把这个学习者已有的作答往前挪 days 天：下一节练习就是到期以后做的，算一次复习
-    （学习期的复习要等上次排的复习到期，见 review_state）"""
+    """模拟过了 days 天：把这个学习者已有的作答和已排的日程都往前挪 days 天。下一节练习就是到期以后做的，
+    算一次复习（学习期的复习要等上次排的复习到期，见 review_state）。日程由作答历史推出（planned_review），
+    只挪作答不挪日程，下次重排时会和库里的对不上"""
     import app_phase as mod
     from sqlalchemy import text
     with mod.app.app_context():
+        shift = {'shift': f'-{days} days', 'user': learner}
         mod.db.session.execute(text(
-            "UPDATE exercise_record SET created_at = datetime(created_at, :shift) "
-            "WHERE session_id IN (SELECT session_id FROM learning_session WHERE user_id = :user)"),
-            {'shift': f'-{days} days', 'user': learner})
+            "UPDATE exercise_record SET created_at = datetime(created_at, :shift), "
+            "answered_at = datetime(answered_at, :shift) "
+            "WHERE session_id IN (SELECT session_id FROM learning_session WHERE user_id = :user)"), shift)
+        mod.db.session.execute(text(
+            "UPDATE user_progress SET next_review_suggested = datetime(next_review_suggested, :shift) "
+            "WHERE user_id = :user"), shift)
         mod.db.session.commit()
+
+
+def _sent(hours_ago=0.0, skew_hours=0.0):
+    """作答请求的时间字段：hours_ago 小时前答完、现在发出；skew_hours 是设备时钟比真实时间快多少小时（负数是慢）。
+    服务器用「答完到发出隔了多久」推出真正答完的时间（answered_at_value），设备时钟偏多少都一样"""
+    from datetime import datetime, timedelta, timezone
+    device_now = datetime.now(timezone.utc) + timedelta(hours=skew_hours)
+    iso = lambda moment: moment.isoformat().replace('+00:00', 'Z')
+    return {'endTime': iso(device_now - timedelta(hours=hours_ago)), 'sentAt': iso(device_now)}
 
 
 def _stored(progress):
@@ -1456,8 +1545,9 @@ class TestSessionReviewScheduling:
         result = self._climb(app, anon_client, learner, [
             ('s-early-1', 1, ok), ('s-early-2', 1, bad), ('s-early-3', 1, ok)])
         assert result[-1][:2] == (0, True), '(前提) 在重学台阶上'
+        _wait_until_due(learner, 1)  # 过了一天（作答和已排的日程一起挪）
         before = self._progress(app, learner)
-        result = self._climb(app, anon_client, learner, [('s-early-4', 1, ok)])
+        result = self._climb(app, anon_client, learner, [('s-early-4', 0, ok)])
         after = self._progress(app, learner)
         assert result[-1][:2] == (0, True), '隔天加练不算数：仍在重学台阶'
         assert (after['next'], after['count']) == (before['next'], before['count']), '日程和复习次数不动'
@@ -1606,7 +1696,7 @@ class TestSessionReviewScheduling:
         seen = []
         real = mod.spaced_repetition.engine.next_review_from
         monkeypatch.setattr(mod.spaced_repetition.engine, 'next_review_from',
-                            lambda *args: seen.append(args[-1]) or real(*args))
+                            lambda *args, **kw: seen.append(args[4]) or real(*args, **kw))
         for stored, bad_confidence in ((-10, 6), (None, 0), (0, 6)):
             seen.clear()
             with app.app_context():
@@ -1635,7 +1725,7 @@ class TestSessionReviewScheduling:
         seen = []
         real = mod.spaced_repetition.engine.next_review_from
         monkeypatch.setattr(mod.spaced_repetition.engine, 'next_review_from',
-                            lambda *args: seen.append(args[-1]) or real(*args))
+                            lambda *args, **kw: seen.append(args[4]) or real(*args, **kw))
         result = self._climb(app, anon_client, learner, [(f's-cap-{i}', 1, fast) for i in range(1, 8)])
         assert result[-1][2] > 364, ('(前提) 流畅地升到一年', result)
         assert seen[-1]['struggled'] is False
@@ -1679,8 +1769,10 @@ class TestSessionReviewScheduling:
         import app_phase as mod
         learner = _learner('sm2prefetch')
         ok, unsure = [{}] * 3, [{'hesitationCount': 3}] * 3
+        # 最后一节是补传的（带 sentAt，一小时前答的）：查齐的数据里也要有作答时间
+        late = [{'hesitationCount': 3, **_sent(hours_ago=1)}] * 3
         self._climb(app, anon_client, learner, [('s-pre-1', 1, ok), ('s-pre-2', 1, unsure),
-                                                ('s-pre-3', 1, [{'correct': False}] * 3), ('s-pre-4', 1, unsure)])
+                                                ('s-pre-3', 1, [{'correct': False}] * 3), ('s-pre-4', 1, late)])
         with app.app_context():
             single = mod.review_state(learner, self.WORD)
         with app.test_request_context():
@@ -1761,8 +1853,8 @@ class TestSessionReviewScheduling:
         (('q1', 'q2', 'q3'), 'q4', 'q5', ()),
     ], ids=['at-the-first-answer', 'later'])
     def test_overlapping_answers_still_restore_the_schedule(self, app, monkeypatch, ahead, first, second, after_pair):
-        """同一节两道题的提交重叠（先到的答错、排了明天；后到的答对）：后到的请求读会话时先到的还没提交，
-        拿到写锁后要读最新的快照，不能把临时排的明天当成节前的记下；4/5 通过、不升档，照样恢复加练前的日程"""
+        """同一节两道题的提交重叠（先到的答错、排了明天；后到的答对）：后到的请求读会话时先到的还没提交。
+        日程由拿到写锁时的全部作答推出，不受先到的那道临时排的明天影响；4/5 通过、不升档，回到加练前的日程"""
         import threading
         import app_phase as mod
         learner = _learner(f'sm2overlap{first}')
@@ -1784,20 +1876,16 @@ class TestSessionReviewScheduling:
         fourth_inside = threading.Event()  # 先到的那道拿到了写锁、正在排期
         fifth_read = threading.Event()  # 后到的那道已经读了会话（判分在读会话之后、写作答之前）
         raced = []  # 先到的等没等到后到的读会话：在这里断言会被作答接口的 except Exception 吞掉，交给主线程查
-        middle = []  # 先到的排完的中间状态：确实排了明天、次数加一，后面才有东西要恢复
-        seen = []  # 后到的及之后各道排期时看到的快照
+        middle = []  # 先到的排完的中间状态：确实排了明天、次数加一，后面才有东西要撤回
 
         def held_schedule(session, progress):
             if fourth_inside.is_set():
-                # 后到的那道：拿到写锁后两个快照字段都要刷新成先到的记下的（只刷新次数、漏了日程也要抓到）
-                seen.append((session.prior_next_review, session.prior_review_count))
                 return original_schedule(session, progress)
             fourth_inside.set()
             # 持着写锁等后到的读完会话，再排明天（没通过）
             raced.append(fifth_read.wait(5))
             changed = original_schedule(session, progress)
-            middle.append((changed, progress.next_review_suggested, progress.review_count,
-                           session.prior_next_review, session.prior_review_count))
+            middle.append((changed, progress.next_review_suggested, progress.review_count))
             return changed
 
         def grade(word_id, question_id, user_answer):
@@ -1820,11 +1908,9 @@ class TestSessionReviewScheduling:
         for q in after_pair:
             self._answer(client, learner, session_id, q, True)
         from datetime import datetime as _dt
-        changed, mid_next, mid_count, snap_next, snap_count = middle[0]
+        changed, mid_next, mid_count = middle[0]
         assert changed and 0.9 < (mid_next - _dt.utcnow()).total_seconds() / 86400 < 1.1 \
             and mid_count == before['count'] + 1, '(前提) 先到的没通过、排了明天'
-        assert (snap_next, snap_count) == (before['next'], before['count']), '(前提) 快照是这节开始前的'
-        assert seen and seen[0] == (before['next'], before['count']), '后到的那道没读到最新的快照'
         after = self._progress(app, learner)
         assert self._records(app, session_id) == 5 and after['attempts'] == attempts_before + 5 - len(ahead), \
             '(前提) 都存上了'
@@ -1960,7 +2046,10 @@ class TestSessionReviewScheduling:
         assert progress['mastery'] == 1.0
         assert (progress['attempts'], progress['correct']) == (20, 10), '累计数照常累加'
 
-    def test_late_answer_to_older_session_does_not_rewind(self, app, anon_client):
+    def test_late_wrong_answer_to_an_older_session_moves_the_word_back(self, app, anon_client):
+        """旧会话补交的错题（一天多以前答的）让第一次释义练习变成答错：词回到学习期（复习 6 次），
+        之后那节按学习期算一次复习，日程跟着推算排（以前遇到更新的会话就不重排，留着巩固期的长间隔）"""
+        import app_phase as mod
         learner = _learner('sm2older')
         self._session(anon_client, learner, 's-older-1')
         self._answer(anon_client, learner, 's-older-1', 'q1', True)
@@ -1968,12 +2057,738 @@ class TestSessionReviewScheduling:
         self._session(anon_client, learner, 's-older-2')
         self._answer(anon_client, learner, 's-older-2', 'q1', True)
         before = self._progress(app, learner)
-        assert before['count'] == 2
+        assert before['count'] == 2 and before['days'] > 3, '(前提) 巩固期，排到几天以后'
 
-        self._answer(anon_client, learner, 's-older-1', 'q2', False)
+        self._answer(anon_client, learner, 's-older-1', 'q2', False, **_sent(hours_ago=30))
+        with app.app_context():
+            state = mod.review_state(learner, self.WORD)
+        assert not state['completed'] and state['remaining'] == {'definition': 5}, '回到学习期，第二节算一次复习'
         after = self._progress(app, learner)
         assert after['count'] == 2
-        assert after['next'] == before['next']
+        assert 1.99 <= after['days'] <= 2.01, '按学习期第二次复习的间隔（2 天）排'
+
+    def _high_level(self, app, client, learner, prefix):
+        """流畅地升到较高的档位（排到几个月后），再过两天（作答和日程一起挪）"""
+        ok = [{}] * 3
+        result = self._climb(app, client, learner, [(f'{prefix}-{i}', 1, ok) for i in range(1, 6)])
+        assert result[-1][0] >= 3 and result[-1][2] > 60, ('(前提) 升到高档', result)
+        _wait_until_due(learner, 2)
+        return self._progress(app, learner)
+
+    @pytest.mark.parametrize('hours_ago, relearning, days', [
+        # A 和 B 隔了一天：A 没通过回底，B 通过、进重学台阶，排 B + 3 天
+        (24, True, 3.0),
+        # A 两小时前：B 离 A 不到 20 小时，通过也不算数，按 A 没通过排 A + 1 天
+        (2, False, 1 - 2 / 24),
+    ], ids=['a-day-apart', 'two-hours-apart'])
+    def test_late_failed_session_from_another_device(self, app, anon_client, hours_ago, relearning, days):
+        """Codex 上一批复核一的 P0：A 节（另一台设备、更早答的，没通过）晚到，B 节（现在，通过）先到、升了档。
+        按作答时间 A 在 B 前：日程跟推算走，不留着 B 当作升档排的几个月后"""
+        import app_phase as mod
+        learner = _learner(f'latedevice{hours_ago}')
+        self._high_level(app, anon_client, learner, f's-ld{hours_ago}')
+        self._session(anon_client, learner, f's-ld{hours_ago}-a')
+        self._session(anon_client, learner, f's-ld{hours_ago}-b')
+        for q in ('q1', 'q2', 'q3'):
+            self._answer(anon_client, learner, f's-ld{hours_ago}-b', q, True, **_sent())
+        assert self._progress(app, learner)['days'] > 60, '(前提) B 先到：升档，排到几个月后'
+        for q in ('q1', 'q2', 'q3'):
+            self._answer(anon_client, learner, f's-ld{hours_ago}-a', q, False, **_sent(hours_ago=hours_ago))
+        with app.app_context():
+            state = mod.review_state(learner, self.WORD)
+        assert state['relearning'] is relearning and state['consolidation_level'] == 0
+        assert abs(self._progress(app, learner)['days'] - days) < 0.01
+
+    def test_late_session_arriving_while_the_current_one_is_in_progress(self, app, anon_client):
+        """两家方案审查的 P0：L 节第一题答错（暂时没通过，排明天），这时 A 节（一小时前答的，没通过）补到，
+        L 之后四题全对、4/5 通过，但离 A 不到 20 小时不算数：按 A 没通过排 A + 1 天，不恢复成几个月后"""
+        import app_phase as mod
+        learner = _learner('latemidsession')
+        self._high_level(app, anon_client, learner, 's-lm')
+        self._session(anon_client, learner, 's-lm-a')
+        self._session(anon_client, learner, 's-lm-l')
+        self._answer(anon_client, learner, 's-lm-l', 'q1', False, **_sent())
+        assert abs(self._progress(app, learner)['days'] - 1) < 0.01, '(前提) L 第一题错：暂时没通过，排明天'
+        for q in ('q1', 'q2', 'q3'):
+            self._answer(anon_client, learner, 's-lm-a', q, False, **_sent(hours_ago=1))
+        for q in ('q2', 'q3', 'q4', 'q5'):
+            self._answer(anon_client, learner, 's-lm-l', q, True, **_sent())
+        with app.app_context():
+            state = mod.review_state(learner, self.WORD)
+            a = mod.LearningSession.query.filter_by(session_id='s-lm-a').one().id
+        assert state['last_change_session'] == a and not state['relearning']
+        assert abs(self._progress(app, learner)['days'] - (1 - 1 / 24)) < 0.01
+
+    def test_same_answers_in_any_arrival_order_end_in_the_same_schedule(self, app, anon_client):
+        """同一组作答（3 天前通过达标、2 天前没通过、1 天前通过），按三种顺序到（会话也按到的顺序建，编号不同）：
+        推算和日程都一样。补传时才建的会话编号靠后、作答更早，排在前面"""
+        import app_phase as mod
+        history = {'s1': (72, True), 's2': (48, False), 's3': (24, True)}
+        outcomes = []
+        for n, order in enumerate((('s1', 's2', 's3'), ('s3', 's1', 's2'), ('s2', 's3', 's1'))):
+            learner = _learner(f'arrivalorder{n}')
+            for name in order:
+                hours_ago, correct = history[name]
+                self._session(anon_client, learner, f's-ao{n}-{name}')
+                for q in ('q1', 'q2', 'q3'):
+                    self._answer(anon_client, learner, f's-ao{n}-{name}', q, correct, **_sent(hours_ago=hours_ago))
+            with app.app_context():
+                state = mod.review_state(learner, self.WORD)
+            progress = self._progress(app, learner)
+            outcomes.append((state['consolidation_level'], state['relearning'], progress['count'],
+                             round(progress['days'], 2)))
+        assert outcomes == [(0, True, 3, 2.0)] * 3, outcomes
+
+    def test_recompute_script_lists_without_writing_and_applies_only_stale_rows(self, app, anon_client, tmp_path):
+        """scripts/recompute_schedules.py：只列出时目标库一个字节都不变（导入 app_phase 的迁移只在临时副本上做）；
+        --apply 把和历史不一致的日程改回来，一致的行不动；有作答没有进度行的列出来；
+        拷贝之后这个词又进了作答（写回前一刻），那一行跳过、不拿旧历史算的结果盖掉"""
+        import hashlib
+        import os
+        import sqlite3
+        import subprocess
+        import sys
+        import app_phase as mod
+        from pathlib import Path
+        stale, fine, racing, orphan = (_learner(n) for n in ('rsstale', 'rsfine', 'rsracing', 'rsorphan'))
+        for learner in (stale, fine, racing, orphan):
+            self._session(anon_client, learner, f's-{learner}')
+            self._answer(anon_client, learner, f's-{learner}', 'q1', True)
+        target = tmp_path / 'target.db'
+        with sqlite3.connect(mod._db_path) as src, sqlite3.connect(target) as dst:
+            src.backup(dst)
+        # 线上库是部署时已经被这一版代码迁移过的（后端启动时）：先照样迁移一次，素材就和脚本所在的代码一致了
+        deployed = subprocess.run([sys.executable, '-c', 'import app_phase'], cwd=str(Path(mod.__file__).resolve().parent),
+                                  env={**os.environ, 'WORDS_DB_PATH': str(target)}, capture_output=True, text=True,
+                                  timeout=300)
+        assert deployed.returncode == 0, deployed.stderr[-2000:]
+        with sqlite3.connect(target) as conn:
+            conn.executemany("UPDATE user_progress SET next_review_suggested = '2030-01-01 00:00:00.000000' "
+                             "WHERE user_id = ?", [(stale,), (racing,)])
+            conn.execute("DELETE FROM user_progress WHERE user_id = ?", (orphan,))
+        row = lambda learner: sqlite3.connect(target).execute(
+            "SELECT next_review_suggested, updated_at, review_count, consecutive_correct, consecutive_incorrect "
+            "FROM user_progress WHERE user_id = ?", (learner,)).fetchone()
+        digest = lambda: hashlib.sha256(target.read_bytes()).hexdigest()
+        run = self._recompute_runner(mod, target)
+
+        late_answer = ("INSERT INTO exercise_record (session_id, question_id, question_type, is_correct, "
+                       "question_start_time, created_at) VALUES ('s-' || ?, 'late', 'definition', 0, "
+                       "'2026-12-20 00:00:00', '2026-12-20 00:00:00')")
+        before, fine_before = digest(), row(fine)
+        listed = run()
+        assert stale in listed and racing in listed and fine not in listed and digest() == before, '只列出：目标库不变'
+        assert f'有作答、没有进度行：{orphan}' in listed
+        applied = run('--apply', race=(late_answer, (racing,)))
+        # 测试库里还有别的测试留下的学习者（直接改过作答时间），也会被改；这里只看这四个人
+        assert '已写入' in applied and '跳过' in applied and racing in applied.split('跳过', 1)[1], applied
+        assert not row(stale)[0].startswith('2030'), '改回按历史排的日程'
+        assert row(racing)[0].startswith('2030'), '拷贝之后又进了作答：不写'
+        assert row(fine) == fine_before, '本来一致的行不动（日程、次数、连对连错、更新时间）'
+        assert row(orphan) is None, '没有进度行的不建'
+        again = run()
+        assert stale not in again and fine not in again
+
+    def _recompute_runner(self, mod, target):
+        """在子进程里跑 scripts/recompute_schedules.py。race=(sql, 参数)：写回前一刻（拿写锁的那个连接打开时）
+        先在原库执行它，模拟拷贝之后原库又被改了"""
+        import subprocess
+        import sys
+        from pathlib import Path
+        script = Path(mod.__file__).resolve().parent / 'scripts' / 'recompute_schedules.py'
+
+        def run(*extra, race=None, code=0):
+            harness = (
+                "import importlib.util, sqlite3, sys\n"
+                f"script, target, race = {str(script)!r}, {str(target)!r}, {race!r}\n"
+                "spec = importlib.util.spec_from_file_location('rs', script)\n"
+                "rs = importlib.util.module_from_spec(spec); spec.loader.exec_module(rs)\n"
+                "real = sqlite3.connect\n"
+                "def connect(path, *a, **kw):\n"
+                "    if race and kw.get('timeout') == 30 and str(path) == target:\n"
+                "        c = real(target); c.execute(*race); c.commit(); c.close()\n"
+                "    return real(path, *a, **kw)\n"
+                "sqlite3.connect = connect\n"
+                "sys.exit(rs.main(sys.argv[1:]))\n")
+            result = subprocess.run([sys.executable, '-c', harness, '--db', str(target), *extra],
+                                    capture_output=True, text=True, timeout=300)
+            assert result.returncode == code, (result.returncode, result.stderr[-2000:])
+            return result.stdout + result.stderr
+        return run
+
+    def test_recompute_script_skips_changed_answers_and_aborts_on_changed_materials(self, app, anon_client, tmp_path):
+        """Codex 复核三 P0-2：拷贝之后原库的素材变了（同步了题库），整批不写、退出码 3；
+        已有的作答被原地改过（对错），那一行跳过。--ap 之类的缩写不算 --apply"""
+        import hashlib
+        import os
+        import sqlite3
+        import subprocess
+        import sys
+        import app_phase as mod
+        from pathlib import Path
+        edited = _learner('rsedited')
+        self._session(anon_client, edited, f's-{edited}')
+        self._answer(anon_client, edited, f's-{edited}', 'q1', True)
+        target = tmp_path / 'target.db'
+        with sqlite3.connect(mod._db_path) as src, sqlite3.connect(target) as dst:
+            src.backup(dst)
+        deployed = subprocess.run([sys.executable, '-c', 'import app_phase'], cwd=str(Path(mod.__file__).resolve().parent),
+                                  env={**os.environ, 'WORDS_DB_PATH': str(target)}, capture_output=True, text=True,
+                                  timeout=300)
+        assert deployed.returncode == 0, deployed.stderr[-2000:]
+        with sqlite3.connect(target) as conn:
+            conn.execute("UPDATE user_progress SET next_review_suggested = '2030-01-01 00:00:00.000000' "
+                         "WHERE user_id = ?", (edited,))
+        progress = lambda: sqlite3.connect(target).execute("SELECT * FROM user_progress ORDER BY id").fetchall()
+        digest = lambda: hashlib.sha256(target.read_bytes()).hexdigest()
+        run = self._recompute_runner(mod, target)
+
+        before = digest()
+        out = run('--ap', code=2)
+        assert digest() == before and '--ap' in out, '缩写不算 --apply'
+
+        rows = progress()
+        out = run('--apply', race=("UPDATE exercise_item SET stem = stem || ' (改)' WHERE word_id = ?", (self.WORD,)),
+                  code=3)
+        assert '素材变了' in out and progress() == rows, '素材变了：一行都不写'
+
+        out = run('--apply', race=("UPDATE exercise_record SET is_correct = 0 WHERE session_id = ?", (f's-{edited}',)))
+        assert edited in out.split('跳过', 1)[1], out
+        assert sqlite3.connect(target).execute("SELECT next_review_suggested FROM user_progress WHERE user_id = ?",
+                                               (edited,)).fetchone()[0].startswith('2030'), '作答被改过：不写'
+        # 作答历史没变、进度行在拷贝之后被改过（后端排到现在等）：条件写回一行都没改到，也跳过
+        with sqlite3.connect(target) as conn:
+            conn.execute("UPDATE exercise_record SET is_correct = 1 WHERE session_id = ?", (f's-{edited}',))
+        out = run('--apply', race=("UPDATE user_progress SET updated_at = '2031-01-01 00:00:00.000000' "
+                                   "WHERE user_id = ?", (edited,)))
+        assert edited in out.split('跳过', 1)[1], out
+        assert sqlite3.connect(target).execute("SELECT next_review_suggested FROM user_progress WHERE user_id = ?",
+                                               (edited,)).fetchone()[0].startswith('2030'), '进度行改过：不写'
+
+    def test_recompute_history_fingerprint_covers_every_field_it_uses(self, tmp_path):
+        """重算脚本的历史指纹：推算用到的每个作答字段、会话的档位和主人，改了任何一个都变"""
+        import importlib.util
+        import sqlite3
+        import app_phase as mod
+        from pathlib import Path
+        spec = importlib.util.spec_from_file_location(
+            'recompute_schedules_fp', Path(mod.__file__).resolve().parent / 'scripts' / 'recompute_schedules.py')
+        rs = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(rs)
+        conn = sqlite3.connect(tmp_path / 'fp.db')
+        conn.execute("CREATE TABLE learning_session (id INTEGER PRIMARY KEY, session_id TEXT, user_id TEXT, "
+                     "word_id INTEGER, initial_level TEXT)")
+        conn.execute("CREATE TABLE exercise_record (id INTEGER PRIMARY KEY, session_id TEXT, question_id TEXT, "
+                     "question_type TEXT, is_correct INTEGER, answered_at TEXT, created_at TEXT, hesitation_count INTEGER, "
+                     "response_time_seconds REAL, confidence_level INTEGER, feedback_shown INTEGER)")
+        conn.execute("INSERT INTO learning_session VALUES (1, 's1', 'u', 7, 'C')")
+        conn.execute("INSERT INTO exercise_record VALUES (1, 's1', 'q1', 'definition', 1, '2026-12-20 10:00:00.000000', "
+                     "'2026-12-20 10:00:05.000000', 0, 4.5, 5, 0)")
+        base = rs.history_fingerprint(conn, 'u', 7)
+        for table, column, value in (
+                ('exercise_record', 'question_id', 'q2'), ('exercise_record', 'question_type', 'collocation'),
+                ('exercise_record', 'is_correct', 0), ('exercise_record', 'answered_at', '2026-12-19 10:00:00.000000'),
+                ('exercise_record', 'created_at', '2026-12-19 10:00:05.000000'),
+                ('exercise_record', 'hesitation_count', 2), ('exercise_record', 'response_time_seconds', 9.0),
+                ('exercise_record', 'confidence_level', 2), ('learning_session', 'initial_level', 'A')):
+            original = conn.execute(f"SELECT {column} FROM {table} WHERE id = 1").fetchone()[0]
+            conn.execute(f"UPDATE {table} SET {column} = ? WHERE id = 1", (value,))
+            assert rs.history_fingerprint(conn, 'u', 7) != base, column
+            conn.execute(f"UPDATE {table} SET {column} = ? WHERE id = 1", (original,))
+        conn.execute("UPDATE exercise_record SET feedback_shown = 1 WHERE id = 1")
+        assert rs.history_fingerprint(conn, 'u', 7) == base, '推算用不到的列改了不算'
+        conn.execute("UPDATE learning_session SET user_id = 'v' WHERE id = 1")
+        assert rs.history_fingerprint(conn, 'u', 7) != base, '会话换了主人'
+        conn.close()
+
+    def test_recompute_mastery_holds_the_write_lock_while_computing(self, app, anon_client, tmp_path):
+        """scripts/recompute_mastery.py --apply：算的时候已经拿着写锁，后端（别的连接）这时写不进来，
+        不会出现「算好的旧值盖掉后端刚写的掌握度」"""
+        import importlib.util
+        import sqlite3
+        import app_phase as mod
+        from pathlib import Path
+        learner = _learner('masterylock')
+        self._session(anon_client, learner, 's-ml')
+        self._answer(anon_client, learner, 's-ml', 'q1', True)
+        target = tmp_path / 'mastery.db'
+        with sqlite3.connect(mod._db_path) as src, sqlite3.connect(target) as dst:
+            src.backup(dst)
+        with sqlite3.connect(target) as conn:
+            conn.execute("UPDATE user_progress SET mastery_level = 0.25 WHERE user_id = ?", (learner,))
+        spec = importlib.util.spec_from_file_location(
+            'recompute_mastery_lock', Path(mod.__file__).resolve().parent / 'scripts' / 'recompute_mastery.py')
+        rm = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(rm)
+        probes = []
+        real_connect = sqlite3.connect
+
+        class Probing(sqlite3.Connection):
+            def execute(self, sql, *args):
+                if sql == rm.RECENT_SQL and not probes:
+                    other = real_connect(target, timeout=0)
+                    try:
+                        other.execute("UPDATE user_progress SET mastery_level = 0.5 WHERE user_id = ?", (learner,))
+                        other.commit()
+                        probes.append('wrote')
+                    except sqlite3.OperationalError as e:
+                        probes.append(str(e))
+                    finally:
+                        other.close()
+                return super().execute(sql, *args)
+        rm.sqlite3 = type('sqlite3_shim', (), {'connect': staticmethod(
+            lambda *a, **kw: real_connect(*a, factory=Probing, **kw))})
+        rm.main(['--db', str(target), '--apply'])
+        assert probes and 'locked' in probes[0], probes
+        assert real_connect(target).execute("SELECT mastery_level FROM user_progress WHERE user_id = ?",
+                                            (learner,)).fetchone()[0] == 1.0
+
+    def test_arrival_order_inside_a_session_does_not_change_the_engine_inputs(self, app, anon_client):
+        """Codex 复核一 P0-3：第二节真正的作答顺序是一错四对（一节 0.8，吃力通过、停在第 0 档）。错题先到、最后到
+        两种到达顺序，掌握度（最近 10 题 9 对）、连对（按作答时间是最后四题，4 次）一样，日程也一样，
+        都等于用这组输入直接调引擎算出的（不经过推算，单独核对）"""
+        import app_phase as mod
+        outcomes = []
+        for n, wrong_last in enumerate((False, True)):
+            learner = _learner(f'insideorder{n}')
+            self._session(anon_client, learner, f's-io{n}-1')
+            for q in ('q1', 'q2', 'q3', 'q4', 'q5'):
+                self._answer(anon_client, learner, f's-io{n}-1', q, True, **_sent(hours_ago=26))
+            self._session(anon_client, learner, f's-io{n}-2')
+            # (题, 对错, 几分钟前答的)：真正的顺序是 q1 错（10 分钟前），q2–q5 对（9 到 6 分钟前）
+            answers = [('q1', False, 10), ('q2', True, 9), ('q3', True, 8), ('q4', True, 7), ('q5', True, 6)]
+            for q, ok, minutes in (answers[1:] + answers[:1]) if wrong_last else answers:
+                self._answer(anon_client, learner, f's-io{n}-2', q, ok, **_sent(hours_ago=minutes / 60))
+            with app.app_context():
+                state = mod.review_state(learner, self.WORD)
+                session = mod.LearningSession.query.filter_by(session_id=f's-io{n}-2').one()
+                last = max(r.answered_at for r in mod.ExerciseRecord.query.filter_by(session_id=session.session_id))
+                stored = mod.UserProgress.query.filter_by(user_id=learner, word_id=self.WORD).one().next_review_suggested
+                expected = mod.spaced_repetition.engine.next_review_from(
+                    0.9, 2, 4, 0, {'is_correct': True, 'response_time': 5.0, 'confidence': 3.0, 'hesitation_count': 0.0,
+                                   'struggled': True}, base_time=last)
+            assert (state['last_change_session'], state['consolidation_level'], state['struggled']) == \
+                (session.id, 0, True), '(前提) 第二节吃力通过、停在第 0 档'
+            inputs = state['engine_inputs']
+            assert (inputs['mastery_level'], inputs['consecutive_correct'], inputs['consecutive_incorrect']) == \
+                (0.9, 4, 0)
+            assert stored == expected
+            outcomes.append(round(self._progress(app, learner)['days'], 3))
+        assert outcomes[0] == outcomes[1]
+
+    def test_progress_row_race_only_undoes_its_own_insert(self, app, anon_client, monkeypatch):
+        """建进度行时撞上唯一约束（别的请求刚建好）：只撤销这一行（保存点），同一事务里先写的作答还在，
+        返回已有的那一行。以前整个事务回滚，作答在保存点里时会被一起撤掉"""
+        import types
+        import app_phase as mod
+        from datetime import datetime
+        learner = _learner('progressrace')
+        self._session(anon_client, learner, 's-pr')
+        self._answer(anon_client, learner, 's-pr', 'q1', True)
+        with app.app_context():
+            existing = mod.UserProgress.query.filter_by(user_id=learner, word_id=self.WORD).one().id
+            mod.db.session.add(mod.ExerciseRecord(session_id='s-pr', question_id='pending', question_type='definition',
+                                                  is_correct=True, question_start_time=datetime.utcnow()))
+            mod.db.session.flush()
+            real = mod.UserProgress.query
+            misses = []
+
+            class FirstLookupMisses:
+                def filter_by(self, **kwargs):
+                    if not misses:
+                        misses.append(1)
+                        return types.SimpleNamespace(first=lambda: None)
+                    return real.filter_by(**kwargs)
+            monkeypatch.setattr(mod.UserProgress, 'query', FirstLookupMisses())
+            progress = mod.get_or_create_user_progress(learner, self.WORD)
+            monkeypatch.undo()
+            assert progress is not None and progress.id == existing
+            assert mod.ExerciseRecord.query.filter_by(session_id='s-pr', question_id='pending').count() == 1
+            mod.db.session.rollback()
+
+    def test_answer_in_flight_while_the_guest_is_merged_goes_to_the_new_owner(self, app, anon_client, monkeypatch):
+        """作答请求读了会话之后、写作答之前，访客注册、数据并进正式账号（会话改到账号名下）：
+        拿到写锁后按会话现在的主人记进度，不在访客名下另起一行（作答已经归了账号）"""
+        import sqlite3
+        import app_phase as mod
+        learner, owner = _learner('mergeinflight'), _learner('mergedaccount')
+        self._session(anon_client, learner, 's-mif')
+        original_grade = mod.grade_exercise_answer
+
+        def grade(word_id, question_id, user_answer):
+            conn = sqlite3.connect(mod._db_path, timeout=5)
+            conn.execute("UPDATE learning_session SET user_id = ? WHERE session_id = 's-mif'", (owner,))
+            conn.commit()
+            conn.close()
+            return original_grade(word_id, question_id, user_answer)
+        monkeypatch.setattr(mod, 'grade_exercise_answer', grade)
+        self._answer(anon_client, learner, 's-mif', 'q1', True)
+        with app.app_context():
+            rows = {row.user_id: row.total_attempts
+                    for row in mod.UserProgress.query.filter(mod.UserProgress.user_id.in_([learner, owner]))}
+        assert rows == {owner: 1}
+
+    def test_reschedule_write_failure_only_undoes_the_reschedule(self, app, anon_client, monkeypatch):
+        """重排写库时出错（这里让它撞上非空约束）：只撤销重排（它自己的保存点），作答和这次的累加照存，
+        日程排到现在，接口照常答成功（不在之后的保存点或提交时才炸、整个请求 500）"""
+        import app_phase as mod
+        learner = _learner('reschedwritefail')
+        self._session(anon_client, learner, 's-rwf')
+        self._answer(anon_client, learner, 's-rwf', 'q1', True)
+        before = self._progress(app, learner)
+
+        def broken(session, progress):
+            progress.user_id = None  # 写库时违反非空约束
+            return True
+        monkeypatch.setattr(mod, 'schedule_review_from_session', broken)
+        self._answer(anon_client, learner, 's-rwf', 'q2', True)
+        after = self._progress(app, learner)
+        assert self._records(app, 's-rwf') == 2
+        assert after['attempts'] == before['attempts'] + 1
+        assert before['days'] > 1 and after['days'] <= 0
+
+    def test_failing_recommendation_score_does_not_undo_the_schedule(self, app, anon_client, monkeypatch):
+        """推荐效果出错（在自己的保存点里）不撤销这次已经排好的日程：重排在自己的保存点里写进库了"""
+        import app_phase as mod
+        learner = _learner('scorefails')
+        self._session(anon_client, learner, 's-sf')
+
+        def broken(*_args, **_kwargs):
+            mod.UserProgress.query.filter_by(user_id=learner).count()  # 先查一次库（自动 flush）再出错
+            raise RuntimeError('boom')
+        monkeypatch.setattr(mod, 'score_recommendation_from_session', broken)
+        self._answer(anon_client, learner, 's-sf', 'q1', True)
+        with app.app_context():
+            row = mod.UserProgress.query.filter_by(user_id=learner, word_id=self.WORD).one()
+            assert row.total_attempts == 1
+            assert (row.next_review_suggested, row.review_count) == \
+                mod.planned_review(mod.review_state(learner, self.WORD), row.next_review_suggested)
+        assert self._progress(app, learner)['days'] > 1
+
+    def test_engine_missing_keeps_a_past_schedule(self, app, anon_client, monkeypatch):
+        """引擎没加载时巩固期排到现在，但已经是过去的日程不动（不每交一题往后挪）"""
+        import app_phase as mod
+        from datetime import datetime, timedelta
+        learner = _learner('enginemissing')
+        self._session(anon_client, learner, 's-em')
+        self._answer(anon_client, learner, 's-em', 'q1', True)
+        with app.app_context():
+            state = mod.review_state(learner, self.WORD)
+        assert state['completed'], '(前提) 巩固期'
+        monkeypatch.setattr(mod, 'spaced_repetition', None)
+        past, future = datetime.utcnow() - timedelta(days=2), datetime.utcnow() + timedelta(days=9)
+        assert mod.planned_review(state, past)[0] == past
+        assert abs((mod.planned_review(state, future)[0] - datetime.utcnow()).total_seconds()) < 5
+
+    def test_progress_is_rebuilt_even_when_the_mastery_query_fails(self, app, anon_client, monkeypatch):
+        """Codex 复核三 P0-1：掌握度查询（累加里用的 recent_accuracy）一直出错：累加失败，重建不经过它，
+        进度行照样建起来、累计数按历史重建（新词、已有进度行两种），日程按历史排；恢复以后接着对"""
+        import app_phase as mod
+        learner = _learner('masteryqueryfails')
+
+        def broken(*_args, **_kwargs):
+            raise RuntimeError('boom')
+        monkeypatch.setattr(mod, 'recent_accuracy', broken)
+        self._session(anon_client, learner, 's-mqf')
+        self._answer(anon_client, learner, 's-mqf', 'q1', False)
+        first = self._progress(app, learner)
+        assert (first['attempts'], first['correct'], first['mastery']) == (1, 0, 0.0)
+        self._answer(anon_client, learner, 's-mqf', 'q2', True)
+        second = self._progress(app, learner)
+        assert (second['attempts'], second['correct'], second['mastery']) == (2, 1, 0.5)
+        with app.app_context():
+            row = mod.UserProgress.query.filter_by(user_id=learner, word_id=self.WORD).one()
+            assert (row.consecutive_correct, row.consecutive_incorrect) == (1, 0)
+            assert (row.next_review_suggested, row.review_count) == \
+                mod.planned_review(mod.review_state(learner, self.WORD), row.next_review_suggested)
+        monkeypatch.undo()
+        self._answer(anon_client, learner, 's-mqf', 'q3', True)
+        third = self._progress(app, learner)
+        assert (third['attempts'], third['correct']) == (3, 2)
+
+    def test_progress_row_exists_even_when_rebuilding_fails_too(self, app, anon_client, monkeypatch):
+        """累加和重建都出错：退一步只建进度行，日程照样按历史排（词在到期列表、推荐里看得见）"""
+        import app_phase as mod
+        learner = _learner('rebuildfailstoo')
+
+        def broken(*_args, **_kwargs):
+            raise RuntimeError('boom')
+        monkeypatch.setattr(mod, 'accumulate_exercise_into_progress', broken)
+        monkeypatch.setattr(mod, 'rebuild_progress_counters', broken)
+        self._session(anon_client, learner, 's-rft')
+        self._answer(anon_client, learner, 's-rft', 'q1', True)
+        assert self._records(app, 's-rft') == 1
+        with app.app_context():
+            row = mod.UserProgress.query.filter_by(user_id=learner, word_id=self.WORD).one()
+            assert (row.next_review_suggested, row.review_count) == \
+                mod.planned_review(mod.review_state(learner, self.WORD), row.next_review_suggested)
+
+    def test_streaks_follow_answer_time_even_when_rescheduling_fails(self, app, anon_client, monkeypatch):
+        """Codex 复核三 P1-4：最近三题全对，补传十天前的一道错题，重排又出错：连对连错照样按作答时间算（3 对），
+        不留累加按到达顺序算的「连错 1 次」"""
+        import app_phase as mod
+        learner = _learner('streaksreschedfail')
+        self._session(anon_client, learner, 's-srf-now')
+        for q in ('q1', 'q2', 'q3'):
+            self._answer(anon_client, learner, 's-srf-now', q, True)
+
+        def broken(*_args, **_kwargs):
+            raise RuntimeError('boom')
+        monkeypatch.setattr(mod, 'schedule_review_from_session', broken)
+        self._session(anon_client, learner, 's-srf-old')
+        self._answer(anon_client, learner, 's-srf-old', 'q1', False, **_sent(hours_ago=240))
+        with app.app_context():
+            row = mod.UserProgress.query.filter_by(user_id=learner, word_id=self.WORD).one()
+            assert (row.consecutive_correct, row.consecutive_incorrect) == (3, 0)
+            assert row.total_attempts == 4
+        assert self._progress(app, learner)['days'] <= 0, '日程排到现在'
+
+    def test_same_moment_extra_session_does_not_change_the_engine_inputs(self, app, anon_client):
+        """Codex 复核三 P1-2：X 节（算数）最后一题和之后加练的 Y 节（不算数）第一题同一时刻（旧数据秒级截断）：
+        Y 的作答不进 X 的引擎输入，日程不变；现在的连对照样算上它"""
+        import app_phase as mod
+        from datetime import datetime, timedelta
+        learner = _learner('samemomentextra')
+        moment = datetime.utcnow().replace(microsecond=0) - timedelta(hours=1)
+
+        def add(session_id, question, minutes_before):
+            at = moment - timedelta(minutes=minutes_before)
+            mod.db.session.add(mod.ExerciseRecord(
+                session_id=session_id, question_id=self.QUESTION_IDS[question], question_type='definition',
+                is_correct=True, question_start_time=at, created_at=at, answered_at=at))
+            mod.db.session.commit()
+        self._session(anon_client, learner, 's-sme-x')
+        with app.app_context():
+            for question, minutes in (('q1', 2), ('q2', 1), ('q3', 0)):
+                add('s-sme-x', question, minutes)
+            before = mod.review_state(learner, self.WORD)
+        self._session(anon_client, learner, 's-sme-y')
+        with app.app_context():
+            add('s-sme-y', 'q1', 0)
+            after = mod.review_state(learner, self.WORD)
+            x = mod.LearningSession.query.filter_by(session_id='s-sme-x').one().id
+        assert before['last_change_session'] == after['last_change_session'] == x
+        assert after['engine_inputs'] == before['engine_inputs']
+        assert after['current_streaks'] == (4, 0) and before['current_streaks'] == (3, 0)
+        assert mod.planned_review(after, None) == mod.planned_review(before, None)
+
+    def test_average_time_does_not_depend_on_arrival_order(self):
+        """Codex 复核三 P1-5：4.1、4.3、0.6 秒按不同顺序相加，普通 sum 的平均值是 2.9999999999999996 或 3.0，
+        正好落在引擎「3 秒以内」的阈值两边。按什么顺序到都一样"""
+        import itertools
+        import app_phase as mod
+        averages = {mod.session_exercise_result([('definition', True, s, 3, 0) for s in order])['response_time']
+                    for order in itertools.permutations([4.1, 4.3, 0.6])}
+        assert averages == {3.0}
+
+    def test_mastery_is_the_last_ten_answers_by_answer_time(self, app, anon_client):
+        """最近 10 题按作答时间，不按到达顺序：两小时前的一节（q0、q1 错，其余对）在一小时前那节（q0、q1 对）之后才到。
+        按作答时间最近 10 题全对（1.0）；按到达顺序会是 0.8。累加用的查询、重建两处一样
+        （推算的引擎输入截至最后一节算数的复习，口径另见 test_same_moment_extra_session_does_not_change_the_engine_inputs）"""
+        import app_phase as mod
+        from datetime import datetime, timedelta
+        learner = _learner('lasttenbytime')
+        now = datetime.utcnow()
+        self._session(anon_client, learner, 's-lt-old')
+        self._session(anon_client, learner, 's-lt-new')
+        with app.app_context():
+            answers = [('s-lt-new', 'q0', True, 60), ('s-lt-new', 'q1', True, 59)] + \
+                [('s-lt-old', f'q{i}', i >= 2, 120 - i) for i in range(10)]
+            for session_id, question, ok, minutes in answers:
+                at = now - timedelta(minutes=minutes)
+                mod.db.session.add(mod.ExerciseRecord(
+                    session_id=session_id, question_id=self.QUESTION_IDS[question], question_type='definition',
+                    is_correct=ok, question_start_time=at, created_at=at, answered_at=at))
+            mod.db.session.commit()
+            assert mod.recent_accuracy(learner, self.WORD) == 1.0
+            progress = mod.UserProgress(user_id=learner, word_id=self.WORD)
+            mod.rebuild_progress_counters(progress)
+            assert (progress.mastery_level, progress.total_attempts, progress.correct_attempts) == (1.0, 12, 10)
+            mod.db.session.rollback()
+
+    def test_tied_answers_across_the_last_ten_boundary_agree_everywhere(self, app, anon_client):
+        """同一时刻的一组作答（两节共 12 题）跨过最近 10 题的分界：累加用的查询、重建、推算的现在连对连错
+        都按 (时间, 题号, 记录编号) 截，结果一样"""
+        import app_phase as mod
+        from datetime import datetime, timedelta
+        learner = _learner('tiedlastten')
+        moment = datetime.utcnow().replace(microsecond=0) - timedelta(hours=1)
+        self._session(anon_client, learner, 's-tlt-a')
+        self._session(anon_client, learner, 's-tlt-b')
+        with app.app_context():
+            answers = [('s-tlt-b', 'q0', False), ('s-tlt-b', 'q1', True)] + \
+                [('s-tlt-a', f'q{i}', i % 3 != 0) for i in range(10)]
+            for session_id, question, ok in answers:
+                mod.db.session.add(mod.ExerciseRecord(
+                    session_id=session_id, question_id=self.QUESTION_IDS[question], question_type='definition',
+                    is_correct=ok, question_start_time=moment, created_at=moment, answered_at=moment))
+            mod.db.session.commit()
+            progress = mod.UserProgress(user_id=learner, word_id=self.WORD)
+            mod.rebuild_progress_counters(progress)
+            assert mod.recent_accuracy(learner, self.WORD) == progress.mastery_level
+            assert mod.review_state(learner, self.WORD)['current_streaks'] == \
+                (progress.consecutive_correct, progress.consecutive_incorrect)
+            mod.db.session.rollback()
+
+    def test_tied_answer_times_order_by_question_not_arrival(self, app, anon_client):
+        """作答时间完全相同（旧数据、秒级截断）：掌握度、连对连错按题号排，不按到达顺序。
+        两个学习者同一组作答（q1 错、其余对，时间一样），错题先到、最后到，引擎输入相同"""
+        import app_phase as mod
+        from datetime import datetime, timedelta
+        moment = datetime.utcnow() - timedelta(hours=1)
+        inputs = []
+        for n, wrong_last in enumerate((False, True)):
+            learner = _learner(f'tiedtimes{n}')
+            self._session(anon_client, learner, f's-tt{n}')
+            order = ['q2', 'q3', 'q4', 'q5', 'q1'] if wrong_last else ['q1', 'q2', 'q3', 'q4', 'q5']
+            with app.app_context():
+                for q in order:
+                    mod.db.session.add(mod.ExerciseRecord(
+                        session_id=f's-tt{n}', question_id=self.QUESTION_IDS[q], question_type='definition',
+                        is_correct=q != 'q1', question_start_time=moment, created_at=moment, answered_at=moment))
+                mod.db.session.commit()
+                state = mod.review_state(learner, self.WORD)
+            inputs.append({k: state['engine_inputs'][k] for k in ('mastery_level', 'consecutive_correct',
+                                                                  'consecutive_incorrect')})
+            inputs[-1]['current'] = state['current_streaks']
+        assert inputs[0] == inputs[1], inputs
+
+    def test_backfilled_answers_count_on_the_day_they_were_answered(self, app, anon_client):
+        """看板「今天」的作答数按作答时间算：今天才补传的三天前的作答不算今天的"""
+        learner = _learner('dashboardbackfill')
+        self._session(anon_client, learner, 's-db-old')
+        for q in ('q1', 'q2'):
+            self._answer(anon_client, learner, 's-db-old', q, True, **_sent(hours_ago=72))
+        self._session(anon_client, learner, 's-db-now')
+        self._answer(anon_client, learner, 's-db-now', 'q1', True, **_sent())
+        data = anon_client.get(f'/api/analytics/user/{learner}/dashboard?tzOffset=0',
+                               headers=guest_headers(learner)).get_json()['data']
+        assert data['todayStats']['exercisesCompleted'] == 1
+
+    def test_simple_due_list_follows_the_schedule(self, app, anon_client):
+        """引擎没加载时的简化到期列表：已经排了日程的按日程（排到现在的看得见），不是只看「三天没学」；
+        逾期天数按日程算"""
+        import app_phase as mod
+        from datetime import datetime, timedelta
+        learner = _learner('simpledue')
+        self._session(anon_client, learner, 's-sd-1')
+        self._answer(anon_client, learner, 's-sd-1', 'q1', True)
+        with app.app_context():
+            row = mod.UserProgress.query.filter_by(user_id=learner, word_id=self.WORD).one()
+            assert [r['word_id'] for r in mod.get_simple_due_reviews(learner, 10)] == [], '(前提) 排在以后'
+            mod.make_due_now(row)
+            mod.db.session.commit()
+            assert [(r['word_id'], r['days_overdue']) for r in mod.get_simple_due_reviews(learner, 10)] == \
+                [(self.WORD, 0)], '刚排到现在：逾期 0 天（不是固定的 3 天）'
+            row.next_review_suggested = datetime.utcnow() - timedelta(days=5, hours=1)
+            mod.db.session.commit()
+            assert [r['days_overdue'] for r in mod.get_simple_due_reviews(learner, 10)] == [5]
+
+    def test_answer_time_corrects_the_device_clock(self, app, anon_client):
+        """设备时钟快 3 小时、慢 60 天：答完到发出的间隔是同一个钟量的，推出的作答时间和时钟准的一样"""
+        import app_phase as mod
+        from datetime import datetime
+        learner = _learner('deviceclock')
+        self._session(anon_client, learner, 's-clock')
+        for q, skew in (('q1', 0), ('q2', 3), ('q3', -60 * 24)):
+            self._answer(anon_client, learner, 's-clock', q, True, **_sent(hours_ago=5, skew_hours=skew))
+        with app.app_context():
+            rows = mod.ExerciseRecord.query.filter_by(session_id='s-clock').order_by(mod.ExerciseRecord.id).all()
+            for row in rows:
+                assert abs((row.created_at - row.answered_at).total_seconds() - 5 * 3600) < 5, row.question_id
+            assert abs((rows[2].answered_at - datetime.utcnow()).total_seconds() + 5 * 3600) < 10
+
+    def test_overlapping_sessions_do_not_move_the_schedule_back(self, app, anon_client):
+        """两台设备上的两节时间交叉：A 两天前开始、一小时前还在答（都错），B 一天前（都错）。按开始先后 A 在前，
+        但日程从最近的一次作答（A 一小时前）排明天，不退回 B 的一天前（那样已经过期）"""
+        import app_phase as mod
+        learner = _learner('overlapdevices')
+        self._high_level(app, anon_client, learner, 's-od')
+        self._session(anon_client, learner, 's-od-a')
+        self._session(anon_client, learner, 's-od-b')
+        self._answer(anon_client, learner, 's-od-a', 'q1', False, **_sent(hours_ago=48))
+        for q in ('q1', 'q2', 'q3'):
+            self._answer(anon_client, learner, 's-od-b', q, False, **_sent(hours_ago=24))
+        self._answer(anon_client, learner, 's-od-a', 'q2', False, **_sent(hours_ago=1))
+        with app.app_context():
+            state = mod.review_state(learner, self.WORD)
+            b = mod.LearningSession.query.filter_by(session_id='s-od-b').one().id
+        assert state['last_change_session'] == b, '(前提) 按开始先后 B 在后'
+        assert abs(self._progress(app, learner)['days'] - (1 - 1 / 24)) < 0.01
+
+    def test_extra_practice_raising_mastery_does_not_move_the_schedule(self, app, anon_client):
+        """引擎用最后算数那节结束时的掌握度、连对次数（由历史推出），不用库里当前的：同一天加练十题全对
+        （通过但不算数），掌握度从 0.7 升到 1.0、连对变长，日程照旧"""
+        learner = _learner('extramastery')
+        ok, bad = [{}] * 3, [{'correct': False}] * 3
+        self._climb(app, anon_client, learner, [('s-em-1', 1, ok), ('s-em-2', 1, bad), ('s-em-3', 1, ok),
+                                                ('s-em-4', 3, ok)])
+        before = self._progress(app, learner)
+        assert abs(before['mastery'] - 0.7) < 1e-9, '(前提) 最近 10 题 7 对'
+        self._session(anon_client, learner, 's-em-5')
+        for i in range(10):
+            self._answer(anon_client, learner, 's-em-5', f'q{i}', True)
+        after = self._progress(app, learner)
+        assert after['mastery'] == 1.0, '(前提) 库里的掌握度变了'
+        assert (after['next'], after['count']) == (before['next'], before['count'])
+
+    def test_answer_time_bounds_and_bad_values(self, app, anon_client):
+        """作答时间的边界：发出时间早于答完（时钟往回跳）按收到时间；隔了 31 天以上按 31 天；
+        极端年份不溢出；发出时间不合法、旧客户端不报，作答时间为空（按收到时间）；答完时间不合法存空"""
+        import app_phase as mod
+        from datetime import datetime, timedelta
+        received = datetime(2026, 12, 20, 12, 0, 0)
+        value = mod.answered_at_value
+        assert value('2026-12-20T03:00:00Z', '2026-12-20T05:00:00Z', received) == received - timedelta(hours=2)
+        assert value('2026-12-20T05:00:00+08:00', '2026-12-20T07:00:00+08:00', received) == received - timedelta(hours=2)
+        assert value('2026-12-20T05:00:00', '2026-12-20T07:00:00', received) == received - timedelta(hours=2), \
+            '不带时区的当作 UTC（同库里的存法）'
+        assert value('2026-12-20T09:00:00Z', '2026-12-20T05:00:00Z', received) == received, '发出早于答完：按收到时间'
+        assert value('2026-01-01T00:00:00Z', '2026-12-20T00:00:00Z', received) == received - mod.ANSWER_MAX_DELAY
+        assert value('0001-01-01T00:00:00Z', '9999-12-31T23:59:59Z', received) == received - mod.ANSWER_MAX_DELAY
+        assert value('9999-12-31T23:59:59Z', '0001-01-01T00:00:00Z', received) == received
+        assert value('2026-12-20T05:00:00Z', '2026-12-20T07:00:00', received) is None, '一个带时区、一个不带：不算'
+        for bad in (None, '', 'yesterday', 12345, ['2026-12-20T05:00:00Z'], True, '2026-13-40T00:00:00Z', 'x' * 60,
+                    '2026-12-20', '20261220T050000Z'):
+            assert value('2026-12-20T05:00:00Z', bad, received) is None, bad
+            assert value(bad, '2026-12-20T05:00:00Z', received) is None, bad
+
+        learner = _learner('answertimebad')
+        self._session(anon_client, learner, 's-atb')
+        question = {'id': self.QUESTION_IDS['q1'], 'type': 'definition', 'correctAnswer': '刚才'}
+        resp = anon_client.post('/api/learning/exercise/record', json=_answer_body(
+            's-atb', question, True, startTime='2026-12-20'), headers=guest_headers(learner))
+        body = resp.get_json()
+        # App 只把「400、只带 error、不带 code」当拒收删掉；以前这里抛异常回 500，App 一直重试、卡住后面的作答
+        assert resp.status_code == 400 and body['success'] is False and isinstance(body['error'], str) \
+            and 'code' not in body
+        self._answer(anon_client, learner, 's-atb', 'q1', True, endTime=None, sentAt='2026-12-20T05:00:00Z')
+        self._answer(anon_client, learner, 's-atb', 'q2', True, endTime='2026-12-20T05:00:00Z', sentAt='soon')
+        with app.app_context():
+            rows = mod.ExerciseRecord.query.filter_by(session_id='s-atb').order_by(mod.ExerciseRecord.id).all()
+            assert [(r.question_end_time is None, r.answered_at) for r in rows] == [(True, None), (False, None)]
+        assert self._progress(app, learner)['days'] > 1, '作答时间为空的照常按收到时间排'
+
+    def test_late_old_answers_do_not_count_as_recent(self, app, anon_client):
+        """补传到的旧错题（十天前答的）：不当成最近的作答拉低掌握度，也不把「最后学习时间」推到现在"""
+        from datetime import datetime
+        learner = _learner('lateoldmastery')
+        self._session(anon_client, learner, 's-lom-old')
+        self._session(anon_client, learner, 's-lom-new')
+        for i in range(10):
+            self._answer(anon_client, learner, 's-lom-new', f'q{i}', True, **_sent(hours_ago=1))
+        assert self._progress(app, learner)['mastery'] == 1.0
+        for i in range(5):
+            self._answer(anon_client, learner, 's-lom-old', f'q{i}', False, **_sent(hours_ago=240))
+        assert self._progress(app, learner)['mastery'] == 1.0, '最近 10 道按作答时间算，十天前的错题不在里面'
+        import app_phase as mod
+        with app.app_context():
+            row = mod.UserProgress.query.filter_by(user_id=learner, word_id=self.WORD).one()
+            last, first = row.last_studied, row.first_studied
+            streak = (row.consecutive_correct, row.consecutive_incorrect)
+        assert abs((datetime.utcnow() - last).total_seconds() - 3600) < 60, '最后学习时间仍是一小时前'
+        assert abs((datetime.utcnow() - first).total_seconds() - 240 * 3600) < 60, '第一次学习时间取更早的（十天前）'
+        assert streak == (10, 0), '连对按作答时间算：最近十题都对，补到的旧错题不清掉它'
 
     def test_concurrent_answers_end_in_the_full_session_schedule(self, app):
         from concurrent.futures import ThreadPoolExecutor
@@ -2002,7 +2817,40 @@ class TestSessionReviewScheduling:
         monkeypatch.setattr(mod, 'schedule_review_from_session', broken)
         self._answer(anon_client, learner, 's-fail-1', 'q2', True)
         assert self._records(app, 's-fail-1') == 2, '调度出错时作答仍要保存'
-        assert _stored(self._progress(app, learner)) == _stored(before), '这次的进度累加随调度失败一起撤回'
+        after = self._progress(app, learner)
+        assert (after['attempts'], after['correct']) == (before['attempts'] + 1, before['correct'] + 1), \
+            '这次的进度累加照样记上（只有排期出错）'
+        assert before['days'] > 1 and after['days'] <= 0, \
+            '日程没按这次作答重排：排到现在（到期列表里看得见），不留着可能已经不对的以后'
+        monkeypatch.undo()
+        self._answer(anon_client, learner, 's-fail-1', 'q3', True)
+        assert self._progress(app, learner)['days'] > 1, '下次交作答按历史排回来'
+
+    def test_first_answer_is_kept_with_a_due_progress_row_when_accumulating_fails(self, app, anon_client, monkeypatch):
+        """第一次作答时累加进度就出错（两天前答的、今天补传）：作答照存，进度行照样建起来（没有进度行的词到期列表、
+        推荐都看不见，同一作答重传又只答「已存」，就永远补不上了），累计数按作答历史重建（不少算这一次）、
+        第一次和最后一次学习时间是作答时间，日程按历史排。下一题正常累加，累计数接着对"""
+        import app_phase as mod
+        from datetime import datetime
+        learner = _learner('sm2firstfail')
+
+        def broken(*_args, **_kwargs):
+            raise RuntimeError('boom')
+        monkeypatch.setattr(mod, 'accumulate_exercise_into_progress', broken)
+        self._session(anon_client, learner, 's-ff-1')
+        self._answer(anon_client, learner, 's-ff-1', 'q1', False, **_sent(hours_ago=48))
+        assert self._records(app, 's-ff-1') == 1
+        with app.app_context():
+            row = mod.UserProgress.query.filter_by(user_id=learner, word_id=self.WORD).one()
+            assert (row.total_attempts, row.correct_attempts, row.definition_attempts) == (1, 0, 1)
+            assert abs((datetime.utcnow() - row.first_studied).total_seconds() - 48 * 3600) < 60
+            assert row.first_studied == row.last_studied
+            assert (row.next_review_suggested, row.review_count) == \
+                mod.planned_review(mod.review_state(learner, self.WORD), row.next_review_suggested)
+        monkeypatch.undo()
+        self._answer(anon_client, learner, 's-ff-1', 'q2', True, **_sent(hours_ago=48))
+        progress = self._progress(app, learner)
+        assert (progress['attempts'], progress['correct']) == (2, 1), '一错一对：累计 2 次、答对 1 次'
 
     def test_second_writer_waits_for_the_first(self, app, monkeypatch):
         """先到的请求在持锁期间停顿，后到的请求必须等它提交后再读写，不能读到旧进度"""
@@ -2310,7 +3158,7 @@ class TestThesisReviewPlan:
         seen = []
         real = mod.spaced_repetition.engine.next_review_from
         monkeypatch.setattr(mod.spaced_repetition.engine, 'next_review_from',
-                            lambda *args: seen.append(args[-1]) or real(*args))
+                            lambda *args, **kw: seen.append(args[4]) or real(*args, **kw))
         _wait_until_due(learner)
         anon_client.post('/api/learning/session/start', json={
             'sessionId': 's-ft-4', 'wordId': 1, 'sessionType': 'exercise', 'moduleType': 'exercise',
@@ -2368,9 +3216,10 @@ class TestThesisReviewPlan:
         self._session(anon_client, learner, 's-pp-3')
         _, remaining, _, _ = self._plan(app, learner)
         assert not any(remaining.values()), '(前提) 已达标'
+        _wait_until_due(learner)  # 到期了（作答和已排的日程一起挪）
         with app.app_context():
             before = mod.UserProgress.query.filter_by(user_id=learner, word_id=1).one().next_review_suggested
-        self._session(anon_client, learner, 's-pp-4', answer_types={'definition'})
+        self._session(anon_client, learner, 's-pp-4', answer_types={'definition'}, due=False)
         with app.app_context():
             after = mod.UserProgress.query.filter_by(user_id=learner, word_id=1).one().next_review_suggested
         assert after == before, '只答了释义题：日程不动'
@@ -2435,14 +3284,9 @@ class TestThesisReviewPlan:
         assert count() == 3
         self._session(anon_client, learner, 's-co-4')
         assert count() == 4
-
-        def snapshot(sid):
-            with app.app_context():
-                row = mod.LearningSession.query.filter_by(session_id=sid).one()
-                return row.prior_review_count, row.prior_next_review
-        # 快照记的是每节「开始前」的值（第一次排期前），达标那一节也是
-        assert snapshot('s-co-3')[0] == 2
-        assert snapshot('s-co-4')[0] == 3
+        # 同一天再练一遍（不算数）：次数不变
+        self._session(anon_client, learner, 's-co-5', due=False)
+        assert count() == 4
 
     class _GeneratedWord:
         """程序生成题、4 条搭配的生僻词（词表导入测试按汉字找词，不能撞上）：第一节出释义、搭配三道、填词；
@@ -2495,6 +3339,12 @@ class TestThesisReviewPlan:
             with self.app.app_context():
                 return self.mod.review_state(self.learner, self.word_id)
 
+        def planned(self):
+            """按现在的全部作答历史推出的日程和次数（库里存的应当就是它）"""
+            with self.app.app_context():
+                current = self.progress()[0]
+                return self.mod.planned_review(self.mod.review_state(self.learner, self.word_id), current)
+
         def session_pk(self, session_id):
             with self.app.app_context():
                 return self.mod.LearningSession.query.filter_by(session_id=session_id).one().id
@@ -2513,7 +3363,7 @@ class TestThesisReviewPlan:
 
     def test_late_vks_level_turning_the_completing_session_into_a_partial_one_restores(self, app, anon_client):
         """节中补写 VKS 档位，让「哪一节达标」提前：本来按达标那一节排的长间隔，改判成没答满的巩固节，
-        要恢复成这节开始前的日程和次数（快照在这节第一次排期前就记下）"""
+        日程按新档位下的历史重排（不留着第六节当作达标节排的长间隔）"""
         word = self._GeneratedWord(app, anon_client, _learner('planlatevkssplit'), '夂夊', ('zhǐ', 'suī'))
         before, collocations, fill = self._sixth_session_without_a_level(word, 's-lv')
         for q in (collocations[0], collocations[1], fill):
@@ -2522,12 +3372,77 @@ class TestThesisReviewPlan:
         assert word.state()['completed'] and word.state()['last_change_session'] == sixth, '(前提) 第六节按原目标达标'
         assert word.progress()[1] == before[1] + 1 and word.progress()[0] > before[0]
         # 服务器上的档位晚到：第一节补写成 E（搭配、填词各 2 次），词在第三节就达标了
+        completed_at_sixth = word.progress()
         word.set_level('s-lv-1', 'E')
+        assert word.progress() == word.planned() != completed_at_sixth, '补写档位当时就按历史重排'
         word.answer('s-lv-6', collocations[2])
         now = word.state()
         assert now['after_completion'] > 0 and now['last_change_session'] != sixth, \
             '(前提) 第六节改判成没答满的巩固节（没有释义题）'
-        assert word.progress() == before
+        assert word.progress() == word.planned() != completed_at_sixth
+
+    def test_level_backfill_holds_the_write_lock_while_rescheduling(self, app, anon_client, monkeypatch):
+        """补写档位的 UPDATE 拿到写锁，重排完一起提交：重排期间别的请求写不进作答（不会拿旧历史排的日程盖掉新作答排的）"""
+        import sqlite3
+        import app_phase as mod
+        word = self._GeneratedWord(app, anon_client, _learner('planlevellock'), '厂广', ('chǎng', 'guǎng'))
+        word.practise('s-ll2-1')
+        word.start('s-ll2-2')
+        original = mod.reschedule_word
+        blocked = []
+
+        def reschedule(user_id, word_id, progress):
+            conn = sqlite3.connect(mod._db_path, timeout=0.2)
+            try:
+                conn.execute("INSERT INTO exercise_record (session_id, question_id, question_type, is_correct, "
+                             "question_start_time) VALUES ('s-ll2-1', 'x', 'definition', 1, '2026-12-20 00:00:00')")
+                conn.commit()
+                blocked.append(False)
+            except sqlite3.OperationalError as e:
+                blocked.append('locked' in str(e))
+            finally:
+                conn.close()
+            return original(user_id, word_id, progress)
+        monkeypatch.setattr(mod, 'reschedule_word', reschedule)
+        word.set_level('s-ll2-2', 'E')
+        assert blocked == [True]
+
+    def test_new_session_bringing_the_first_level_reschedules(self, app, anon_client):
+        """以前的几节都没有档位（按最严格的 5 次），之后新开的一节（例如重新看词页）带着 E 档：复习次数变成 2 次、
+        达标提前，建会话时就按历史重排，不等下一次作答。不合法的档位不算、开始时间不合法按服务器时间（不回 500）"""
+        import app_phase as mod
+        from datetime import datetime
+        word = self._GeneratedWord(app, anon_client, _learner('planlevelatstart'), '刁刀', ('diāo', 'dāo'))
+        for n in range(1, 4):
+            word.practise(f's-ls-{n}')
+        before = word.progress()
+        assert not word.state()['completed'], '(前提) 没有档位：三节还没达标'
+        bad = anon_client.post('/api/learning/session/start', json={
+            'sessionId': 's-ls-bad', 'wordId': word.word_id, 'sessionType': 'learning', 'moduleType': 'word',
+            'startTime': 'not a time', 'initialLevel': 'Z'}, headers=guest_headers(word.learner))
+        assert bad.status_code == 200 and bad.get_json()['success'] is True
+        with app.app_context():
+            row = mod.LearningSession.query.filter_by(session_id='s-ls-bad').one()
+            assert row.initial_level is None and abs((datetime.utcnow() - row.start_time).total_seconds()) < 60
+        assert word.progress() == before, '不合法的档位不算，日程不动'
+        anon_client.post('/api/learning/session/start', json={
+            'sessionId': 's-ls-e', 'wordId': word.word_id, 'sessionType': 'learning', 'moduleType': 'word',
+            'startTime': '2026-12-20T10:00:00Z', 'initialLevel': 'E'}, headers=guest_headers(word.learner))
+        assert word.state()['completed'], '(前提) 按 E 档已经达标'
+        assert word.progress() == word.planned() != before
+
+    def test_invalid_old_level_does_not_hide_a_later_valid_one(self, app, anon_client):
+        """以前建会话不校验档位，旧库里第一节可能存着无效值（例如 Z）：推算只认 A 到 E，后来的有效档位照样用上"""
+        import app_phase as mod
+        from sqlalchemy import text
+        word = self._GeneratedWord(app, anon_client, _learner('planinvalidlevel'), '卜匕', ('bǔ', 'bǐ'))
+        word.practise('s-il-1')
+        with app.app_context():
+            mod.db.session.execute(text("UPDATE learning_session SET initial_level = 'Z' WHERE session_id = 's-il-1'"))
+            mod.db.session.commit()
+        word.start('s-il-2')
+        word.set_level('s-il-2', 'E')
+        assert word.state()['vks_level'] == 'E'
 
     def test_late_vks_level_undoing_a_learning_phase_change_restores(self, app, anon_client):
         """节中补写 VKS 档位后词仍在学习期、这节却不再算练了哪种题型：前半段排的日程和加的次数要撤回，
@@ -2579,10 +3494,10 @@ class TestThesisReviewPlan:
         monkeypatch.setattr(mod, 'grade_exercise_answer', grade)
         word.answer('s-lr-6', fill)
         assert wrote == [1]
-        # 按 E 档，词在第三节就达标了，第六节没有释义题、没答满：恢复节前的
+        # 按 E 档，词在第三节就达标了，第六节没有释义题、没答满：不算数，日程按新档位下的历史排
         state = word.state()
         assert state['vks_level'] == 'E' and state['after_completion'] > 0 and state['last_change_session'] != sixth
-        assert word.progress() == before
+        assert word.progress() == word.planned() != mid
 
     def test_targets_follow_table_4_2(self, app, anon_client):
         # C 档：释义对 → 不复习；搭配错一道 → 6 次；填词对 → C 档 4 次

@@ -296,7 +296,9 @@ export class TimeTracker {
           confidenceLevel: exerciseData.confidenceLevel,
           attemptCount: exerciseData.attemptCount ?? 1,
           isFirstAttempt: (exerciseData.attemptCount ?? 1) === 1,
-          attemptId: exerciseData.attemptId
+          attemptId: exerciseData.attemptId,
+          // 发出这次请求时的设备时间（重传每次都是新的）：服务器用它校正设备时钟，算出真正答完的时间
+          sentAt: new Date().toISOString()
         })
       });
 

@@ -212,7 +212,7 @@ class LearningSession(db.Model):
     # 照哪条推荐开始学的（adaptive_recommendation.id）；推荐效果按它算，见
     # score_recommendation_from_session
     recommendation_id = db.Column(db.Integer)
-    # 这节练习第一次排期之前的日程和复习次数（见 schedule_review_from_session）：没让进度变化时恢复成它
+    # 以前的节前日程快照（这节没让进度变化时恢复成它）。12-20 起日程完全由作答历史推出（planned_review），两列不再读写，留着兼容旧库
     prior_next_review = db.Column(db.DateTime)
     prior_review_count = db.Column(db.Integer)
     created_at = db.Column(db.DateTime, default=datetime.utcnow)
@@ -240,6 +240,9 @@ class ExerciseRecord(db.Model):
     # 前端给每次作答起的编号，重传沿用同一个：服务器存好了、响应却丢了时，重传不再多记一条
     attempt_id = db.Column(db.String(64))
     created_at = db.Column(db.DateTime, default=datetime.utcnow)
+    # 学习者答完这道题的时间（服务器时钟，见 answered_at_value）：补传、乱序到达的作答按它排先后、算到期。
+    # 客户端没报发送时间（旧版网页、旧版 App）时为空，按 created_at（服务器收到的时间）
+    answered_at = db.Column(db.DateTime)
 
 class UserProgress(db.Model):
     __tablename__ = 'user_progress'
@@ -359,15 +362,17 @@ def get_or_create_user_progress(user_id, word_id):
         word_id=word_id,
         first_studied=datetime.utcnow(),
     )
-    db.session.add(progress)
     try:
-        db.session.flush()  # 让同一事务内后续的 UPDATE 能看到这一行
+        # 在自己的保存点里插入：撞上唯一约束只撤销这一行，不连带调用方同一事务里已经写的（例如作答本身）
+        with db.session.begin_nested():
+            db.session.add(progress)
+            db.session.flush()  # 让同一事务内后续的 UPDATE 能看到这一行
     except IntegrityError:
-        # 并发请求下另一个事务已插入同一 (user_id, word_id)，回滚后取它的行。
-        # 作答接口先 INSERT 作答再来这里，已持写锁，走不到这个分支；若走到，
-        # 回滚会连同未提交的作答一起撤掉，由调用方重新写入
-        db.session.rollback()
+        # 并发请求下另一个事务已插入同一 (user_id, word_id)：取它的行。
+        # 作答接口先 INSERT 作答再来这里，已持写锁，一般走不到这个分支
         progress = UserProgress.query.filter_by(user_id=user_id, word_id=word_id).first()
+        if progress is None:
+            raise  # 撞的不是这一行的唯一约束：不能当成建好了
     return progress
 
 
@@ -379,6 +384,8 @@ def recent_accuracy(user_id, word_id, limit=MASTERY_RECENT_ANSWERS):
     """这个学习者这个词最近 limit 道题的正确率；还没答过返回 None。
 
     同一会话里同一道题重复提交（双击、重放）只算第一次，和作答接口的 is_replay 一致。
+    「最近」按作答时间（answered_at，旧客户端没报的按服务器收到的时间）：补传到的旧错题不算最近的；
+    时间相同的按题号（同 review_state），不按到达顺序。
     调用时本次作答已 flush，算在内
     """
     rows = db.session.execute(text("""
@@ -388,7 +395,7 @@ def recent_accuracy(user_id, word_id, limit=MASTERY_RECENT_ANSWERS):
         WHERE ls.user_id = :user_id AND ls.word_id = :word_id
           AND er.id = (SELECT MIN(e2.id) FROM exercise_record e2
                        WHERE e2.session_id = er.session_id AND e2.question_id = er.question_id)
-        ORDER BY er.id DESC
+        ORDER BY COALESCE(er.answered_at, er.created_at) DESC, er.question_id DESC, er.id DESC
         LIMIT :limit
     """), {'user_id': user_id, 'word_id': word_id, 'limit': limit}).fetchall()
     if not rows:
@@ -396,7 +403,7 @@ def recent_accuracy(user_id, word_id, limit=MASTERY_RECENT_ANSWERS):
     return sum(1 for (ok,) in rows if ok) / len(rows)
 
 
-def accumulate_exercise_into_progress(user_id, word_id, question_type, is_correct):
+def accumulate_exercise_into_progress(user_id, word_id, question_type, is_correct, answered_at=None):
     """把一次练习作答累加进 user_progress 的论文特征列。
 
     连对/连错/掌握度也在这里维护：adaptive_engine 那条 UPDATE 是从
@@ -404,8 +411,6 @@ def accumulate_exercise_into_progress(user_id, word_id, question_type, is_correc
     SM-2 的连对加成与连错惩罚两条通路完全失效。
     """
     progress = get_or_create_user_progress(user_id, word_id)
-    if progress is None:
-        return None
 
     progress.total_attempts = (progress.total_attempts or 0) + 1
     if is_correct:
@@ -432,8 +437,74 @@ def accumulate_exercise_into_progress(user_id, word_id, question_type, is_correc
     if recent is not None:
         progress.mastery_level = recent
 
-    progress.last_studied = datetime.utcnow()
+    # 第一次、最后一次学习的时间：补传的旧作答（answered_at 是真正答完的时间）不把最后一次往后推，
+    # 第一次（建进度行时记的是现在）取更早的
+    moment = answered_at or datetime.utcnow()
+    if progress.last_studied is None or moment > progress.last_studied:
+        progress.last_studied = moment
+    if progress.first_studied is None or moment < progress.first_studied:
+        progress.first_studied = moment
     return progress
+
+
+def answer_streaks(outcomes):
+    """按先后排好的对错，返回现在的 (连对, 连错) 次数"""
+    correct = incorrect = 0
+    for ok in reversed(outcomes):
+        if ok and not incorrect:
+            correct += 1
+        elif not ok and not correct:
+            incorrect += 1
+        else:
+            break
+    return correct, incorrect
+
+
+def history_first_answers(user_id, word_id):
+    """这个学习者这个词每节每题第一次作答的 (作答时间, 题号, 记录 id, 题型, 对错)，按作答时间排（时间相同按题号、
+    再按记录 id）：同 recent_accuracy、review_state 的口径。一次查询，不经过 recent_accuracy、review_state，
+    它们出错时的兜底也能用"""
+    rows = (db.session.query(ExerciseRecord.session_id, ExerciseRecord.id, ExerciseRecord.question_id,
+                             ExerciseRecord.question_type, ExerciseRecord.is_correct, answer_time_column())
+            .join(LearningSession, LearningSession.session_id == ExerciseRecord.session_id)
+            .filter(LearningSession.user_id == user_id, LearningSession.word_id == word_id)
+            .order_by(ExerciseRecord.id).all())
+    seen, firsts = set(), []
+    for session_id, record_id, question_id, question_type, is_correct, answered in rows:
+        if (session_id, question_id) not in seen:
+            seen.add((session_id, question_id))
+            firsts.append((answered or datetime.min, question_id, record_id, question_type, bool(is_correct)))
+    firsts.sort(key=lambda first: first[:3])
+    return firsts
+
+
+def apply_history_streaks(progress):
+    """连对连错按作答时间重算（同 review_state 的 current_streaks）。排日程出错时用：
+    累加是按到达顺序加的，补传到的旧错题会清掉最近的连对，平常由重排纠正"""
+    firsts = history_first_answers(progress.user_id, progress.word_id)
+    if firsts:
+        progress.consecutive_correct, progress.consecutive_incorrect = answer_streaks([ok for *_, ok in firsts])
+
+
+def rebuild_progress_counters(progress):
+    """按作答历史重建进度行的累计数（每节每题只算第一次，同 accumulate_exercise_into_progress 的口径）：
+    作答次数、答对次数、各题型的次数，第一次和最后一次学习的时间，掌握度，连对连错。累加出错时用：
+    不然这次作答的累计数永远少一次（同一作答重传只答「已存」）。只用 history_first_answers 的一次查询，
+    不再经过累加时出错的那些函数"""
+    firsts = history_first_answers(progress.user_id, progress.word_id)
+    progress.total_attempts = len(firsts)
+    progress.correct_attempts = sum(1 for *_, ok in firsts if ok)
+    for question_type, (attempts_column, correct_column) in QUESTION_TYPE_PROGRESS_COLUMNS.items():
+        setattr(progress, attempts_column, sum(1 for *_, kind, _ in firsts if kind == question_type))
+        setattr(progress, correct_column, sum(1 for *_, kind, ok in firsts if kind == question_type and ok))
+    times = [answered for answered, *_ in firsts if answered != datetime.min]
+    if times:
+        progress.first_studied, progress.last_studied = min(times), max(times)
+    if firsts:
+        outcomes = [ok for *_, ok in firsts]
+        recent = outcomes[-MASTERY_RECENT_ANSWERS:]
+        progress.mastery_level = sum(recent) / len(recent)  # 同 recent_accuracy
+        progress.consecutive_correct, progress.consecutive_incorrect = answer_streaks(outcomes)
 
 
 # ---- 论文表 4.2：复习内容与次数（第四章 4.1 节「自适应规则」）----
@@ -526,6 +597,15 @@ def question_requirements(word_id):
     return {t: (min(2, n) if t == 'collocation' else 1) for t, n in counts.items()}
 
 
+# VKS 自评档位。以前建会话时不校验，旧库里可能存着别的值：推算时只认这五个，不让无效值挡住后来的有效档位
+VKS_LEVELS = ('A', 'B', 'C', 'D', 'E')
+
+
+def answer_time_column():
+    """作答时间：学习者答完的时间（answered_at，见 answered_at_value），旧客户端没报的按服务器收到的时间"""
+    return func.coalesce(ExerciseRecord.answered_at, ExerciseRecord.created_at, type_=db.DateTime)
+
+
 def prefetch_review_inputs(user_id, word_ids):
     """到期复习列表一次要算几十上百个词的 review_state：把它和 question_requirements 逐词要查的数据
     （会话与作答、最早带 VKS 档位的会话、按单字记录拼出的汉字、各题型的人工命题数，以及没有人工命题时
@@ -538,9 +618,11 @@ def prefetch_review_inputs(user_id, word_ids):
     for start in range(0, len(word_ids), 500):  # 分批，避开 SQLite 变量个数上限
         chunk = word_ids[start:start + 500]
         for word_id, *row in (
-            db.session.query(LearningSession.word_id, LearningSession.id, ExerciseRecord.question_id,
-                             ExerciseRecord.question_type, ExerciseRecord.is_correct, ExerciseRecord.created_at,
-                             ExerciseRecord.hesitation_count)
+            db.session.query(LearningSession.word_id, LearningSession.id, ExerciseRecord.id,
+                             ExerciseRecord.question_id,
+                             ExerciseRecord.question_type, ExerciseRecord.is_correct, answer_time_column(),
+                             ExerciseRecord.hesitation_count, ExerciseRecord.response_time_seconds,
+                             ExerciseRecord.confidence_level)
             .join(ExerciseRecord, ExerciseRecord.session_id == LearningSession.session_id)
             .filter(LearningSession.user_id == user_id, LearningSession.word_id.in_(chunk))
             .order_by(LearningSession.id, ExerciseRecord.id)
@@ -550,7 +632,7 @@ def prefetch_review_inputs(user_id, word_ids):
         for word_id, level in (
             db.session.query(LearningSession.word_id, LearningSession.initial_level)
             .filter(LearningSession.user_id == user_id, LearningSession.word_id.in_(chunk),
-                    LearningSession.initial_level.isnot(None))
+                    LearningSession.initial_level.in_(VKS_LEVELS))
             .order_by(LearningSession.id)
             .all()
         ):
@@ -596,9 +678,10 @@ def review_state(user_id, word_id):
       过了 LEARNING_PHASE_INTERVALS 的间隔，这节练习才算一次复习（与 schedule_review_from_session 排的日程一致）。
       没到期就另开一节练习（同一天连做几节）不减次数，免得一天把两周的复习做完。
     - 每种出得了的题型都定过次数、且都复习完，才算达标。
-    已知限制：复习日程（next_review_suggested）只在提交作答时重排。往更早的会话补交作答、
-    之后才补写 VKS 档位时，这里推出的次数会变，已排的日程要等下一节练习才跟上；
-    前端不会往旧会话补交，补写档位只会把次数调低（没有档位时按最严格的 5 次）。
+    - 会话的先后、到期没有、隔够没有，都按作答时间（answered_at：学习者真正答完的时间，见 answered_at_value；
+      旧客户端没报的按服务器收到的时间）：补传、乱序到达、补传时才建的会话都排回真正答的位置。
+    复习日程（next_review_suggested）由这里的结果推出（planned_review），交作答、补写 VKS 档位时重排。
+    已知限制：VKS 档位按会话编号取最早带档位的一节（补传时才建的会话编号靠后）。
     """
     pre = g.get('review_prefetch') if has_request_context() else None
     if pre is not None and (pre['user_id'] != user_id or word_id not in pre['words']):
@@ -607,9 +690,10 @@ def review_state(user_id, word_id):
         rows = pre['rows'].get(word_id, [])
     else:
         rows = (
-            db.session.query(LearningSession.id, ExerciseRecord.question_id,
-                             ExerciseRecord.question_type, ExerciseRecord.is_correct, ExerciseRecord.created_at,
-                             ExerciseRecord.hesitation_count)
+            db.session.query(LearningSession.id, ExerciseRecord.id, ExerciseRecord.question_id,
+                             ExerciseRecord.question_type, ExerciseRecord.is_correct, answer_time_column(),
+                             ExerciseRecord.hesitation_count, ExerciseRecord.response_time_seconds,
+                             ExerciseRecord.confidence_level)
             .join(ExerciseRecord, ExerciseRecord.session_id == LearningSession.session_id)
             .filter(LearningSession.user_id == user_id, LearningSession.word_id == word_id)
             .order_by(LearningSession.id, ExerciseRecord.id)
@@ -617,26 +701,42 @@ def review_state(user_id, word_id):
         )
     if not rows:
         return None
-    sessions = {}  # 会话 id → {题目 id: (题型, 对错)}，dict 保持插入顺序即会话先后
+    sessions = {}  # 会话 id → {题目 id: (题型, 对错)}
     hesitations = {}  # 会话 id → {题目 id: 第一次作答的改选次数}
-    answered_at = {}  # 会话 id → (第一次作答时间, 最后一次作答时间)，按服务器写入时间
-    for session_pk, question_id, question_type, is_correct, created_at, hesitation in rows:
+    times = {}  # 会话 id → 每题第一次作答的作答时间（answer_time_column）
+    details = {}  # 会话 id → 每题第一次作答的 (题型, 对错, 用时, 信心, 改选次数)；排日程用
+    # 所有会话每题第一次作答的 (作答时间, 题号, 记录 id, 会话 id, 对错)：掌握度、连对连错按作答时间算；
+    # 时间相同（旧数据、秒级截断）的按题号，不按到达顺序（同 recent_accuracy、history_first_answers）
+    firsts = []
+    for session_pk, record_id, question_id, question_type, is_correct, answered, hesitation, seconds, confidence \
+            in rows:
         answers = sessions.setdefault(session_pk, {})
+        times.setdefault(session_pk, [])
         if question_id in answers:
-            # 同一题再交（照写、重选、重传）：对错、作答时间、改选次数都按第一次。作答接口对重放不重排日程，
+            # 同一题再交（照写、重选、重传）：对错、作答时间、改选次数都按第一次（一节之内按到达顺序，
+            # 网页、App 在一节之内都按作答顺序发）。作答接口对重放不重排日程，
             # 这里要是按再交的时间算到期，会比已排的日程晚几分钟，那几分钟里开始的复习不算数
             continue
         answers[question_id] = (question_type, bool(is_correct))
         hesitations.setdefault(session_pk, {})[question_id] = hesitation
-        first, _ = answered_at.get(session_pk, (created_at, None))
-        answered_at[session_pk] = (first, created_at)
+        details.setdefault(session_pk, []).append((question_type, bool(is_correct), seconds, confidence, hesitation))
+        firsts.append((answered or datetime.min, question_id, record_id, session_pk, bool(is_correct)))
+        if answered is not None:
+            times[session_pk].append(answered)
+    # 会话 id → (第一次作答时间, 最后一次作答时间)
+    answered_at = {pk: (min(ts), max(ts)) if ts else (None, None) for pk, ts in times.items()}
+    # 会话的先后按第一次作答的作答时间排（相同时按会话编号），不按会话编号：补传时才建的会话编号靠后，
+    # 乱序到达（App 的本机队列补传、两台设备）的作答也要排回它真正答的位置。日程跟着这个先后排
+    # （见 planned_review），两处一致
+    order = sorted(sessions, key=lambda pk: (answered_at[pk][0] or datetime.min, pk))
+    sessions = {pk: sessions[pk] for pk in order}
 
     if pre is not None:
         vks_level = pre['levels'].get(word_id)
     else:
         level_row = (LearningSession.query
                      .filter(LearningSession.user_id == user_id, LearningSession.word_id == word_id,
-                             LearningSession.initial_level.isnot(None))
+                             LearningSession.initial_level.in_(VKS_LEVELS))
                      .order_by(LearningSession.id).first())
         vks_level = level_row.initial_level if level_row else None
     required = question_requirements(word_id)
@@ -656,6 +756,16 @@ def review_state(user_id, word_id):
     consolidation_level = 0
     held = 0  # 在当前台阶因吃力已经停留的次数
     last_change_session, last_change_at, last_change_struggled = None, None, False
+    # 复习次数（列表里显示）也由历史推出
+    review_count = 0
+
+    def mark_change(session_pk, last_answer, struggled):
+        nonlocal last_change_session, last_change_at, last_change_struggled
+        # 日程从这节最后一次作答排；会话时间交叉（两台设备）时不往回退到更早的变化之前
+        if last_change_at is None or (last_answer is not None and last_answer > last_change_at):
+            last_change_at = last_answer
+        last_change_session, last_change_struggled = session_pk, struggled
+
     for index, (session_pk, answers) in enumerate(sessions.items()):
         first_answer, last_answer = answered_at[session_pk]
         outcomes = [ok for _, ok in answers.values()]
@@ -678,7 +788,8 @@ def review_state(user_id, word_id):
                     consolidation_level, held = consolidation_level + 1, 0
             else:
                 continue
-            last_change_session, last_change_at, last_change_struggled = session_pk, last_answer, struggled
+            review_count += 1  # 巩固期算数的一节（没通过的也算）
+            mark_change(session_pk, last_answer, struggled)
             continue
         due_at = None
         if last_change_at is not None:
@@ -707,15 +818,41 @@ def review_state(user_id, word_id):
         if index > 0 and reviewed:
             reviews_done += 1
         if changed:
-            last_change_session, last_change_at, last_change_struggled = session_pk, last_answer, struggled
+            review_count = index + 1  # 学习期（含达标那节）：这节之前有作答的节数加一（同以前的口径）
+            mark_change(session_pk, last_answer, struggled)
         # 只看现在还出得了的题型：素材删掉的题型复习不了，剩下的次数不能挡住达标
         completed = available <= set(targets) and not any(remaining.get(t, 0) for t in available)
         if completed and not passed:
-            # 达标的那节本身没通过：按答错排到明天（见 schedule_review_from_session），档位也在底部
+            # 达标的那节本身没通过：按答错排到明天（见 planned_review），档位也在底部
             consolidation_level = CONSOLIDATION_FAILED
+
+    # 掌握度和连对连错（同 recent_accuracy、accumulate_exercise_into_progress 的口径：每节每题只算第一次）按作答时间排，
+    # 不按到达顺序：同一组作答不论按什么顺序到，结果都一样。排日程用截至最后一次变化（last_change_at）的，
+    # 之后的加练（不算数）不影响已排的日程；当前的连对连错写回进度（到期列表排序、推荐用）
+    firsts.sort(key=lambda first: first[:3])
+
+    engine_inputs = None
+    if last_change_session is not None:
+        # 截至 last_change_at；时间恰好等于它的，只算排在 X 之前（含 X）的节：之后的加练不算数，
+        # 哪怕它第一题和 X 最后一题同一时刻（旧数据秒级截断）
+        position = {pk: i for i, pk in enumerate(order)}
+        cut = position[last_change_session]
+        upto = [ok for answered, _, _, session_pk, ok in firsts
+                if last_change_at is None or answered < last_change_at
+                or (answered == last_change_at and position[session_pk] <= cut)]
+        recent = upto[-MASTERY_RECENT_ANSWERS:]
+        correct, incorrect = answer_streaks(upto)
+        engine_inputs = {
+            'mastery_level': sum(recent) / len(recent),
+            'consecutive_correct': correct,
+            'consecutive_incorrect': incorrect,
+            'result': session_exercise_result(details[last_change_session]),
+        }
 
     last_answers = list(sessions.values())[-1].values()
     return {
+        # 按作答时间排最后的一节练习（LearningSession.id）：交作答的那节不是它时，是迟到、乱序到达的作答
+        'last_session': order[-1],
         'vks_level': vks_level,
         'targets': targets,
         # 只留现在还出得了的题型
@@ -735,6 +872,12 @@ def review_state(user_id, word_id):
         'last_change_at': last_change_at,
         # 那节练习通过了、但吃力（见 session_struggled）：排期不拿「答得快」的加成，间隔有上限
         'struggled': last_change_struggled,
+        # 那节练习结束时的引擎输入（掌握度、连对连错、这节的正确率用时等），没有这节时为 None
+        'engine_inputs': engine_inputs,
+        # 现在的连对、连错次数（按作答时间）
+        'current_streaks': answer_streaks([ok for *_, ok in firsts]),
+        # 复习次数（列表里显示）：学习期 = 最后变化那节之前有作答的节数 + 1；达标以后每算数一节加一
+        'review_count': review_count,
     }
 
 
@@ -857,6 +1000,48 @@ def confidence_value(value):
     return int(number) if number is not None and 1 <= number <= 5 else None
 
 
+# 作答最多能晚多久才传上来：App 没传上的作答在本机最多留 30 天（answerOutbox.ts 的 MAX_AGE_MS），多留一天余量
+ANSWER_MAX_DELAY = timedelta(days=31)
+
+
+def parse_client_time(value):
+    """客户端报的日期时间（ISO 字符串，要有时刻）：返回 (不带时区的 UTC, 原来带没带时区)。
+    带 Z 或时区偏移的换算成 UTC，不带的当作 UTC（库里一直这么存）。不是字符串、只有日期、不合法返回 (None, None)"""
+    if not isinstance(value, str) or len(value) > 40:
+        return None, None
+    text = value.strip()
+    if len(text) < 16 or text[10] not in 'Tt ':  # 只有日期（会被当成零点）的不算
+        return None, None
+    try:
+        moment = datetime.fromisoformat(text.replace('Z', '+00:00').replace('z', '+00:00'))
+    except ValueError:
+        return None, None
+    if moment.tzinfo is None:
+        return moment, False
+    try:
+        return moment.astimezone(timezone.utc).replace(tzinfo=None), True
+    except (OverflowError, ValueError):
+        return None, None
+
+
+def client_time_value(value):
+    """客户端报的时间转成不带时区的 UTC（见 parse_client_time）；不合法返回 None"""
+    return parse_client_time(value)[0]
+
+
+def answered_at_value(end_time, sent_at, received_at):
+    """学习者答完这道题的时间，换算到服务器时钟：用设备自己的时钟量出「答完（endTime）到发出（sentAt）隔了多久」，
+    再从服务器收到的时间往回推，设备时钟快了慢了都不影响。夹在 [收到时间 − ANSWER_MAX_DELAY, 收到时间] 之间。
+    两个时间有一个不合法（旧版客户端不报 sentAt）返回 None，排先后、算到期时按服务器收到的时间"""
+    (end, end_zoned), (sent, sent_zoned) = parse_client_time(end_time), parse_client_time(sent_at)
+    if end is None or sent is None or end_zoned != sent_zoned:
+        # 一个带时区、一个不带：不知道不带的是哪个时区的钟，相减会差出整小时
+        return None
+    # 先把延迟夹到 [0, ANSWER_MAX_DELAY]，再从收到时间往回减：不会算出早于下限、晚于收到时间的值，也不会溢出
+    delay = min(max(sent - end, timedelta(0)), ANSWER_MAX_DELAY)
+    return received_at - delay
+
+
 def comparable_seconds(question_type, seconds):
     """一道题的用时折算成选择题的口径（填词题乘 FILL_WORD_TIME_SCALE）；没报、负数、不是数的返回 None"""
     number = seconds_value(seconds)
@@ -917,122 +1102,156 @@ def score_recommendation_from_session(session):
     recommendation.effectiveness_score = sum(1 for r in records if r.is_correct) / len(records)
 
 
-def schedule_review_from_session(session, progress):
-    """按这节练习到目前为止的全部作答，重排这个词的下次复习。
-
-    一次「复习」= 一节练习，不是一道题。在调用方的事务里运行、只改 progress 对象，
-    由调用方提交：读到的作答与进度和写回的日程是同一时刻的。
-    同一道题提交多次（双击、重放）只算第一次。会话先后按自增 id 排：start_time
-    来自客户端，可能带时区偏移或相同。这个词已有更新的会话作答时不动：
-    往旧会话补交的作答不能覆盖新会话排的日程。
-    """
-    newer_answered = (
-        db.session.query(LearningSession.id)
-        .join(ExerciseRecord, ExerciseRecord.session_id == LearningSession.session_id)
-        .filter(
-            LearningSession.user_id == session.user_id,
-            LearningSession.word_id == session.word_id,
-            LearningSession.id > session.id,
-        )
-        .first()
-    )
-    if newer_answered:
-        return False
-
-    records = session_first_answers(session)
-    if not records:
-        return False
-    # 这节第一次排期前记下节前的日程和次数（下面任何分支改动之前）：巩固期加练、半截节要恢复成它。
-    # 不分学习期、巩固期都记：节中补写 VKS 档位等会让「哪一节让词达标」重新推算，
-    # 本来按达标那一节排的，可能改判成巩固节而要恢复
-    if session.prior_review_count is None:
-        session.prior_next_review = progress.next_review_suggested
-        session.prior_review_count = progress.review_count or 0
-
-    def keep_session_start():
-        """这节没让进度变化：日程和次数恢复成这节开始前的（还没有日程时现在就能练）。一般本来就没动过；
-        这节中途暂时没通过时排过明天（每题都重排），节中补写 VKS 档位让前半段的变化作废时也排过，要撤回"""
-        restored = session.prior_next_review or datetime.utcnow()
-        if session.prior_next_review is None and progress.next_review_suggested is not None \
-                and progress.next_review_suggested <= datetime.utcnow():
-            restored = progress.next_review_suggested  # 已经是「现在就能练」，不用每题往后挪
-        if (progress.next_review_suggested, progress.review_count) != (restored, session.prior_review_count):
-            progress.next_review_suggested = restored
-            progress.review_count = session.prior_review_count
-            progress.updated_at = datetime.utcnow()
-        return False
-
+def session_exercise_result(answers):
+    """一节练习交给引擎的结果。answers：这节每题第一次作答的 (题型, 对错, 用时, 信心, 改选次数)"""
     def mean(values, default):
         values = [v for v in values if v is not None]
-        return sum(values) / len(values) if values else default
+        # fsum：结果和相加的先后无关（作答按到达顺序排，普通 sum 的舍入可能让平均值落在阈值两侧）
+        return math.fsum(values) / len(values) if values else default
 
-    accuracy = sum(1 for r in records if r.is_correct) / len(records)
-    exercise_result = {
+    accuracy = sum(1 for _, ok, *_ in answers if ok) / len(answers)
+    return {
         'is_correct': accuracy >= SESSION_PASS_ACCURACY,
         # 用时是前端报的：负数（设备时钟往回调过、旧数据）、不是数的当作没报，不能拿到「答得快」的加分。
         # 填词题折算成选择题的口径（见 FILL_WORD_TIME_SCALE），手写、打字不会因为天然慢被当成吃力
-        'response_time': mean([comparable_seconds(r.question_type, r.response_time_seconds) for r in records], 5.0),
+        'response_time': mean([comparable_seconds(kind, seconds) for kind, _, seconds, _, _ in answers], 5.0),
         # 质量分里的信心和改选次数照旧按全部题平均（前端的信心由改选次数推出：不改选 5，否则 max(1, 5 − 改选次数)）；
         # 「犹豫多」另由 review_state 只看选择题判断
-        'confidence': mean([confidence_value(r.confidence_level) for r in records], 3),
-        'hesitation_count': mean([hesitation_value(r.hesitation_count) for r in records], 0),
+        'confidence': mean([confidence_value(c) for *_, c, _ in answers], 3),
+        'hesitation_count': mean([hesitation_value(h) for *_, h in answers], 0),
     }
-    prior_reviews = (
-        db.session.query(func.count(func.distinct(LearningSession.session_id)))
-        .join(ExerciseRecord, ExerciseRecord.session_id == LearningSession.session_id)
-        .filter(
-            LearningSession.user_id == session.user_id,
-            LearningSession.word_id == session.word_id,
-            LearningSession.id < session.id,
-        )
-        .scalar()
-    ) or 0
 
-    # 学习期按论文表 4.2 的次数、以 LEARNING_PHASE_INTERVALS 的间隔复习；
-    # 各题型次数都复习完，转入 SM-2 的长间隔巩固
-    state = review_state(session.user_id, session.word_id)
+
+def planned_review(state, current=None):
+    """由推算结果（review_state）排下次复习，返回 (下次复习时间, 复习次数)；不读写库。
+
+    一次「复习」= 一节练习，不是一道题。日程只看推算结果：同一组作答不论按什么顺序到（补传、乱序、
+    两台设备），日程都一样，和档位推算一致。从「最后一节让进度有变化的练习」X 排，起算点是 X 最后一次作答的
+    作答时间（不早于之前的变化）：
+    - 没有 X（还没有一节让进度变化，例如第一节一种题型都没答满）：现在就能练（current 已经是过去的时间就不动，
+      免得每交一题往后挪几秒）；
+    - 学习期按论文表 4.2 的次数、以 LEARNING_PHASE_INTERVALS 的间隔复习；还有题型没做过第一次练习：现在就能练；
+    - 巩固期从 SM-2 的第 3 次复习起算（首个间隔约一周），之后每通过一节拉长一档；没通过的一节排到明天、档位回到底部
+      （同 SM-2 答错时复习次数清零），之后的通过先重学（排 RELEARNING_INTERVAL_DAYS 天），再通过从第一档重新拉长。
+      吃力的通过按本台阶排（见 review_state）。引擎用 X 那节结束时的掌握度、连对连错和 X 的作答
+    """
+    now = datetime.utcnow()
+    count = state['review_count']
+    base = state['last_change_at']
+    if state['last_change_session'] is None or base is None:
+        return (current if current is not None and current <= now else now), count
     if not state['completed']:
-        if state['last_change_session'] != session.id:
-            # 这节练习没让进度有变化（一种题型都没答满就退出，或复习还没到期）：日程不动，
-            # 免得没做完的词被推后 1–3 天。还没有日程（第一节就没答满）时现在就能接着练
-            return keep_session_start()
         if state['pending']:
-            # 还有题型没做过第一次练习（这节没做完）：现在就能接着练
-            progress.next_review_suggested = state['last_change_at'] or datetime.utcnow()
-        else:
-            days = LEARNING_PHASE_INTERVALS[min(state['reviews_done'], len(LEARNING_PHASE_INTERVALS) - 1)]
-            progress.next_review_suggested = (state['last_change_at'] or datetime.utcnow()) + timedelta(days=days)
-    else:
-        if state['last_change_session'] != session.id:
-            # 这节没让巩固期的档位有变化：还没把各种题型都答满（中途退出），或离上次不到 20 小时又练一遍。
-            # 日程不动：只答一道题就退出时，不能把这个词推后几周、从今日复习里消失。
-            # 结果不随错题的先后变（中途排过的明天要撤回）
-            return keep_session_start()
-        # 巩固期从 SM-2 的第 3 次复习起算（首个间隔约一周），之后每通过一节拉长一档；没通过的一节排到明天、
-        # 档位回到底部（同 SM-2 答错时复习次数清零），之后的通过先重学（排 RELEARNING_INTERVAL_DAYS 天），
-        # 再通过从巩固期第一档重新拉长。吃力的通过按本台阶排（见 review_state）
-        if exercise_result['is_correct'] and state['relearning']:
-            progress.next_review_suggested = datetime.utcnow() + timedelta(days=RELEARNING_INTERVAL_DAYS)
-        else:
-            progress.next_review_suggested = spaced_repetition.engine.next_review_from(
-                progress.mastery_level or 0.0,
-                2 + state['consolidation_level'],
-                progress.consecutive_correct or 0,
-                progress.consecutive_incorrect or 0,
-                {**exercise_result, 'struggled': state['struggled']},
-            )
-        # 复习次数 = 这节开始前的次数加一：没让档位变化的加练、半截节不算（它们的次数已恢复），
-        # 下一次有效复习不能把它们补算回来（按会话数算会一下跳好几）。
-        # 让词达标的那一节沿用学习期的算法（按会话数），和它前半段在学习期分支里算的一致
-        if state['after_completion'] == 0:
-            progress.review_count = prior_reviews + 1
-        else:
-            progress.review_count = session.prior_review_count + 1
+            return base, count
+        return base + timedelta(days=LEARNING_PHASE_INTERVALS[
+            min(state['reviews_done'], len(LEARNING_PHASE_INTERVALS) - 1)]), count
+    if state['relearning']:
+        return base + timedelta(days=RELEARNING_INTERVAL_DAYS), count
+    if spaced_repetition is None:
+        # 引擎没加载（线上不该出现，见 /api/stats）：排到现在（已经是过去的不动），到期列表里看得见，加载以后再交作答就排回来
+        return (current if current is not None and current <= now else now), count
+    inputs = state['engine_inputs']
+    return spaced_repetition.engine.next_review_from(
+        inputs['mastery_level'],
+        2 + state['consolidation_level'],
+        inputs['consecutive_correct'],
+        inputs['consecutive_incorrect'],
+        {**inputs['result'], 'struggled': state['struggled']},
+        base_time=base,
+    ), count
+
+
+def reschedule_word(user_id, word_id, progress):
+    """按这个词的全部作答历史重排日程（见 planned_review），只改 progress 对象，由调用方提交。
+    在调用方的事务里运行：读到的作答与写回的日程是同一时刻的。没有作答时不动，返回 False"""
+    state = review_state(user_id, word_id)
+    if state is None:
+        return False
+    next_review, count = planned_review(state, progress.next_review_suggested)
+    correct, incorrect = state['current_streaks']
+    # 先算完再一起赋值：推算出错（程序错误）时进度不会改了一半
+    if (progress.next_review_suggested, progress.review_count,
+            progress.consecutive_correct, progress.consecutive_incorrect) != (next_review, count, correct, incorrect):
+        progress.next_review_suggested, progress.review_count = next_review, count
+        # 连对连错以前按到达顺序逐题累加，补传到的旧错题会清掉最近的连对：按作答时间重算
+        progress.consecutive_correct, progress.consecutive_incorrect = correct, incorrect
         progress.updated_at = datetime.utcnow()
-        return True
-    progress.review_count = prior_reviews + 1
-    progress.updated_at = datetime.utcnow()
     return True
+
+
+def make_due_now(progress):
+    """日程排到现在（已经是过去的不动）：到期列表里看得见，下次交作答再按历史排回来。
+    排不了日程时用，不能让这个词藏在可能已经不对的以后（例如补到的错题让词回了底，日程还在一年后）"""
+    now = datetime.utcnow()
+    if progress.next_review_suggested is None or progress.next_review_suggested > now:
+        progress.next_review_suggested = now
+        progress.updated_at = now
+
+
+def reschedule_or_make_due(progress, reschedule):
+    """重排（reschedule()），在自己的保存点里算、赋值、写库；出错（程序错误、写库出错）只撤销这一段，
+    进度回到重排前，另开一个保存点把日程排到现在（make_due_now）。不连累调用方同一事务里的作答等。
+    前提：调用方在这之前已经执行过写操作（INSERT、UPDATE），外层事务已经开着。pysqlite 默认只在写语句前才 BEGIN，
+    外层事务没开时 SAVEPOINT 自己成了事务、RELEASE 就提交了（作答、补写档位、建会话三处调用都满足）"""
+    try:
+        with db.session.begin_nested():
+            result = reschedule()
+            db.session.flush()
+        return result
+    except Exception as e:
+        print(f"❌ 复习日程重排失败（{progress.user_id} 词 {progress.word_id}）: {_error_summary(e)}", file=sys.stderr)
+    try:
+        with db.session.begin_nested():
+            make_due_now(progress)
+            db.session.flush()
+    except Exception as e:
+        print(f"❌ 日程排到现在也失败（{progress.user_id} 词 {progress.word_id}）: {_error_summary(e)}", file=sys.stderr)
+    try:
+        # 连对连错不依赖排期：照样按作答时间重算（累加按到达顺序加的，补传的旧错题会清掉最近的连对）
+        with db.session.begin_nested():
+            apply_history_streaks(progress)
+            db.session.flush()
+    except Exception as e:
+        print(f"❌ 连对连错重算失败（{progress.user_id} 词 {progress.word_id}）: {_error_summary(e)}", file=sys.stderr)
+    return False
+
+
+def recover_progress(user_id, word_id):
+    """作答接口里进度累加出错时用：进度行至少要有（没有进度行的词到期列表、推荐都看不见，同一作答重传又只答「已存」），
+    累计数按作答历史重建（不然这次作答永远少算一次），日程排到现在（调用方随后再按历史重排）。
+    重建也出错时退一步，只建进度行、排到现在。各在自己的保存点里，返回进度行，建不了返回 None"""
+    try:
+        with db.session.begin_nested():
+            progress = get_or_create_user_progress(user_id, word_id)
+            rebuild_progress_counters(progress)
+            make_due_now(progress)
+            db.session.flush()
+        return progress
+    except Exception as e:
+        print(f"❌ 进度累计数重建失败（{user_id} 词 {word_id}）: {_error_summary(e)}", file=sys.stderr)
+    try:
+        with db.session.begin_nested():
+            progress = get_or_create_user_progress(user_id, word_id)
+            make_due_now(progress)
+            db.session.flush()
+        return progress
+    except Exception as e:
+        print(f"❌ 补建进度行失败（{user_id} 词 {word_id}）: {_error_summary(e)}", file=sys.stderr)
+    return None
+
+
+def reschedule_existing(user_id, word_id):
+    """这个词已经有进度行时按历史重排（VKS 档位变了等）；在调用方的事务里，由调用方提交。
+    推算出错时只把日程排到现在（reschedule_or_make_due），不连累调用方要提交的改动"""
+    progress = UserProgress.query.filter_by(user_id=user_id, word_id=word_id).first()
+    if progress is not None:
+        reschedule_or_make_due(progress, lambda: reschedule_word(user_id, word_id, progress))
+
+
+def schedule_review_from_session(session, progress):
+    """交作答以后重排这个词的日程：按全部作答历史（reschedule_word），不只看这节。
+    往旧会话补交、乱序到达的作答也照样重排（以前遇到更新的会话就跳过，档位已经回底、日程还在一年后）"""
+    return reschedule_word(session.user_id, session.word_id, progress)
 
 
 # 全局推荐引擎实例
@@ -1271,6 +1490,8 @@ def start_learning_session(current_user_id=None, **kwargs):
                     or recommendation.target_word_id != data['wordId']):
                 recommendation = None
 
+        # VKS 档位只认 A–E（同补写接口）
+        initial_level = data.get('initialLevel') if data.get('initialLevel') in VKS_LEVELS else None
         # 使用认证的用户ID
         session = LearningSession(
             session_id=data['sessionId'],
@@ -1278,8 +1499,9 @@ def start_learning_session(current_user_id=None, **kwargs):
             word_id=data['wordId'],
             session_type=data['sessionType'],
             module_type=data['moduleType'],
-            initial_level=data.get('initialLevel'),
-            start_time=datetime.fromisoformat(data['startTime'].replace('Z', '+00:00')),
+            initial_level=initial_level,
+            # 开始时间只是记录：格式不对按服务器时间，不回 500（App 补传时先重放建会话，500 会卡住后面所有作答）
+            start_time=client_time_value(data.get('startTime')) or datetime.utcnow(),
             device_type=data.get('deviceType', 'web'),
             recommendation_id=recommendation.id if recommendation else None,
         )
@@ -1297,6 +1519,10 @@ def start_learning_session(current_user_id=None, **kwargs):
                     AdaptiveRecommendation.is_accepted.is_(None),
                 ).update({'is_accepted': True, 'actual_choice': f"{data['moduleType']}:{data['wordId']}"},
                          synchronize_session=False)
+            if initial_level is not None:
+                # 这个词以前学过、练过但没有档位：新会话带进来的档位会改变复习次数（review_state 取最早带档位的一节），
+                # 日程按历史重排。同一事务（INSERT 已拿到写锁）
+                reschedule_existing(current_user_id, data['wordId'])
             db.session.commit()
         except IntegrityError:
             # 两次重试同时到达，另一次先插进去了
@@ -1376,10 +1602,15 @@ def set_session_initial_level(current_user_id=None, **kwargs):
         }), 403
 
     try:
+        # 写档位的 UPDATE 拿到写锁，重排在同一个事务里提交：中间不会插进别的作答、让这里拿旧历史排的日程盖掉它排的
         updated = LearningSession.query.filter(
             LearningSession.session_id == session.session_id,
             LearningSession.initial_level.is_(None),
         ).update({'initial_level': level, 'updated_at': datetime.utcnow()}, synchronize_session=False)
+        if updated:
+            # 档位定复习次数（论文表 4.2）：这个词已经有作答时，次数、达标的是哪一节都可能变，日程按历史重排
+            db.session.expire_all()  # 上面的批量更新没同步已加载的会话对象
+            reschedule_existing(session.user_id, session.word_id)
         db.session.commit()
     except Exception as e:
         db.session.rollback()
@@ -1467,6 +1698,8 @@ def grade_exercise_answer(word_id, question_id, user_answer):
 @app.route('/api/learning/exercise/record', methods=['POST'])
 @require_authentication(allow_url_param=True)
 def record_exercise_result(current_user_id=None, **kwargs):
+    # 服务器收到的时间（作答时间从它往回推，见 answered_at_value）：一进来就取，不含查会话、判分的耗时
+    received_at = datetime.utcnow()
     try:
         data = request.get_json(silent=True)
         if not isinstance(data, dict) or not isinstance(data.get('sessionId'), str):
@@ -1543,6 +1776,11 @@ def record_exercise_result(current_user_id=None, **kwargs):
         if data.get('isCorrect') is not is_correct:
             print(f"⚠️  前端判分与后端不一致，按后端记: {question_id!r}")
 
+        # 时间格式不对：以前在入库时抛异常、回 500，App 当成暂时失败一直重试，卡住后面所有作答。
+        # 开始时间（必填列）不对就回 400（只带 error，App 当拒收删掉）；结束时间可以为空
+        question_start = client_time_value(data.get('startTime'))
+        if question_start is None:
+            return jsonify({'success': False, 'error': 'startTime must be an ISO date-time string'}), 400
         record_fields = dict(
             attempt_id=attempt_id,
             session_id=data['sessionId'],
@@ -1553,12 +1791,15 @@ def record_exercise_result(current_user_id=None, **kwargs):
             correct_answer=correct_answer,
             is_correct=is_correct,
             confidence_level=confidence_value(data.get('confidenceLevel')),
-            question_start_time=datetime.fromisoformat(data['startTime'].replace('Z', '+00:00')),
-            question_end_time=datetime.fromisoformat(data['endTime'].replace('Z', '+00:00')),
+            question_start_time=question_start,
+            question_end_time=client_time_value(data.get('endTime')),
             response_time_seconds=seconds_value(data.get('responseTimeSeconds')),
             hesitation_count=hesitation_value(data.get('hesitationCount')),
             attempt_count=data.get('attemptCount', 1),
-            is_first_attempt=data.get('isFirstAttempt', True)
+            is_first_attempt=data.get('isFirstAttempt', True),
+            created_at=received_at,
+            # 补传、乱序到达的作答按它排先后、算到期（见 review_state）；客户端没报发送时间时为空
+            answered_at=answered_at_value(data.get('endTime'), data.get('sentAt'), received_at),
         )
         exercise = ExerciseRecord(**record_fields)
         
@@ -1574,10 +1815,9 @@ def record_exercise_result(current_user_id=None, **kwargs):
             if recorded_by_twin():
                 return already_recorded()
             raise
-        # 会话行是拿到写锁之前读的：同一节的另一道题可能就在这期间提交、记下了这节的日程快照
-        # （见 schedule_review_from_session），拿着旧值会跳过恢复，或把临时排的明天当成原日程记下
-        # 档位也一样：补写这节档位的请求可能就在这期间提交，review_state 查到这一行时拿的是这个已加载的对象
-        db.session.refresh(session, attribute_names=['prior_next_review', 'prior_review_count', 'initial_level'])
+        # 会话行是拿到写锁之前读的：补写这节档位的请求可能就在这期间提交，review_state 查到这一行时拿的是这个已加载的对象；
+        # 访客注册时数据并进正式账号（merge_guest_into_user）也可能在这期间提交，进度要记到会话现在的主人名下
+        db.session.refresh(session, attribute_names=['initial_level', 'user_id', 'word_id'])
 
         # 同一会话里这道题已经交过（双击、重放）：只留原始记录，不再累加进度、不重排日程
         is_replay = ExerciseRecord.query.filter(
@@ -1587,25 +1827,31 @@ def record_exercise_result(current_user_id=None, **kwargs):
         ).first() is not None
 
         if not is_replay:
+            # 进度累加、重排、推荐效果出错（程序错误）都不能连累作答本身：各自在保存点里做，出错只撤销那一段
+            progress = None
             try:
-                # 累加论文表 4.3 的特征列
-                progress = accumulate_exercise_into_progress(
-                    session.user_id,
-                    session.word_id,
-                    question_type,
-                    is_correct,
-                )
-                if progress is not None and spaced_repetition:
-                    schedule_review_from_session(session, progress)
-                score_recommendation_from_session(session)
+                with db.session.begin_nested():
+                    # 累加论文表 4.3 的特征列
+                    progress = accumulate_exercise_into_progress(
+                        session.user_id,
+                        session.word_id,
+                        question_type,
+                        is_correct,
+                        exercise.answered_at or received_at,
+                    )
             except Exception as e:
-                db.session.rollback()
-                print(f"⚠️  用户进度或间隔重复更新失败: {_error_summary(e)}")
+                progress = None
+                print(f"❌ 用户进度累加失败（{session.user_id} 词 {session.word_id}）: {_error_summary(e)}",
+                      file=sys.stderr)
+                progress = recover_progress(session.user_id, session.word_id)
+            if progress is not None:
+                reschedule_or_make_due(progress, lambda: schedule_review_from_session(session, progress))
+            try:
+                with db.session.begin_nested():
+                    score_recommendation_from_session(session)
+            except Exception as e:
+                print(f"⚠️  推荐效果更新失败: {_error_summary(e)}")
 
-        # 进度或调度出错（含 get_or_create_user_progress 的回滚）不能连累作答本身：
-        # 回滚撤掉了这次的进度改动，作答本身重新写入
-        if exercise not in db.session:
-            db.session.add(ExerciseRecord(**record_fields))
         try:
             db.session.commit()
         except IntegrityError:
@@ -2574,8 +2820,8 @@ def get_system_stats():
             'progressRecords': progress_stats[2] if progress_stats[2] else 0,
             'adaptiveEngine': recommendation_engine is not None,
             'spacedRepetition': spaced_repetition is not None,
-            # 学习会话表的列齐不齐（启动时补列失败为假，开会话、交作答会出错）
-            'learningSessionSchema': LEARNING_SESSION_SCHEMA_READY
+            # 学习会话表、作答表的列齐不齐（启动时补列失败为假，开会话、交作答会出错）
+            'learningSessionSchema': LEARNING_SESSION_SCHEMA_READY and EXERCISE_RECORD_SCHEMA_READY
         }
         
         return jsonify({
@@ -2631,18 +2877,22 @@ def get_simple_recommendation(user_id, context):
     }
 
 def get_simple_due_reviews(user_id, limit):
-    """简化版到期复习（当SRS不可用时）"""
+    """简化版到期复习（当SRS不可用时）。已经排了日程的按日程（学习期的日程不靠引擎也排得出来，
+    排不了的排到现在，见 planned_review），没有日程的按「三天没学」"""
     conn = get_db_connection()
     cursor = conn.cursor()
     
     try:
         cursor.execute("""
-            SELECT up.word_id, w.pinyin, up.mastery_level, up.last_studied, up.review_count
+            SELECT up.word_id, w.pinyin, up.mastery_level, up.last_studied, up.review_count,
+                   CAST(julianday('now') - julianday(COALESCE(up.next_review_suggested,
+                                                              datetime(up.last_studied, '+3 days'))) AS INTEGER)
             FROM user_progress up
             JOIN word w ON up.word_id = w.id
             WHERE up.user_id = ?
-            AND up.last_studied < datetime('now', '-3 days')
-            ORDER BY up.last_studied ASC
+            AND (datetime(up.next_review_suggested) <= datetime('now')
+                 OR (up.next_review_suggested IS NULL AND up.last_studied < datetime('now', '-3 days')))
+            ORDER BY COALESCE(up.next_review_suggested, up.last_studied) ASC
             LIMIT ?
         """, (user_id, limit))
         
@@ -2659,14 +2909,14 @@ def get_simple_due_reviews(user_id, limit):
                 hanzi_by_word[word_id] = hanzi_by_word.get(word_id, '') + character
 
         for result in results:
-            word_id, pinyin, mastery_level, last_studied, review_count = result
+            word_id, pinyin, mastery_level, last_studied, review_count, overdue = result
             mastery_level = mastery_level or 0
             reviews.append({
                 'word_id': word_id,
                 'word': hanzi_by_word.get(word_id) or pinyin,
                 'pinyin': pinyin,
                 'mastery_level': mastery_level,
-                'days_overdue': 3,
+                'days_overdue': max(0, overdue or 0),
                 'review_count': review_count or 0,
                 'priority_score': 1 - mastery_level,
                 # 前端没有 'review' 这个模块；与 adaptive_engine 的默认复习模块一致
@@ -2728,7 +2978,7 @@ def generate_dashboard_data(user_id, time_range, tz_offset_minutes=0):
                 SUM(CASE WHEN er.is_correct = 1 THEN 1 ELSE 0 END) as correct
             FROM exercise_record er
             JOIN learning_session ls ON er.session_id = ls.session_id
-            WHERE ls.user_id = ? AND er.created_at >= {date_filter}
+            WHERE ls.user_id = ? AND COALESCE(er.answered_at, er.created_at) >= {date_filter}
             GROUP BY er.question_type
         """, (user_id,))
         
@@ -2769,7 +3019,7 @@ def generate_dashboard_data(user_id, time_range, tz_offset_minutes=0):
                 AVG(CASE WHEN is_correct = 1 THEN 1.0 ELSE 0.0 END) as accuracy
             FROM exercise_record er
             JOIN learning_session ls ON er.session_id = ls.session_id
-            WHERE ls.user_id = ? AND DATE(er.created_at, ?) = DATE('now', ?)
+            WHERE ls.user_id = ? AND DATE(COALESCE(er.answered_at, er.created_at), ?) = DATE('now', ?)
         """, (user_id, local_shift, local_shift))
         
         today_exercises = cursor.fetchone()
@@ -3396,9 +3646,42 @@ def ensure_user_profile_columns(db_path=None):
 
 LEARNING_SESSION_COLUMNS = (('recommendation_id', 'INTEGER'), ('prior_next_review', 'DATETIME'),
                             ('prior_review_count', 'INTEGER'))
-# learning_session 的列齐不齐（见 ensure_learning_session_columns）：/api/stats 报出来，部署时和两个引擎一起核对。
+EXERCISE_RECORD_COLUMNS = (('attempt_id', 'VARCHAR(64)'), ('answered_at', 'DATETIME'))
+# learning_session、exercise_record 的列齐不齐（见 ensure_learning_session_columns、ensure_exercise_record_columns）：
+# /api/stats 的 learningSessionSchema 报两者都齐，部署时和两个引擎一起核对。
 # 默认不就绪：启动时前面的步骤出错、没走到复查时不能报「齐了」
 LEARNING_SESSION_SCHEMA_READY = False
+EXERCISE_RECORD_SCHEMA_READY = False
+
+
+def _ensure_columns(table, wanted, db_path=None):
+    """给旧库的 table 补齐 wanted 里的列（create_all 不会修改已存在的表），返回补完仍缺的列（表不存在、检查不了也算缺）。
+    加列失败（别的进程正持有写锁、或刚由别的进程加上）时再看一次，已经有了就接着补下一列；真没加上只记错误、
+    接着补下一列。不往上抛：启动时后面还有别的迁移，不能被它连累跳过"""
+    try:
+        conn = sqlite3.connect(db_path or _db_path, timeout=30)
+        try:
+            columns = lambda: {row[1] for row in conn.execute(f"PRAGMA table_info({table})")}
+            existing = columns()
+            for column, ddl in wanted:
+                if not existing or column in existing:
+                    continue
+                try:
+                    conn.execute(f"ALTER TABLE {table} ADD COLUMN {column} {ddl}")
+                    conn.commit()
+                    print(f"   ➕ 已为 {table} 补齐 {column} 列")
+                except sqlite3.Error as e:
+                    if column not in columns():  # 别的进程刚加上的（duplicate column）不算失败
+                        print(f"❌ {table} 补 {column} 列失败（{e}）", file=sys.stderr)
+            final = columns()
+            if not final:
+                return [f'（{table} 表不存在）']
+            return [column for column, _ in wanted if column not in final]
+        finally:
+            conn.close()
+    except sqlite3.Error as e:
+        print(f"❌ {table} 的列检查不了（{e}）", file=sys.stderr)
+        return ['?']
 
 
 def ensure_learning_session_columns(db_path=None):
@@ -3407,32 +3690,7 @@ def ensure_learning_session_columns(db_path=None):
     真没加上只记错误、接着补下一列。整个函数不往上抛：启动时后面还有别的迁移，不能被它连累跳过。
     最后复查一遍，列不齐时 LEARNING_SESSION_SCHEMA_READY 为假（/api/stats 的 learningSessionSchema）"""
     global LEARNING_SESSION_SCHEMA_READY
-    missing = []
-    try:
-        conn = sqlite3.connect(db_path or _db_path, timeout=30)
-        try:
-            columns = lambda: {row[1] for row in conn.execute("PRAGMA table_info(learning_session)")}
-            existing = columns()
-            for column, ddl in LEARNING_SESSION_COLUMNS:
-                if not existing or column in existing:
-                    continue
-                try:
-                    conn.execute(f"ALTER TABLE learning_session ADD COLUMN {column} {ddl}")
-                    conn.commit()
-                    print(f"   ➕ 已为 learning_session 补齐 {column} 列")
-                except sqlite3.Error as e:
-                    if column not in columns():  # 别的进程刚加上的（duplicate column）不算失败
-                        print(f"❌ learning_session 补 {column} 列失败（{e}）", file=sys.stderr)
-            final = columns()
-            if not final:
-                missing = ['（learning_session 表不存在）']
-            else:
-                missing = [column for column, _ in LEARNING_SESSION_COLUMNS if column not in final]
-        finally:
-            conn.close()
-    except sqlite3.Error as e:
-        print(f"❌ learning_session 的列检查不了（{e}）", file=sys.stderr)
-        missing = ['?']
+    missing = _ensure_columns('learning_session', LEARNING_SESSION_COLUMNS, db_path)
     LEARNING_SESSION_SCHEMA_READY = not missing
     if missing:
         # 写 stderr：gunicorn 的访问日志在 stdout，混在里面看不见
@@ -3473,27 +3731,56 @@ def ensure_learning_event_columns():
         conn.close()
 
 
-def ensure_exercise_record_columns():
-    """给老库的 exercise_record 补 attempt_id 列和 (session_id, attempt_id) 唯一索引。
-    没带编号的旧客户端（attempt_id 为 NULL）不受索引约束，照旧逐条记录。"""
-    conn = sqlite3.connect(_db_path)
-    cursor = conn.cursor()
+def _index_condition(sql):
+    """部分索引建表语句里 WHERE 之后的条件，规整成小写、单个空格，去掉标识符的引号和最外层括号；
+    没有或不止一个 WHERE 时返回 None"""
+    parts = re.split(r'\bwhere\b', re.sub(r'[\s"`\[\]]+', ' ', sql or '').lower())
+    if len(parts) != 2:
+        return None
+    condition = parts[1].strip()
+    while condition.startswith('(') and condition.endswith(')'):
+        condition = condition[1:-1].strip()
+    return re.sub(r'\s+', ' ', condition)
+
+
+def ensure_exercise_record_columns(db_path=None):
+    """给老库的 exercise_record 补 attempt_id、answered_at 列和 (session_id, attempt_id) 唯一索引。
+    没带编号的旧客户端（attempt_id 为 NULL）不受索引约束，照旧逐条记录。
+    列不齐时 EXERCISE_RECORD_SCHEMA_READY 为假（交作答会出错；/api/stats 的 learningSessionSchema 为假）"""
+    global EXERCISE_RECORD_SCHEMA_READY
+    missing = _ensure_columns('exercise_record', EXERCISE_RECORD_COLUMNS, db_path)
+    EXERCISE_RECORD_SCHEMA_READY = not missing
+    if missing:
+        print(f"❌ exercise_record 缺列 {missing}：交作答会出错，排除后重启后端", file=sys.stderr)
+        return
+    # 作答编号的唯一索引：没有它，现场发送和后台补传同一作答同时到达时会记两条。建不成也算没就绪
     try:
-        cursor.execute("PRAGMA table_info(exercise_record)")
-        columns = {row[1] for row in cursor.fetchall()}
-        if columns and 'attempt_id' not in columns:
-            cursor.execute("ALTER TABLE exercise_record ADD COLUMN attempt_id VARCHAR(64)")
-            print("   ➕ 已为 exercise_record 添加 attempt_id 列")
-        if columns:
-            cursor.execute("""
-                CREATE UNIQUE INDEX IF NOT EXISTS uq_exercise_record_attempt
-                ON exercise_record (session_id, attempt_id) WHERE attempt_id IS NOT NULL
-            """)
-        conn.commit()
+        conn = sqlite3.connect(db_path or _db_path, timeout=30)
+        try:
+            try:
+                conn.execute("""
+                    CREATE UNIQUE INDEX IF NOT EXISTS uq_exercise_record_attempt
+                    ON exercise_record (session_id, attempt_id) WHERE attempt_id IS NOT NULL
+                """)
+                conn.commit()
+            except sqlite3.Error as e:
+                print(f"❌ exercise_record 作答编号唯一索引没建成: {e}", file=sys.stderr)
+            # 同名的索引已经存在时 CREATE ... IF NOT EXISTS 什么都不做：核对它真的是 (session_id, attempt_id) 上、
+            # 条件是 attempt_id IS NOT NULL 的唯一部分索引（条件写错了，带编号的作答就没有唯一约束）
+            listed = {row[1]: (row[2], row[4]) for row in conn.execute("PRAGMA index_list(exercise_record)")}
+            columns = [row[2] for row in conn.execute("PRAGMA index_info(uq_exercise_record_attempt)")]
+            sql = conn.execute("SELECT sql FROM sqlite_master WHERE type = 'index' AND name = 'uq_exercise_record_attempt'"
+                               ).fetchone()
+            index_ok = (listed.get('uq_exercise_record_attempt') == (1, 1) and columns == ['session_id', 'attempt_id']
+                        and _index_condition(sql[0] if sql else None) in ('attempt_id is not null', 'attempt_id notnull'))
+        finally:
+            conn.close()
     except sqlite3.Error as e:
-        print(f"⚠️  exercise_record 作答编号迁移失败: {e}")
-    finally:
-        conn.close()
+        print(f"❌ exercise_record 的索引检查不了（{e}）", file=sys.stderr)
+        index_ok = False
+    if not index_ok:
+        EXERCISE_RECORD_SCHEMA_READY = False
+        print("❌ exercise_record 缺作答编号唯一索引（多半是库里已有重复的作答编号）：排除后重启后端", file=sys.stderr)
 
 
 def ensure_user_progress_unique_index():
@@ -3605,8 +3892,9 @@ def ensure_confusable_pair_columns():
 
 def initialize_database():
     """初始化数据库和测试数据"""
-    global LEARNING_SESSION_SCHEMA_READY
-    LEARNING_SESSION_SCHEMA_READY = False  # 由 ensure_learning_session_columns 复查后置真
+    global LEARNING_SESSION_SCHEMA_READY, EXERCISE_RECORD_SCHEMA_READY
+    # 由 ensure_learning_session_columns、ensure_exercise_record_columns 复查后置真
+    LEARNING_SESSION_SCHEMA_READY = EXERCISE_RECORD_SCHEMA_READY = False
     try:
         with app.app_context():
             db.create_all()
@@ -3631,8 +3919,8 @@ def initialize_database():
                     print("❌ 认证表结构迁移失败（见上）：注册、登录会出错", file=sys.stderr)
             except Exception as e:
                 print(f"❌ 认证表结构迁移失败: {str(e)}", file=sys.stderr)
-            if not LEARNING_SESSION_SCHEMA_READY:
-                print("❌ 数据库表结构不完整（learning_session 缺列，见上）", file=sys.stderr)
+            if not (LEARNING_SESSION_SCHEMA_READY and EXERCISE_RECORD_SCHEMA_READY):
+                print("❌ 数据库表结构不完整（learning_session 或 exercise_record 缺列，见上）", file=sys.stderr)
             elif auth_ready:
                 print("✅ 数据库表创建成功")
             

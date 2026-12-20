@@ -160,7 +160,7 @@ class AdaptiveRecommendationEngine:
                 mastery_level = mastery_level or 0
                 
                 # 计算复习优先级
-                days_overdue = (datetime.utcnow() - datetime.fromisoformat(next_review)).days
+                days_overdue = max(0, (datetime.utcnow() - datetime.fromisoformat(next_review)).days)  # 卡在到期那一秒时不是 -1
                 priority_score = (1 - mastery_level) * (1 + days_overdue * 0.1)
                 
                 return {
@@ -498,10 +498,11 @@ class AdaptiveRecommendationEngine:
     
     def next_review_from(self, mastery_level: float, review_count: int,
                          consecutive_correct: int, consecutive_incorrect: int,
-                         exercise_result: Dict) -> datetime:
+                         exercise_result: Dict, base_time: Optional[datetime] = None) -> datetime:
         """由给定的进度与本次结果算下次复习时间，不读写数据库。
 
         调用方已在自己的事务里持有进度行时用它，避免另开连接读到事务外的旧值。
+        base_time：从哪个时间起算（默认现在）；按作答历史重排时是那节练习最后一次作答的时间
         """
         # 计算质量因子（0-5）
         quality = self.calculate_quality_factor(exercise_result)
@@ -553,7 +554,7 @@ class AdaptiveRecommendationEngine:
         # 计算下次复习时间
         # UTC：到期判断用的是 SQLite 的 datetime('now')（UTC）。此前用服务器本地时间，
         # 服务器在 UTC-4，每个词都提前 4 小时到期
-        next_review = datetime.utcnow() + timedelta(days=interval_days)
+        next_review = (base_time or datetime.utcnow()) + timedelta(days=interval_days)
         return next_review
 
     def calculate_quality_factor(self, exercise_result: Dict) -> float:
@@ -815,7 +816,7 @@ class SpacedRepetitionAlgorithm:
                 consecutive_incorrect = consecutive_incorrect or 0
 
                 # 计算优先级
-                days_overdue = (datetime.utcnow() - datetime.fromisoformat(next_review)).days
+                days_overdue = max(0, (datetime.utcnow() - datetime.fromisoformat(next_review)).days)  # 卡在到期那一秒时不是 -1
                 priority = (1 - mastery_level) * (1 + days_overdue * 0.1) * (1 + consecutive_incorrect * 0.2)
 
                 hanzi = hanzi_by_word.get(word_id, '')
