@@ -346,7 +346,8 @@ export class TimeTracker {
       const response = await authenticatedFetch('/api/learning/exercise/record', {
         method: 'POST',
         expectedAuthEpoch: this.authEpoch,
-        body: JSON.stringify(record),
+        // sentAt：发出这次请求时的设备时间（重传每次都是新的），服务器用它校正设备时钟、算出真正答完的时间
+        body: JSON.stringify({ ...record, sentAt: new Date().toISOString() }),
       });
       const result = await response.json().catch(() => null);
       if (response.ok && result?.success === true) {

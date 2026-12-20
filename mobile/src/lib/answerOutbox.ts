@@ -316,7 +316,8 @@ export const flushOutbox = (
             const resp = await authenticatedFetch('/api/learning/exercise/record', {
               method: 'POST',
               expectedAuthEpoch: epoch,
-              body: JSON.stringify(item.record),
+              // sentAt：这次补传发出时的设备时间（不是当初记下的），服务器据此把补传的作答算回真正答完的时间
+              body: JSON.stringify({ ...item.record, sentAt: new Date().toISOString() }),
             });
             const result = await resp.json().catch(() => null);
             if (resp.ok && result?.success === true) noteRecordOutcome(owner, item.attemptId, 'saved');

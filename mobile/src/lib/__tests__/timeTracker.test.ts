@@ -10,6 +10,8 @@ jest.mock('../authClient', () => ({
 const mockOutcomes = new Map<string, string>();
 let mockPersisted: string[] = [];
 let mockAddFails = 0;
+// 记进本机队列的整条（检查不带 sentAt）
+let mockOutboxItems: any[] = [];
 const mockUntrusted = new Set<string>();
 jest.mock('../answerOutbox', () => ({
   addToOutbox: async (item: { attemptId: string }) => {
@@ -18,6 +20,7 @@ jest.mock('../answerOutbox', () => ({
       return false;
     }
     if (!mockPersisted.includes(item.attemptId)) mockPersisted.push(item.attemptId);
+    mockOutboxItems.push(JSON.parse(JSON.stringify(item)));
     return true;
   },
   removeFromOutbox: async (_owner: string, attemptId: string) => {
@@ -61,6 +64,7 @@ describe('TimeTracker', () => {
     mockOutcomes.clear();
     mockUntrusted.clear();
     mockPersisted = [];
+    mockOutboxItems = [];
     mockAddFails = 0;
     appStateListener = null;
     jest.spyOn(AppState, 'addEventListener').mockImplementation((_type, handler) => {
@@ -182,6 +186,61 @@ describe('TimeTracker', () => {
       isCorrect: true, startTime: new Date(), endTime: new Date(), attemptId: 'att-1',
     };
     await expect(tracker.trackExercise(answer)).resolves.toBe('rejected');
+    tracker.dispose();
+  });
+
+  it('sends sentAt (the device time of this send) next to the unchanged endTime', async () => {
+    const bodies: any[] = [];
+    mockAuthFetch.mockImplementation((path: string, init?: any) => {
+      if (path === '/api/learning/exercise/record') bodies.push(JSON.parse(String(init?.body)));
+      return Promise.resolve({ ok: true, json: async () => ({ success: true }) } as any);
+    });
+    const tracker = new TimeTracker({ userId: 'guest_test1234567890', wordId: 8, moduleType: 'exercise', sessionType: 'exercise' });
+    const endTime = new Date(Date.now() - 60_000);
+    const before = Date.now();
+    await expect(tracker.trackExercise({
+      questionId: 'q1', questionType: 'definition', questionContent: 'x', userAnswer: 'a', correctAnswer: 'a',
+      isCorrect: true, startTime: endTime, endTime, attemptId: 'att-sent',
+    })).resolves.toBe('saved');
+    expect(bodies).toHaveLength(1);
+    expect(bodies[0].endTime).toBe(endTime.toISOString());
+    // 记进本机队列的那份（下次打开补传用）不带 sentAt：补传时取那次发送的时间
+    expect(mockOutboxItems.length).toBeGreaterThan(0);
+    expect(mockOutboxItems.every(item => !('sentAt' in item.record) && item.record.endTime === endTime.toISOString()))
+      .toBe(true);
+    expect(Date.parse(bodies[0].sentAt)).toBeGreaterThanOrEqual(before);
+    expect(Date.parse(bodies[0].sentAt)).toBeLessThanOrEqual(Date.now());
+    tracker.dispose();
+  });
+
+  it('takes sentAt after a slow session start, not before it', async () => {
+    const bodies: any[] = [];
+    let finishStart: (() => void) | null = null;
+    mockAuthFetch.mockImplementation((path: string, init?: any) => {
+      if (path === '/api/learning/session/start') {
+        // 建会话很慢：等测试放行才答复
+        return new Promise(resolve => {
+          finishStart = () => resolve({ ok: true, json: async () => ({ success: true }) } as any);
+        }) as any;
+      }
+      if (path === '/api/learning/exercise/record') bodies.push(JSON.parse(String(init?.body)));
+      return Promise.resolve({ ok: true, json: async () => ({ success: true }) } as any);
+    });
+    const tracker = new TimeTracker({ userId: 'guest_test1234567890', wordId: 9, moduleType: 'exercise', sessionType: 'exercise' });
+    const endTime = new Date(Date.now() - 1_000);
+    const pending = tracker.trackExercise({
+      questionId: 'q1', questionType: 'definition', questionContent: 'x', userAnswer: 'a', correctAnswer: 'a',
+      isCorrect: true, startTime: endTime, endTime, attemptId: 'att-slow-start',
+    });
+    for (let i = 0; i < 20 && !finishStart; i += 1) await Promise.resolve();
+    expect(finishStart).not.toBeNull();
+    // 建会话花了 7 秒：sentAt 是这之后真正发出作答的时间（服务器按「答完到发出」7 秒多算答完的时间）
+    jest.setSystemTime(Date.now() + 7_000);
+    const resumedAt = Date.now();
+    finishStart!();
+    await expect(pending).resolves.toBe('saved');
+    expect(bodies).toHaveLength(1);
+    expect(Date.parse(bodies[0].sentAt)).toBe(resumedAt);
     tracker.dispose();
   });
 

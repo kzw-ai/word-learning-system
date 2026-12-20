@@ -105,6 +105,43 @@ describe('answerOutbox', () => {
     expect(stored()).toEqual([]);
   });
 
+  it('补传带上这次发送那一刻的设备时间（sentAt）：不存进本机队列，重传时取新的', async () => {
+    // 服务器用「答完（endTime）到发出（sentAt）隔了多久」推出真正答完的时间：sentAt 必须是这次真正发出的时间
+    jest.useFakeTimers({ doNotFake: ['setTimeout', 'setInterval', 'setImmediate', 'nextTick', 'queueMicrotask'] });
+    try {
+      const t0 = new Date('2026-12-20T08:00:00.000Z');
+      jest.setSystemTime(t0);
+      const queued = { ...item('a1'), record: { ...item('a1').record, endTime: '2026-12-01T08:00:00.000Z' } };
+      await addToOutbox(queued);
+      const raw = () => mockStore.get('answerOutbox:guest_a') ?? '';
+      expect(raw()).toContain('a1');
+      expect(raw()).not.toContain('sentAt');
+      let failOnce = true;
+      mockFetch.mockImplementation(async (url: string) => {
+        if (url === '/api/learning/exercise/record' && failOnce) {
+          failOnce = false;
+          return { ok: false, status: 503, json: async () => ({ success: false }) } as any;
+        }
+        return ok;
+      });
+      await flushOutbox('guest_a');
+      expect(raw()).toContain('a1');
+      expect(raw()).not.toContain('sentAt');
+      jest.setSystemTime(new Date(t0.getTime() + 5 * 60_000));
+      await flushOutbox('guest_a');
+      const bodies = mockFetch.mock.calls
+        .filter(([url]) => url === '/api/learning/exercise/record')
+        .map(([, init]) => JSON.parse(String(init?.body)));
+      expect(bodies.map(b => [b.attemptId, b.endTime])).toEqual([
+        ['a1', '2026-12-01T08:00:00.000Z'], ['a1', '2026-12-01T08:00:00.000Z'],
+      ]);
+      expect(bodies.map(b => b.sentAt)).toEqual(['2026-12-20T08:00:00.000Z', '2026-12-20T08:05:00.000Z']);
+      expect(stored()).toEqual([]);
+    } finally {
+      jest.useRealTimers();
+    }
+  });
+
   it('遇到传不上的就停：后面的不越过它', async () => {
     await addToOutbox(item('a1'));
     await addToOutbox(item('a2'));
