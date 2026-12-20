@@ -33,14 +33,16 @@ export const removeSecure = (key: string): Promise<boolean> =>
  * 本机存储偶发读写出错时再试两次（共 3 次，间隔 50、200 毫秒），都失败才抛出。
  * 用在一次出错就会让这次运行的身份判断走偏的地方（安装标记、访客 ID）：偶发一次不至于让学的内容重启后找不回
  */
-export const withStorageRetry = async <T>(op: () => Promise<T>): Promise<T> => {
+export const withStorageRetry = async <T>(op: () => Promise<T>, shouldRetry?: () => boolean): Promise<T> => {
   let lastError: unknown;
   for (let attempt = 0; attempt < 3; attempt += 1) {
+    // 调用方已经不要这次的结果了（排队的时限过了，后面的操作已经接着做了）：不再重试，免得迟到的旧写入盖掉新的
+    if (attempt > 0 && shouldRetry && !shouldRetry()) break;
     try {
       return await op();
     } catch (error) {
       lastError = error;
-      if (attempt < 2) await new Promise(resolve => setTimeout(resolve, attempt === 0 ? 50 : 200));
+      if (attempt < 2 && (!shouldRetry || shouldRetry())) await new Promise(resolve => setTimeout(resolve, attempt === 0 ? 50 : 200));
     }
   }
   throw lastError;
@@ -51,6 +53,13 @@ export const getLocal = (key: string): Promise<string | null> =>
 /** 同 getLocal，但偶发出错先重试（都失败按没有记录）。用于学习位置：读错一次就按空位置合并、写回，今天复习过的记录就没了 */
 export const getLocalWithRetry = (key: string): Promise<string | null> =>
   withStorageRetry(() => AsyncStorage.getItem(key)).catch(() => null);
+
+/**
+ * 读，偶发出错先重试，还是读不出就抛出：调用方要分清「没有」和「读不出」。用于读改写（没传上的学习位置保存）：
+ * 读不出时当作空的写回去，会把原有的冲掉
+ */
+export const readLocalOrThrow = (key: string): Promise<string | null> =>
+  withStorageRetry(() => AsyncStorage.getItem(key));
 
 export const setLocal = (key: string, value: string): Promise<void> =>
   AsyncStorage.setItem(key, value).then(() => undefined).catch(() => undefined);
@@ -63,11 +72,11 @@ export const removeLocal = (key: string): Promise<void> =>
  * 一次写失败，下次启动就可能用上已退出的凭证，或把刚登录的凭证当成待清理删掉。
  * 返回是否成功：登录时要知道这两样做没做成（没做成就保持不了登录，要告诉学习者）
  */
-export const setLocalWithRetry = (key: string, value: string): Promise<boolean> =>
-  withStorageRetry(() => AsyncStorage.setItem(key, value)).then(() => true).catch(() => false);
+export const setLocalWithRetry = (key: string, value: string, shouldRetry?: () => boolean): Promise<boolean> =>
+  withStorageRetry(() => AsyncStorage.setItem(key, value), shouldRetry).then(() => true).catch(() => false);
 
-export const removeLocalWithRetry = (key: string): Promise<boolean> =>
-  withStorageRetry(() => AsyncStorage.removeItem(key)).then(() => true).catch(() => false);
+export const removeLocalWithRetry = (key: string, shouldRetry?: () => boolean): Promise<boolean> =>
+  withStorageRetry(() => AsyncStorage.removeItem(key), shouldRetry).then(() => true).catch(() => false);
 
 /** 登录凭证的键（登录/登出/校验失效时统一读写） */
 export const AUTH_KEYS = ['session_token', 'user_id', 'username'] as const;

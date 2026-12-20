@@ -13,7 +13,7 @@ jest.mock('@react-native-async-storage/async-storage', () => ({
   removeItem: jest.fn(() => Promise.resolve()),
 }));
 
-import { buildApiUrl, setApiBaseUrl, getApiBaseUrl, resolveDefaultBase, saveLearningState } from '../apiClient';
+import { buildApiUrl, setApiBaseUrl, getApiBaseUrl, resolveDefaultBase, saveLearningState, fetchLearningState } from '../apiClient';
 import * as authHeaders from '../authHeaders';
 
 describe('buildApiUrl', () => {
@@ -87,10 +87,101 @@ describe('saveLearningState', () => {
   it('不给来历（清空学习位置）：只发位置本身', async () => {
     jest.spyOn(authHeaders, 'getAuthHeaders').mockResolvedValue({ 'X-Guest-Id': 'guest_1' });
     const fetchMock = jest.fn(async (_url: string, _init: RequestInit) => ({
-      ok: true, status: 200, json: async () => ({ success: true }),
+      ok: true, status: 200, json: async () => ({ success: true, applied: true }),
     }));
     (globalThis as any).fetch = fetchMock;
     await saveLearningState('guest_1', { wordId: null, module: null });
     expect(JSON.parse(fetchMock.mock.calls[0][1].body as string)).toEqual({ wordId: null, module: null });
+  });
+
+  it('说不清写没写入（没有 applied）：不算确认，报错（这次保存留着再发）', async () => {
+    jest.spyOn(authHeaders, 'getAuthHeaders').mockResolvedValue({ 'X-Guest-Id': 'guest_1' });
+    (globalThis as any).fetch = jest.fn(async () => ({ ok: true, status: 200, json: async () => ({ success: true }) }));
+    await expect(saveLearningState('guest_1', { wordId: 1, module: 'word' }, { recordedAt: Date.now(), clientId: 'c1', seq: 1 }))
+      .rejects.toThrow();
+  });
+
+  it('判输了却没带服务器那份：不算确认，报错（再发一次，服务器会带回它的那份）', async () => {
+    jest.spyOn(authHeaders, 'getAuthHeaders').mockResolvedValue({ 'X-Guest-Id': 'guest_1' });
+    (globalThis as any).fetch = jest.fn(async () => ({
+      ok: true, status: 200, json: async () => ({ success: true, applied: false, conflict: true, state: {} }),
+    }));
+    await expect(saveLearningState('guest_1', { wordId: 1, module: 'word' }, { recordedAt: Date.now(), clientId: 'c1', seq: 1 }))
+      .rejects.toThrow();
+  });
+
+  it('早就判过（没写入、不算判输）却没带服务器那份：同样报错，不当确认', async () => {
+    jest.spyOn(authHeaders, 'getAuthHeaders').mockResolvedValue({ 'X-Guest-Id': 'guest_1' });
+    (globalThis as any).fetch = jest.fn(async () => ({
+      ok: true, status: 200, json: async () => ({ success: true, applied: false, conflict: false, state: {} }),
+    }));
+    await expect(saveLearningState('guest_1', { wordId: 1, module: 'word' }, { recordedAt: Date.now(), clientId: 'c1', seq: 1 }))
+      .rejects.toThrow();
+  });
+
+  it('旧后端判输只回 applied:false（没有新协议的字段）：照旧当作判过了，不报错', async () => {
+    jest.spyOn(authHeaders, 'getAuthHeaders').mockResolvedValue({ 'X-Guest-Id': 'guest_1' });
+    (globalThis as any).fetch = jest.fn(async () => ({
+      ok: true, status: 200, json: async () => ({ success: true, applied: false, message: 'A newer learning position is already saved' }),
+    }));
+    await expect(saveLearningState('guest_1', { wordId: 1, module: 'word' }, { recordedAt: Date.now(), clientId: 'c1', seq: 1 }))
+      .resolves.toEqual(expect.objectContaining({ applied: false, conflict: false }));
+  });
+
+  it('拿请求头的时候身份变了（退出、换号）：根本不发出去', async () => {
+    let release!: (headers: Record<string, string>) => void;
+    const headers = new Promise<Record<string, string>>(resolve => { release = resolve; });
+    jest.spyOn(authHeaders, 'getAuthHeaders').mockImplementation(() => headers);
+    const fetchMock = jest.fn();
+    (globalThis as any).fetch = fetchMock;
+    let current = true;
+    const saving = saveLearningState('guest_1', { wordId: 1, module: 'word' }, { recordedAt: Date.now(), clientId: 'c1', seq: 1 },
+      () => current);
+    const reading = fetchLearningState('guest_1', () => current);
+    current = false; // 读凭证期间退出了
+    release({ 'X-Guest-Id': 'guest_2' });
+    await expect(saving).rejects.toThrow();
+    await expect(reading).rejects.toThrow();
+    expect(fetchMock).not.toHaveBeenCalled();
+  });
+});
+
+describe('fetchLearningState', () => {
+  afterEach(() => {
+    jest.restoreAllMocks();
+  });
+
+  it('GET 不带请求体；带回服务器此刻的时间', async () => {
+    jest.spyOn(authHeaders, 'getAuthHeaders').mockResolvedValue({ 'X-Guest-Id': 'guest_1' });
+    const fetchMock = jest.fn(async (_url: string, _init: RequestInit) => ({
+      ok: true, status: 200, json: async () => ({ success: true, data: { wordId: 3, module: null, version: 7 }, serverNow: 123 }),
+    }));
+    (globalThis as any).fetch = fetchMock;
+    const got = await fetchLearningState('guest_1', () => true);
+    expect(got).toEqual({ state: { wordId: 3, module: null, version: 7 }, serverNow: 123 });
+    expect('body' in fetchMock.mock.calls[0][1]).toBe(false);
+  });
+
+  it('没有位置对象（部署切换中、中间层出错）：不算取到，报错', async () => {
+    jest.spyOn(authHeaders, 'getAuthHeaders').mockResolvedValue({ 'X-Guest-Id': 'guest_1' });
+    for (const body of [{ success: true }, { success: true, data: [] }, { success: true, data: {} }]) {
+      (globalThis as any).fetch = jest.fn(async () => ({ ok: true, status: 200, json: async () => body }));
+      await expect(fetchLearningState('guest_1')).rejects.toThrow();
+    }
+  });
+
+  it('读凭证卡住不回来：按出错处理，不一直挂着', async () => {
+    jest.useFakeTimers();
+    try {
+      jest.spyOn(authHeaders, 'getAuthHeaders').mockReturnValue(new Promise(() => undefined));
+      (globalThis as any).fetch = jest.fn();
+      const pending = fetchLearningState('guest_1');
+      const settled = expect(pending).rejects.toThrow('timed out');
+      jest.advanceTimersByTime(10_000);
+      await settled;
+      expect((globalThis as any).fetch).not.toHaveBeenCalled();
+    } finally {
+      jest.useRealTimers();
+    }
   });
 });

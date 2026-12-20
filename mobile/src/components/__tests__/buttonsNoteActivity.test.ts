@@ -13,6 +13,10 @@ jest.mock('expo-glass-effect', () => ({
 jest.mock('@/context/LearningContext', () => ({ useLearningContext: () => ({ userId: 'guest_1' }) }));
 jest.mock('@/lib/apiClient', () => ({ fetchLearningState: jest.fn(), saveLearningState: jest.fn() }));
 jest.mock('@/lib/storage', () => ({ getLocal: jest.fn(), setLocal: jest.fn(), removeLocal: jest.fn() }));
+jest.mock('@/lib/authHeaders', () => ({
+  getActiveAuthUserId: () => 'guest_1', getAuthEpoch: () => 0, isAuthTransitioning: () => false,
+  getAuthStateSnapshot: () => ({ authEpoch: 0, transitioning: false }), subscribeAuthState: () => () => undefined,
+}));
 
 import PrimaryButton from '../PrimaryButton';
 import SecondaryButton from '../SecondaryButton';

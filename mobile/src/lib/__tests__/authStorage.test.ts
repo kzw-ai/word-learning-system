@@ -170,3 +170,27 @@ describe('fetchWithTimeout', () => {
     expect((fetchMock.mock.calls[0] as unknown[])[1]).toEqual({ signal: controller.signal });
   });
 });
+
+describe('本机存储重试：调用方已经不要这次结果时不再重试', () => {
+  it('第一次写出错时调用方已经放弃（排队时限过了）：不再用旧内容重试，也不等重试间隔', async () => {
+    jest.useFakeTimers();
+    try {
+      (AsyncStorage.setItem as jest.Mock).mockClear().mockRejectedValueOnce(new Error('io'));
+      let alive = true;
+      let result: boolean | null = null;
+      setLocalWithRetry('k', 'old', () => alive).then(ok => { result = ok; });
+      alive = false;
+      for (let i = 0; i < 10; i += 1) await Promise.resolve(); // 不推进定时器
+      expect(result).toBe(false);
+      expect(AsyncStorage.setItem).toHaveBeenCalledTimes(1);
+    } finally {
+      jest.useRealTimers();
+    }
+  });
+
+  it('调用方还在等：照常重试', async () => {
+    (AsyncStorage.removeItem as jest.Mock).mockClear().mockRejectedValueOnce(new Error('io'));
+    expect(await removeLocalWithRetry('k', () => true)).toBe(true);
+    expect(AsyncStorage.removeItem).toHaveBeenCalledTimes(2);
+  });
+});

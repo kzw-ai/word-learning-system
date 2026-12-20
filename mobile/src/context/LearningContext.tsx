@@ -3,7 +3,8 @@
 import React, { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState } from 'react';
 import { AppState, View } from 'react-native';
 import { ensureGuestId, persistUnsavedGuestId, resetGuestId } from '@/lib/guestIdentity';
-import { AUTH_CLEAR_PENDING_KEY, readSecureWithRetry, removeAuthKeys, removeLocalWithRetry, setLocalWithRetry } from '@/lib/storage';
+import { AUTH_CLEAR_PENDING_KEY, readSecureWithRetry, removeAuthKeys, setLocalWithRetry } from '@/lib/storage';
+import { clearLocalPosition } from '@/lib/learningPositionStore';
 import { prepareStoredAuth } from '@/lib/startupAuth';
 import { getDefaultApiBaseUrl, setApiBaseUrl as setApiBaseUrlOverride } from '@/lib/apiClient';
 import { authenticatedFetch, registerUnauthorizedHandler } from '@/lib/authClient';
@@ -81,7 +82,8 @@ export const LearningProvider: React.FC<React.PropsWithChildren<{}>> = ({ childr
         await setLocalWithRetry(AUTH_CLEAR_PENDING_KEY, '1');
       }
       if (options?.clearLocalUserId) {
-        await removeLocalWithRetry(`learningSession:${options.clearLocalUserId}`);
+        // 这个账号在本机的学习位置和还没传上的保存（排在学习位置的存储链上，前面没写完的不会再写回来）
+        await clearLocalPosition(options.clearLocalUserId);
       }
       const nextGuestId = options?.rotateGuest ? await resetGuestId() : await ensureGuestId();
       // 先写入最终访客身份再解除过渡态并提交 React 状态（全程无 await），
