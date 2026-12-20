@@ -18,7 +18,17 @@ import * as SecureStore from 'expo-secure-store';
 import { getAuthHeaders, setActiveAuthUserId, setInMemorySession, setStoredTokenIgnored } from '../authHeaders';
 import { fetchWithTimeout } from '../fetchWithTimeout';
 import { storedGuestId } from '../guestIdentity';
-import { readSecureWithRetry, removeAuthKeys, setSecure } from '../storage';
+import AsyncStorage from '@react-native-async-storage/async-storage';
+import {
+  AUTH_CLEAR_PENDING_KEY,
+  INSTALL_MARKER_KEY,
+  readSecureWithRetry,
+  removeAuthKeys,
+  removeLocalWithRetry,
+  setLocalWithRetry,
+  setSecure,
+  setSecureWithRetry,
+} from '../storage';
 
 describe('凭证存取的成败', () => {
   beforeEach(() => {
@@ -30,6 +40,30 @@ describe('凭证存取的成败', () => {
   it('钥匙串写不进去时 setSecure 返回 false', async () => {
     (SecureStore.setItemAsync as jest.Mock).mockRejectedValueOnce(new Error('keychain'));
     await expect(setSecure('session_token', 't')).resolves.toBe(false);
+  });
+
+  it('登录保存凭证偶发写错一次：重试写上；一直写错才返回 false', async () => {
+    (SecureStore.setItemAsync as jest.Mock).mockRejectedValueOnce(new Error('keychain busy'));
+    await expect(setSecureWithRetry('session_token', 't')).resolves.toBe(true);
+    expect(SecureStore.setItemAsync).toHaveBeenCalledTimes(2);
+    for (let i = 0; i < 3; i += 1) (SecureStore.setItemAsync as jest.Mock).mockRejectedValueOnce(new Error('locked'));
+    await expect(setSecureWithRetry('session_token', 't')).resolves.toBe(false);
+    expect(SecureStore.setItemAsync).toHaveBeenCalledTimes(5);
+  });
+
+  it('待清理记号、安装标记的写删：偶发出错重试成功返回 true，一直出错返回 false（登录时据此判断保没保持住）', async () => {
+    (AsyncStorage.removeItem as jest.Mock).mockRejectedValueOnce(new Error('busy'));
+    await expect(removeLocalWithRetry(AUTH_CLEAR_PENDING_KEY)).resolves.toBe(true);
+    expect(AsyncStorage.removeItem).toHaveBeenCalledTimes(2);
+    for (let i = 0; i < 3; i += 1) (AsyncStorage.removeItem as jest.Mock).mockRejectedValueOnce(new Error('full'));
+    await expect(removeLocalWithRetry(AUTH_CLEAR_PENDING_KEY)).resolves.toBe(false);
+    expect(AsyncStorage.removeItem).toHaveBeenCalledTimes(5);
+    (AsyncStorage.setItem as jest.Mock).mockRejectedValueOnce(new Error('busy'));
+    await expect(setLocalWithRetry(INSTALL_MARKER_KEY, '1')).resolves.toBe(true);
+    expect(AsyncStorage.setItem).toHaveBeenCalledTimes(2);
+    for (let i = 0; i < 3; i += 1) (AsyncStorage.setItem as jest.Mock).mockRejectedValueOnce(new Error('full'));
+    await expect(setLocalWithRetry(INSTALL_MARKER_KEY, '1')).resolves.toBe(false);
+    expect(AsyncStorage.setItem).toHaveBeenCalledTimes(5);
   });
 
   it('有一项删不掉时 removeAuthKeys 返回 false，其余照删', async () => {

@@ -63,6 +63,8 @@ export default function TodayReview() {
   shownCountRef.current = reviews.length;
   // 列表是哪天取到的：一直停在前台过了午夜，点新词按钮时先重取（昨天的空列表不含今天到期的）
   const loadedDayRef = useRef<string | null>(null);
+  // 上次取列表失败了（静默重取失败时列表照常显示，loadedDayRef 不动）：回前台时接着重取
+  const refreshFailedRef = useRef(false);
 
   // 请求序号：重取（回到前台、点重试）时旧请求晚到的结果不覆盖新的
   const requestSeqRef = useRef(0);
@@ -79,6 +81,7 @@ export default function TodayReview() {
         setError(null);
         setLoadedFor(null);
         setReviews([]);
+        loadedDayRef.current = null;
       }
       // 列表算哪天的按发请求这一刻：午夜前查、午夜后才回来的空列表是昨天的
       const requestedDay = todayReviewKey();
@@ -87,15 +90,20 @@ export default function TodayReview() {
       const result = await response.json();
       if (!current()) return;
       if (response.ok && result.success) {
+        refreshFailedRef.current = false;
         loadedDayRef.current = requestedDay;
         setError(null);
         setReviews(result.data);
         setLoadedFor(requestUser);
-      } else if (!quiet || shownCountRef.current === 0) {
-        // 静默重取失败、显示的是空列表：不能接着说「复习完了」（可能是昨天的），报错让学习者重试
-        setError(result.error || 'The service is unavailable');
+      } else {
+        refreshFailedRef.current = true;
+        if (!quiet || shownCountRef.current === 0) {
+          // 静默重取失败、显示的是空列表：不能接着说「复习完了」（可能是昨天的），报错让学习者重试
+          setError(result.error || 'The service is unavailable');
+        }
       }
     } catch {
+      if (current()) refreshFailedRef.current = true;
       if (current() && (!quiet || shownCountRef.current === 0)) {
         setError('Couldn’t connect. Please try again later.');
       }
@@ -108,11 +116,13 @@ export default function TodayReview() {
   };
 
   useEffect(() => {
+    refreshFailedRef.current = false;  // 上一个身份的失败不算到新身份头上
     fetchDueReviews();
   }, [userId]);
 
   // 常驻后台久了再回来：到期列表静默重取（第二天回来不能还是昨天的）
-  const refreshKey = useForegroundRefresh();
+  // 按列表是哪天取的判断：跨日后点按钮已经重新加载过，短暂切出去回来不再重取；回前台重取失败了，下次回来接着重取
+  const refreshKey = useForegroundRefresh(undefined, () => (refreshFailedRef.current ? null : loadedDayRef.current));
   useEffect(() => {
     // 还没成功取到过（首次加载还在路上或失败了）：照常加载，有转圈、失败报错；取到过才静默重取。
     // 列表是别的日子取的（过了午夜）也照常加载：昨天的列表已经过时，按今天过滤还会把昨天复习过的词放出来

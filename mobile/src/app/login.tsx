@@ -1,14 +1,14 @@
 // 源文件：pages/login.tsx（网页版）。RN 版：凭证写 SecureStore，跳转用 router.replace。
 import { router, useFocusEffect } from 'expo-router';
 import { useCallback, useEffect, useRef, useState } from 'react';
-import { KeyboardAvoidingView, Pressable, ScrollView, StyleSheet, Text, View } from 'react-native';
+import { Alert, KeyboardAvoidingView, Pressable, ScrollView, StyleSheet, Text, View } from 'react-native';
 import { FormError, FormField, FormSwitch } from '@/components/Form';
 import NavBar, { NavButton } from '@/components/NavBar';
 import PrimaryButton from '@/components/PrimaryButton';
 import Screen from '@/components/Screen';
 import { authenticatedFetch } from '@/lib/authClient';
-import { beginAuthTransition, setActiveAuthUserId, setInMemorySession, setStoredTokenIgnored } from '@/lib/authHeaders';
-import { AUTH_CLEAR_PENDING_KEY, INSTALL_MARKER_KEY, removeAuthKeys, setSecure, setLocalWithRetry, removeLocalWithRetry } from '@/lib/storage';
+import { beginAuthTransition, setActiveAuthUserId } from '@/lib/authHeaders';
+import { persistSignIn } from '@/lib/signInPersistence';
 import { markIdentityVerified } from '@/lib/answerOutbox';
 import { useLearningContext } from '@/context/LearningContext';
 import { ios, spacing, textStyle } from '@/theme';
@@ -65,41 +65,38 @@ export default function Login() {
         // 写入新账号凭证期间标记认证过渡态，防止旧访客 tracker 携带新账号 token 发送请求或期间新建错误 tracker
         const endTransition = beginAuthTransition();
         try {
-          let saved = false;
-          if (keepSignedIn) {
-            setInMemorySession(null, null);
-            saved =
-              (await setSecure('session_token', result.data.session_token)) &&
-              (await setSecure('user_id', result.data.user_id)) &&
-              (await setSecure('username', result.data.username));
-          }
-          if (saved) {
-            setStoredTokenIgnored(false);
-            await removeLocalWithRetry(AUTH_CLEAR_PENDING_KEY);
-            // 钥匙串里现在是这次登录的凭证，不是上次安装留下的：补上安装标记（启动时没能写上的话），
-            // 下次启动不会再当成新装把它删掉
-            await setLocalWithRetry(INSTALL_MARKER_KEY, '1');
-          } else {
-            // 未勾选保持 7 天登录，或钥匙串写不进去：只保留内存凭证，这次能用，冷启后退出登录。
-            // 写了一半的凭证、以前的旧凭证都删掉，免得下次启动读到旧账号或拼凑的一份；
-            // 删不掉就本次不读钥匙串（内存凭证优先，不受影响），下次启动先重删
-            if (await removeAuthKeys()) {
-              await removeLocalWithRetry(AUTH_CLEAR_PENDING_KEY);
-              // 钥匙串已经清空：同样补上安装标记
-              await setLocalWithRetry(INSTALL_MARKER_KEY, '1');
-            } else {
-              setStoredTokenIgnored(true);
-              await setLocalWithRetry(AUTH_CLEAR_PENDING_KEY, '1');
-            }
-            setInMemorySession(result.data.session_token, result.data.username);
-          }
-          if (!mountedRef.current) return;
-          setPassword('');
+          // 保存凭证（勾了保持登录时先记待清理记号、最后才撤，见 persistSignIn）；没保存住只保留内存凭证
+          const saved = await persistSignIn(result.data, keepSignedIn);
+          // 凭证已经换成这次登录的：身份切换做完，不看登录页还在不在（页面中途被关掉就停下的话，
+          // 界面还是原来的身份，请求却带着新账号的内存凭证）。只有页面上的事（清密码、提示、跳转）看页面在不在
           // 刚从服务器登录拿到的凭证：身份确认过了（补传收到 403 可以当真拒收，见 answerOutbox）
           markIdentityVerified(result.data.user_id);
           setActiveAuthUserId(result.data.user_id);
           endTransition();
           setUserId(result.data.user_id);
+          if (!mountedRef.current) return;
+          setPassword('');
+          if (keepSignedIn && !saved) {
+            // 勾了保持登录但凭证存不进本机（重试过）：这次照常能学，告诉学习者下次打开要重新登录，不悄悄变成访客。
+            // 先提示、学习者点了再跳首页：页面转场时弹的提示在 iOS 上可能被吞掉。提示开着时返回键被
+            // 提交中的拦截挡住（安卓返回键关掉提示也算看过）
+            await new Promise<void>(resolve => {
+              let done = false;
+              const finish = () => {
+                if (!done) {
+                  done = true;
+                  resolve();
+                }
+              };
+              Alert.alert(
+                'Couldn’t keep you signed in',
+                'You’re signed in for now, but this device couldn’t save your sign-in. You’ll need to sign in again the next time you open the app.',
+                [{ text: 'OK', onPress: finish }],
+                { cancelable: true, onDismiss: finish },
+              );
+            });
+            if (!mountedRef.current) return;
+          }
           router.replace('/');
         } finally {
           endTransition();

@@ -54,4 +54,55 @@ describe('createForegroundWatcher', () => {
     t = 400;
     expect(watch('active')).toBe(false);
   });
+
+  it('refreshes when midnight passed in the foreground and the trip to the background was short', () => {
+    // 23:59 停在页面上到 00:01，再切出去十秒回来：离开和回来是同一天，但屏幕上是昨天取的
+    let t = 0;
+    let day = '2026-12-19';
+    const watch = createForegroundWatcher(1000, () => t, 'active', () => day);
+    day = '2026-12-20';
+    t = 100;
+    watch('background');
+    t = 200;
+    expect(watch('active')).toBe(true);
+    watch('background');
+    t = 300;
+    expect(watch('active')).toBe(false);
+  });
+
+  it('follows the day the page says its data is from', () => {
+    // 页面跨日后自己重新加载过（今天的数）：短暂切出去回来不再重取；页面没取到过（null）就重取
+    let t = 0;
+    let day = '2026-12-19';
+    let shown: string | null = '2026-12-19';
+    const watch = createForegroundWatcher(1000, () => t, 'active', () => day, () => shown);
+    day = '2026-12-20';
+    shown = '2026-12-20';
+    watch('background');
+    t = 100;
+    expect(watch('active')).toBe(false);
+    shown = null;
+    watch('background');
+    t = 200;
+    expect(watch('active')).toBe(true);
+  });
+
+  it('retries on a short trip after a same-day refresh failed', () => {
+    // 当天取到过；离开够久回来重取失败（页面报 null）；网络恢复后短暂切出去回来要接着重取，成功后才停
+    let t = 0;
+    const day = '2026-12-20';
+    let shown: string | null = day;
+    const watch = createForegroundWatcher(1000, () => t, 'active', () => day, () => shown);
+    watch('background');
+    t = 5000;
+    expect(watch('active')).toBe(true);
+    shown = null;
+    watch('background');
+    t = 5100;
+    expect(watch('active')).toBe(true);
+    shown = day;
+    watch('background');
+    t = 5200;
+    expect(watch('active')).toBe(false);
+  });
 });

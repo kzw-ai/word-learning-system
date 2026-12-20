@@ -13,16 +13,6 @@ const probeLocal = async (key: string): Promise<string | null | undefined> => {
   }
 };
 
-/** 写成功返回 true（setLocal 吞掉了错误，这里要知道记号到底写没写上）。偶发出错先重试 */
-const trySetLocal = async (key: string, value: string): Promise<boolean> => {
-  try {
-    await withStorageRetry(() => AsyncStorage.setItem(key, value));
-    return true;
-  } catch {
-    return false;
-  }
-};
-
 /** 这次启动不用钥匙串里的凭证（不删：下次启动再判断），按访客启动 */
 const signedOutThisRun = (): 'signed-out' => {
   setStoredTokenIgnored(true);
@@ -53,7 +43,7 @@ export const prepareStoredAuth = async (): Promise<'signed-out' | 'ok'> => {
     if (guest === 'unknown') return installUnknownThisRun();
     if (guest === 'absent') {
       setStoredTokenIgnored(true);
-      const pendingSaved = await trySetLocal(AUTH_CLEAR_PENDING_KEY, '1');
+      const pendingSaved = await setLocalWithRetry(AUTH_CLEAR_PENDING_KEY, '1');
       const removed = await removeAuthKeys();
       if (removed) await removeLocalWithRetry(AUTH_CLEAR_PENDING_KEY);
       // 删掉了，或者记下了下次再删，才算处理完这次新装，再写安装标记。都没做到：下次启动还要当新装处理，
@@ -64,7 +54,7 @@ export const prepareStoredAuth = async (): Promise<'signed-out' | 'ok'> => {
         keepNewGuestIdInMemoryThisRun();
         return 'signed-out';
       }
-      await trySetLocal(INSTALL_MARKER_KEY, '1');
+      await setLocalWithRetry(INSTALL_MARKER_KEY, '1');
       return 'signed-out';
     }
     await setLocalWithRetry(INSTALL_MARKER_KEY, '1');

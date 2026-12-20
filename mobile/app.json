@@ -8,7 +8,10 @@
     "scheme": "wordlearningrn",
     "userInterfaceStyle": "light",
     "ios": {
-      "bundleIdentifier": "top.kzwbelieve.learnchinese.rn"
+      "bundleIdentifier": "top.kzwbelieve.learnchinese.rn",
+      "config": {
+        "usesNonExemptEncryption": false
+      }
     },
     "android": {
       "package": "top.kzwbelieve.learnchinese.rn",

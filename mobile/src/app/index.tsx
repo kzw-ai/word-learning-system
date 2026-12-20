@@ -80,6 +80,8 @@ export default function HomeScreen() {
   const [dueStale, setDueStale] = useState(false);
   // 到期列表是哪天取到的：一直停在前台过了午夜（没有回前台的重取），点主按钮时按「不知道今天的到期」处理
   const dueDayRef = useRef<string | null>(null);
+  // 上次取到期列表失败了：只在真正取到时清掉（发起重取时界面上的 dueFailed 会先清掉，重取还没回来时再切回前台也要接着试）
+  const dueRefreshFailedRef = useRef(false);
   const [overviewFailed, setOverviewFailed] = useState(false);
   const compact = useWindowDimensions().height < 700;
 
@@ -94,6 +96,7 @@ export default function HomeScreen() {
     setDueFailed(false);
     setDueStale(false);
     dueDayRef.current = null;
+    dueRefreshFailedRef.current = false;
     setError(false);
   }, [userId]);
 
@@ -105,7 +108,9 @@ export default function HomeScreen() {
   const isGuest = !userId || userId.startsWith('guest_');
 
   // 常驻后台久了再回来：到期数、本级进度重取（第二天回来不能还是昨天的）
-  const refreshKey = useForegroundRefresh();
+  // 按到期列表是哪天取的判断（同复习页）；到期列表或统计上次没取到，下次回来接着重取
+  const refreshKey = useForegroundRefresh(undefined, () =>
+    dueRefreshFailedRef.current || overviewFailed ? null : dueDayRef.current);
 
   // 取上次那个词的拼音和释义；到期复习和统计（本级进度、服务端已存的 HSK 等级）对每个身份都取：
   // 是不是学过的人要靠它们判断（见 returning）
@@ -130,9 +135,11 @@ export default function HomeScreen() {
           setDueStale(false);
           if (result?.success && Array.isArray(result.data)) {
             dueDayRef.current = requestedDay;
+            dueRefreshFailedRef.current = false;
             setDueFailed(false);
             setDueIds((result.data as { word_id: number }[]).map(r => r.word_id));
           } else {
+            dueRefreshFailedRef.current = true;
             setDueFailed(true);
             setDueIds(null);
           }
@@ -140,6 +147,7 @@ export default function HomeScreen() {
         .catch(() => {
           if (!alive) return;
           setDueStale(false);
+          dueRefreshFailedRef.current = true;
           setDueFailed(true);
           setDueIds(null);
         });

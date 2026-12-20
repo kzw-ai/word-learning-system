@@ -12,6 +12,7 @@ import { authenticatedFetch, sendRecommendationFeedback } from '@/lib/authClient
 import { useForegroundRefresh } from '@/hooks/useForegroundRefresh';
 import type { DashboardData, Recommendation } from '@/lib/types';
 import { formatReviewTime } from '@/lib/reviewTime';
+import { todayReviewKey } from '@/lib/reviewDay';
 import { useLearningContext } from '@/context/LearningContext';
 import { useLearningSession, useNotStudyingPage } from '@/context/LearningSessionContext';
 import { hanzi, ios, spacing, textStyle, warm } from '@/theme';
@@ -64,20 +65,42 @@ export default function LearningDashboard() {
   // 推荐是给哪个身份取到的：回前台重取时只有这个身份取到过才静默（换号和回前台挤在同一帧时，
   // 渲染里的 recommendation 还是上一个身份的）
   const recommendationForRef = useRef<string | null>(null);
+  // 推荐是哪天（本机日期）发的请求：停在看板跨过午夜、或第二天回来静默重取失败时，留着的是昨天的推荐
+  const recommendationDayRef = useRef<string | null>(null);
+  // 统计是哪天取的：「Today」的数字换了一天就不是今天的，重取时先撤掉（取不到时不能把昨天的当今天的显示）
+  const dashboardDayRef = useRef<string | null>(null);
+  // 最近一次统计请求是哪天发的：统计还在路上时拿它跟推荐比（请求在午夜前发、推荐在午夜后回来，不能算同一天）
+  const dashboardRequestDayRef = useRef<string | null>(null);
+  // 上次取统计、推荐失败了（静默重取失败时推荐照常显示）：回前台时接着重取
+  const dashboardFailedRef = useRef(false);
+  const recommendationFailedRef = useRef(false);
+  const recommendationIsCurrent = () =>
+    recommendationForRef.current === userId && recommendationDayRef.current === todayReviewKey();
 
   const fetchDashboardData = async (requestUser = userId) => {
     if (!requestUser) return;
     const seq = ++dashboardSeqRef.current;
+    const requestedDay = todayReviewKey();
+    dashboardRequestDayRef.current = requestedDay;
+    if (dashboardDayRef.current !== requestedDay) {
+      dashboardDayRef.current = null;
+      setDashboardData(null);
+    }
     try {
       // 带上本地时区偏移：「今天」的数字按用户的本地日期算（后端默认按 UTC，同网页）
       const response = await authenticatedFetch(`/api/analytics/user/${requestUser}/dashboard?tzOffset=${new Date().getTimezoneOffset()}`);
       const result = await response.json();
       if (currentUserRef.current !== requestUser || dashboardSeqRef.current !== seq) return;
       if (response.ok && result.success) {
+        dashboardFailedRef.current = false;
+        dashboardDayRef.current = requestedDay;
         setDashboardData(result.data);
+      } else {
+        dashboardFailedRef.current = true;
       }
     } catch {
       /* 看板数据取不到不阻塞推荐 */
+      if (currentUserRef.current === requestUser && dashboardSeqRef.current === seq) dashboardFailedRef.current = true;
     }
   };
 
@@ -86,8 +109,13 @@ export default function LearningDashboard() {
     if (!requestUser) return;
     const seq = ++recommendationSeqRef.current;
     const current = () => currentUserRef.current === requestUser && recommendationSeqRef.current === seq;
+    const requestedDay = todayReviewKey();
     try {
       if (!quiet) {
+        // 照常加载：先撤掉旧推荐（只有初次、重试、旧推荐不是今天的才会走这里），转圈；失败给 Reload
+        recommendationForRef.current = null;
+        recommendationDayRef.current = null;
+        setRecommendation(null);
         setLoading(true);
         setError(null);
       }
@@ -95,13 +123,17 @@ export default function LearningDashboard() {
       const result = await response.json();
       if (!current()) return;
       if (response.ok && result.success) {
+        recommendationFailedRef.current = false;
         setError(null);
         recommendationForRef.current = requestUser;
+        recommendationDayRef.current = requestedDay;
         setRecommendation(result.data);
-      } else if (!quiet) {
-        setError(result.error || 'The service is unavailable');
+      } else {
+        recommendationFailedRef.current = true;
+        if (!quiet) setError(result.error || 'The service is unavailable');
       }
     } catch {
+      if (current()) recommendationFailedRef.current = true;
       if (current() && !quiet) {
         setError('Couldn’t connect. Please try again later.');
       }
@@ -120,7 +152,13 @@ export default function LearningDashboard() {
   useEffect(() => {
     if (!userId) return;
     setDashboardData(null);
+    dashboardDayRef.current = null;
+    dashboardRequestDayRef.current = null;
     recommendationForRef.current = null;
+    recommendationDayRef.current = null;
+    // 上一个身份的失败不算到新身份头上
+    dashboardFailedRef.current = false;
+    recommendationFailedRef.current = false;
     setRecommendation(null);
     setError(null);
     fetchDashboardData(userId);
@@ -128,12 +166,20 @@ export default function LearningDashboard() {
   }, [userId]);
 
   // 常驻后台久了再回来：统计和推荐静默重取（第二天回来不能还是昨天的）
-  const refreshKey = useForegroundRefresh();
+  // 按推荐是哪天取的判断：跨日后点 Start now 已经重新加载过，短暂切出去回来不再重取一遍
+  // 统计、推荐上次有一样没取到，或者两样不是同一天的（恰好隔着午夜）：下次回来接着重取。
+  // 统计还在路上时按它发出的日期比：同一天发的就等它回来，免得短暂切出去回来把它作废、重发一遍
+  const refreshKey = useForegroundRefresh(undefined, () =>
+    recommendationFailedRef.current ||
+    dashboardFailedRef.current ||
+    (dashboardDayRef.current ?? dashboardRequestDayRef.current) !== recommendationDayRef.current
+      ? null
+      : recommendationDayRef.current);
   useEffect(() => {
     if (refreshKey === 0 || !userId) return;
     void fetchDashboardData(userId);
-    // 还没成功取到过推荐：照常加载（有转圈、失败给 Reload）；取到过才静默重取
-    void fetchRecommendation(userId, { quiet: recommendationForRef.current === userId });
+    // 还没成功取到过推荐、或推荐不是今天取的：照常加载（有转圈、失败给 Reload）；今天取到过才静默重取
+    void fetchRecommendation(userId, { quiet: recommendationIsCurrent() });
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [refreshKey]);
 
@@ -148,6 +194,11 @@ export default function LearningDashboard() {
 
   const startRecommendedLearning = () => {
     if (!recommendation?.word_id) return;
+    if (!recommendationIsCurrent()) {
+      // 推荐是昨天取的（停在看板跨过了午夜）：不开始旧的，重新取今天的统计和推荐
+      reloadAll();
+      return;
+    }
     // 新词先做 VKS 自评，入口页沿用这条推荐的词
     if (recommendation.type === 'new_learning') {
       updateSession({
