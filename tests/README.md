@@ -8,6 +8,7 @@
 | `test_api.py` | pytest 集成测试 | 核心 API、易混淆词、会话追踪、自适应推荐、认证流程、用户数据隔离 | 否（Flask test client + 临时数据库） |
 | `e2e/smoke.test.js` | E2E 冒烟测试 | 全部 19 个页面的渲染与运行时错误、老用户回访水合、首页入口与学习链路的页面跳转 | **是**（前端 :3000 + 后端 :5004） |
 | `test_time_tracking.js` | 手动脚本 | 时间追踪 API 手动验证 | 是（后端 :5004） |
+| `web/learning_position.py` | 网页浏览器回归 | 多设备学习位置：保存的来源和先后判定、失败补传、第一次读取晚到、注册并号后不写回旧位置、后台补记（17 组场景，约 3 分钟） | **是**（前端 :3100 + 后端 :5004） |
 | `mobile/run_all.sh` | 手机兼容性测试 | iOS 模拟器 Safari（小屏、大屏）+ 安卓 Chrome 同时用真实触摸走一遍学新词，发布前必做；用法见 `docs/core/测试文档.md`「手机兼容性测试」 | **是**（前端 :3100 + 后端 :5004 + 模拟器） |
 
 ---
@@ -48,6 +49,30 @@ npm run test:e2e
 E2E 测试会捕获每个页面的 JS 异常、console 错误和失败请求，任何一项
 非预期错误都会导致退出码非 0。
 
+### 网页浏览器回归（改学习位置的保存、读取、身份切换后运行）
+
+用 Python 的 playwright 驱动系统 Chrome（无头），在浏览器里拦截、扣住、改写请求，造出慢到、失败、401、
+另一台设备先写、另一个标签页换身份、页面切到后台这些情况。需要 `pip3 install playwright --user`（用系统 Chrome，不用下载浏览器）。
+
+```bash
+# 1. 后端：用数据库副本；关掉注册登录限流（一次要注册好几个账号）。不要连生产库，不要设 ALLOW_USER_ID_PARAM
+sqlite3 words_extended.db ".backup /tmp/webtests.db"
+WORDS_DB_PATH=/tmp/webtests.db DISABLE_AUTH_RATE_LIMIT=1 \
+  python3 -c "import app_phase; app_phase.app.run(host='127.0.0.1', port=5004, use_reloader=False)"
+
+# 2. 前端：一定要 build 完再 start（另一个终端）
+npm run build && npx next start -H 127.0.0.1 -p 3100
+
+# 3. 运行（第三个终端）
+python3 tests/web/learning_position.py              # 全部场景，最后一行应为 74/74 passed，退出码 0
+python3 tests/web/learning_position.py --list       # 列出场景
+python3 tests/web/learning_position.py signup 401   # 只跑名字里含 signup 或 401 的场景
+```
+
+- `WEB_BASE` — 前端地址，默认 `http://127.0.0.1:3100`
+- 每组场景用新的浏览器环境（新访客或新注册的账号），互不影响；一组出错会记一项失败，接着跑下一组
+- 公用函数（造访客、写本机位置、模拟另一台设备保存、记下保存请求）在 `web/helpers.py`，写别的浏览器回归可以直接用
+
 ---
 
 ## 📝 编写新测试
@@ -77,4 +102,4 @@ def test_your_feature(client):
 
 ---
 
-**最后更新**: 2026年7月3日
+**最后更新**: 2026年12月21日
