@@ -2,6 +2,7 @@ node_modules
 .next
 __pycache__
 *.pyc
+.venv/
 *.db
 *.log
 *.bak

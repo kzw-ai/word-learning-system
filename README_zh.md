@@ -1,386 +1,280 @@
 # 🎓 自适应对外汉语中级词汇学习系统
 
-**版本**: 2.3.0  
-**状态**: 已上线（[learnchinese.kzwbelieve.top](https://learnchinese.kzwbelieve.top)）  
-**最后更新**: 2026年10月  
+[![English](https://img.shields.io/badge/README-English-blue)](./README.md)
+[![License: MIT](https://img.shields.io/badge/License-MIT-green.svg)](./LICENSE)
+[![在线使用](https://img.shields.io/badge/在线使用-learnchinese.kzwbelieve.top-brightgreen)](https://learnchinese.kzwbelieve.top)
 
-基于硕士论文《自适应对外汉语中级词汇学习系统研究与设计》开发的智能词汇学习系统，实现了完整的自适应学习、科学复习和数据分析功能。
+面向中级汉语学习者（HSK 三、四级）的词汇学习网站，源自北京大学硕士论文《自适应对外汉语中级词汇学习系统研究与设计》。学习者按「字 → 词 → 搭配 → 例句 → 练习」学一个词，系统按论文的规则安排复习次数和间隔，并记录每道题的用时、改选次数等学习行为，供研究分析。
 
----
-
-## 📊 项目概况
-
-### 技术栈
-- **前端**: Next.js 15 + React + TypeScript + Tailwind CSS + shadcn/ui
-- **后端**: Flask + SQLAlchemy + SQLite
-- **开发环境**: Python 3.9+（生产服务器为 3.9）、Node.js 22
-
-### 核心功能
-- ✅ **VKS测试适配**: 根据词汇知识量表自动选择学习起点
-- ✅ **多模块学习**: 字符→词汇→搭配→句子的完整学习链
-- ✅ **自适应推荐**: AI驱动的个性化学习路径推荐
-- ✅ **间隔重复算法**: 基于SuperMemo-2的科学复习调度
-- ✅ **学习分析Dashboard**: 全面的数据可视化和洞察
-- ✅ **毫秒级时间追踪**: 精确的学习行为记录
-
-### 数据规模
-- **51个测试用户** | **4050个学习会话** | **15200个练习记录** | **50100个学习事件**
+- **在线使用**：<https://learnchinese.kzwbelieve.top>，手机、电脑都能用，不注册也能学。
+- **手机 App**（React Native）在 [`feat/react-native`](https://github.com/kzw-ai/word-learning-system/tree/feat/react-native) 分支的 `mobile/` 目录，还没有上架应用商店。
 
 ---
 
-## 📸 系统截图
+## 📚 学什么
+
+- **四级词 600 个**（论文的目标词）和**三级词 300 个**。第一次进来先选学三级还是四级，之后在顶栏随时可以换。
+- 每个词配有字的讲解、搭配、例句和练习题。易混淆词（如近义词）成对收录，单独做辨析练习。
+- 词、字、搭配、例句都能听发音。发音是预先合成的普通话录音，取不到录音时用浏览器朗读。
+- 词表、搭配、例句和练习题的干扰项按论文 5.3 节的流程批量制作，作者逐批审核后上线，流程见 [学习资料制作](./学习资料制作/README.md)。
+
+## 🧭 怎么学
+
+1. **VKS 自评**：学一个新词前，学习者按词汇知识量表（VKS）的五档自评，档位决定从哪一步学起，也决定之后复习几次：
+   | 档位 | 自评 | 从这一步学起 |
+   |---|---|---|
+   | A | 没见过这个词 | 字 |
+   | B | 不知道意思 | 词 |
+   | C | 知道意思，不知道和哪些词搭配 | 搭配 |
+   | D | 知道搭配，还不会用在句子里 | 例句 |
+   | E | 会用在句子里 | 直接练习 |
+2. **五步学习**：字 → 词 → 搭配 → 例句 → 练习。单字词跳过「字」这一步；左右滑动或点进度条可以切换步骤。
+3. **练习**：释义题、搭配题、填词题三种。填词题默认手写，按笔画判分；电脑上用鼠标不好写，可以改成打字。
+4. **易混淆词辨析**：目标词和它的易混淆词先分开学，两个词都学到一定程度，才开放辨析题。四级词要学完学习期；一至三级的易混淆词学过、复习过一次就算。
+5. **今日复习和学习看板**：到期的词列在今日复习里；看板显示学习进度和推荐的下一步。推荐的顺序是先复习到期的词，再学新词，新词在高、中、低频之间均衡安排。
+
+## 🔄 复习怎么排
+
+- **学习期**（论文表 4.2）：释义题、搭配题、填词题分别计次。
+  - 搭配题、填词题第一次练习就答对的，按 VKS 档位再复习：A、B 档 5 次，C 档 4 次，D 档 3 次，E 档 2 次。第一次答错的，不论档位都复习 6 次。
+  - 释义题第一次答错复习 6 次，答对不再复习。
+  - 复习间隔依次是 1、2、2、3、3、3 天。
+  - 学习期里复习时再答错，要复习的次数不变。
+- **巩固期**：学习期复习完以后，按改进的 SM-2 算法拉长间隔，第一个间隔约一周，每通过一节升一档。
+  - 没通过的排到第二天；下一次通过先进入「重学」，隔 3 天再复习一次，再通过才从巩固期第一档重新拉长。
+  - 答得吃力（答得慢、反复改选）的通过，在原档位多停留一次再升。
+- **日程完全由作答历史推出**：作答补传、乱序到达、在几台设备上交替学，算出的日程都一样。
+
+## 👤 账号与多设备
+
+- **不注册也能学**：每台设备第一次访问时生成一个随机访客 ID，学习记录记在它名下。
+- **注册后**，这台设备上的访客记录并入新账号。登录后，几台设备共享学习进度，换一台设备能接着上次学到的位置。
+- 网页和 App 里都可以删除账号。
+
+---
+
+## 📸 截图
 
 <table>
   <tr>
     <td align="center"><b>首页</b></td>
-    <td align="center"><b>学习Dashboard</b></td>
+    <td align="center"><b>学习看板</b></td>
   </tr>
   <tr>
-    <td><img src="docs/screenshots/01-homepage.png?v=4" width="400" alt="首页 - 移动端优先的欢迎界面"></td>
-    <td><img src="docs/screenshots/05-dashboard.png?v=4" width="400" alt="学习Dashboard - AI智能推荐"></td>
+    <td><img src="docs/screenshots/01-homepage.png?v=4" width="400" alt="首页"></td>
+    <td><img src="docs/screenshots/05-dashboard.png?v=4" width="400" alt="学习看板"></td>
   </tr>
   <tr>
-    <td align="center"><b>VKS词汇测试</b></td>
-    <td align="center"><b>字符学习</b></td>
+    <td align="center"><b>VKS 自评</b></td>
+    <td align="center"><b>字</b></td>
   </tr>
   <tr>
-    <td><img src="docs/screenshots/02-vks-entrance.png?v=4" width="400" alt="VKS测试 - 词汇知识量表评估"></td>
-    <td><img src="docs/screenshots/03-character-learning.png?v=4" width="400" alt="字符学习 - 汉字拆解与释义"></td>
+    <td><img src="docs/screenshots/02-vks-entrance.png?v=4" width="400" alt="VKS 自评"></td>
+    <td><img src="docs/screenshots/03-character-learning.png?v=4" width="400" alt="字的学习"></td>
   </tr>
   <tr>
-    <td align="center"><b>词汇学习</b></td>
-    <td align="center"><b>搭配学习</b></td>
+    <td align="center"><b>词</b></td>
+    <td align="center"><b>搭配</b></td>
   </tr>
   <tr>
-    <td><img src="docs/screenshots/04-word-learning.png?v=4" width="400" alt="词汇学习 - 深入理解词义与用法"></td>
-    <td><img src="docs/screenshots/04b-collocation-learning.png?v=4" width="400" alt="搭配学习 - 掌握地道词组组合"></td>
+    <td><img src="docs/screenshots/04-word-learning.png?v=4" width="400" alt="词的学习"></td>
+    <td><img src="docs/screenshots/04b-collocation-learning.png?v=4" width="400" alt="搭配学习"></td>
   </tr>
   <tr>
-    <td align="center"><b>例句学习</b></td>
-    <td align="center"><b>词汇练习</b></td>
+    <td align="center"><b>例句</b></td>
+    <td align="center"><b>练习</b></td>
   </tr>
   <tr>
-    <td><img src="docs/screenshots/04c-sentence-learning.png?v=4" width="400" alt="例句学习 - 真实语境阅读与听力"></td>
-    <td><img src="docs/screenshots/07-exercise.png?v=4" width="400" alt="词汇练习 - 带有即时反馈的互动测试"></td>
+    <td><img src="docs/screenshots/04c-sentence-learning.png?v=4" width="400" alt="例句学习"></td>
+    <td><img src="docs/screenshots/07-exercise.png?v=4" width="400" alt="练习"></td>
   </tr>
   <tr>
-    <td align="center"><b>间隔重复复习</b></td>
+    <td align="center"><b>今日复习</b></td>
     <td align="center"><b>易混淆词辨析</b></td>
   </tr>
   <tr>
-    <td><img src="docs/screenshots/06-today-review.png?v=4" width="400" alt="间隔重复复习 - 每日个性化复习任务"></td>
-    <td><img src="docs/screenshots/08-confusable.png?v=4" width="400" alt="易混淆词辨析 - 近义词对比与使用区别"></td>
+    <td><img src="docs/screenshots/06-today-review.png?v=4" width="400" alt="今日复习"></td>
+    <td><img src="docs/screenshots/08-confusable.png?v=4" width="400" alt="易混淆词辨析"></td>
   </tr>
 </table>
 
-## 🚀 快速启动
+---
 
-### 1. 环境准备
+## 🔬 研究基础
+
+- **基于语料库选词**：在 BCC 语料库（数十亿字）和自建的对外汉语教材语料库（13 本中级教材，16.5 万字）上统计词频，用 Pandas 和 SQL 处理。
+- **词频与难度**：依据 Stewart 的发现，语料库词频的对数与词的难度高度相关（r = 0.8），据此自动分级。
+- **搭配**：来自用依存句法分析和互信息筛选建成的搭配知识库，按搭配强度排序。
+- **例句**：把句中各词的难度归一化后相加作为句子复杂度，从教材语料中选复杂度最低的例句。
+- **易混淆词**：按 HSK 动态作文语料库中学习者的误用频次提取；目标词和易混淆词先分开学，避免语义聚类的干扰。
+- **「相对字本位」教学**：依据白乐桑的理论，中级阶段以词带字，讲字音、字形和高频义项。
+- **认知负荷均衡**：高、中、低频词和易混淆词均匀分到各次学习中。
+- **教学实验**：17 名 HSK 四级学习者参加的两个月教学实验（共 51 名用户），在词汇习得、搭配学习和词汇熟练度上有统计显著的提升。
+
+论文研究中用过的机器学习模型（以多项式朴素贝叶斯、高斯朴素贝叶斯为基学习器的 AdaBoost、XGBoost、投票集成）和制作素材用的 NLP 流程不在本仓库里；网站本身运行的是规则推荐引擎和 SM-2 复习排期。
+
+---
+
+## 🛠️ 技术栈
+
+| 部分 | 技术 |
+|---|---|
+| 网页前端 | Next.js 15（Pages Router）、React 18、TypeScript、Tailwind CSS、shadcn/ui；可以添加到手机主屏幕（PWA） |
+| 后端 | Flask 2、Flask-SQLAlchemy、SQLite；numpy（推荐引擎和复习排期） |
+| 手机 App | Expo 58、React Native 0.88（`feat/react-native` 分支） |
+| 部署 | Nginx、PM2、gunicorn、HTTPS |
+
+---
+
+## 🚀 本地运行
+
+需要 Python 3.11 或 3.12、Node.js 22（CI 用的就是这几个版本）。
+
 ```bash
-# 激活conda环境
-conda activate zhipu
+git clone https://github.com/kzw-ai/word-learning-system.git
+cd word-learning-system
 
-# 安装后端依赖（requirements-dev.txt 额外包含测试用的 pytest 与 numpy）
-pip install -r requirements-dev.txt
-
-# 安装前端依赖
+python3 -m venv .venv && source .venv/bin/activate
+pip install -r requirements-dev.txt   # 后端依赖，外加测试用的 pytest
 npm install
 ```
 
-### 2. 启动服务
+### 准备学习素材
 
-#### 方法一：一键启动（推荐）
-```bash
-# 同时启动后端（5004）与前端开发服务器（3000）
-./start_system.sh
-```
+仓库里带着论文教学实验用的素材（`data/learning_materials/`，约 60 个词）。三级、四级词的批次素材和发音录音不在仓库里，所以本地只有这批词，也没有易混淆词辨析；完整内容请用[线上网站](https://learnchinese.kzwbelieve.top)。
 
-#### 方法二：分别启动
 ```bash
-# 启动后端（端口5004）。ALLOW_USER_ID_PARAM=1 让右下角的 UserSwitcher 能切换
-# 测试用户，只用于本地开发——生产环境绝不能设置
+# 1. 先启动一次后端，建好数据库 words_extended.db；看到 Running on http://127.0.0.1:5004 后按 Ctrl-C
 ALLOW_USER_ID_PARAM=1 python3 app_phase.py
 
-# 启动前端服务（端口3000）
-npm run dev
+# 2. 导入论文素材
+python3 scripts/import_learning_materials.py
 ```
 
-### 3. 访问系统
-打开浏览器访问：http://localhost:3000
+导入以后再启动后端，它会同步论文练习题、修正素材里的已知问题。
 
----
-
-## 🎯 功能导览
-
-### 推荐体验路径
-
-1. **系统状态检查** → http://localhost:3000/system-status
-   - 检查所有服务是否正常运行
-   - 了解系统架构和功能概览
-
-2. **第二阶段功能演示** → http://localhost:3000/phase-demo
-   - 查看自适应推荐引擎演示
-   - 测试API功能
-   - 了解技术特性
-
-3. **学习分析Dashboard** → http://localhost:3000/learning-dashboard
-   - 体验完整的学习数据可视化
-   - 查看智能推荐结果
-   - 了解学习效果分析
-
-4. **开始学习** → http://localhost:3000/word-learning-entrance
-   - VKS测试引导的学习入口
-   - 体验个性化学习路径
-   - 完整的学习+练习+复习流程
-
-### 核心页面
-
-| 页面 | 路径 | 功能 |
-|------|------|------|
-| 首页 | `/` | 欢迎页面，开始学习入口 |
-| VKS测试入口 | `/word-learning-entrance` | 词汇知识量表测试 |
-| 字符学习 | `/character-learning` | 汉字学习模块 |
-| 词汇学习 | `/word-learning` | 词汇释义学习 |
-| 搭配学习 | `/collocation-learning` | 词汇搭配学习 |
-| 例句学习 | `/sentence-learning` | 例句用法学习 |
-| 练习页面 | `/exercise` | 三种题型练习 |
-| 学习Dashboard | `/learning-dashboard` | 学习数据分析 ⭐ |
-| 第二阶段演示 | `/phase-demo` | 功能演示页面 ⭐ |
-| 系统状态 | `/system-status` | 系统健康检查 |
-
----
-
-## 👤 用户管理
-
-### 用户切换
-- 页面右下角有「学习控制台」浮层
-- 支持在测试账号间快速切换（如 `test_user_001`）
-- 可输入自定义用户ID
-- 点击"刷新"按钮同步数据库最新用户列表
-
-### 环境配置
-- 运行时可修改 API Base URL
-- 长期固定可创建 `.env.local`:
-  ```bash
-  NEXT_PUBLIC_API_BASE_URL=http://localhost:5004
-  ```
-
-### 数据隔离
-- 每个用户独立的学习进度
-- localStorage命名空间：`learningSession:<userId>`
-- 支持"清除当前会话数据"快速重置
-
----
-
-## 🔧 API接口
-
-### 服务端口
-- **3000** - Next.js 前端服务
-- **5004** - 第二阶段 API（主要使用）⭐
-- **5002** - 第一阶段扩展 API
-- **5001** - 原始 API
-
-### 核心API端点
+### 启动
 
 ```bash
-# 系统统计
-curl http://localhost:5004/api/stats
-
-# 智能推荐
-curl http://localhost:5004/api/adaptive/recommendation/test_user_001
-
-# 学习Dashboard数据
-curl http://localhost:5004/api/analytics/user/test_user_001/dashboard
-
-# 到期复习列表
-curl http://localhost:5004/api/review/user/test_user_001/due
-
-# 用户列表
-curl http://localhost:5004/api/users
+./start_system.sh   # 后端（5004）和前端开发服务器（3000）一起启动
 ```
+
+或者分开启动：
+
+```bash
+ALLOW_USER_ID_PARAM=1 python3 app_phase.py   # 后端，端口 5004
+npm run dev                                  # 前端，端口 3000，/api 请求自动转给 5004
+```
+
+然后打开 <http://localhost:3000>。
+
+- `ALLOW_USER_ID_PARAM=1` 让右下角的测试用户切换器（只在开发模式显示）可以换用户。**只用于本地，线上绝不能设置**：设了以后，任何人在请求里填上别人的 `user_id`，就能读写对方的数据。
+- 手写题要用汉字笔画数据。开发模式下先运行一次 `node scripts/copy_hanzi_data.js`（`npm run build` 会自动运行），不然手写题会改成打字。
+
+### 测试
+
+```bash
+npm test           # 后端 pytest，用临时数据库，不用启动服务
+npx tsc --noEmit   # 前端类型检查
+```
+
+端到端测试和多设备学习位置的浏览器回归，见 [tests/README.md](./tests/README.md)。
+
+---
+
+## 🗺️ 页面
+
+| 页面 | 路径 | 说明 |
+|---|---|---|
+| 首页 | `/` | 第一次来先选学三级还是四级，之后从这里继续学 |
+| VKS 自评 | `/word-learning-entrance` | 学新词前自评，决定从哪一步学起 |
+| 字 | `/character-learning` | 词里每个字的读音和意思 |
+| 词 | `/word-learning` | 释义和用法 |
+| 搭配 | `/collocation-learning` | 常见搭配 |
+| 例句 | `/sentence-learning` | 例句 |
+| 练习 | `/exercise` | 释义题、搭配题、填词题 |
+| 易混淆词辨析 | `/confusable-words` | 从练习页进入 |
+| 今日复习 | `/today-review` | 到期要复习的词 |
+| 学习看板 | `/learning-dashboard` | 学习进度和推荐的下一步 |
+| 登录、注册 | `/login`、`/register` | 登录页里也可以删除账号 |
+| 隐私政策 | `/privacy` | |
+
+开发和演示用的页面：`/system-status`（服务状态）、`/learning-stats`（全站数据概览）、`/phase-demo`（推荐引擎演示）、`/time-tracking-demo`（学习时间追踪演示）。
+
+---
+
+## 🔌 接口
+
+身份只认两种凭证：登录后的 session token（请求头 `X-Session-Token` 或 cookie），或者访客 ID（cookie `guest_id` 或请求头 `X-Guest-Id`）。路径里的 `{user_id}` 必须是当前身份自己的，否则返回 403。
+
+```text
+GET  /api/stats                                   # 词数、用户数，推荐引擎和复习算法是否启用
+POST /api/auth/register  /api/auth/login  /api/auth/logout
+GET  /api/auth/me
+POST /api/auth/account/delete                     # 删除账号
+
+GET  /api/adaptive/recommendation/{user_id}       # 下一步学什么
+GET  /api/review/user/{user_id}/due               # 到期复习
+GET  /api/analytics/user/{user_id}/dashboard      # 看板数据
+GET  /api/users/{user_id}/learning-state          # 学习位置（多设备）
+PUT  /api/users/{user_id}/learning-state
+
+POST /api/learning/session/start                  # 学习会话
+POST /api/learning/session/end
+POST /api/learning/exercise/record                # 练习作答
+POST /api/learning/events/batch                   # 学习行为事件
+GET  /api/confusable/pair/{pair_id}               # 易混淆词对
+```
+
+`/api/users`（列出全部用户）只在设置了 `ALLOW_USER_ID_PARAM` 时可用，线上返回 404。
 
 ---
 
 ## 📂 项目结构
 
-```
-📂 前端文件
-├── pages/                          # Next.js页面
-│   ├── index.tsx                  # 首页
-│   ├── word-learning-entrance.tsx # VKS测试入口
-│   ├── learning-dashboard.tsx     # 学习分析Dashboard ⭐
-│   ├── phase-demo.tsx           # 第二阶段功能演示 ⭐
-│   └── exercise.tsx              # 练习页面
-├── components/ui/                 # UI组件库（shadcn）
-├── src/
-│   ├── context/                  # React Context
-│   ├── hooks/                    # 自定义Hooks
-│   └── lib/                      # 工具函数
-
-📂 后端文件
-├── app_phase.py                  # 第二阶段API服务 ⭐
-├── adaptive_engine.py             # 自适应推荐引擎
-├── scripts/simple_test_data.py   # 测试数据生成器
-├── scripts/import_learning_materials.py  # 论文学习素材导入
-└── scripts/clean_materials.py    # 已入库素材的修复（后端启动时自动运行）
-
-📂 数据库
-├── words_extended.db              # 扩展数据库（包含测试数据）⭐
-└── words.db                       # 原始数据库
-
-📂 文档
-├── README.md                      # 本文档
-├── 项目总结.md                    # 完成总结
-├── 开发文档.md                    # 开发规范和方案
-├── 测试文档.md                    # 测试方案和报告
-└── 待办事项.md                    # 需要完善的功能
+```text
+pages/                 网页页面（Next.js Pages Router）
+components/            界面组件（components/ui 是 shadcn/ui）
+src/                   学习状态、页面导航、接口调用、手写判分等
+app_phase.py           后端入口（Flask）
+adaptive_engine.py     推荐引擎和改进的 SM-2 算法
+confusable_api.py      易混淆词接口
+auth.py                注册、登录、session
+models_extended.py     数据表
+gunicorn.conf.py       线上 gunicorn 配置
+scripts/               素材导入与修正、后端切换脚本等
+data/                  论文实验素材、三四级词词频分档
+学习资料制作/           批量制作学习资料的流程和工具
+tests/                 pytest、端到端测试、浏览器回归
+docs/                  开发文档、测试文档、截图
 ```
 
 ---
 
-## 🎮 功能特色
+## 🌐 部署
 
-### 🧠 智能推荐系统
-- **多层次推荐逻辑**: 紧急复习 → 常规复习 → 新内容学习
-- **用户模式识别**: 基于学习效率、准确率和偏好的模式分类
-- **动态难度调整**: 根据用户表现实时调整学习内容
-- **推荐置信度评估**: 每个推荐都包含置信度评分
+线上跑在一台 VPS 上：Nginx 做反向代理，PM2 管理前端（`next start`）和后端（gunicorn）。后端只能有一个工作进程，靠线程处理并发，因为登录限流和几处缓存放在进程内存里。部署步骤和注意事项见 [CLAUDE.md](./CLAUDE.md)。
 
-### 🔄 科学复习算法
-- **改进的SM-2算法**: 基于SuperMemo的间隔重复算法
-- **个性化间隔**: 根据个人表现调整复习时间
-- **记忆强度评估**: 多因子记忆强度模型
-- **复习优先级**: 智能排序需要复习的内容
-
-### 📊 学习数据分析
-- **实时追踪**: 毫秒级学习行为记录
-- **多维可视化**: 掌握程度热力图、学习趋势图
-- **效率分析**: 时间、准确率、掌握程度的综合评估
-- **预测性洞察**: 基于历史数据预测学习效果
-
-### ⏱️ 精确时间追踪
-- **会话管理**: 完整的学习会话记录
-- **行为事件**: 详细的用户交互数据
-- **活跃时间**: 真实学习时间统计
-- **响应分析**: 答题时间和犹豫次数记录
+部署以后确认 `/api/stats` 返回的 `adaptiveEngine`、`spacedRepetition`、`learningSessionSchema` 都是 `true`。
 
 ---
 
-## 🔧 常见问题
+## 📖 文档
 
-### 1. API服务无法启动
-```bash
-# 检查Python环境
-conda activate zhipu
+- [开发文档](./docs/core/开发文档.md)
+- [测试文档](./docs/core/测试文档.md)
+- [待办事项](./docs/core/待办事项.md)
+- [测试说明](./tests/README.md)
+- [学习资料制作](./学习资料制作/README.md)
 
-# 检查依赖
-pip install flask flask-cors flask-sqlalchemy
+## 🤝 参与
 
-# 检查端口占用
-sudo lsof -i :5004
-```
+欢迎提 issue 和 pull request。React 组件用函数组件加 TypeScript，Python 遵循 PEP 8，提交信息用 [Conventional Commits](https://www.conventionalcommits.org/) 格式。
 
-### 2. 前端编译错误
-```bash
-# 重新安装依赖
-npm install
+## 📄 许可证
 
-# 重启开发服务器
-npm run dev
-```
-
-### 3. 数据库问题
-```bash
-# 导入论文学习素材（词库为空时）
-python3 scripts/import_learning_materials.py
-
-# 生成测试数据
-python3 scripts/simple_test_data.py
-
-# 检查数据库
-sqlite3 words_extended.db "SELECT COUNT(*) FROM user_profile;"
-```
-
-### 4. 导入学习材料
-```bash
-# 从PPT资料导入真实词汇数据
-python import_learning_materials.py
-```
+[MIT](./LICENSE)。手写判分用的汉字笔画数据来自 [hanzi-writer-data](https://github.com/chanind/hanzi-writer-data)，按 Arphic Public License 分发。
 
 ---
 
-## 📊 系统性能指标
-
-### 算法性能
-- ✅ 推荐响应时间: 平均 < 300ms
-- ✅ 推荐准确率: > 85%
-- ✅ 复习时机准确性: > 90%
-- ✅ 学习效率提升: > 25%
-
-### 系统性能
-- ✅ Dashboard加载时间: < 1.5秒
-- ✅ API并发处理: 100个并发请求 < 2秒
-- ✅ 数据统计准确率: 99.5%
-- ✅ 实时数据更新: < 100ms延迟
-
----
-
-## 📝 开发规范
-
-### 代码风格
-- React组件使用函数式组件 + TypeScript
-- 2空格缩进，PascalCase命名文件
-- Python遵循PEP 8规范
-- 提交前运行 `npx eslint .`
-
-### Git提交规范
-使用Conventional Commits格式：
-- `feat: 添加新功能`
-- `fix: 修复问题`
-- `docs: 更新文档`
-- `refactor: 重构代码`
-
----
-
-## 🏆 系统亮点
-
-### 技术创新
-- **毫秒级追踪精度**: 业界领先的学习行为记录
-- **多层次推荐算法**: 从紧急复习到新内容的智能决策
-- **实时数据分析**: 学习过程中的即时效果评估
-- **科学复习调度**: 基于认知科学的算法实现
-
-### 学习效果
-- **效率提升**: 测试显示学习效率提升 > 25%
-- **个性化体验**: 每个用户独特的学习路径
-- **科学复习**: 基于遗忘曲线的最佳复习时机
-- **数据驱动**: 基于真实学习数据的持续优化
-
----
-
-## 📞 支持与反馈
-
-如果在使用过程中遇到问题：
-1. 首先访问 http://localhost:3000/system-status 检查系统状态
-2. 查看浏览器控制台和终端输出日志
-3. 按照本指南重新启动相关服务
-4. 查看 [测试文档](docs/core/测试文档.md) 了解详细的故障排除方法
-
----
-
-## 🎉 开始体验
-
-**这是一个真正实现"因材施教"理念的智能教育系统！** ✨
-
----
-
-## 📚 相关文档
-
-- **[开发文档](docs/core/开发文档.md)** - 详细的技术架构、开发规范和API设计
-- **[测试文档](docs/core/测试文档.md)** - 完整的测试方案、测试报告和故障排除指南
-- **[待办事项](docs/core/待办事项.md)** - 需要完善的功能清单和开发计划
-
----
-
-**开发团队** | 2025年  
-**基于**: 硕士论文《自适应对外汉语中级词汇学习系统研究与设计》
+*基于北京大学硕士论文《自适应对外汉语中级词汇学习系统研究与设计》*
