@@ -9,8 +9,8 @@ export const readSecure = (key: string): Promise<string | null | undefined> =>
   SecureStore.getItemAsync(key).catch(() => undefined);
 
 /** 同 readSecure，但偶发出错先重试（启动时读凭证用：一次读错，这次运行就悄悄变成访客） */
-export const readSecureWithRetry = (key: string): Promise<string | null | undefined> =>
-  withStorageRetry(() => SecureStore.getItemAsync(key)).catch(() => undefined);
+export const readSecureWithRetry = (key: string, shouldRetry?: () => boolean): Promise<string | null | undefined> =>
+  withStorageRetry(() => SecureStore.getItemAsync(key), shouldRetry).catch(() => undefined);
 
 /** 读出错当没有：只用于显示（用户名等），不用于决定身份 */
 export const getSecure = (key: string): Promise<string | null> =>
@@ -81,10 +81,14 @@ export const removeLocalWithRetry = (key: string, shouldRetry?: () => boolean): 
 /** 登录凭证的键（登录/登出/校验失效时统一读写） */
 export const AUTH_KEYS = ['session_token', 'user_id', 'username'] as const;
 
-/** 删掉全部登录凭证；有一项没删掉就返回 false */
-export const removeAuthKeys = async (): Promise<boolean> => {
+/**
+ * 删掉全部登录凭证；有一项没删掉就返回 false。shouldContinue：每删一项之前核对调用方还要不要接着删
+ * （启动清理过了时限、已经按访客启动，学习者可能已经登录、写进了新凭证：不再接着删，返回 false）
+ */
+export const removeAuthKeys = async (shouldContinue?: () => boolean): Promise<boolean> => {
   let allRemoved = true;
   for (const key of AUTH_KEYS) {
+    if (shouldContinue && !shouldContinue()) return false;
     allRemoved = (await removeSecure(key)) && allRemoved;
   }
   return allRemoved;

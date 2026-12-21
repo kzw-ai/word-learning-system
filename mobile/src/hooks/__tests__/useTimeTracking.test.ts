@@ -151,11 +151,19 @@ jest.mock('@/lib/guestIdentity', () => ({
   probeStoredGuestId: jest.fn(async () => 'present'),
   isGuestId: (id: string | null | undefined) => typeof id === 'string' && id.startsWith('guest_'),
   keepNewGuestIdInMemoryThisRun: jest.fn(),
+  isTemporaryGuestId: () => false,
+  isGuestIdSaved: jest.fn(() => true),
+  takeTemporaryGuestIdThisRun: jest.fn(() => 'guest_G12345678901234'),
+  allowGuestIdPersistenceNow: jest.fn(),
 }));
 
-import { AppState } from 'react-native';
-import { beginAuthTransition, isAuthTransitioning, setActiveAuthUserId, setInMemorySession } from '@/lib/authHeaders';
+import { Alert, AppState } from 'react-native';
+import { beginAuthTransition, getActiveAuthUserId, isAuthTransitioning, setActiveAuthUserId, setInMemorySession } from '@/lib/authHeaders';
+import AsyncStorage from '@react-native-async-storage/async-storage';
+import { ensureGuestId, isGuestIdSaved, takeTemporaryGuestIdThisRun } from '@/lib/guestIdentity';
 import { LearningProvider } from '@/context/LearningContext';
+import { resolveStartupIdentity } from '@/lib/startupIdentity';
+import { persistSignIn } from '@/lib/signInPersistence';
 import { useTimeTracking, type UseTimeTrackingReturn } from '../useTimeTracking';
 
 const sampleExercise = {
@@ -375,6 +383,294 @@ describe('useTimeTracking + LearningContext auth transition recovery', () => {
     }
 
     await hookResult.endSession(true);
+  });
+
+  const renderLearningProvider = () => {
+    const view: { value: any } = { value: undefined };
+    const render = () => {
+      mockReactState.cursor = 0;
+      const el = LearningProvider({ children: null }) as any;
+      view.value = el.props.value;
+      flushEffects();
+    };
+    mockReactState.onScheduleRender = render;
+    render();
+    return view;
+  };
+  const settleMicrotasks = async () => { for (let i = 0; i < 40; i += 1) await Promise.resolve(); };
+
+  it('登录失效后的清理卡在读访客 ID 时重新登录了（同一账号）：清理做完不再把身份换回访客', async () => {
+    mockSecureStoreMap.set('session_token', 'tok_A');
+    mockSecureStoreMap.set('user_id', 'acct_A');
+    mockSecureStoreMap.set('username', 'alice');
+    globalThis.fetch = jest.fn(async () => ({
+      ok: true, status: 200, json: async () => ({ success: true, valid: true, user_id: 'acct_A' }),
+    })) as any;
+    const provider = renderLearningProvider();
+    await settleMicrotasks();
+    expect(provider.value.userId).toBe('acct_A');
+
+    let releaseGuest!: (id: string) => void;
+    (ensureGuestId as jest.Mock).mockImplementationOnce(() => new Promise<string>(resolve => { releaseGuest = resolve; }));
+    const clearing = provider.value.clearAuth();
+    await settleMicrotasks();
+    // 同登录页：过渡里存好凭证、换身份
+    const endLogin = beginAuthTransition();
+    setInMemorySession('tok_A2', 'alice');
+    setActiveAuthUserId('acct_A');
+    endLogin();
+    provider.value.setUserId('acct_A');
+    releaseGuest('guest_G12345678901234');
+    await clearing;
+    await settleMicrotasks();
+    expect(getActiveAuthUserId()).toBe('acct_A');
+    expect(provider.value.userId).toBe('acct_A');
+    expect(isAuthTransitioning()).toBe(false);
+  });
+
+  it('全局身份在别处换了（前一个 Provider 那里没做完的登录）：切换做完以后这个 Provider 跟上，切换中不跟', async () => {
+    const provider = renderLearningProvider();
+    await settleMicrotasks();
+    expect(provider.value.userId).toBe('guest_G12345678901234');
+    const endLogin = beginAuthTransition();
+    setInMemorySession('tok_B', 'bob');
+    setActiveAuthUserId('acct_B');
+    expect(provider.value.userId).toBe('guest_G12345678901234');
+    endLogin();
+    expect(provider.value.userId).toBe('acct_B');
+  });
+
+  it('Provider 重新挂载、沿用这次运行的登录账号：照常校验一次凭证', async () => {
+    mockSecureStoreMap.set('session_token', 'tok_A');
+    mockSecureStoreMap.set('user_id', 'acct_A');
+    const validations: string[] = [];
+    globalThis.fetch = jest.fn(async (url: string) => {
+      if (String(url).endsWith('/api/auth/validate')) validations.push(String(url));
+      return { ok: true, status: 200, json: async () => ({ success: true, valid: true, user_id: 'acct_A' }) } as any;
+    }) as any;
+    const first = renderLearningProvider();
+    await settleMicrotasks();
+    expect(first.value.userId).toBe('acct_A');
+    expect(validations).toHaveLength(1);
+    resetHooks();
+    const second = renderLearningProvider();
+    await settleMicrotasks();
+    expect(second.value.userId).toBe('acct_A');
+    expect(validations).toHaveLength(2);
+  });
+
+  const holdNextGuestRead = () => {
+    let release!: (id: string) => void;
+    (ensureGuestId as jest.Mock).mockImplementationOnce(() => new Promise<string>(resolve => { release = resolve; }));
+    return (id: string) => release(id);
+  };
+
+  it('重新挂载以后又退出了一次（两次清理重叠）：并进前一个 Provider 那次清理，最后是访客、切换都做完', async () => {
+    mockSecureStoreMap.set('session_token', 'tok_A');
+    mockSecureStoreMap.set('user_id', 'acct_A');
+    globalThis.fetch = jest.fn(async () => ({
+      ok: true, status: 200, json: async () => ({ success: true, valid: true, user_id: 'acct_A' }),
+    })) as any;
+    const first = renderLearningProvider();
+    await settleMicrotasks();
+    const releaseFirst = holdNextGuestRead();
+    const firstClear = first.value.clearAuth();
+    await settleMicrotasks();
+    resetHooks();
+    const second = renderLearningProvider();
+    await settleMicrotasks();
+    // 正在退出：不先沿用切换前的账号，等清理做完由订阅跟上
+    expect(second.value.userId).toBe('');
+    const secondClear = second.value.clearAuth();
+    expect(secondClear).toBe(firstClear);
+    releaseFirst('guest_G12345678901234');
+    await secondClear;
+    await settleMicrotasks();
+    expect(getActiveAuthUserId()).toBe('guest_G12345678901234');
+    expect(second.value.userId).toBe('guest_G12345678901234');
+    expect(isAuthTransitioning()).toBe(false);
+  });
+
+  it('启动时校验发现登录失效、静默退回访客，访客 ID 没存住：告诉学习者进度可能保不住', async () => {
+    mockSecureStoreMap.set('session_token', 'tok_A');
+    mockSecureStoreMap.set('user_id', 'acct_A');
+    globalThis.fetch = jest.fn(async () => ({
+      ok: true, status: 200, json: async () => ({ success: true, valid: false }),
+    })) as any;
+    const alert = jest.spyOn(Alert, 'alert').mockImplementation(() => undefined);
+    (isGuestIdSaved as jest.Mock).mockReturnValueOnce(false);
+    (ensureGuestId as jest.Mock).mockResolvedValueOnce('guest_T0000000000000000');
+    const provider = renderLearningProvider();
+    await settleMicrotasks();
+    await settleMicrotasks();
+    expect(provider.value.userId).toBe('guest_T0000000000000000');
+    expect(alert).toHaveBeenCalledWith('Your progress may not be kept', expect.any(String));
+  });
+
+  it('删凭证期间重新登录了：删不掉也不再记「待清理」（不然下次启动删掉刚登录的凭证）', async () => {
+    mockSecureStoreMap.set('session_token', 'tok_A');
+    mockSecureStoreMap.set('user_id', 'acct_A');
+    globalThis.fetch = jest.fn(async () => ({
+      ok: true, status: 200, json: async () => ({ success: true, valid: true, user_id: 'acct_A' }),
+    })) as any;
+    const provider = renderLearningProvider();
+    await settleMicrotasks();
+    let failDelete!: () => void;
+    const gate = new Promise<void>((_, reject) => { failDelete = () => reject(new Error('keychain')); });
+    gate.catch(() => undefined);
+    mockDeleteDelay = () => gate;
+    const clearing = provider.value.clearAuth();
+    await settleMicrotasks();
+    const endLogin = beginAuthTransition();
+    setInMemorySession('tok_A2', 'alice');
+    setActiveAuthUserId('acct_A');
+    endLogin();
+    failDelete();
+    await clearing;
+    await settleMicrotasks();
+    expect((AsyncStorage.setItem as jest.Mock).mock.calls.filter(([k]) => k === 'auth.clearPending')).toHaveLength(0);
+    expect(getActiveAuthUserId()).toBe('acct_A');
+    // 登录以后不再接着删后面几项（那时已经是新登录写进去的了）
+    expect(mockDeleteCalls).toEqual(['session_token']);
+    expect(ensureGuestId).not.toHaveBeenCalled();
+  });
+
+  // 抢在 Provider 前面挂上回调：启动结果一送出就先做完一次退出（结果送到 Provider 之前的那一刻发生的切换）
+  const switchToGuestBeforeProviderSees = (guestId: string) => {
+    void resolveStartupIdentity().then(() => {
+      const end = beginAuthTransition();
+      setInMemorySession(null, null);
+      setActiveAuthUserId(guestId);
+      end();
+    });
+  };
+
+  it('启动结果送到之前别处刚做完一次身份切换：Provider 跟上现在的身份，不按过时的结果把全局身份换回账号', async () => {
+    mockSecureStoreMap.set('session_token', 'tok_A');
+    mockSecureStoreMap.set('user_id', 'acct_A');
+    globalThis.fetch = jest.fn(async () => ({
+      ok: true, status: 200, json: async () => ({ success: true, valid: true, user_id: 'acct_A' }),
+    })) as any;
+    switchToGuestBeforeProviderSees('guest_X1234567890123');
+    const provider = renderLearningProvider();
+    await settleMicrotasks();
+    expect(getActiveAuthUserId()).toBe('guest_X1234567890123');
+    expect(provider.value.userId).toBe('guest_X1234567890123');
+  });
+
+  it('重新挂载沿用身份、结果送到之前刚切换过：跟上实际生效的身份，不把切换前的账号写回全局', async () => {
+    mockSecureStoreMap.set('session_token', 'tok_A');
+    mockSecureStoreMap.set('user_id', 'acct_A');
+    globalThis.fetch = jest.fn(async () => ({
+      ok: true, status: 200, json: async () => ({ success: true, valid: true, user_id: 'acct_A' }),
+    })) as any;
+    const first = renderLearningProvider();
+    await settleMicrotasks();
+    expect(first.value.userId).toBe('acct_A');
+    resetHooks();
+    switchToGuestBeforeProviderSees('guest_X1234567890123');
+    const second = renderLearningProvider();
+    await settleMicrotasks();
+    expect(getActiveAuthUserId()).toBe('guest_X1234567890123');
+    expect(second.value.userId).toBe('guest_X1234567890123');
+  });
+
+  it('别处先发布了同一个账号（代次变了、身份没变）：Provider 照常按启动结果校验凭证', async () => {
+    mockSecureStoreMap.set('session_token', 'tok_A');
+    mockSecureStoreMap.set('user_id', 'acct_A');
+    globalThis.fetch = jest.fn(async () => ({
+      ok: true, status: 200, json: async () => ({ success: true, valid: true, user_id: 'acct_A' }),
+    })) as any;
+    void resolveStartupIdentity().then(() => setActiveAuthUserId('acct_A'));
+    const provider = renderLearningProvider();
+    await settleMicrotasks();
+    expect(provider.value.userId).toBe('acct_A');
+    expect((globalThis.fetch as jest.Mock).mock.calls.map(([url]) => String(url)).some(url => url.includes('/api/auth/validate'))).toBe(true);
+  });
+
+  it('自动清理卡住时账号页点了退出（排在后面），随后重新登录同一账号：排队的退出不再删新凭证、不换成访客', async () => {
+    mockSecureStoreMap.set('session_token', 'tok_A');
+    mockSecureStoreMap.set('user_id', 'acct_A');
+    mockSecureStoreMap.set('username', 'alice');
+    globalThis.fetch = jest.fn(async () => ({
+      ok: true, status: 200, json: async () => ({ success: true, valid: true, user_id: 'acct_A' }),
+    })) as any;
+    const provider = renderLearningProvider();
+    await settleMicrotasks();
+    expect(provider.value.userId).toBe('acct_A');
+    const releaseGuest = holdNextGuestRead();
+    const autoClear = provider.value.clearAuth();
+    await settleMicrotasks();
+    const signOut = provider.value.clearAuth({ clearLocalUserId: 'acct_A' });
+    // 同登录页：服务器登录成功以后写凭证、换身份
+    const endLogin = beginAuthTransition();
+    expect(await persistSignIn({ session_token: 'tok_A2', user_id: 'acct_A', username: 'alice' }, true)).toBe(true);
+    setActiveAuthUserId('acct_A');
+    endLogin();
+    releaseGuest('guest_G12345678901234');
+    await autoClear;
+    await signOut;
+    await settleMicrotasks();
+    expect(mockSecureStoreMap.get('session_token')).toBe('tok_A2');
+    expect(getActiveAuthUserId()).toBe('acct_A');
+    expect(isAuthTransitioning()).toBe(false);
+  });
+
+  it.each([
+    ['登回同一个账号：它在本机的学习位置不清', 'acct_A', false],
+    ['登了别的账号：原账号在本机的学习位置照样清', 'acct_B', true],
+  ])('账号页退出、删凭证期间%s', async (_label, nextAccount, cleared) => {
+    mockSecureStoreMap.set('session_token', 'tok_A');
+    mockSecureStoreMap.set('user_id', 'acct_A');
+    globalThis.fetch = jest.fn(async () => ({
+      ok: true, status: 200, json: async () => ({ success: true, valid: true, user_id: 'acct_A' }),
+    })) as any;
+    const provider = renderLearningProvider();
+    await settleMicrotasks();
+    let releaseDelete!: () => void;
+    const gate = new Promise<void>(resolve => { releaseDelete = resolve; });
+    mockDeleteDelay = () => gate;
+    const signOut = provider.value.clearAuth({ clearLocalUserId: 'acct_A' });
+    await settleMicrotasks();
+    const endLogin = beginAuthTransition();
+    setInMemorySession('tok_2', 'someone');
+    setActiveAuthUserId(nextAccount);
+    endLogin();
+    releaseDelete();
+    await signOut;
+    await settleMicrotasks();
+    const removed = (AsyncStorage.removeItem as jest.Mock).mock.calls.map(([k]) => String(k));
+    expect(removed.includes('learningSession:acct_A')).toBe(cleared);
+    expect(getActiveAuthUserId()).toBe(nextAccount);
+  });
+
+  it('退出清理卡在读访客 ID、期间登录了别的账号：到时限也不定临时访客 ID，身份留在新账号', async () => {
+    jest.useFakeTimers();
+    try {
+      mockSecureStoreMap.set('session_token', 'tok_A');
+      mockSecureStoreMap.set('user_id', 'acct_A');
+      globalThis.fetch = jest.fn(async () => ({
+        ok: true, status: 200, json: async () => ({ success: true, valid: true, user_id: 'acct_A' }),
+      })) as any;
+      const provider = renderLearningProvider();
+      await settleMicrotasks();
+      expect(provider.value.userId).toBe('acct_A');
+      holdNextGuestRead();
+      const clearing = provider.value.clearAuth();
+      await settleMicrotasks();
+      expect(ensureGuestId).toHaveBeenCalledTimes(1);
+      const endLogin = beginAuthTransition();
+      setInMemorySession('tok_B', 'bob');
+      setActiveAuthUserId('acct_B');
+      endLogin();
+      await jest.advanceTimersByTimeAsync(8_000);
+      await clearing;
+      expect(takeTemporaryGuestIdThisRun).not.toHaveBeenCalled();
+      expect(getActiveAuthUserId()).toBe('acct_B');
+      expect(isAuthTransitioning()).toBe(false);
+    } finally {
+      jest.useRealTimers();
+    }
   });
 
   it('LearningProvider 并发调用无参 clearAuth() 共享 single-flight Promise，不重复删存储', async () => {

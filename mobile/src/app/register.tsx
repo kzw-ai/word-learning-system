@@ -164,7 +164,8 @@ export default function Register() {
             if (
               mountedRef.current
               && !(await readTokenForCheck())
-              // 新 ID 写进存储了才换（写不进就都还是原来的：这次和重启后都是同一个访客）
+              // 新 ID 写进存储了才换（写不进就都还是原来的：这次和重启后都是同一个访客）。写入卡住过了时限的
+              // （写没写上不知道）也换，记为没存上、接着补存（见 commitGuestId）
               && (await commitGuestId(freshGuestId, { requirePersisted: true }))
             ) {
               setActiveAuthUserId(freshGuestId);

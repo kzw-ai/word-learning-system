@@ -1,5 +1,6 @@
 // 登录成功后保存凭证（从登录页抽出来，便于和冷启动的 prepareStoredAuth 一起单测）。
-import { setInMemorySession, setStoredTokenIgnored } from './authHeaders';
+import { noteSignIn, setInMemorySession, setStoredTokenIgnored } from './authHeaders';
+import { allowGuestIdPersistenceNow } from './guestIdentity';
 import {
   AUTH_CLEAR_PENDING_KEY,
   INSTALL_MARKER_KEY,
@@ -27,6 +28,7 @@ export interface SignInCredentials {
  * （第一步已经记下的待清理记号也还在）。
  */
 export const persistSignIn = async (data: SignInCredentials, keepSignedIn: boolean): Promise<boolean> => {
+  noteSignIn();
   let saved = false;
   if (keepSignedIn) {
     setInMemorySession(null, null);
@@ -40,12 +42,14 @@ export const persistSignIn = async (data: SignInCredentials, keepSignedIn: boole
   }
   if (saved) {
     setStoredTokenIgnored(false);
+    // 钥匙串里是这次的凭证、安装标记也写好了：启动时没能判断安装状态、只放内存的访客 ID 可以存了（见 guestIdentity）
+    allowGuestIdPersistenceNow();
     return true;
   }
   if (await removeAuthKeys()) {
     await removeLocalWithRetry(AUTH_CLEAR_PENDING_KEY);
     // 钥匙串已经清空：补上安装标记，下次启动不会再当成新装处理
-    await setLocalWithRetry(INSTALL_MARKER_KEY, '1');
+    if (await setLocalWithRetry(INSTALL_MARKER_KEY, '1')) allowGuestIdPersistenceNow();
   } else {
     setStoredTokenIgnored(true);
     await setLocalWithRetry(AUTH_CLEAR_PENDING_KEY, '1');

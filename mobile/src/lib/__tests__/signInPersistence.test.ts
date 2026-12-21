@@ -29,6 +29,7 @@ jest.mock('../guestIdentity', () => ({
   probeStoredGuestId: jest.fn(() => Promise.resolve('present')),
   isGuestId: (id: string | null | undefined) => typeof id === 'string' && id.startsWith('guest_'),
   keepNewGuestIdInMemoryThisRun: jest.fn(),
+  allowGuestIdPersistenceNow: jest.fn(),
 }));
 
 import AsyncStorage from '@react-native-async-storage/async-storage';

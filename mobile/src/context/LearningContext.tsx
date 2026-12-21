@@ -1,15 +1,16 @@
 // 源文件：src/context/LearningContext.tsx（网页版）。RN 版：凭证用 SecureStore，
 // guest id 用 AsyncStorage；去掉 UserSwitcher / 开发期测试用户（App 不需要）。
 import React, { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState } from 'react';
-import { AppState, View } from 'react-native';
-import { ensureGuestId, persistUnsavedGuestId, resetGuestId } from '@/lib/guestIdentity';
-import { AUTH_CLEAR_PENDING_KEY, readSecureWithRetry, removeAuthKeys, setLocalWithRetry } from '@/lib/storage';
+import { Alert, AppState, View } from 'react-native';
+import { ensureGuestId, isGuestId, isGuestIdSaved, persistUnsavedGuestId, resetGuestId, takeTemporaryGuestIdThisRun } from '@/lib/guestIdentity';
+import { withTimeout } from '@/lib/withTimeout';
+import { AUTH_CLEAR_PENDING_KEY, removeAuthKeys, setLocalWithRetry } from '@/lib/storage';
 import { clearLocalPosition } from '@/lib/learningPositionStore';
-import { prepareStoredAuth } from '@/lib/startupAuth';
+import { resolveStartupIdentity, type StartupNotice } from '@/lib/startupIdentity';
 import { getDefaultApiBaseUrl, setApiBaseUrl as setApiBaseUrlOverride } from '@/lib/apiClient';
 import { authenticatedFetch, registerUnauthorizedHandler } from '@/lib/authClient';
 import { flushOutboxLater, holdFlushesUntil, markIdentityVerified } from '@/lib/answerOutbox';
-import { beginAuthTransition, getActiveAuthUserId, getAuthEpoch, getSessionToken, isAuthTransitioning, setActiveAuthUserId, setInMemorySession, setStoredTokenIgnored } from '@/lib/authHeaders';
+import { beginAuthTransition, getActiveAuthUserId, getAuthEpoch, getSessionToken, getSignInCount, isAuthTransitioning, setActiveAuthUserId, setInMemorySession, setStoredTokenIgnored, subscribeAuthState } from '@/lib/authHeaders';
 import { createUnauthorizedRecheck } from '@/lib/unauthorizedRecheck';
 
 interface ClearAuthOptions {
@@ -37,6 +38,50 @@ interface LearningContextValue {
 
 const LearningContext = createContext<LearningContextValue | undefined>(undefined);
 
+// 进行中的退出清理，所有 Provider 共用：重新挂载以后再退出，排在前一个 Provider 那次清理后面做（各排各的话，两次清理
+// 交错，都看见对方改了认证代次、都以为期间有人登录了，都不换成访客，留下没有凭证的账号身份）
+const sharedClearAuth: { current: Promise<void> | null } = { current: null };
+
+// 退出、删号后读访客 ID 最多等这么久（同启动时的时限）
+const GUEST_ID_TIMEOUT_MS = 8_000;
+// 校验时读钥匙串里的凭证最多等这么久（同发请求时读凭证的时限）
+const TOKEN_READ_TIMEOUT_MS = 10_000;
+
+/**
+ * 启动时钥匙串里可能有账号却没读出来（卡住、出错），或者访客 ID 没存住：告诉学习者（不说的话，登录着的人会以为还在账号里，
+ * 学的都记到访客名下，之后登录也不会并进账号；访客 ID 没存住的，重启后这次学的就找不回了）。用系统提示框：这时还没有
+ * 别的提示框开着；万一被丢掉，也只是少了这句提示
+ */
+// 这次运行已经提示过的（同一个访客 ID 的同一种提示只说一次）
+const shownNotices = new Set<string>();
+
+const showIdentityNotice = (notice: StartupNotice, guestId: string) => {
+  const key = `${notice}:${guestId}`;
+  if (notice === 'none' || shownNotices.has(key)) return;
+  shownNotices.add(key);
+  if (notice === 'sign-in') {
+    Alert.alert(
+      'Your sign-in didn’t load',
+      'This phone couldn’t load your saved sign-in, so you’re studying as a guest for now. '
+        + 'If you were signed in, close and reopen the app to try again. '
+        + 'What you study as a guest won’t be added to your account.',
+    );
+  } else if (notice === 'progress') {
+    Alert.alert(
+      'Your progress may not be kept',
+      'This phone couldn’t save your data, so what you study now may be lost when the app closes. '
+        + 'Close and reopen the app to try again.',
+    );
+  } else if (notice === 'sign-in-and-progress') {
+    Alert.alert(
+      'Your data didn’t load',
+      'This phone couldn’t load your saved data, so you’re using a temporary guest profile for now. '
+        + 'What you study now may be lost when the app closes, and it won’t be added to your account. '
+        + 'If you were signed in, close and reopen the app to try again.',
+    );
+  }
+};
+
 const VALIDATE_THROTTLE_MS = 60_000;
 // 业务请求 401 后没问出结论（网络、钥匙串一时出错）时，过多久再问
 const RECHECK_AFTER_401_MS = 15_000;
@@ -54,7 +99,6 @@ export const LearningProvider: React.FC<React.PropsWithChildren<{}>> = ({ childr
   const validatingRef = useRef<{ key: string; run: Promise<boolean>; mark: number } | null>(null);
   // 401 后的重问（见下面的 effect）：每次校验的结论都告诉它（回前台复验问出了结论，它排着的重问就不用了）
   const recheckRef = useRef<ReturnType<typeof createUnauthorizedRecheck> | null>(null);
-  const clearAuthInFlightRef = useRef<Promise<void> | null>(null);
   const launchedAtRef = useRef(Date.now());
   const touchedRef = useRef(false);
   const [expiredToken, setExpiredToken] = useState<string | null>(null);
@@ -74,24 +118,43 @@ export const LearningProvider: React.FC<React.PropsWithChildren<{}>> = ({ childr
   const runClearAuth = useCallback(async (options?: ClearAuthOptions) => {
     // 进入认证过渡期：立刻作废所有在途旧 tracker，并阻止清理中途新建的旧身份 tracker 携带访客头发送请求
     const endTransition = beginAuthTransition();
+    // 开始清理时的认证代次：清理期间别处做了身份切换（登录失效后跳到登录页、清理还卡在读访客 ID 时就重新登录了，
+    // 同一个账号也算），清理完不能再把身份换成访客，不然界面是访客、请求头带着刚登录的凭证。清理自己在这之后不改代次
+    const epochAtStart = getAuthEpoch();
     try {
       setInMemorySession(null, null);
-      if (!(await removeAuthKeys())) {
-        // 钥匙串里的凭证没删掉：本次运行不再读它，下次启动先重删（否则界面是访客，请求还带着旧账号）
+      // 期间没有别处的身份切换（登录、注册）：清理的结果才算数
+      const stillOurs = () => getAuthEpoch() === epochAtStart;
+      // 每删一项之前也核对：期间登录了的，后面的就是新凭证了，不能再删
+      if (!(await removeAuthKeys(stillOurs)) && stillOurs()) {
+        // 钥匙串里的凭证没删掉：本次运行不再读它，下次启动先重删（否则界面是访客，请求还带着旧账号）。
+        // 期间重新登录了的不记：记号会让下次启动删掉刚登录的凭证（重试时也核对）
         setStoredTokenIgnored(true);
-        await setLocalWithRetry(AUTH_CLEAR_PENDING_KEY, '1');
+        await setLocalWithRetry(AUTH_CLEAR_PENDING_KEY, '1', stillOurs);
       }
-      if (options?.clearLocalUserId) {
+      // 删凭证期间又登回了同一个账号：它在本机的学习位置不清（新登录可能已经写了它）；登的是别的账号就照样清，同账号页
+      if (options?.clearLocalUserId && (stillOurs() || getActiveAuthUserId() !== options.clearLocalUserId)) {
         // 这个账号在本机的学习位置和还没传上的保存（排在学习位置的存储链上，前面没写完的不会再写回来）
         await clearLocalPosition(options.clearLocalUserId);
       }
-      const nextGuestId = options?.rotateGuest ? await resetGuestId() : await ensureGuestId();
+      // 删凭证、清本机位置期间别处登录了：不再读写访客 ID
+      if (!stillOurs()) return;
+      // 读访客 ID 一直不回来（存储卡住）时不能一直停在身份切换中：过了时限按读不出处理，用这次在用的访客 ID（没有就临时的）
+      // 期间别处做了身份切换的，到时限也不再定临时 ID（访客 ID 的状态不动）
+      const nextGuestId = options?.rotateGuest
+        ? await resetGuestId()
+        : await withTimeout(ensureGuestId(), GUEST_ID_TIMEOUT_MS, 'Guest ID did not load')
+          .catch(() => (stillOurs() ? takeTemporaryGuestIdThisRun() : null));
+      if (!stillOurs() || !nextGuestId) return;
       // 先写入最终访客身份再解除过渡态并提交 React 状态（全程无 await），
       // 确保过渡态解除通知发出瞬间凭证、activeAuthUserId 与 authEpoch 已完全一致
       setActiveAuthUserId(nextGuestId);
       endTransition();
       setUserIdState(nextGuestId);
       settleExpired();
+      // 退回的访客 ID 没确知存进存储（读访客 ID 卡住用了临时的、写不进）：告诉学习者这次学的可能保不住
+      // （启动时校验发现登录失效、静默退回访客的也走这里）
+      if (!isGuestIdSaved(nextGuestId)) showIdentityNotice('progress', nextGuestId);
     } finally {
       endTransition();
     }
@@ -100,10 +163,11 @@ export const LearningProvider: React.FC<React.PropsWithChildren<{}>> = ({ childr
   const clearAuth = useCallback((options?: ClearAuthOptions): Promise<void> => {
     const hasExtraCleanup = Boolean(options?.rotateGuest || options?.clearLocalUserId);
     // 自动过期清理（401 / validateCurrentToken）共享同一次 single-flight Promise，避免并发重叠清理
-    if (!hasExtraCleanup && clearAuthInFlightRef.current) {
-      return clearAuthInFlightRef.current;
+    if (!hasExtraCleanup && sharedClearAuth.current) {
+      return sharedClearAuth.current;
     }
-    const prev = clearAuthInFlightRef.current;
+    const prev = sharedClearAuth.current;
+    const signInsAtCall = getSignInCount();
     let task!: Promise<void>;
     task = (async () => {
       try {
@@ -114,14 +178,21 @@ export const LearningProvider: React.FC<React.PropsWithChildren<{}>> = ({ childr
             // 前一次清理异常不影响本次显式清理继续执行
           }
         }
+        if (getSignInCount() !== signInsAtCall) {
+          // 排队等前一次清理期间又登录了（同一账号也算）：这次退出针对的是之前那次登录，新登录的凭证和身份都不动。
+          // 原账号留在本机的学习位置照样清掉；同一个账号又登回来了就不清（新登录可能已经写了它），同账号页
+          const leftUser = options?.clearLocalUserId;
+          if (leftUser && leftUser !== getActiveAuthUserId()) await clearLocalPosition(leftUser);
+          return;
+        }
         await runClearAuth(options);
       } finally {
-        if (clearAuthInFlightRef.current === task) {
-          clearAuthInFlightRef.current = null;
+        if (sharedClearAuth.current === task) {
+          sharedClearAuth.current = null;
         }
       }
     })();
-    clearAuthInFlightRef.current = task;
+    sharedClearAuth.current = task;
     return task;
   }, [runClearAuth]);
 
@@ -132,7 +203,7 @@ export const LearningProvider: React.FC<React.PropsWithChildren<{}>> = ({ childr
   const reportExpired = useCallback(async (token: string) => {
     if (expiredTokenRef.current === token) return;
     // 已经在退回访客（启动时静默清理、退出登录）：清完凭证就没了，不再弹提示（不然会闪一下）
-    if (clearAuthInFlightRef.current || isAuthTransitioning()) return;
+    if (sharedClearAuth.current || isAuthTransitioning()) return;
     // 不管是启动校验还是业务请求的 401 先发现的，都按这个时间窗判断（以前业务请求先回 401 就会弹提示）
     if (!touchedRef.current && Date.now() - launchedAtRef.current < STARTUP_SILENT_MS) {
       await clearAuth();
@@ -157,8 +228,9 @@ export const LearningProvider: React.FC<React.PropsWithChildren<{}>> = ({ childr
     const recheckMark = recheckRef.current?.markFor(key) ?? 0;
     // 校验期间身份没变（没退出、没换号、没开始切换）：结果才用在这个身份上
     const sameIdentity = () => !isAuthTransitioning() && getAuthEpoch() === epoch && getActiveAuthUserId() === owner;
-    // getSessionToken 读钥匙串偶发出错自己会重试（readSecureWithRetry）
-    const readToken = () => getSessionToken();
+    // getSessionToken 读钥匙串偶发出错自己会重试（readSecureWithRetry）。卡住不回来时按出错处理：不然这次校验一直不结束，
+    // 之后的 401、回前台复验都等着它，整次运行都发现不了登录失效
+    const readToken = () => withTimeout(getSessionToken(), TOKEN_READ_TIMEOUT_MS, 'Reading the sign-in timed out');
     const run = (async (): Promise<boolean> => {
       let token: string | null;
       try {
@@ -211,37 +283,52 @@ export const LearningProvider: React.FC<React.PropsWithChildren<{}>> = ({ childr
   }, [reportExpired, clearAuth]);
 
   useEffect(() => {
-    // 启动时确定身份：登录账号（SecureStore 有 token + user_id）> 访客（生成/读 guest id）。
-    (async () => {
-      // 新装（重装后钥匙串里留着上次的凭证）、上次退出没删掉凭证：这两种都按访客启动，见 startupAuth。
-      // 清理本身出了意外也按访客启动，不让身份一直空着（空着的话每个页面都停在加载中）
-      const prepared = await prepareStoredAuth().catch(() => {
-        // 按访客启动，就别再读钥匙串里的凭证：界面是访客、请求却按旧账号发，身份对不上
-        setStoredTokenIgnored(true);
-        return 'signed-out' as const;
-      });
-      if (prepared === 'signed-out') {
-        updateActiveUser(await ensureGuestId());
+    // 启动时确定身份：登录账号（SecureStore 有 token + user_id）> 访客（生成/读 guest id）。存储一直不回来时
+    // 等到时限按访客启动，不让身份一直空着（空着的话每个页面都停在加载中），见 startupIdentity
+    let mounted = true;
+    void resolveStartupIdentity().then(identity => {
+      // 这个 Provider 已经卸载（重新挂载的那个共用同一次启动、自己会接着做）
+      if (!mounted) return;
+      // 启动结果送到这里之前，别处正在做或已经做完登录、退出（现在生效的是别的身份）：结果已经过时，当作作废。
+      // 比身份本身，不比认证代次：设置身份也会改代次，别处先发布了同一个身份不算过时
+      const active = getActiveAuthUserId();
+      const outdated = isAuthTransitioning() || ('id' in identity && active !== null && active !== identity.id);
+      if (identity.kind === 'superseded' || identity.kind === 'current' || outdated) {
+        // 启动期间身份已经由别处定下（登录之类）、重新挂载沿用这次运行的身份：跟上现在实际生效的身份，不回写全局身份
+        // （拿到结果时可能已经过时：期间刚做完一次登录、退出）。正在切换的，等切换做完由订阅跟上
+        if (isAuthTransitioning()) return;
+        const current = getActiveAuthUserId();
+        if (!current) return;
+        setUserIdState(current);
+        // 沿用的是账号：照常校验一次（前一个 Provider 那次校验的结果落在它自己那里）。访客不用校验
+        if (identity.kind !== 'current' || isGuestId(current)) return;
+        const validation = validateCurrentToken();
+        holdFlushesUntil(validation, current);
+        return validation;
+      }
+      updateActiveUser(identity.id);
+      if (identity.kind === 'guest') {
+        showIdentityNotice(identity.notice, identity.id);
         return;
       }
-      // 偶发读错先重试：读不出来这次就按访客启动，学的都记在访客名下
-      const token = await readSecureWithRetry('session_token');
-      const accountId = await readSecureWithRetry('user_id');
-      if (token && accountId) {
-        updateActiveUser(accountId);
-        // 校验完之前后台补传先不发（见 holdFlushesUntil）：凭证和账号对不上时，补传会被当成别人的会话拒收、删掉作答。
-        // 和上一行同步连着：补传组件要等这次渲染之后才会开始补传，那时已经在等了
-        const validation = validateCurrentToken();
-        holdFlushesUntil(validation, accountId);
-        await validation;
-      } else {
-        // 读出错（undefined）或凭证不全（有 token 没账号 ID）：这次按访客启动，钥匙串里的也别再用，
-        // 否则界面是访客，请求过一会儿又读到 token、按账号发。不删：下次启动再读
-        if (token !== null) setStoredTokenIgnored(true);
-        updateActiveUser(await ensureGuestId());
-      }
-    })();
+      // 校验完之前后台补传先不发（见 holdFlushesUntil）：凭证和账号对不上时，补传会被当成别人的会话拒收、删掉作答。
+      // 和上一行同步连着：补传组件要等这次渲染之后才会开始补传，那时已经在等了
+      const validation = validateCurrentToken();
+      holdFlushesUntil(validation, identity.id);
+      return validation;
+    });
+    return () => {
+      mounted = false;
+    };
   }, [updateActiveUser, validateCurrentToken]);
+
+  // 全局生效的身份变了、切换也做完了：这个 Provider 跟上。重新挂载时，前一个 Provider 那里没做完的登录、退出在这之后才做完
+  // （它们改的是已经卸载的那个的状态）；启动作废时登录还没写完，写完以后才有身份
+  useEffect(() => subscribeAuthState(() => {
+    if (isAuthTransitioning()) return;
+    const active = getActiveAuthUserId();
+    if (active) setUserIdState(prev => (prev === active ? prev : active));
+  }), []);
 
   // 后台切回前台时复验登录凭证（节流 60 秒），及时处理 7 天过期或异地失效
   useEffect(() => {

@@ -11,6 +11,7 @@ jest.mock('@react-native-async-storage/async-storage', () => ({
 }));
 jest.mock('../guestIdentity', () => ({
   storedGuestId: jest.fn(() => Promise.resolve(null)),
+  isGuestId: (id: string | null | undefined) => typeof id === 'string' && id.startsWith('guest_'),
 }));
 
 import * as SecureStore from 'expo-secure-store';
@@ -22,7 +23,9 @@ import {
   getAuthStateSnapshot,
   getInMemoryUsername,
   isAuthTransitioning,
+  setActiveAuthUserId,
   setInMemorySession,
+  setStoredTokenIgnored,
   subscribeAuthState,
 } from '../authHeaders';
 import { authenticatedFetch, registerUnauthorizedHandler } from '../authClient';
@@ -57,6 +60,55 @@ describe('getAuthHeaders', () => {
     (SecureStore.getItemAsync as jest.Mock).mockResolvedValue('token123');
     (storedGuestId as jest.Mock).mockResolvedValue('guest_abc123');
     await expect(getAuthHeaders()).resolves.toEqual({ 'X-Session-Token': 'token123' });
+  });
+
+  it('这次不用钥匙串里的凭证、身份却是登录账号：请求失败，不改按访客发（访客身份照常带 X-Guest-Id）', async () => {
+    (SecureStore.getItemAsync as jest.Mock).mockResolvedValue('token123');
+    (storedGuestId as jest.Mock).mockResolvedValue('guest_abc123');
+    setStoredTokenIgnored(true);
+    try {
+      setActiveAuthUserId('acct_A');
+      await expect(getAuthHeaders()).rejects.toThrow('Couldn’t read the saved sign-in');
+      setActiveAuthUserId('guest_abc123');
+      await expect(getAuthHeaders()).resolves.toEqual({ 'X-Guest-Id': 'guest_abc123' });
+    } finally {
+      setStoredTokenIgnored(false);
+      setActiveAuthUserId(null);
+    }
+  });
+
+  it('身份切换中（退出时凭证没删掉、正退回访客）不按上一条抛错：登录请求不需要账号凭证', async () => {
+    (SecureStore.getItemAsync as jest.Mock).mockResolvedValue('token123');
+    (storedGuestId as jest.Mock).mockResolvedValue('guest_abc123');
+    setStoredTokenIgnored(true);
+    setActiveAuthUserId('acct_A');
+    const endTransition = beginAuthTransition();
+    try {
+      await expect(getAuthHeaders()).resolves.toEqual({ 'X-Guest-Id': 'guest_abc123' });
+    } finally {
+      endTransition();
+      setStoredTokenIgnored(false);
+      setActiveAuthUserId(null);
+    }
+  });
+
+  it('读凭证一直不回来：authenticatedFetch 到时限按出错结束，不一直等', async () => {
+    jest.useFakeTimers();
+    (SecureStore.getItemAsync as jest.Mock).mockImplementation(() => new Promise(() => undefined));
+    const fetchMock = jest.fn();
+    const origFetch = globalThis.fetch;
+    globalThis.fetch = fetchMock as any;
+    try {
+      const request = authenticatedFetch('/api/stats');
+      const settled = expect(request).rejects.toThrow('Reading the sign-in timed out');
+      await jest.advanceTimersByTimeAsync(10_000);
+      await settled;
+      expect(fetchMock).not.toHaveBeenCalled();
+    } finally {
+      (SecureStore.getItemAsync as jest.Mock).mockImplementation(() => Promise.resolve(null));
+      globalThis.fetch = origFetch;
+      jest.useRealTimers();
+    }
   });
 
   it('仅内存登录态（未勾选 7 天）优先使用内存 token 与用户名', async () => {

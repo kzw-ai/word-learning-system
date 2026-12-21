@@ -91,6 +91,13 @@ export const setActiveAuthUserId = (userId: string | null) => {
 
 export const getActiveAuthUserId = (): string | null => activeAuthUserId;
 
+let signInCount = 0;
+/** 登录开始写这次的凭证（同一账号重新登录也算）。排在它之前发起、还没开始做的退出不能再把它清掉，见 LearningContext 的 clearAuth */
+export const noteSignIn = () => {
+  signInCount += 1;
+};
+export const getSignInCount = (): number => signInCount;
+
 export const setInMemorySession = (token: string | null, username: string | null = null) => {
   inMemoryToken = token;
   inMemoryUsername = username;
@@ -110,7 +117,15 @@ export const getInMemoryUsername = (): string | null => inMemoryUsername;
  */
 export const getSessionToken = async (): Promise<string | null> => {
   if (inMemoryToken) return inMemoryToken;
-  if (storedTokenIgnored) return null;
+  if (storedTokenIgnored) {
+    // 这次不用钥匙串里的凭证，身份却是登录账号（不该出现：登录存好凭证会解除这个开关）：让请求失败，不改按访客发。
+    // 按访客发的话界面、请求体是账号，请求头是访客，补传会被当成别人的会话拒收、删掉作答。
+    // 正在切换身份（退出时凭证没删掉、正退回访客）时不算：这时的业务请求本来就不发，登录请求不需要账号凭证
+    if (activeAuthUserId && !isGuestId(activeAuthUserId) && authTransitionDepth === 0) {
+      throw new Error('Couldn’t read the saved sign-in');
+    }
+    return null;
+  }
   // 当前身份是访客：不读钥匙串（访客没有登录凭证；钥匙串偶发读错时，访客的请求、登录请求也不至于跟着失败）。
   // 登录时先写钥匙串、再换身份，换之前按访客发，和界面一致
   if (activeAuthUserId && isGuestId(activeAuthUserId)) return null;

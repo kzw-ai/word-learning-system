@@ -6,6 +6,9 @@
 import { buildApiUrl } from './apiClient';
 import { getAuthEpoch, getAuthHeaders, isAuthTransitioning, notifyIfUnauthorized, registerUnauthorizedHandler } from './authHeaders';
 import { fetchWithTimeout } from './fetchWithTimeout';
+import { withTimeout } from './withTimeout';
+
+const AUTH_HEADERS_TIMEOUT_MS = 10_000;
 
 export { registerUnauthorizedHandler };
 
@@ -26,7 +29,8 @@ export async function authenticatedFetch(
 
   // 拿请求头前后的认证代次：拿的过程中身份变了（不知道拿到的是哪个身份的凭证）记 -1，这次的 401 不通知
   const epochBefore = getAuthEpoch();
-  const authHeaders = await getAuthHeaders();
+  // 读凭证（安全存储）也有时限（同 apiClient）：卡住不回来时按出错处理，不然请求一直不发也不结束，页面一直等着
+  const authHeaders = await withTimeout(getAuthHeaders(), AUTH_HEADERS_TIMEOUT_MS, 'Reading the sign-in timed out');
   const sentEpoch = getAuthEpoch() === epochBefore ? epochBefore : -1;
   if (expectedAuthEpoch !== undefined && (isAuthTransitioning() || getAuthEpoch() !== expectedAuthEpoch)) {
     throw new Error('Auth session changed');
