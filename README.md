@@ -65,40 +65,40 @@ A vocabulary learning website for intermediate learners of Chinese (HSK levels 3
     <td align="center"><b>VKS self-rating</b></td>
   </tr>
   <tr>
-    <td><img src="docs/screenshots/01-homepage.png?v=4" width="400" alt="Home page"></td>
-    <td><img src="docs/screenshots/02-vks-entrance.png?v=4" width="400" alt="VKS self-rating"></td>
+    <td><img src="docs/screenshots/01-homepage.png?v=5" width="400" alt="Home page"></td>
+    <td><img src="docs/screenshots/02-vks-entrance.png?v=5" width="400" alt="VKS self-rating"></td>
   </tr>
   <tr>
     <td align="center"><b>Characters</b></td>
     <td align="center"><b>Word</b></td>
   </tr>
   <tr>
-    <td><img src="docs/screenshots/03-character-learning.png?v=4" width="400" alt="Character step"></td>
-    <td><img src="docs/screenshots/04-word-learning.png?v=4" width="400" alt="Word step"></td>
+    <td><img src="docs/screenshots/03-character-learning.png?v=5" width="400" alt="Character step"></td>
+    <td><img src="docs/screenshots/04-word-learning.png?v=5" width="400" alt="Word step"></td>
   </tr>
   <tr>
     <td align="center"><b>Collocations</b></td>
     <td align="center"><b>Sentences</b></td>
   </tr>
   <tr>
-    <td><img src="docs/screenshots/04b-collocation-learning.png?v=4" width="400" alt="Collocation step"></td>
-    <td><img src="docs/screenshots/04c-sentence-learning.png?v=4" width="400" alt="Sentence step"></td>
+    <td><img src="docs/screenshots/04b-collocation-learning.png?v=5" width="400" alt="Collocation step"></td>
+    <td><img src="docs/screenshots/04c-sentence-learning.png?v=5" width="400" alt="Sentence step"></td>
   </tr>
   <tr>
     <td align="center"><b>Practice</b></td>
     <td align="center"><b>Dashboard</b></td>
   </tr>
   <tr>
-    <td><img src="docs/screenshots/07-exercise.png?v=4" width="400" alt="Practice"></td>
-    <td><img src="docs/screenshots/05-dashboard.png?v=4" width="400" alt="Learning dashboard"></td>
+    <td><img src="docs/screenshots/07-exercise.png?v=5" width="400" alt="Practice"></td>
+    <td><img src="docs/screenshots/05-dashboard.png?v=5" width="400" alt="Learning dashboard"></td>
   </tr>
   <tr>
     <td align="center"><b>Today's Review</b></td>
     <td align="center"><b>Confusable Words</b></td>
   </tr>
   <tr>
-    <td><img src="docs/screenshots/06-today-review.png?v=4" width="400" alt="Today's review"></td>
-    <td><img src="docs/screenshots/08-confusable.png?v=4" width="400" alt="Confusable-word contrast"></td>
+    <td><img src="docs/screenshots/06-today-review.png?v=5" width="400" alt="Today's review"></td>
+    <td><img src="docs/screenshots/08-confusable.png?v=5" width="400" alt="Confusable-word contrast"></td>
   </tr>
 </table>
 
@@ -117,7 +117,7 @@ A vocabulary learning website for intermediate learners of Chinese (HSK levels 3
 - **Balanced cognitive load**: high-, mid- and low-frequency words and confusable words are spread evenly across learning sessions.
 - **Teaching experiment**: a two-month experiment with 17 HSK 4 learners (51 users in total) showed statistically significant gains in vocabulary acquisition, collocation learning and word proficiency.
 
-The machine-learning models used in the thesis (AdaBoost over multinomial and Gaussian naive Bayes, XGBoost, a voting ensemble) and the NLP pipeline used to prepare materials are not in this repository; the website runs the rule-based recommendation engine and SM-2 scheduling.
+The NLP pipeline that prepares the learning materials (jieba segmentation, corpus word frequency, collocations chosen by mutual information, sentence complexity) and the thesis appendix code are in [学习资料制作](./学习资料制作/README.md). The machine-learning classifiers used in the thesis study (AdaBoost over multinomial and Gaussian naive Bayes, XGBoost, a voting ensemble) are not in this repository. The website runs the rule-based recommendation engine and SM-2 scheduling.
 
 ---
 
