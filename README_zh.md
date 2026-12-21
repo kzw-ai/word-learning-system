@@ -61,40 +61,40 @@
     <td align="center"><b>学习看板</b></td>
   </tr>
   <tr>
-    <td><img src="docs/screenshots/01-homepage.png?v=4" width="400" alt="首页"></td>
-    <td><img src="docs/screenshots/05-dashboard.png?v=4" width="400" alt="学习看板"></td>
+    <td><img src="docs/screenshots/01-homepage.png?v=5" width="400" alt="首页"></td>
+    <td><img src="docs/screenshots/05-dashboard.png?v=5" width="400" alt="学习看板"></td>
   </tr>
   <tr>
     <td align="center"><b>VKS 自评</b></td>
     <td align="center"><b>字</b></td>
   </tr>
   <tr>
-    <td><img src="docs/screenshots/02-vks-entrance.png?v=4" width="400" alt="VKS 自评"></td>
-    <td><img src="docs/screenshots/03-character-learning.png?v=4" width="400" alt="字的学习"></td>
+    <td><img src="docs/screenshots/02-vks-entrance.png?v=5" width="400" alt="VKS 自评"></td>
+    <td><img src="docs/screenshots/03-character-learning.png?v=5" width="400" alt="字的学习"></td>
   </tr>
   <tr>
     <td align="center"><b>词</b></td>
     <td align="center"><b>搭配</b></td>
   </tr>
   <tr>
-    <td><img src="docs/screenshots/04-word-learning.png?v=4" width="400" alt="词的学习"></td>
-    <td><img src="docs/screenshots/04b-collocation-learning.png?v=4" width="400" alt="搭配学习"></td>
+    <td><img src="docs/screenshots/04-word-learning.png?v=5" width="400" alt="词的学习"></td>
+    <td><img src="docs/screenshots/04b-collocation-learning.png?v=5" width="400" alt="搭配学习"></td>
   </tr>
   <tr>
     <td align="center"><b>例句</b></td>
     <td align="center"><b>练习</b></td>
   </tr>
   <tr>
-    <td><img src="docs/screenshots/04c-sentence-learning.png?v=4" width="400" alt="例句学习"></td>
-    <td><img src="docs/screenshots/07-exercise.png?v=4" width="400" alt="练习"></td>
+    <td><img src="docs/screenshots/04c-sentence-learning.png?v=5" width="400" alt="例句学习"></td>
+    <td><img src="docs/screenshots/07-exercise.png?v=5" width="400" alt="练习"></td>
   </tr>
   <tr>
     <td align="center"><b>今日复习</b></td>
     <td align="center"><b>易混淆词辨析</b></td>
   </tr>
   <tr>
-    <td><img src="docs/screenshots/06-today-review.png?v=4" width="400" alt="今日复习"></td>
-    <td><img src="docs/screenshots/08-confusable.png?v=4" width="400" alt="易混淆词辨析"></td>
+    <td><img src="docs/screenshots/06-today-review.png?v=5" width="400" alt="今日复习"></td>
+    <td><img src="docs/screenshots/08-confusable.png?v=5" width="400" alt="易混淆词辨析"></td>
   </tr>
 </table>
 
@@ -111,7 +111,7 @@
 - **认知负荷均衡**：高、中、低频词和易混淆词均匀分到各次学习中。
 - **教学实验**：17 名 HSK 四级学习者参加的两个月教学实验（共 51 名用户），在词汇习得、搭配学习和词汇熟练度上有统计显著的提升。
 
-论文研究中用过的机器学习模型（以多项式朴素贝叶斯、高斯朴素贝叶斯为基学习器的 AdaBoost、XGBoost、投票集成）和制作素材用的 NLP 流程不在本仓库里；网站本身运行的是规则推荐引擎和 SM-2 复习排期。
+制作学习资料的 NLP 流程（jieba 分词、语料库词频、按互信息挑搭配、句子复杂度）和论文附录代码在 [学习资料制作](./学习资料制作/README.md) 里。论文研究中用过的机器学习分类模型（以多项式朴素贝叶斯、高斯朴素贝叶斯为基学习器的 AdaBoost、XGBoost、投票集成）不在本仓库里。网站本身运行的是规则推荐引擎和 SM-2 复习排期。
 
 ---
 
