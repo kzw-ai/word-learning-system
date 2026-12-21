@@ -20,9 +20,26 @@ export const getSecure = (key: string): Promise<string | null> =>
 export const setSecure = (key: string, value: string): Promise<boolean> =>
   SecureStore.setItemAsync(key, value).then(() => true).catch(() => false);
 
-/** 同 setSecure，但偶发出错先重试（登录时保存凭证用：一次写错，勾了保持登录的下次启动也会变成访客） */
-export const setSecureWithRetry = (key: string, value: string): Promise<boolean> =>
-  withStorageRetry(() => SecureStore.setItemAsync(key, value)).then(() => true).catch(() => false);
+/**
+ * 同 setSecure，但偶发出错先重试（登录时保存凭证用：一次写错，勾了保持登录的下次启动也会变成访客）。
+ * shouldRetry：调用方已经不等这次的结果时（过了时限）不再重试
+ */
+export const setSecureWithRetry = (key: string, value: string, shouldRetry?: () => boolean): Promise<boolean> =>
+  withStorageRetry(() => SecureStore.setItemAsync(key, value), shouldRetry).then(() => true).catch(() => false);
+
+/**
+ * 钥匙串的一步（写一项、删全部凭证）最多等多久。系统密钥服务卡住时调用一直不返回：登录、退出会一直停在
+ * 「提交中」「退出中」，返回键也锁着。过了时限按这一步没做成处理（调用方各自的失败分支），原生那边排着的调用
+ * 迟到完成也不要紧：都按调用先后执行（见 patches/expo-secure-store），失败分支记下的待清理记号让下次启动先删掉
+ */
+export const KEYCHAIN_STEP_TIMEOUT_MS = 8_000;
+
+/**
+ * 登录保存、退出清理里本机存储（AsyncStorage）的一步（写、删待清理记号和安装标记）最多等多久。原生调用一直不回来时
+ * 不能一直占着身份切换（后面的登录、注册、退出都在等）：过了时限按没做成处理。迟到完成的也不要紧：本机存储按调用先后执行，
+ * 之后的写入排在它后面
+ */
+export const LOCAL_STEP_TIMEOUT_MS = 8_000;
 
 export const removeSecure = (key: string): Promise<boolean> =>
   SecureStore.deleteItemAsync(key).then(() => true).catch(() => false);
@@ -83,13 +100,19 @@ export const AUTH_KEYS = ['session_token', 'user_id', 'username'] as const;
 
 /**
  * 删掉全部登录凭证；有一项没删掉就返回 false。shouldContinue：每删一项之前核对调用方还要不要接着删
- * （启动清理过了时限、已经按访客启动，学习者可能已经登录、写进了新凭证：不再接着删，返回 false）
+ * （启动清理过了时限、已经按访客启动，学习者可能已经登录、写进了新凭证：不再接着删，返回 false）。
+ * onRemoved：每确认删掉一项就告诉调用方（整体没删完时，调用方据此判断下次启动还能不能恢复登录：没有 token 就不能）
  */
-export const removeAuthKeys = async (shouldContinue?: () => boolean): Promise<boolean> => {
+export const removeAuthKeys = async (
+  shouldContinue?: () => boolean,
+  onRemoved?: (key: (typeof AUTH_KEYS)[number]) => void,
+): Promise<boolean> => {
   let allRemoved = true;
   for (const key of AUTH_KEYS) {
     if (shouldContinue && !shouldContinue()) return false;
-    allRemoved = (await removeSecure(key)) && allRemoved;
+    const removed = await removeSecure(key);
+    if (removed) onRemoved?.(key);
+    allRemoved = removed && allRemoved;
   }
   return allRemoved;
 };

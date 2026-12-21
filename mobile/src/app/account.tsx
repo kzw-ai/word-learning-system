@@ -9,7 +9,7 @@ import SecondaryButton from '@/components/SecondaryButton';
 import SectionHeader from '@/components/SectionHeader';
 import { authenticatedFetch } from '@/lib/authClient';
 import { clearOutbox } from '@/lib/answerOutbox';
-import { getActiveAuthUserId, getInMemoryUsername, snapshotSignIn } from '@/lib/authHeaders';
+import { getActiveAuthUserId, getAuthEpoch, getInMemoryUsername, snapshotSignIn } from '@/lib/authHeaders';
 import { getSecure } from '@/lib/storage';
 import { isGuestId } from '@/lib/guestIdentity';
 import { useLearningContext } from '@/context/LearningContext';
@@ -64,8 +64,9 @@ export default function Account() {
     setSigningOut(true);
     const stillSame = identitySnapshot();
     try {
-      // 先让服务端凭证失效（失败不阻塞退出，和网页版 useAuth.logout 一致）
-      await authenticatedFetch('/api/auth/logout', { method: 'POST' }).catch(() => {});
+      // 先让服务端凭证失效（失败不阻塞退出，和网页版 useAuth.logout 一致）。正在切换身份（另一个登录页正在保存新凭证）
+      // 时不发：拿到的可能是新账号的凭证，服务器会把刚登录的新账号退掉
+      await authenticatedFetch('/api/auth/logout', { method: 'POST', expectedAuthEpoch: getAuthEpoch() }).catch(() => {});
     } finally {
       let signedOut = false;
       if (stillSame()) {

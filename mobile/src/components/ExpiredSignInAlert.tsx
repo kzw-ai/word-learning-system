@@ -10,20 +10,23 @@ import PrimaryButton from '@/components/PrimaryButton';
 import SecondaryButton from '@/components/SecondaryButton';
 import { useLearningContext } from '@/context/LearningContext';
 import { setExpiredChoice, setExpiredPromptVisible } from '@/lib/expiredPrompt';
+import { useSignInNoticeVisible } from '@/lib/signInNotice';
 import { ios, radius, spacing, textStyle } from '@/theme';
 
 const AUTH_PAGES = new Set(['/login', '/register']);
 
-/** 提示层现在显示没有（停在登录、注册页上的不显示，直接退回访客） */
-const usePromptVisible = () => {
+/** 提示层现在显示没有（停在登录、注册页上的不显示，直接退回访客）。登录没保存好的提示层（SignInNotice）在它显示时让开 */
+export const useExpiredPromptVisible = () => {
   const { expiredToken } = useLearningContext();
   const pathname = usePathname();
   return Boolean(expiredToken) && !AUTH_PAGES.has(pathname);
 };
 
-/** 包住底下的页面：提示层显示时读屏（TalkBack、VoiceOver）跳过它们，只读提示 */
+/** 包住底下的页面：提示层（含登录没保存好的提示层 SignInNotice）显示时读屏（TalkBack、VoiceOver）跳过它们，只读提示 */
 export function ExpiredPromptGate({ children }: { children: ReactNode }) {
-  const visible = usePromptVisible();
+  const expiredVisible = useExpiredPromptVisible();
+  const noticeVisible = useSignInNoticeVisible();
+  const visible = expiredVisible || noticeVisible;
   return (
     <View
       style={styles.gate}
@@ -42,17 +45,17 @@ export function ExpiredPromptGate({ children }: { children: ReactNode }) {
  * 这一页没存上的内容。停在登录、注册页上的不问，直接退回访客（本来就在登录）。放在根布局里，能拿到当前页面
  */
 export default function ExpiredSignInAlert() {
-  const { expiredToken, clearAuth } = useLearningContext();
+  const { expiredToken, clearExpiredAuth } = useLearningContext();
   const pathname = usePathname();
   const insets = useSafeAreaInsets();
-  const visible = usePromptVisible();
+  const visible = useExpiredPromptVisible();
   // 点了其中一个、正在退回访客：两个按钮都先禁用，免得连点
   const [handling, setHandling] = useState<string | null>(null);
   const onAuthPage = AUTH_PAGES.has(pathname);
 
   useEffect(() => {
-    if (expiredToken && onAuthPage) void clearAuth();
-  }, [expiredToken, onAuthPage, clearAuth]);
+    if (expiredToken && onAuthPage) void clearExpiredAuth();
+  }, [expiredToken, onAuthPage, clearExpiredAuth]);
 
   useEffect(() => {
     if (!expiredToken) setHandling(null);
@@ -108,7 +111,7 @@ export default function ExpiredSignInAlert() {
                 setExpiredChoice('signIn');
                 // 先去登录页再退回访客：退回访客时各页按新身份清空，不在原页面上停一下
                 router.replace('/login');
-                void clearAuth();
+                void clearExpiredAuth();
               }}
             />
             <SecondaryButton
@@ -117,7 +120,7 @@ export default function ExpiredSignInAlert() {
               onPress={() => {
                 setHandling(expiredToken);
                 setExpiredChoice('guest');
-                void clearAuth();
+                void clearExpiredAuth();
               }}
             />
           </View>

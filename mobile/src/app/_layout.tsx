@@ -9,6 +9,7 @@ import { LearningProvider } from '@/context/LearningContext';
 import { LearningSessionProvider, UserActivityView } from '@/context/LearningSessionContext';
 import { FollowServerMove } from '@/hooks/useLearningNavigation';
 import ExpiredSignInAlert, { ExpiredPromptGate } from '@/components/ExpiredSignInAlert';
+import SignInNotice from '@/components/SignInNotice';
 import AnswerOutboxFlusher from '@/components/AnswerOutboxFlusher';
 import { HANZI_FONT } from '@/theme';
 
@@ -42,6 +43,7 @@ export default function RootLayout() {
               <Stack screenOptions={{ headerShown: false, gestureEnabled: false }} />
             </ExpiredPromptGate>
             <FollowServerMove />
+            <SignInNotice />
             <ExpiredSignInAlert />
             <AnswerOutboxFlusher />
           </UserActivityView>

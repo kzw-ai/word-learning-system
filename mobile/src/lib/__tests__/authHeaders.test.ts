@@ -317,3 +317,28 @@ describe('snapshotSignIn：账号页判断还是不是同一次登录', () => {
     expect(afterGuest()).toBe(false);
   });
 });
+
+describe('authenticatedFetch withoutIdentity（登录着注册另一个账号）', () => {
+  it('不读钥匙串、访客 ID，不带身份请求头：读凭证期间退回了访客，也不会带上访客 ID 让服务器并进新账号', async () => {
+    setActiveAuthUserId('user_A');
+    setInMemorySession(null, null);
+    (SecureStore.getItemAsync as jest.Mock).mockClear();
+    (storedGuestId as jest.Mock).mockClear();
+    (storedGuestId as jest.Mock).mockResolvedValue('guest_G12345678901234');
+    const origFetch = globalThis.fetch;
+    const fetchSpy = jest.fn().mockResolvedValue({ status: 200, ok: true });
+    globalThis.fetch = fetchSpy as any;
+    try {
+      await authenticatedFetch('/api/auth/register', { method: 'POST', body: '{}', withoutIdentity: true });
+      expect(fetchSpy).toHaveBeenCalledTimes(1);
+      const headers = fetchSpy.mock.calls[0][1].headers as Record<string, string>;
+      expect(headers['X-Session-Token']).toBeUndefined();
+      expect(headers['X-Guest-Id']).toBeUndefined();
+      expect(SecureStore.getItemAsync).not.toHaveBeenCalled();
+      expect(storedGuestId).not.toHaveBeenCalled();
+    } finally {
+      globalThis.fetch = origFetch;
+      setActiveAuthUserId(null);
+    }
+  });
+});

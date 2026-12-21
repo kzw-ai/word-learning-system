@@ -7,17 +7,20 @@ import Icon from '@/components/Icon';
 import NavBar, { NavButton } from '@/components/NavBar';
 import PrimaryButton from '@/components/PrimaryButton';
 import Screen from '@/components/Screen';
-import { authenticatedFetch } from '@/lib/authClient';
-import { beginAuthTransition, getSessionToken, setActiveAuthUserId } from '@/lib/authHeaders';
-import { commitGuestId, isTemporaryGuestId, resetGuestId, storedGuestId } from '@/lib/guestIdentity';
+import { authenticatedFetch, isAuthSessionChanged } from '@/lib/authClient';
+import { isTemporaryGuestId, storedGuestId } from '@/lib/guestIdentity';
+import { LOCAL_STEP_TIMEOUT_MS } from '@/lib/storage';
+import { withTimeout } from '@/lib/withTimeout';
+import { rotateGuestAfterSignUp, signUpIdentity } from '@/lib/signInPersistence';
 import { drainOutbox, flushOutboxLater, holdOutbox, moveOutbox } from '@/lib/answerOutbox';
 import { clearLocalSession } from '@/context/LearningSessionContext';
 import { useLearningContext } from '@/context/LearningContext';
 import { ios, spacing, textStyle, warm } from '@/theme';
 import { addBackListener } from '@/lib/expiredPrompt';
 
-// 读当前凭证（确认没有登录用）；钥匙串偶发读错 getSessionToken 自己会重试，还是读不出来返回 'unreadable'
-const readTokenForCheck = () => getSessionToken().catch(() => 'unreadable' as const);
+const STILL_LOADING = 'We’re still loading your sign-in on this device. Try again in a moment.';
+// 注册请求发出前身份变了（另一个页面登录、退出了）：请求没发，账号没建
+const SIGN_IN_CHANGED = 'Your sign-in changed before we could create your account. Please try again.';
 
 // 提交英文值、显示本族语写法（同网页 <option value>）：以前提交的是显示文字，和网页注册的账号对不上
 const LANGUAGES = [
@@ -30,7 +33,7 @@ const LANGUAGES = [
 ];
 
 export default function Register() {
-  const { userId, setUserId } = useLearningContext();
+  const { setUserId } = useLearningContext();
   const [username, setUsername] = useState('');
   const [email, setEmail] = useState('');
   const [password, setPassword] = useState('');
@@ -43,8 +46,6 @@ export default function Register() {
   const [guestKept, setGuestKept] = useState(false);
   const submittingRef = useRef(false);
   const mountedRef = useRef(true);
-  const userIdRef = useRef(userId);
-  userIdRef.current = userId;
 
   useEffect(() => {
     mountedRef.current = true;
@@ -85,12 +86,30 @@ export default function Register() {
     let releaseOutbox: () => void = () => undefined;
     let pendingGuest: string | null = null;
     try {
-      const submittedGuestId = await storedGuestId();
-      // 这次启动时存储读不出来、用的是临时访客 ID：存储里可能还有原来的访客（之前学的都在它名下），
-      // 这时注册只会把临时的这个并进账号。先不注册，重开 App 读到原来的访客再注册
-      if (isTemporaryGuestId(submittedGuestId)) {
-        setError('We couldn’t load your progress on this device. Close and reopen the app, then try again.');
+      // 交接哪个访客（先同步判断）：生效的是访客才交接它；登录着的照常注册，不交接、不读访客 ID，请求也不带身份，
+      // 见 signUpIdentity
+      const identity = signUpIdentity();
+      if (identity.kind === 'not-ready') {
+        setError(STILL_LOADING);
         return;
+      }
+      let submittedGuestId: string | null = null;
+      if (identity.kind === 'guest') {
+        // 生效的是访客时本次运行已经定下了它（直接从内存给出）；万一要读存储、存储卡住，也不一直转圈
+        const storedGuest = await withTimeout(storedGuestId(), LOCAL_STEP_TIMEOUT_MS, 'Guest ID did not load')
+          .catch(() => undefined);
+        // 这次启动时存储读不出来、用的是临时访客 ID：存储里可能还有原来的访客（之前学的都在它名下），
+        // 这时注册只会把临时的这个并进账号。先不注册，重开 App 读到原来的访客再注册
+        if (isTemporaryGuestId(storedGuest)) {
+          setError('We couldn’t load your progress on this device. Close and reopen the app, then try again.');
+          return;
+        }
+        // 读不出、和生效的访客对不上（期间换了身份）：先不注册
+        if (storedGuest !== identity.guestId) {
+          setError(STILL_LOADING);
+          return;
+        }
+        submittedGuestId = storedGuest;
       }
       // 注册期间这个访客的待传作答由这里交接：回前台、启动的普通补传先停（注册请求在路上、服务器已经并完时
       // 再按访客补传，就落在没人用的访客名下了）
@@ -124,8 +143,18 @@ export default function Register() {
   };
 
   const submitRegistration = async (submittedGuestId: string | null) => {
+    // 交接访客：传空作答期间可能换了身份（另一个页面登录了），发请求前再核对一次，带上这时的认证代次：
+    // 请求头只有这个访客的 X-Guest-Id，后端据此把访客期间的学习记录并入新账号。读请求头前后身份变了就不发
+    let expectedAuthEpoch: number | undefined;
+    if (submittedGuestId) {
+      const now = signUpIdentity();
+      if (now.kind !== 'guest' || now.guestId !== submittedGuestId) {
+        setError(SIGN_IN_CHANGED);
+        return;
+      }
+      expectedAuthEpoch = now.epoch;
+    }
     try {
-      // 还没登录：请求头只有 X-Guest-Id，后端据此把访客期间的学习记录并入新账号
       const response = await authenticatedFetch('/api/auth/register', {
         method: 'POST',
         body: JSON.stringify({
@@ -134,6 +163,8 @@ export default function Register() {
           email: email.trim() || null,
           native_language: nativeLanguage,
         }),
+        // 不交接访客（登录着注册）：请求不带身份，服务器不把哪个访客并进新账号
+        ...(submittedGuestId ? { expectedAuthEpoch } : { withoutIdentity: true }),
       });
       const result = await response.json();
       // 账号建好了，但访客记录没并进去（后端只在注册时合并一次，之后登录不会再并）：
@@ -150,39 +181,29 @@ export default function Register() {
       }
       if (!mountedRef.current) return;
       if (result.success) {
-        // 仅当页面仍挂载、尚未登录且仍为原访客时才清理旧访客缓存并轮换 ID，避免慢请求覆盖已登录账号
-        // 读不出钥匙串时当作已经有登录：宁可不清访客缓存，也不冒险覆盖注册期间登上的账号
-        const activeToken = await readTokenForCheck();
-        if (mountedRef.current) setGuestKept(mergeFailed);
-        if (submittedGuestId && !mergeFailed && !activeToken && userIdRef.current === submittedGuestId) {
-          const endTransition = beginAuthTransition();
-          try {
-            await clearLocalSession(submittedGuestId);
-            // 新访客 ID 先生成、存好，再确认一次没有登录才换上（请求头、身份、界面一起换）。
-            // 确认不了（读不出钥匙串）就不换：请求头和界面都还是原来的，不会对不上
-            const freshGuestId = await resetGuestId({ commit: false });
-            if (
-              mountedRef.current
-              && !(await readTokenForCheck())
-              // 新 ID 写进存储了才换（写不进就都还是原来的：这次和重启后都是同一个访客）。写入卡住过了时限的
-              // （写没写上不知道）也换，记为没存上、接着补存（见 commitGuestId）
-              && (await commitGuestId(freshGuestId, { requirePersisted: true }))
-            ) {
-              setActiveAuthUserId(freshGuestId);
-              endTransition();
-              setUserId(freshGuestId);
-            }
-          } finally {
-            endTransition();
-          }
+        setGuestKept(mergeFailed);
+        // 换新的访客 ID：和登录排同一个队列，轮到它时页面还开着、仍是原访客、没有登录才换（避免慢请求覆盖已登录账号、
+        // 两个注册页都换），见 rotateGuestAfterSignUp
+        if (submittedGuestId && !mergeFailed) {
+          await rotateGuestAfterSignUp(submittedGuestId, {
+            stillWanted: () => mountedRef.current,
+            clearOldGuest: clearLocalSession,
+            publish: setUserId,
+          });
         }
         if (mountedRef.current) setSuccess(true);
       } else {
         setError(result.error || 'Sign-up failed');
       }
-    } catch {
+    } catch (error) {
+      if (!mountedRef.current) return;
+      // 发请求前身份变了：请求没发出去
+      if (isAuthSessionChanged(error)) {
+        setError(SIGN_IN_CHANGED);
+        return;
+      }
       // 超时、断网：请求可能已经到了服务器、账号已经建好（只是响应没回来），再点注册会说用户名已被占用
-      if (mountedRef.current) setError('We couldn’t confirm your sign-up. Check your connection. If the account was created, sign in with this username and password.');
+      setError('We couldn’t confirm your sign-up. Check your connection. If the account was created, sign in with this username and password.');
     }
   };
 

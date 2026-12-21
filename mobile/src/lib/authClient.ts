@@ -12,9 +12,16 @@ const AUTH_HEADERS_TIMEOUT_MS = 10_000;
 
 export { registerUnauthorizedHandler };
 
+/** 带 expectedAuthEpoch 的请求没发出去时抛的错：读请求头之前或之后身份切换了（请求没有发出） */
+export const AUTH_SESSION_CHANGED = 'Auth session changed';
+export const isAuthSessionChanged = (error: unknown): boolean =>
+  error instanceof Error && error.message === AUTH_SESSION_CHANGED;
+
 export interface AuthenticatedRequestInit extends RequestInit {
   /** 若提供，则在读完认证头之后、实际发出 fetch 前再次校验认证代次未变，防止切身份/clearAuth 中途错配凭证 */
   expectedAuthEpoch?: number;
+  /** 不带身份请求头（不读凭证、访客 ID）：登录着注册另一个账号时用，服务器不会把哪个访客并进新账号 */
+  withoutIdentity?: boolean;
 }
 
 /** 带认证的 fetch：自动加 X-Session-Token / X-Guest-Id 请求头 */
@@ -22,18 +29,20 @@ export async function authenticatedFetch(
   url: string,
   options: AuthenticatedRequestInit = {}
 ): Promise<Response> {
-  const { expectedAuthEpoch, ...fetchOptions } = options;
+  const { expectedAuthEpoch, withoutIdentity, ...fetchOptions } = options;
   if (expectedAuthEpoch !== undefined && (isAuthTransitioning() || getAuthEpoch() !== expectedAuthEpoch)) {
-    throw new Error('Auth session changed');
+    throw new Error(AUTH_SESSION_CHANGED);
   }
 
   // 拿请求头前后的认证代次：拿的过程中身份变了（不知道拿到的是哪个身份的凭证）记 -1，这次的 401 不通知
   const epochBefore = getAuthEpoch();
   // 读凭证（安全存储）也有时限（同 apiClient）：卡住不回来时按出错处理，不然请求一直不发也不结束，页面一直等着
-  const authHeaders = await withTimeout(getAuthHeaders(), AUTH_HEADERS_TIMEOUT_MS, 'Reading the sign-in timed out');
+  const authHeaders = withoutIdentity
+    ? {}
+    : await withTimeout(getAuthHeaders(), AUTH_HEADERS_TIMEOUT_MS, 'Reading the sign-in timed out');
   const sentEpoch = getAuthEpoch() === epochBefore ? epochBefore : -1;
   if (expectedAuthEpoch !== undefined && (isAuthTransitioning() || getAuthEpoch() !== expectedAuthEpoch)) {
-    throw new Error('Auth session changed');
+    throw new Error(AUTH_SESSION_CHANGED);
   }
 
   const headers: Record<string, string> = {

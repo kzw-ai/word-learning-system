@@ -1,0 +1,81 @@
+diff --git a/node_modules/expo-secure-store/android/src/main/java/expo/modules/securestore/SecureStoreModule.kt b/node_modules/expo-secure-store/android/src/main/java/expo/modules/securestore/SecureStoreModule.kt
+index a8e50e8..356a489 100644
+--- a/node_modules/expo-secure-store/android/src/main/java/expo/modules/securestore/SecureStoreModule.kt
++++ b/node_modules/expo-secure-store/android/src/main/java/expo/modules/securestore/SecureStoreModule.kt
+@@ -13,7 +13,11 @@ import expo.modules.kotlin.modules.ModuleDefinition
+ import expo.modules.securestore.encryptors.AESEncryptor
+ import expo.modules.securestore.encryptors.HybridAESEncryptor
+ import expo.modules.securestore.encryptors.KeyBasedEncryptor
++import kotlinx.coroutines.Dispatchers
+ import kotlinx.coroutines.runBlocking
++import kotlinx.coroutines.sync.Mutex
++import kotlinx.coroutines.sync.withLock
++import kotlinx.coroutines.withContext
+ import org.json.JSONException
+ import org.json.JSONObject
+ import java.security.GeneralSecurityException
+@@ -31,16 +35,27 @@ open class SecureStoreModule : Module() {
+   private lateinit var hybridAESEncryptor: HybridAESEncryptor
+   private lateinit var authenticationHelper: AuthenticationHelper
+ 
++  // 本项目补丁（patches/expo-secure-store+*.patch）：读写钥匙串可能一直不返回（系统密钥服务卡住等）。
++  // 原来直接在 Expo 所有异步函数共用的那一条线程上做，卡住时网络请求（expo/fetch）等别的原生调用也跟着等；
++  // 改到 IO 线程上做。锁在切线程之前、在原来的队列线程上按调用先后拿到，安全存储自己的调用仍按 JS 调用的先后一个接一个。
++  // 同步版本（getItem / setItem）不经过这把锁，本 App 不用。本 App 也没用 requireAuthentication（生物识别）：
++  // 要启用的话，验证框开着时一直持锁，别的安全存储调用都要等，先评估。
++  // 这个模块默认用预编译好的 AAR，改源码不生效：package.json 的 expo.autolinking.android.buildFromSource 里要有它
++  private val storeLock = Mutex()
++
++  private suspend fun <T> offSharedQueue(block: suspend () -> T): T =
++    storeLock.withLock { withContext(Dispatchers.IO) { block() } }
++
+   override fun definition() = ModuleDefinition {
+     Name("ExpoSecureStore")
+ 
+     AsyncFunction("setValueWithKeyAsync") Coroutine { value: String?, key: String?, options: SecureStoreOptions ->
+       key ?: throw NullKeyException()
+-      return@Coroutine setItemImpl(key, value, options, false)
++      return@Coroutine offSharedQueue { setItemImpl(key, value, options, false) }
+     }
+ 
+     AsyncFunction("getValueWithKeyAsync") Coroutine { key: String, options: SecureStoreOptions ->
+-      return@Coroutine getItemImpl(key, options)
++      return@Coroutine offSharedQueue { getItemImpl(key, options) }
+     }
+ 
+     Function("setValueWithKeySync") { value: String?, key: String?, options: SecureStoreOptions ->
+@@ -56,13 +71,15 @@ open class SecureStoreModule : Module() {
+       }
+     }
+ 
+-    AsyncFunction("deleteValueWithKeyAsync") { key: String, options: SecureStoreOptions ->
+-      try {
+-        deleteItemImpl(key, options)
+-      } catch (e: CodedException) {
+-        throw e
+-      } catch (e: Exception) {
+-        throw DeleteException(e.message, key, options.keychainService, e)
++    AsyncFunction("deleteValueWithKeyAsync") Coroutine { key: String, options: SecureStoreOptions ->
++      offSharedQueue {
++        try {
++          deleteItemImpl(key, options)
++        } catch (e: CodedException) {
++          throw e
++        } catch (e: Exception) {
++          throw DeleteException(e.message, key, options.keychainService, e)
++        }
+       }
+     }
+ 
+@@ -208,7 +225,10 @@ open class SecureStoreModule : Module() {
+         authenticationHelper
+       )
+       encryptedItem.put(SCHEME_PROPERTY, AESEncryptor.NAME)
+-      saveEncryptedItem(encryptedItem, prefs, keychainAwareKey, options.requireAuthentication, options.keychainService)
++      // 本项目补丁：写盘失败（commit() 返回 false）原来被忽略、当成写上了；按写入失败报给 JS（同删除、写空值的处理）
++      if (!saveEncryptedItem(encryptedItem, prefs, keychainAwareKey, options.requireAuthentication, options.keychainService)) {
++        throw WriteException("Could not persist the encrypted item in SecureStore", key, options.keychainService)
++      }
+ 
+       // If a legacy value exists under this key we remove it to avoid unexpected errors in the future
+       if (prefs.contains(key)) {

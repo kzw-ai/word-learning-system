@@ -4,8 +4,10 @@ import React, { createContext, useCallback, useContext, useEffect, useMemo, useR
 import { Alert, AppState, View } from 'react-native';
 import { ensureGuestId, isGuestId, isGuestIdSaved, persistUnsavedGuestId, resetGuestId, takeTemporaryGuestIdThisRun } from '@/lib/guestIdentity';
 import { withTimeout } from '@/lib/withTimeout';
-import { AUTH_CLEAR_PENDING_KEY, removeAuthKeys, setLocalWithRetry } from '@/lib/storage';
+import { AUTH_CLEAR_PENDING_KEY, KEYCHAIN_STEP_TIMEOUT_MS, LOCAL_STEP_TIMEOUT_MS, removeAuthKeys, setLocalWithRetry } from '@/lib/storage';
 import { clearLocalPosition } from '@/lib/learningPositionStore';
+import { waitForSignIns } from '@/lib/signInPersistence';
+import { dismissSignInNotice } from '@/lib/signInNotice';
 import { resolveStartupIdentity, type StartupNotice } from '@/lib/startupIdentity';
 import { getDefaultApiBaseUrl, setApiBaseUrl as setApiBaseUrlOverride } from '@/lib/apiClient';
 import { authenticatedFetch, registerUnauthorizedHandler } from '@/lib/authClient';
@@ -14,6 +16,11 @@ import { beginAuthTransition, getActiveAuthUserId, getAuthEpoch, getLastSignInUs
 import { createUnauthorizedRecheck } from '@/lib/unauthorizedRecheck';
 
 interface ClearAuthOptions {
+  /**
+   * 只清这一次登录：记下登录失效时的登录次数（getSignInCount）。之后又登录过（同一账号也算）就不清，
+   * 失效的是之前那次登录的凭证，新登录的不能删（见 clearExpiredAuth）
+   */
+  ifNoSignInSince?: number;
   /** 是否同时轮换新的访客 ID（永久删号时启用，避免退回已合并或残留的旧访客态） */
   rotateGuest?: boolean;
   /** 可选：同时清掉指定用户的本地学习位置镜像 */
@@ -29,6 +36,8 @@ interface LearningContextValue {
   resetApiBaseUrl: () => void;
   /** 退出登录 / 删除账号后清空本地凭证并退回访客身份 */
   clearAuth: (options?: ClearAuthOptions) => Promise<void>;
+  /** 处理登录失效（expiredToken）：退回访客，但期间又登录了就不动（新登录的凭证不能删） */
+  clearExpiredAuth: () => Promise<void>;
   /**
    * 运行中发现登录失效（401、回前台校验）的那个凭证：不当场退回访客，由 ExpiredSignInAlert 问学习者
    * 重新登录还是以访客继续（同网页）。当场退回会清掉练习页没存上的作答，之后学的也都记在访客名下
@@ -82,6 +91,23 @@ const showIdentityNotice = (notice: StartupNotice, guestId: string) => {
   }
 };
 
+/**
+ * 退出（含登录失效退回访客）时钥匙串里的凭证没删掉，「下次启动先删」的记号也没确知存上：这次已经是访客，
+ * 但下次打开可能又是登录着的（共用设备上要知道）。只提示，记号的写入还在后台接着做。
+ * 退回的访客 ID 也没存住时（progressGuestId）合成一条说：iOS 上一个系统提示框开着时，紧接着弹的会被丢掉
+ */
+const showSignOutUnsavedNotice = (progressGuestId: string | null) => {
+  // 进度那句同一个访客 ID 只说一次（同 showIdentityNotice）
+  const progressKey = progressGuestId ? `progress:${progressGuestId}` : null;
+  const withProgress = progressKey !== null && !shownNotices.has(progressKey);
+  if (withProgress) shownNotices.add(progressKey);
+  Alert.alert(
+    'Sign-out not fully saved',
+    'This phone couldn’t remove your saved sign-in. If the app opens signed in next time, sign out again from the Account page.'
+      + (withProgress ? ' This phone also couldn’t save your data, so what you study now may be lost when the app closes.' : ''),
+  );
+};
+
 const VALIDATE_THROTTLE_MS = 60_000;
 // 业务请求 401 后没问出结论（网络、钥匙串一时出错）时，过多久再问
 const RECHECK_AFTER_401_MS = 15_000;
@@ -103,6 +129,8 @@ export const LearningProvider: React.FC<React.PropsWithChildren<{}>> = ({ childr
   const touchedRef = useRef(false);
   const [expiredToken, setExpiredToken] = useState<string | null>(null);
   const expiredTokenRef = useRef<string | null>(null);
+  // 记下登录失效时的登录次数：失效提示的清理只针对那一次登录
+  const expiredSignInsRef = useRef(0);
   const settleExpired = useCallback(() => {
     expiredTokenRef.current = null;
     setExpiredToken(null);
@@ -126,12 +154,42 @@ export const LearningProvider: React.FC<React.PropsWithChildren<{}>> = ({ childr
       setInMemorySession(null, null);
       // 期间没有别处的身份切换（登录、注册）：清理的结果才算数
       const stillOurs = () => getAuthEpoch() === epochAtStart;
-      // 每删一项之前也核对：期间登录了的，后面的就是新凭证了，不能再删
-      if (!(await removeAuthKeys(stillOurs)) && stillOurs()) {
+      // 每删一项之前也核对：期间登录了的，后面的就是新凭证了，不能再删。
+      // 钥匙串卡住（一直不返回）时不能一直停在退出中：过了时限按没删掉处理（下面记待清理记号，下次启动先删）；
+      // 卡住的那次删除迟到完成后也不再接着删后面几项
+      let removeTimedOut = false;
+      // token 或账号 ID 确认删掉了：没删完也不能恢复登录（下次启动要同时读到这两项，见 startupIdentity），不用提示没退干净
+      let cannotRestore = false;
+      const removed = await withTimeout(
+        removeAuthKeys(() => stillOurs() && !removeTimedOut, key => {
+          if (key === 'session_token' || key === 'user_id') cannotRestore = true;
+        }),
+        KEYCHAIN_STEP_TIMEOUT_MS,
+        'Keychain did not respond',
+      ).catch(() => {
+        removeTimedOut = true;
+        return false;
+      });
+      // 凭证没删掉、待清理记号也没确知写上：下次打开可能又是登录着的，退回访客以后告诉学习者
+      // （到那时记号已经写上了的不说：过了时限以后写入还在接着做）
+      let signOutUnsaved = false;
+      let markConfirmed = false;
+      if (!removed && stillOurs()) {
         // 钥匙串里的凭证没删掉：本次运行不再读它，下次启动先重删（否则界面是访客，请求还带着旧账号）。
-        // 期间重新登录了的不记：记号会让下次启动删掉刚登录的凭证（重试时也核对）
         setStoredTokenIgnored(true);
-        await setLocalWithRetry(AUTH_CLEAR_PENDING_KEY, '1', stillOurs);
+        // 本机存储卡住时也不一直停在退出中（这次已经不读钥匙串了）：过了时限照常退回访客，写入接着在后台做完、出错照样重试。
+        // 开始了新的登录就不再重试：迟到写上的记号会让下次启动删掉新登录的凭证（已经排上的那次在新登录的写入前面，不要紧）
+        const mark = setLocalWithRetry(AUTH_CLEAR_PENDING_KEY, '1', () => getSignInCount() === signInsAtStart)
+          .then(ok => {
+            if (ok) markConfirmed = true;
+            return ok;
+          });
+        const marked = await withTimeout(
+          mark,
+          LOCAL_STEP_TIMEOUT_MS,
+          'Local storage did not respond',
+        ).catch(() => false);
+        signOutUnsaved = !marked;
       }
       // 删凭证期间又登回了同一个账号：它在本机的学习位置不清（新登录可能已经写了它）；登的是别的账号就照样清，同账号页。
       // 比的是正在登录的那个账号（登录还在写凭证时，生效的身份还没换过来）
@@ -155,9 +213,14 @@ export const LearningProvider: React.FC<React.PropsWithChildren<{}>> = ({ childr
       endTransition();
       setUserIdState(nextGuestId);
       settleExpired();
+      // 已经是访客了：登录没保存好的提示（「这次已经登录」）过时，收起
+      dismissSignInNotice();
       // 退回的访客 ID 没确知存进存储（读访客 ID 卡住用了临时的、写不进）：告诉学习者这次学的可能保不住
       // （启动时校验发现登录失效、静默退回访客的也走这里）
-      if (!isGuestIdSaved(nextGuestId)) showIdentityNotice('progress', nextGuestId);
+      // 两样都要说时合成一条（iOS 上紧接着弹的第二个系统提示框会被丢掉）
+      const progressUnsaved = !isGuestIdSaved(nextGuestId);
+      if (signOutUnsaved && !markConfirmed && !cannotRestore) showSignOutUnsavedNotice(progressUnsaved ? nextGuestId : null);
+      else if (progressUnsaved) showIdentityNotice('progress', nextGuestId);
     } finally {
       endTransition();
     }
@@ -170,7 +233,7 @@ export const LearningProvider: React.FC<React.PropsWithChildren<{}>> = ({ childr
       return sharedClearAuth.current;
     }
     const prev = sharedClearAuth.current;
-    const signInsAtCall = getSignInCount();
+    const signInsAtCall = options?.ifNoSignInSince ?? getSignInCount();
     let task!: Promise<void>;
     task = (async () => {
       try {
@@ -181,6 +244,10 @@ export const LearningProvider: React.FC<React.PropsWithChildren<{}>> = ({ childr
             // 前一次清理异常不影响本次显式清理继续执行
           }
         }
+        // 正在保存的登录先做完：和它同时删钥匙串，会把刚写进去的新凭证删掉（它写凭证期间不改认证代次，清理自己看不出来）。
+        // 注册后换新访客 ID 的也等它做完：它结束过渡会改认证代次，落在清理中途的话，清理以为期间换了身份、停在半路
+        // （凭证删了，身份还是账号）
+        await waitForSignIns();
         if (getSignInCount() !== signInsAtCall) {
           // 排队等前一次清理期间又登录了（同一账号也算）：这次退出针对的是之前那次登录，新登录的凭证和身份都不动。
           // 先让出清理队列：新账号这时被发现登录失效的话，它的清理、提示不能被这次没做的退出挡住
@@ -216,8 +283,15 @@ export const LearningProvider: React.FC<React.PropsWithChildren<{}>> = ({ childr
       return;
     }
     expiredTokenRef.current = token;
+    expiredSignInsRef.current = getSignInCount();
     setExpiredToken(token);
   }, [clearAuth]);
+
+  // 失效提示要退回访客（学习者选了、或者停在登录页上）：提示可能是在新登录写凭证之前记下的，这时清理不能删新凭证
+  const clearExpiredAuth = useCallback(
+    () => clearAuth({ ifNoSignInSince: expiredSignInsRef.current }),
+    [clearAuth],
+  );
 
   /** 校验当前凭证。返回有没有拿到结论（拿到明确答复并处理了、没有要校验的都算；网络失败、答复不对、读不出钥匙串不算） */
   const validateCurrentToken = useCallback((): Promise<boolean> => {
@@ -408,8 +482,9 @@ export const LearningProvider: React.FC<React.PropsWithChildren<{}>> = ({ childr
     setApiBaseUrl,
     resetApiBaseUrl,
     clearAuth,
+    clearExpiredAuth,
     expiredToken,
-  }), [userId, setUserId, apiBaseUrl, setApiBaseUrl, resetApiBaseUrl, clearAuth, expiredToken]);
+  }), [userId, setUserId, apiBaseUrl, setApiBaseUrl, resetApiBaseUrl, clearAuth, clearExpiredAuth, expiredToken]);
 
   // 学习者碰过屏幕没有（见 reportExpired）：触摸事件会冒泡到这里
   return (

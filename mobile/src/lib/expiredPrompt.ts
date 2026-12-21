@@ -1,5 +1,6 @@
 // 登录失效提示层（ExpiredSignInAlert）开着没有：开着时底下的页面不能再交卷、不能被安卓返回键带走。
 import { BackHandler, type NativeEventSubscription } from 'react-native';
+import { dismissSignInNotice, getSignInNotice } from './signInNotice';
 
 let visible = false;
 
@@ -31,8 +32,16 @@ export const takeExpiredChoice = (): 'signIn' | 'guest' | null => {
 };
 
 /**
- * 安卓返回键监听（各页用它，不直接用 BackHandler）：提示层开着时一律吞掉。返回键监听按后注册先调用，
- * 提示层显示以后底下的页面换了、重新注册监听，就排到了提示层前面；这里不管谁先谁后都拦得住
+ * 安卓返回键监听（各页用它，不直接用 BackHandler）：提示层开着时一律吞掉；登录没保存好的提示层（SignInNotice）
+ * 开着时返回键关掉它，底下的页面不接着处理。返回键监听按后注册先调用，提示层显示以后底下的页面换了、
+ * 重新注册监听，就排到了提示层前面；这里不管谁先谁后都拦得住
  */
 export const addBackListener = (handler: () => boolean | undefined): NativeEventSubscription =>
-  BackHandler.addEventListener('hardwareBackPress', () => (visible ? true : handler()));
+  BackHandler.addEventListener('hardwareBackPress', () => {
+    if (visible) return true;
+    if (getSignInNotice()) {
+      dismissSignInNotice();
+      return true;
+    }
+    return handler();
+  });
