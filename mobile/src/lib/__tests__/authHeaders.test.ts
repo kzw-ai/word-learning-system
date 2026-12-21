@@ -23,8 +23,10 @@ import {
   getAuthStateSnapshot,
   getInMemoryUsername,
   isAuthTransitioning,
+  noteSignIn,
   setActiveAuthUserId,
   setInMemorySession,
+  snapshotSignIn,
   setStoredTokenIgnored,
   subscribeAuthState,
 } from '../authHeaders';
@@ -286,5 +288,32 @@ describe('getAuthHeaders', () => {
     const end3 = beginAuthTransition();
     end3();
     expect(snapshots).toHaveLength(countAfterEnd2);
+  });
+});
+
+describe('snapshotSignIn：账号页判断还是不是同一次登录', () => {
+  it('前一个账号的清理在点退出之后才做完（结束过渡改了代次）：仍算同一次登录，退出照常做', () => {
+    setActiveAuthUserId('acct_A');
+    // A 登录失效，清理卡在读访客 ID（占着一层过渡）
+    const endOldClear = beginAuthTransition();
+    // 这期间登录了 B
+    const endLogin = beginAuthTransition();
+    noteSignIn('acct_B');
+    setActiveAuthUserId('acct_B');
+    endLogin();
+    // 进账号页点退出
+    const stillSame = snapshotSignIn();
+    endOldClear();
+    expect(stillSame()).toBe(true);
+  });
+
+  it('期间重新登录了（同一个账号也算）、退回了访客：都不算同一次', () => {
+    setActiveAuthUserId('acct_B');
+    const afterRelogin = snapshotSignIn();
+    noteSignIn('acct_B');
+    expect(afterRelogin()).toBe(false);
+    const afterGuest = snapshotSignIn();
+    setActiveAuthUserId('guest_G12345678901234');
+    expect(afterGuest()).toBe(false);
   });
 });

@@ -9,8 +9,9 @@ import SecondaryButton from '@/components/SecondaryButton';
 import SectionHeader from '@/components/SectionHeader';
 import { authenticatedFetch } from '@/lib/authClient';
 import { clearOutbox } from '@/lib/answerOutbox';
-import { getActiveAuthUserId, getAuthEpoch, getInMemoryUsername } from '@/lib/authHeaders';
+import { getActiveAuthUserId, getInMemoryUsername, snapshotSignIn } from '@/lib/authHeaders';
 import { getSecure } from '@/lib/storage';
+import { isGuestId } from '@/lib/guestIdentity';
 import { useLearningContext } from '@/context/LearningContext';
 import { clearLocalSession } from '@/context/LearningSessionContext';
 import { ios, spacing, textStyle } from '@/theme';
@@ -51,14 +52,11 @@ export default function Account() {
   }, []);
 
   /**
-   * 发请求前记下身份和认证代次，请求回来后还是同一个才接着清理、跳转：请求慢的时候，登录失效提示可能已经清掉了这个身份、
-   * 学习者又重新登录了（同一个账号也算：代次变了），迟到的这次退出不能把新登录清掉
+   * 发请求前记下这次登录，请求回来后还是同一次才接着清理、跳转：请求慢的时候，登录失效提示可能已经清掉了这个身份、
+   * 学习者又重新登录了（同一个账号也算），迟到的这次退出不能把新登录清掉。不比认证代次：前一个账号的清理这时才做完，
+   * 结束过渡也会改代次，那样学习者后来点的退出就被吞掉了
    */
-  const identitySnapshot = () => {
-    const epoch = getAuthEpoch();
-    const owner = getActiveAuthUserId();
-    return () => getAuthEpoch() === epoch && getActiveAuthUserId() === owner;
-  };
+  const identitySnapshot = snapshotSignIn;
 
   const handleSignOut = async () => {
     // 自己退出：之前登录失效提示里的选择作废（不然退回访客时按它跳去登录页）
@@ -69,14 +67,19 @@ export default function Account() {
       // 先让服务端凭证失效（失败不阻塞退出，和网页版 useAuth.logout 一致）
       await authenticatedFetch('/api/auth/logout', { method: 'POST' }).catch(() => {});
     } finally {
+      let signedOut = false;
       if (stillSame()) {
         await clearAuth({ clearLocalUserId: userId });
-        router.replace('/');
+        // 退出期间又登录了（深链接进了登录页）：这次退出没做，不把登录页、登录后去的页面换回首页
+        signedOut = isGuestId(getActiveAuthUserId());
       } else if (getActiveAuthUserId() !== userId) {
         // 身份已经换成别的（登录失效提示退回了访客、登了别的账号）：新身份不动，但原账号留在本机的学习位置照样清掉。
         // 同一个账号又登回来了就不清（新登录可能已经写了它）
         await clearLocalSession(userId);
       }
+      if (signedOut) router.replace('/');
+      // 没退成（期间换了登录）：页面不再停在「退出中」（退回了访客的，由上面的焦点处理带回首页）
+      else setSigningOut(false);
     }
   };
 
@@ -99,7 +102,8 @@ export default function Account() {
         // 等删号响应的时候身份已经换了（登录失效提示清掉、重新登录了）：新身份不动
         if (stillSame()) {
           await clearAuth({ clearLocalUserId: userId });
-          router.replace('/');
+          // 退回访客期间又登录了（深链接进了登录页）：不把登录页、登录后去的页面换回首页
+          if (isGuestId(getActiveAuthUserId())) router.replace('/');
         } else {
           // 账号已经删了：它留在本机的学习位置照样清掉（新身份不动）
           await clearLocalSession(userId);

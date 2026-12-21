@@ -28,7 +28,7 @@ export interface SignInCredentials {
  * （第一步已经记下的待清理记号也还在）。
  */
 export const persistSignIn = async (data: SignInCredentials, keepSignedIn: boolean): Promise<boolean> => {
-  noteSignIn();
+  noteSignIn(data.user_id);
   let saved = false;
   if (keepSignedIn) {
     setInMemorySession(null, null);

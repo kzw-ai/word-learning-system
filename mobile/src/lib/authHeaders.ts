@@ -92,11 +92,27 @@ export const setActiveAuthUserId = (userId: string | null) => {
 export const getActiveAuthUserId = (): string | null => activeAuthUserId;
 
 let signInCount = 0;
-/** 登录开始写这次的凭证（同一账号重新登录也算）。排在它之前发起、还没开始做的退出不能再把它清掉，见 LearningContext 的 clearAuth */
-export const noteSignIn = () => {
+let lastSignInUserId: string | null = null;
+/**
+ * 登录开始写这次的凭证（同一账号重新登录也算）。排在它之前发起、还没开始做的退出不能再把它清掉，见 LearningContext 的 clearAuth。
+ * 记下登的是哪个账号：凭证还在写的时候，生效的身份还没换过来
+ */
+export const noteSignIn = (userId: string) => {
   signInCount += 1;
+  lastSignInUserId = userId;
 };
 export const getSignInCount = (): number => signInCount;
+export const getLastSignInUserId = (): string | null => lastSignInUserId;
+
+/**
+ * 记下现在这次登录（生效的身份和登录次数），之后还是同一次登录时返回真。期间退回了访客、换了账号、重新登录（同一个账号也算）
+ * 都算换了；别处的清理做完、结束过渡时改了认证代次不算（按代次判断的话，学习者后来点的退出会被吞掉）
+ */
+export const snapshotSignIn = (): (() => boolean) => {
+  const count = signInCount;
+  const owner = activeAuthUserId;
+  return () => signInCount === count && activeAuthUserId === owner;
+};
 
 export const setInMemorySession = (token: string | null, username: string | null = null) => {
   inMemoryToken = token;

@@ -158,7 +158,7 @@ jest.mock('@/lib/guestIdentity', () => ({
 }));
 
 import { Alert, AppState } from 'react-native';
-import { beginAuthTransition, getActiveAuthUserId, isAuthTransitioning, setActiveAuthUserId, setInMemorySession } from '@/lib/authHeaders';
+import { beginAuthTransition, getActiveAuthUserId, isAuthTransitioning, noteSignIn, setActiveAuthUserId, setInMemorySession } from '@/lib/authHeaders';
 import AsyncStorage from '@react-native-async-storage/async-storage';
 import { ensureGuestId, isGuestIdSaved, takeTemporaryGuestIdThisRun } from '@/lib/guestIdentity';
 import { LearningProvider } from '@/context/LearningContext';
@@ -642,6 +642,88 @@ describe('useTimeTracking + LearningContext auth transition recovery', () => {
     const removed = (AsyncStorage.removeItem as jest.Mock).mock.calls.map(([k]) => String(k));
     expect(removed.includes('learningSession:acct_A')).toBe(cleared);
     expect(getActiveAuthUserId()).toBe(nextAccount);
+  });
+
+  it('账号页退出、删凭证期间开始登录别的账号（凭证还在写、生效身份还没换）：原账号在本机的学习位置照样清', async () => {
+    mockSecureStoreMap.set('session_token', 'tok_A');
+    mockSecureStoreMap.set('user_id', 'acct_A');
+    globalThis.fetch = jest.fn(async () => ({
+      ok: true, status: 200, json: async () => ({ success: true, valid: true, user_id: 'acct_A' }),
+    })) as any;
+    const provider = renderLearningProvider();
+    await settleMicrotasks();
+    let releaseDelete!: () => void;
+    const gate = new Promise<void>(resolve => { releaseDelete = resolve; });
+    mockDeleteDelay = () => gate;
+    const signOut = provider.value.clearAuth({ clearLocalUserId: 'acct_A' });
+    await settleMicrotasks();
+    // 同登录页：开始写凭证（persistSignIn 第一步），还没换身份
+    const endLogin = beginAuthTransition();
+    noteSignIn('acct_B');
+    releaseDelete();
+    await signOut;
+    await settleMicrotasks();
+    const removed = (AsyncStorage.removeItem as jest.Mock).mock.calls.map(([k]) => String(k));
+    expect(removed).toContain('learningSession:acct_A');
+    setActiveAuthUserId('acct_B');
+    endLogin();
+  });
+
+  it('排队的退出轮到时别的账号还在写凭证（生效身份还没换）：退出不做，原账号在本机的学习位置照样清', async () => {
+    mockSecureStoreMap.set('session_token', 'tok_A');
+    mockSecureStoreMap.set('user_id', 'acct_A');
+    globalThis.fetch = jest.fn(async () => ({
+      ok: true, status: 200, json: async () => ({ success: true, valid: true, user_id: 'acct_A' }),
+    })) as any;
+    const provider = renderLearningProvider();
+    await settleMicrotasks();
+    const releaseGuest = holdNextGuestRead();
+    const autoClear = provider.value.clearAuth();
+    await settleMicrotasks();
+    const signOut = provider.value.clearAuth({ clearLocalUserId: 'acct_A' });
+    const endLogin = beginAuthTransition();
+    noteSignIn('acct_B');
+    releaseGuest('guest_G12345678901234');
+    await autoClear;
+    await signOut;
+    await settleMicrotasks();
+    const removed = (AsyncStorage.removeItem as jest.Mock).mock.calls.map(([k]) => String(k));
+    expect(removed).toContain('learningSession:acct_A');
+    expect(getActiveAuthUserId()).toBe('acct_A');
+    setActiveAuthUserId('acct_B');
+    endLogin();
+  });
+
+  it('排队的退出因为新登录没做、正在清原账号本机位置时：新账号的清理不并进它（让出了队列）', async () => {
+    mockSecureStoreMap.set('session_token', 'tok_A');
+    mockSecureStoreMap.set('user_id', 'acct_A');
+    mockSecureStoreMap.set('username', 'alice');
+    globalThis.fetch = jest.fn(async () => ({
+      ok: true, status: 200, json: async () => ({ success: true, valid: true, user_id: 'acct_A' }),
+    })) as any;
+    const provider = renderLearningProvider();
+    await settleMicrotasks();
+    const releaseGuest = holdNextGuestRead();
+    const autoClear = provider.value.clearAuth();
+    await settleMicrotasks();
+    const signOut = provider.value.clearAuth({ clearLocalUserId: 'acct_A' });
+    const endLogin = beginAuthTransition();
+    expect(await persistSignIn({ session_token: 'tok_B', user_id: 'acct_B', username: 'bob' }, true)).toBe(true);
+    setActiveAuthUserId('acct_B');
+    endLogin();
+    // 清原账号本机位置卡住
+    let releaseRemove!: () => void;
+    (AsyncStorage.removeItem as jest.Mock).mockImplementationOnce(() => new Promise<void>(resolve => { releaseRemove = resolve; }));
+    releaseGuest('guest_G12345678901234');
+    await autoClear;
+    await settleMicrotasks();
+    const next = provider.value.clearAuth();
+    expect(next).not.toBe(signOut);
+    releaseRemove();
+    await signOut;
+    await next;
+    await settleMicrotasks();
+    expect(isAuthTransitioning()).toBe(false);
   });
 
   it('退出清理卡在读访客 ID、期间登录了别的账号：到时限也不定临时访客 ID，身份留在新账号', async () => {

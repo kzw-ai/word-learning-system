@@ -10,7 +10,7 @@ import { resolveStartupIdentity, type StartupNotice } from '@/lib/startupIdentit
 import { getDefaultApiBaseUrl, setApiBaseUrl as setApiBaseUrlOverride } from '@/lib/apiClient';
 import { authenticatedFetch, registerUnauthorizedHandler } from '@/lib/authClient';
 import { flushOutboxLater, holdFlushesUntil, markIdentityVerified } from '@/lib/answerOutbox';
-import { beginAuthTransition, getActiveAuthUserId, getAuthEpoch, getSessionToken, getSignInCount, isAuthTransitioning, setActiveAuthUserId, setInMemorySession, setStoredTokenIgnored, subscribeAuthState } from '@/lib/authHeaders';
+import { beginAuthTransition, getActiveAuthUserId, getAuthEpoch, getLastSignInUserId, getSessionToken, getSignInCount, isAuthTransitioning, setActiveAuthUserId, setInMemorySession, setStoredTokenIgnored, subscribeAuthState } from '@/lib/authHeaders';
 import { createUnauthorizedRecheck } from '@/lib/unauthorizedRecheck';
 
 interface ClearAuthOptions {
@@ -121,6 +121,7 @@ export const LearningProvider: React.FC<React.PropsWithChildren<{}>> = ({ childr
     // 开始清理时的认证代次：清理期间别处做了身份切换（登录失效后跳到登录页、清理还卡在读访客 ID 时就重新登录了，
     // 同一个账号也算），清理完不能再把身份换成访客，不然界面是访客、请求头带着刚登录的凭证。清理自己在这之后不改代次
     const epochAtStart = getAuthEpoch();
+    const signInsAtStart = getSignInCount();
     try {
       setInMemorySession(null, null);
       // 期间没有别处的身份切换（登录、注册）：清理的结果才算数
@@ -132,8 +133,10 @@ export const LearningProvider: React.FC<React.PropsWithChildren<{}>> = ({ childr
         setStoredTokenIgnored(true);
         await setLocalWithRetry(AUTH_CLEAR_PENDING_KEY, '1', stillOurs);
       }
-      // 删凭证期间又登回了同一个账号：它在本机的学习位置不清（新登录可能已经写了它）；登的是别的账号就照样清，同账号页
-      if (options?.clearLocalUserId && (stillOurs() || getActiveAuthUserId() !== options.clearLocalUserId)) {
+      // 删凭证期间又登回了同一个账号：它在本机的学习位置不清（新登录可能已经写了它）；登的是别的账号就照样清，同账号页。
+      // 比的是正在登录的那个账号（登录还在写凭证时，生效的身份还没换过来）
+      const signedInAs = getSignInCount() !== signInsAtStart ? getLastSignInUserId() : getActiveAuthUserId();
+      if (options?.clearLocalUserId && (stillOurs() || signedInAs !== options.clearLocalUserId)) {
         // 这个账号在本机的学习位置和还没传上的保存（排在学习位置的存储链上，前面没写完的不会再写回来）
         await clearLocalPosition(options.clearLocalUserId);
       }
@@ -180,9 +183,12 @@ export const LearningProvider: React.FC<React.PropsWithChildren<{}>> = ({ childr
         }
         if (getSignInCount() !== signInsAtCall) {
           // 排队等前一次清理期间又登录了（同一账号也算）：这次退出针对的是之前那次登录，新登录的凭证和身份都不动。
-          // 原账号留在本机的学习位置照样清掉；同一个账号又登回来了就不清（新登录可能已经写了它），同账号页
+          // 先让出清理队列：新账号这时被发现登录失效的话，它的清理、提示不能被这次没做的退出挡住
+          if (sharedClearAuth.current === task) sharedClearAuth.current = null;
+          // 原账号留在本机的学习位置照样清掉；登回的是同一个账号就不清（新登录可能已经写了它），同账号页。
+          // 比的是正在登录的那个账号（登录还在写凭证时，生效的身份还没换过来）
           const leftUser = options?.clearLocalUserId;
-          if (leftUser && leftUser !== getActiveAuthUserId()) await clearLocalPosition(leftUser);
+          if (leftUser && leftUser !== getLastSignInUserId()) await clearLocalPosition(leftUser);
           return;
         }
         await runClearAuth(options);
