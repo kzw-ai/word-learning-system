@@ -155,16 +155,18 @@ jest.mock('@/lib/guestIdentity', () => ({
   isGuestIdSaved: jest.fn(() => true),
   takeTemporaryGuestIdThisRun: jest.fn(() => 'guest_G12345678901234'),
   allowGuestIdPersistenceNow: jest.fn(),
+  persistUnsavedGuestId: jest.fn(async () => undefined),
 }));
 
-import { Alert, AppState } from 'react-native';
-import { beginAuthTransition, getActiveAuthUserId, getSignInCount, isAuthTransitioning, noteSignIn, setActiveAuthUserId, setInMemorySession } from '@/lib/authHeaders';
+import { AppState } from 'react-native';
+import { beginAuthTransition, getActiveAuthUserId, getSignInCount, isAuthTransitioning, noteSignIn, setActiveAuthUserId, setInMemorySession, setStoredTokenIgnored } from '@/lib/authHeaders';
 import AsyncStorage from '@react-native-async-storage/async-storage';
 import { ensureGuestId, isGuestIdSaved, takeTemporaryGuestIdThisRun } from '@/lib/guestIdentity';
 import { LearningProvider } from '@/context/LearningContext';
+import * as startupIdentityModule from '@/lib/startupIdentity';
 import { resolveStartupIdentity } from '@/lib/startupIdentity';
 import { commitSignIn, persistSignIn } from '@/lib/signInPersistence';
-import { getSignInNotice, showSignInNotice } from '@/lib/signInNotice';
+import { acknowledgeSignInNotice, dismissSignInNotice, getSignInNotice, showSignInNotice, subscribeSignInNotice } from '@/lib/signInNotice';
 import * as SecureStore from 'expo-secure-store';
 import { useTimeTracking, type UseTimeTrackingReturn } from '../useTimeTracking';
 
@@ -180,6 +182,10 @@ const sampleExercise = {
 
 describe('useTimeTracking + LearningContext auth transition recovery', () => {
   let originalFetch: typeof globalThis.fetch;
+  // 这条用例里先后发布到提示层状态的提示（根布局上的 SignInNotice 据此显示；这里没渲染组件，不证明真显示了）
+  const noticesPublished: string[] = [];
+  let unsubscribeNotices: () => void = () => undefined;
+  const signOutNotices = () => noticesPublished.filter(kind => kind.startsWith('sign-out'));
 
   beforeEach(() => {
     jest.clearAllMocks();
@@ -190,12 +196,21 @@ describe('useTimeTracking + LearningContext auth transition recovery', () => {
     mockDeleteDelay = null;
     setInMemorySession(null, null);
     setActiveAuthUserId(null);
+    // 退出时钥匙串删不掉的用例会让这次运行不再读钥匙串里的凭证：每条用例从头开始
+    setStoredTokenIgnored(false);
     jest.spyOn(AppState, 'addEventListener').mockImplementation(() => ({ remove: jest.fn() }) as any);
     Object.defineProperty(AppState, 'currentState', { value: 'active', configurable: true });
     originalFetch = globalThis.fetch;
+    dismissSignInNotice();
+    noticesPublished.length = 0;
+    unsubscribeNotices = subscribeSignInNotice(() => {
+      const notice = getSignInNotice();
+      if (notice) noticesPublished.push(notice.kind);
+    });
   });
 
   afterEach(() => {
+    unsubscribeNotices();
     resetHooks();
     jest.restoreAllMocks();
     globalThis.fetch = originalFetch;
@@ -499,14 +514,26 @@ describe('useTimeTracking + LearningContext auth transition recovery', () => {
     globalThis.fetch = jest.fn(async () => ({
       ok: true, status: 200, json: async () => ({ success: true, valid: false }),
     })) as any;
-    const alert = jest.spyOn(Alert, 'alert').mockImplementation(() => undefined);
     (isGuestIdSaved as jest.Mock).mockReturnValueOnce(false);
     (ensureGuestId as jest.Mock).mockResolvedValueOnce('guest_T0000000000000000');
     const provider = renderLearningProvider();
     await settleMicrotasks();
     await settleMicrotasks();
     expect(provider.value.userId).toBe('guest_T0000000000000000');
-    expect(alert).toHaveBeenCalledWith('Your progress may not be kept', expect.any(String));
+    expect(noticesPublished).toEqual(['progress-not-kept']);
+  });
+
+  it.each([
+    ['登录没读出来', 'sign-in', 'sign-in-not-loaded', 'guest_S1000000000000000'],
+    ['登录没读出来，访客 ID 也没存住：合成一条', 'sign-in-and-progress', 'data-not-loaded', 'guest_S2000000000000000'],
+    ['访客 ID 没存住', 'progress', 'progress-not-kept', 'guest_S3000000000000000'],
+  ] as const)('启动时按访客进入、身份或数据没读好存好：用提示层告诉学习者（%s）', async (_name, startupNotice, expected, guestId) => {
+    jest.spyOn(startupIdentityModule, 'resolveStartupIdentity')
+      .mockResolvedValueOnce({ kind: 'guest', id: guestId, notice: startupNotice });
+    const provider = renderLearningProvider();
+    await settleMicrotasks();
+    expect(provider.value.userId).toBe(guestId);
+    expect(noticesPublished).toEqual([expected]);
   });
 
   it('删凭证期间重新登录了：删不掉也不再记「待清理」（不然下次启动删掉刚登录的凭证）', async () => {
@@ -816,14 +843,13 @@ describe('useTimeTracking + LearningContext auth transition recovery', () => {
           failFirst = () => reject(new Error('storage'));
         });
       });
-      const alertSpy = jest.spyOn(Alert, 'alert').mockImplementation(() => undefined);
       const signOut = provider.value.clearAuth({ clearLocalUserId: 'acct_A' });
       await jest.advanceTimersByTimeAsync(8_000);
       await signOut;
       await settleMicrotasks();
       expect(getActiveAuthUserId()).toBe('guest_G12345678901234');
       expect(isAuthTransitioning()).toBe(false);
-      expect(alertSpy).toHaveBeenCalledWith('Sign-out not fully saved', expect.any(String));
+      expect(noticesPublished).toEqual(['sign-out-not-saved']);
       if (signInAfter) noteSignIn('acct_B');
       failFirst();
       await jest.advanceTimersByTimeAsync(1_000);
@@ -834,7 +860,7 @@ describe('useTimeTracking + LearningContext auth transition recovery', () => {
     }
   });
 
-  it('退出时凭证没删掉、记号没写上，退回的访客 ID 也没存住：两件事合成一个提示框（iOS 上紧接着弹的第二个会被丢掉）', async () => {
+  it('退出时凭证没删掉、记号没写上，退回的访客 ID 也没存住：两件事合成一条提示（提示层同一时间只显示一条）', async () => {
     jest.useFakeTimers();
     try {
       mockSecureStoreMap.set('session_token', 'tok_A');
@@ -849,22 +875,25 @@ describe('useTimeTracking + LearningContext auth transition recovery', () => {
       (AsyncStorage.setItem as jest.Mock).mockImplementation((key: string) =>
         key === 'auth.clearPending' ? new Promise<void>(() => undefined) : Promise.resolve());
       (isGuestIdSaved as jest.Mock).mockReturnValue(false);
-      const alertSpy = jest.spyOn(Alert, 'alert').mockImplementation(() => undefined);
+      (ensureGuestId as jest.Mock).mockImplementation(async () => 'guest_P2800000000000');
       const signOut = provider.value.clearAuth({ clearLocalUserId: 'acct_A' });
       await jest.advanceTimersByTimeAsync(8_000);
       await signOut;
       await settleMicrotasks();
-      expect(getActiveAuthUserId()).toBe('guest_G12345678901234');
-      expect(alertSpy).toHaveBeenCalledTimes(1);
-      expect(alertSpy).toHaveBeenCalledWith('Sign-out not fully saved', expect.stringContaining('may be lost'));
+      expect(getActiveAuthUserId()).toBe('guest_P2800000000000');
+      expect(noticesPublished).toEqual(['sign-out-and-progress']);
     } finally {
       (AsyncStorage.setItem as jest.Mock).mockImplementation(async () => undefined);
       (isGuestIdSaved as jest.Mock).mockReturnValue(true);
+      (ensureGuestId as jest.Mock).mockImplementation(async () => 'guest_G12345678901234');
       jest.useRealTimers();
     }
   });
 
-  it('退出时只删掉了 token（后两项删不掉）、记号也没写上：恢复不了登录，不弹没退干净的提示', async () => {
+  it.each([
+    ['访客 ID 存住了：什么都不弹', true, 'guest_G12345678901234', []],
+    ['退回的访客 ID 没存住：只说进度可能保不住', false, 'guest_P2700000000000', ['progress-not-kept']],
+  ])('退出时只删掉了 token（后两项删不掉）、记号也没写上：恢复不了登录，不弹没退干净的提示（%s）', async (_name, guestSaved, guestId, expected) => {
     jest.useFakeTimers();
     try {
       mockSecureStoreMap.set('session_token', 'tok_A');
@@ -878,21 +907,28 @@ describe('useTimeTracking + LearningContext auth transition recovery', () => {
       mockDeleteDelay = () => (mockDeleteCalls.length === 1 ? Promise.resolve() : Promise.reject(new Error('keychain')));
       (AsyncStorage.setItem as jest.Mock).mockImplementation((key: string) =>
         key === 'auth.clearPending' ? new Promise<void>(() => undefined) : Promise.resolve());
-      const alertSpy = jest.spyOn(Alert, 'alert').mockImplementation(() => undefined);
+      (isGuestIdSaved as jest.Mock).mockReturnValue(guestSaved);
+      (ensureGuestId as jest.Mock).mockImplementation(async () => guestId);
       const signOut = provider.value.clearAuth({ clearLocalUserId: 'acct_A' });
       await jest.advanceTimersByTimeAsync(8_000);
       await signOut;
       await settleMicrotasks();
-      expect(getActiveAuthUserId()).toBe('guest_G12345678901234');
+      expect(getActiveAuthUserId()).toBe(guestId);
       expect(mockSecureStoreMap.has('session_token')).toBe(false);
-      expect(alertSpy).not.toHaveBeenCalledWith('Sign-out not fully saved', expect.any(String));
+      expect(noticesPublished).toEqual(expected);
+      expect(getSignInNotice()?.kind ?? null).toBe(expected[0] ?? null);
     } finally {
       (AsyncStorage.setItem as jest.Mock).mockImplementation(async () => undefined);
+      (isGuestIdSaved as jest.Mock).mockReturnValue(true);
+      (ensureGuestId as jest.Mock).mockImplementation(async () => 'guest_G12345678901234');
       jest.useRealTimers();
     }
   });
 
-  it('合成提示里「进度可能保不住」那句，同一个访客 ID 已经说过就不再说', async () => {
+  it.each([
+    ['学习者点了「OK」：进度那句不再说，只说没退干净', true, 'guest_P2300000000000', 'sign-out-not-saved'],
+    ['还没关掉就又清理了一次（提示被换掉、学习者可能没读到）：进度那句照样说', false, 'guest_P2400000000000', 'sign-out-and-progress'],
+  ])('合成提示里「进度可能保不住」那句，同一个访客 ID 学习者看过才不再说（%s）', async (_name, acknowledged, guestId, expected) => {
     jest.useFakeTimers();
     try {
       mockSecureStoreMap.set('session_token', 'tok_A');
@@ -903,13 +939,13 @@ describe('useTimeTracking + LearningContext auth transition recovery', () => {
       const provider = renderLearningProvider();
       await settleMicrotasks();
       (isGuestIdSaved as jest.Mock).mockReturnValue(false);
-      (ensureGuestId as jest.Mock).mockImplementation(async () => 'guest_P2300000000000');
-      const alertSpy = jest.spyOn(Alert, 'alert').mockImplementation(() => undefined);
+      (ensureGuestId as jest.Mock).mockImplementation(async () => guestId);
       // 第一次退出：钥匙串正常，只说进度
       await provider.value.clearAuth({ clearLocalUserId: 'acct_A' });
       await settleMicrotasks();
-      expect(alertSpy).toHaveBeenLastCalledWith('Your progress may not be kept', expect.any(String));
-      // 又清理一次（钥匙串删不掉、记号卡住）：只说没退干净，进度那句不再重复
+      expect(noticesPublished).toEqual(['progress-not-kept']);
+      if (acknowledged) acknowledgeSignInNotice(getSignInNotice()!.id);
+      // 又清理一次（钥匙串删不掉、记号卡住）
       mockDeleteDelay = () => Promise.reject(new Error('keychain'));
       (AsyncStorage.setItem as jest.Mock).mockImplementation((key: string) =>
         key === 'auth.clearPending' ? new Promise<void>(() => undefined) : Promise.resolve());
@@ -917,11 +953,176 @@ describe('useTimeTracking + LearningContext auth transition recovery', () => {
       await jest.advanceTimersByTimeAsync(8_000);
       await again;
       await settleMicrotasks();
-      expect(alertSpy).toHaveBeenLastCalledWith('Sign-out not fully saved', expect.not.stringContaining('may be lost'));
+      expect(noticesPublished).toEqual(['progress-not-kept', expected]);
+      expect(getSignInNotice()?.kind).toBe(expected);
     } finally {
       (AsyncStorage.setItem as jest.Mock).mockImplementation(async () => undefined);
       (isGuestIdSaved as jest.Mock).mockReturnValue(true);
       (ensureGuestId as jest.Mock).mockImplementation(async () => 'guest_G12345678901234');
+      jest.useRealTimers();
+    }
+  });
+
+  it.each([
+    ['学习者点了「OK」：不再说', true, 'guest_P2500000000000', null],
+    ['还没关掉：退回访客时先收起、再照样说（不能闪一下就没了）', false, 'guest_P2600000000000', 'progress-not-kept'],
+  ])('连着两次退回同一个没存住的访客 ID（自动清理后面排着账号页的退出）：%s', async (_name, acknowledged, guestId, expected) => {
+    mockSecureStoreMap.set('session_token', 'tok_A');
+    mockSecureStoreMap.set('user_id', 'acct_A');
+    globalThis.fetch = jest.fn(async () => ({
+      ok: true, status: 200, json: async () => ({ success: true, valid: true, user_id: 'acct_A' }),
+    })) as any;
+    const provider = renderLearningProvider();
+    await settleMicrotasks();
+    (isGuestIdSaved as jest.Mock).mockReturnValue(false);
+    (ensureGuestId as jest.Mock).mockImplementation(async () => guestId);
+    try {
+      await provider.value.clearAuth();
+      await settleMicrotasks();
+      expect(getSignInNotice()?.kind).toBe('progress-not-kept');
+      if (acknowledged) acknowledgeSignInNotice();
+      await provider.value.clearAuth({ clearLocalUserId: 'acct_A' });
+      await settleMicrotasks();
+      expect(getActiveAuthUserId()).toBe(guestId);
+      expect(getSignInNotice()?.kind ?? null).toBe(expected);
+    } finally {
+      (isGuestIdSaved as jest.Mock).mockReturnValue(true);
+      (ensureGuestId as jest.Mock).mockImplementation(async () => 'guest_G12345678901234');
+    }
+  });
+
+  it.each([
+    ['学习者点了「OK」：同一个访客 ID 的进度那句不再说', 'ack', 'guest_S4000000000000000', null],
+    ['被程序收起（如登录成功时）：学习者可能没读到，退回这个访客时照样说', 'dismiss', 'guest_S5000000000000000', 'progress-not-kept'],
+  ])('启动时登录没读出来、访客 ID 也没存住（合成一条），之后又退回这个访客：%s', async (_name, closedBy, guestId, expected) => {
+    jest.spyOn(startupIdentityModule, 'resolveStartupIdentity')
+      .mockResolvedValueOnce({ kind: 'guest', id: guestId, notice: 'sign-in-and-progress' });
+    (isGuestIdSaved as jest.Mock).mockReturnValue(false);
+    (ensureGuestId as jest.Mock).mockImplementation(async () => guestId);
+    try {
+      const provider = renderLearningProvider();
+      await settleMicrotasks();
+      expect(getSignInNotice()?.kind).toBe('data-not-loaded');
+      if (closedBy === 'ack') acknowledgeSignInNotice();
+      else dismissSignInNotice();
+      await provider.value.clearAuth();
+      await settleMicrotasks();
+      expect(getActiveAuthUserId()).toBe(guestId);
+      expect(getSignInNotice()?.kind ?? null).toBe(expected);
+    } finally {
+      (isGuestIdSaved as jest.Mock).mockReturnValue(true);
+      (ensureGuestId as jest.Mock).mockImplementation(async () => 'guest_G12345678901234');
+    }
+  });
+
+  it.each([
+    ['学习者点了「OK」，又退回同一个访客：进度那句不再说', 'ack', 'guest_P2900000000000', 'guest_P2900000000000', null],
+    ['被程序收起（学习者可能没读到），又退回同一个访客：照样说', 'dismiss', 'guest_P3000000000000', 'guest_P3000000000000', 'progress-not-kept'],
+    ['学习者点了「OK」，退回的是另一个没存住的访客：照样说', 'ack', 'guest_P3100000000000', 'guest_P3200000000000', 'progress-not-kept'],
+  ])('退出合成提示（没退干净 + 进度）之后排着的第二次清理退得干净、访客 ID 还是没存住：%s', async (_name, closedBy, firstGuest, secondGuest, expected) => {
+    jest.useFakeTimers();
+    try {
+      mockSecureStoreMap.set('session_token', 'tok_A');
+      mockSecureStoreMap.set('user_id', 'acct_A');
+      globalThis.fetch = jest.fn(async () => ({
+        ok: true, status: 200, json: async () => ({ success: true, valid: true, user_id: 'acct_A' }),
+      })) as any;
+      const provider = renderLearningProvider();
+      await settleMicrotasks();
+      expect(provider.value.userId).toBe('acct_A');
+      (isGuestIdSaved as jest.Mock).mockReturnValue(false);
+      // 第一次清理：钥匙串删不掉、记号卡住；第二次（账号页的退出，排在后面）：钥匙串正常
+      mockDeleteDelay = () => Promise.reject(new Error('keychain'));
+      (AsyncStorage.setItem as jest.Mock).mockImplementation((key: string) =>
+        key === 'auth.clearPending' ? new Promise<void>(() => undefined) : Promise.resolve());
+      const releaseFirst = holdNextGuestRead();
+      const releaseSecond = holdNextGuestRead();
+      const first = provider.value.clearAuth();
+      const second = provider.value.clearAuth({ clearLocalUserId: 'acct_A' });
+      await jest.advanceTimersByTimeAsync(8_000);
+      mockDeleteDelay = null;
+      releaseFirst(firstGuest);
+      await first;
+      await settleMicrotasks();
+      expect(getSignInNotice()?.kind).toBe('sign-out-and-progress');
+      if (closedBy === 'ack') acknowledgeSignInNotice(getSignInNotice()!.id);
+      else dismissSignInNotice();
+      releaseSecond(secondGuest);
+      await second;
+      await settleMicrotasks();
+      expect(getActiveAuthUserId()).toBe(secondGuest);
+      expect(mockSecureStoreMap.has('session_token')).toBe(false);
+      expect(noticesPublished).toEqual(expected ? ['sign-out-and-progress', expected] : ['sign-out-and-progress']);
+      expect(getSignInNotice()?.kind ?? null).toBe(expected);
+    } finally {
+      (AsyncStorage.setItem as jest.Mock).mockImplementation(async () => undefined);
+      (isGuestIdSaved as jest.Mock).mockReturnValue(true);
+      (ensureGuestId as jest.Mock).mockImplementation(async () => 'guest_G12345678901234');
+      jest.useRealTimers();
+    }
+  });
+
+  it('运行中发现登录失效、要问学习者时：说「这次已经登录」的提示收起（不等学习者选，免得跳到登录页时露出来）', async () => {
+    jest.useFakeTimers();
+    try {
+      mockSecureStoreMap.set('session_token', 'tok_A');
+      mockSecureStoreMap.set('user_id', 'acct_A');
+      let valid = true;
+      globalThis.fetch = jest.fn(async () => ({
+        ok: true, status: 200, json: async () => ({ success: true, valid, user_id: 'acct_A' }),
+      })) as any;
+      const provider = renderLearningProvider();
+      await settleMicrotasks();
+      expect(provider.value.userId).toBe('acct_A');
+      showSignInNotice('uncertain');
+      // 过了启动时静默退出的时间窗、也过了回前台复验的节流：回到前台时校验，服务器说凭证无效
+      await jest.advanceTimersByTimeAsync(61_000);
+      valid = false;
+      for (const [event, handler] of (AppState.addEventListener as jest.Mock).mock.calls) {
+        if (event === 'change') handler('active');
+      }
+      await settleMicrotasks();
+      await jest.advanceTimersByTimeAsync(0);
+      expect(provider.value.expiredToken).toBe('tok_A');
+      expect(getActiveAuthUserId()).toBe('acct_A');
+      expect(getSignInNotice()).toBeNull();
+    } finally {
+      jest.useRealTimers();
+    }
+  });
+
+  it('启动后学习者还没碰屏幕就发现登录失效（静默退回访客）：说「这次已经登录」的提示不等清理做完就收起', async () => {
+    jest.useFakeTimers();
+    let releaseDelete: (() => void) | undefined;
+    try {
+      mockSecureStoreMap.set('session_token', 'tok_A');
+      mockSecureStoreMap.set('user_id', 'acct_A');
+      globalThis.fetch = jest.fn(async () => ({
+        ok: true, status: 200, json: async () => ({ success: true, valid: false }),
+      })) as any;
+      // 清理卡在删钥匙串上
+      mockDeleteDelay = () => new Promise<void>(resolve => { releaseDelete = resolve; });
+      const provider = renderLearningProvider();
+      showSignInNotice('uncertain');
+      for (let i = 0; i < 5 && mockDeleteCalls.length === 0; i += 1) {
+        await settleMicrotasks();
+        await jest.advanceTimersByTimeAsync(0);
+      }
+      expect(mockDeleteCalls.length).toBeGreaterThan(0);
+      expect(getActiveAuthUserId()).toBe('acct_A');
+      expect(provider.value.expiredToken).toBeNull();
+      expect(getSignInNotice()).toBeNull();
+      mockDeleteDelay = null;
+      releaseDelete?.();
+      await settleMicrotasks();
+      await jest.advanceTimersByTimeAsync(0);
+      expect(getActiveAuthUserId()).toBe('guest_G12345678901234');
+    } finally {
+      // 断言没过时也把卡住的删除放开、让清理做完：不然切换一直没结束，连带后面的用例
+      mockDeleteDelay = null;
+      releaseDelete?.();
+      await settleMicrotasks();
+      await jest.advanceTimersByTimeAsync(10_000);
       jest.useRealTimers();
     }
   });
@@ -957,7 +1158,6 @@ describe('useTimeTracking + LearningContext auth transition recovery', () => {
       let finishMark!: () => void;
       (AsyncStorage.setItem as jest.Mock).mockImplementation((key: string) =>
         key === 'auth.clearPending' ? new Promise<void>(resolve => { finishMark = resolve; }) : Promise.resolve());
-      const alertSpy = jest.spyOn(Alert, 'alert').mockImplementation(() => undefined);
       const releaseGuest = holdNextGuestRead();
       const signOut = provider.value.clearAuth({ clearLocalUserId: 'acct_A' });
       await jest.advanceTimersByTimeAsync(8_000);
@@ -968,7 +1168,8 @@ describe('useTimeTracking + LearningContext auth transition recovery', () => {
       await signOut;
       await settleMicrotasks();
       expect(getActiveAuthUserId()).toBe('guest_G12345678901234');
-      expect(alertSpy).not.toHaveBeenCalledWith('Sign-out not fully saved', expect.any(String));
+      expect(signOutNotices()).toEqual([]);
+      expect(getSignInNotice()).toBeNull();
     } finally {
       (AsyncStorage.setItem as jest.Mock).mockImplementation(async () => undefined);
       jest.useRealTimers();

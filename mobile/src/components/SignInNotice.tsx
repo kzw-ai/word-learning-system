@@ -1,27 +1,13 @@
-// 登录没能保存好时的提示层（内容见 lib/signInNotice）。和登录失效提示层（ExpiredSignInAlert）一样是根布局上
-// 盖住全屏的一层普通视图：不和系统提示框互斥，跳到首页以后也还在，学习者点「OK」或按安卓返回键才关掉。
+// 登录、退出、启动时身份和本机数据没能存好、读好的提示层（内容见 lib/signInNotice）。和登录失效提示层（ExpiredSignInAlert）
+// 一样是根布局上盖住全屏的一层普通视图：不和系统提示框互斥，跳到首页以后也还在，学习者点「OK」或按安卓返回键才关掉。
 // 登录失效提示层显示时这层先不出来（读屏、返回键都归它；提示还留着，那边处理完再出来，退回访客的会收起，见 LearningContext）
 import { useEffect } from 'react';
 import { BackHandler, Keyboard, ScrollView, StyleSheet, Text, View } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { useExpiredPromptVisible } from '@/components/ExpiredSignInAlert';
 import PrimaryButton from '@/components/PrimaryButton';
-import { dismissSignInNotice, useSignInNotice, type SignInNoticeKind } from '@/lib/signInNotice';
+import { acknowledgeSignInNotice, setDisplayedSignInNotice, SIGN_IN_NOTICE_COPY, useSignInNotice } from '@/lib/signInNotice';
 import { ios, radius, spacing, textStyle } from '@/theme';
-
-const COPY: Record<SignInNoticeKind, { title: string; message: string }> = {
-  'not-saved': {
-    title: 'Couldn’t keep you signed in',
-    message: 'You’re signed in for now, but this device couldn’t save your sign-in. '
-      + 'You’ll need to sign in again the next time you open the app.',
-  },
-  uncertain: {
-    title: 'Sign-in not fully saved',
-    message: 'You’re signed in for now, but this phone couldn’t update its saved sign-in. '
-      + 'The next time you open the app, it may still be signed in, possibly to an earlier account. '
-      + 'If so, sign out from the Account page.',
-  },
-};
 
 export default function SignInNotice() {
   const notice = useSignInNotice();
@@ -30,19 +16,24 @@ export default function SignInNotice() {
   const shown = notice && !expiredVisible ? notice : null;
   const shownId = shown?.id ?? null;
 
-  // 显示期间：安卓返回键关掉这一条提示（各页的返回键监听也看这个，见 expiredPrompt 的 addBackListener）；软键盘收起
+  // 显示期间：登记显示出来的是哪一条，安卓返回键关掉这一条（各页的返回键监听也看登记的，见 expiredPrompt 的
+  // addBackListener）；软键盘收起
   useEffect(() => {
     if (shownId === null) return;
+    setDisplayedSignInNotice(shownId);
     Keyboard.dismiss();
     const sub = BackHandler.addEventListener('hardwareBackPress', () => {
-      dismissSignInNotice(shownId);
+      acknowledgeSignInNotice(shownId);
       return true;
     });
-    return () => sub.remove();
+    return () => {
+      sub.remove();
+      setDisplayedSignInNotice(null);
+    };
   }, [shownId]);
 
   if (!shown) return null;
-  const { title, message } = COPY[shown.kind];
+  const { title, message } = SIGN_IN_NOTICE_COPY[shown.kind];
 
   return (
     <View
@@ -60,12 +51,14 @@ export default function SignInNotice() {
           styles.scroll,
           { paddingTop: insets.top + spacing.lg, paddingBottom: insets.bottom + spacing.lg },
         ]}
+        // 正在打字时弹出来、键盘还没收完就点「OK」：直接点到，不只是收键盘（同 ExpiredSignInAlert）
+        keyboardShouldPersistTaps="handled"
       >
         <View style={styles.card} accessibilityRole="alert">
           <Text style={styles.title}>{title}</Text>
           <Text style={styles.message}>{message}</Text>
           <View style={styles.actions}>
-            <PrimaryButton title="OK" onPress={() => dismissSignInNotice(shown.id)} />
+            <PrimaryButton title="OK" onPress={() => acknowledgeSignInNotice(shown.id)} />
           </View>
         </View>
       </ScrollView>

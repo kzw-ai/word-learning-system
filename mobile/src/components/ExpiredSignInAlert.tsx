@@ -15,14 +15,14 @@ import { ios, radius, spacing, textStyle } from '@/theme';
 
 const AUTH_PAGES = new Set(['/login', '/register']);
 
-/** 提示层现在显示没有（停在登录、注册页上的不显示，直接退回访客）。登录没保存好的提示层（SignInNotice）在它显示时让开 */
+/** 提示层现在显示没有（停在登录、注册页上的不显示，直接退回访客）。身份和数据没存好、读好的提示层（SignInNotice）在它显示时让开 */
 export const useExpiredPromptVisible = () => {
   const { expiredToken } = useLearningContext();
   const pathname = usePathname();
   return Boolean(expiredToken) && !AUTH_PAGES.has(pathname);
 };
 
-/** 包住底下的页面：提示层（含登录没保存好的提示层 SignInNotice）显示时读屏（TalkBack、VoiceOver）跳过它们，只读提示 */
+/** 包住底下的页面：提示层（含身份和数据没存好、读好的提示层 SignInNotice）显示时读屏（TalkBack、VoiceOver）跳过它们，只读提示 */
 export function ExpiredPromptGate({ children }: { children: ReactNode }) {
   const expiredVisible = useExpiredPromptVisible();
   const noticeVisible = useSignInNoticeVisible();

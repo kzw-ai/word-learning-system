@@ -1,13 +1,13 @@
 // 源文件：src/context/LearningContext.tsx（网页版）。RN 版：凭证用 SecureStore，
 // guest id 用 AsyncStorage；去掉 UserSwitcher / 开发期测试用户（App 不需要）。
 import React, { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState } from 'react';
-import { Alert, AppState, View } from 'react-native';
+import { AppState, View } from 'react-native';
 import { ensureGuestId, isGuestId, isGuestIdSaved, persistUnsavedGuestId, resetGuestId, takeTemporaryGuestIdThisRun } from '@/lib/guestIdentity';
 import { withTimeout } from '@/lib/withTimeout';
 import { AUTH_CLEAR_PENDING_KEY, KEYCHAIN_STEP_TIMEOUT_MS, LOCAL_STEP_TIMEOUT_MS, removeAuthKeys, setLocalWithRetry } from '@/lib/storage';
 import { clearLocalPosition } from '@/lib/learningPositionStore';
 import { waitForSignIns } from '@/lib/signInPersistence';
-import { dismissSignInNotice } from '@/lib/signInNotice';
+import { dismissSignedInNotices, dismissSignInNotice, isSignInNoticeAcknowledged, showSignInNotice, type SignInNoticeKind } from '@/lib/signInNotice';
 import { resolveStartupIdentity, type StartupNotice } from '@/lib/startupIdentity';
 import { getDefaultApiBaseUrl, setApiBaseUrl as setApiBaseUrlOverride } from '@/lib/apiClient';
 import { authenticatedFetch, registerUnauthorizedHandler } from '@/lib/authClient';
@@ -58,54 +58,37 @@ const TOKEN_READ_TIMEOUT_MS = 10_000;
 
 /**
  * 启动时钥匙串里可能有账号却没读出来（卡住、出错），或者访客 ID 没存住：告诉学习者（不说的话，登录着的人会以为还在账号里，
- * 学的都记到访客名下，之后登录也不会并进账号；访客 ID 没存住的，重启后这次学的就找不回了）。用系统提示框：这时还没有
- * 别的提示框开着；万一被丢掉，也只是少了这句提示
+ * 学的都记到访客名下，之后登录也不会并进账号；访客 ID 没存住的，重启后这次学的就找不回了）。
+ * 用根布局上的提示层（SignInNotice）：系统提示框在 iOS 上开着别的提示框、转场中弹出时会被丢掉
  */
-// 这次运行已经提示过的（同一个访客 ID 的同一种提示只说一次）
-const shownNotices = new Set<string>();
+// 启动时的提示和它说的事（按访客 ID 记：学习者自己关掉过的，同样的事这次运行不再说，见 signInNotice 的 ackKeys）
+const STARTUP_NOTICE: Record<Exclude<StartupNotice, 'none'>, { kind: SignInNoticeKind; facets: string[] }> = {
+  'sign-in': { kind: 'sign-in-not-loaded', facets: ['sign-in'] },
+  progress: { kind: 'progress-not-kept', facets: ['progress'] },
+  'sign-in-and-progress': { kind: 'data-not-loaded', facets: ['sign-in', 'progress'] },
+};
 
 const showIdentityNotice = (notice: StartupNotice, guestId: string) => {
-  const key = `${notice}:${guestId}`;
-  if (notice === 'none' || shownNotices.has(key)) return;
-  shownNotices.add(key);
-  if (notice === 'sign-in') {
-    Alert.alert(
-      'Your sign-in didn’t load',
-      'This phone couldn’t load your saved sign-in, so you’re studying as a guest for now. '
-        + 'If you were signed in, close and reopen the app to try again. '
-        + 'What you study as a guest won’t be added to your account.',
-    );
-  } else if (notice === 'progress') {
-    Alert.alert(
-      'Your progress may not be kept',
-      'This phone couldn’t save your data, so what you study now may be lost when the app closes. '
-        + 'Close and reopen the app to try again.',
-    );
-  } else if (notice === 'sign-in-and-progress') {
-    Alert.alert(
-      'Your data didn’t load',
-      'This phone couldn’t load your saved data, so you’re using a temporary guest profile for now. '
-        + 'What you study now may be lost when the app closes, and it won’t be added to your account. '
-        + 'If you were signed in, close and reopen the app to try again.',
-    );
-  }
+  if (notice === 'none') return;
+  const { kind, facets } = STARTUP_NOTICE[notice];
+  const keys = facets.map(facet => `${facet}:${guestId}`);
+  if (keys.every(isSignInNoticeAcknowledged)) return;
+  showSignInNotice(kind, keys);
 };
 
 /**
  * 退出（含登录失效退回访客）时钥匙串里的凭证没删掉，「下次启动先删」的记号也没确知存上：这次已经是访客，
  * 但下次打开可能又是登录着的（共用设备上要知道）。只提示，记号的写入还在后台接着做。
- * 退回的访客 ID 也没存住时（progressGuestId）合成一条说：iOS 上一个系统提示框开着时，紧接着弹的会被丢掉
+ * 退回的访客 ID 也没存住时（progressGuestId）合成一条说（提示层同一时间只显示一条）；
+ * 进度那句学习者已经看过（同一个访客 ID）就不再说
  */
 const showSignOutUnsavedNotice = (progressGuestId: string | null) => {
-  // 进度那句同一个访客 ID 只说一次（同 showIdentityNotice）
   const progressKey = progressGuestId ? `progress:${progressGuestId}` : null;
-  const withProgress = progressKey !== null && !shownNotices.has(progressKey);
-  if (withProgress) shownNotices.add(progressKey);
-  Alert.alert(
-    'Sign-out not fully saved',
-    'This phone couldn’t remove your saved sign-in. If the app opens signed in next time, sign out again from the Account page.'
-      + (withProgress ? ' This phone also couldn’t save your data, so what you study now may be lost when the app closes.' : ''),
-  );
+  if (progressKey !== null && !isSignInNoticeAcknowledged(progressKey)) {
+    showSignInNotice('sign-out-and-progress', [progressKey]);
+  } else {
+    showSignInNotice('sign-out-not-saved');
+  }
 };
 
 const VALIDATE_THROTTLE_MS = 60_000;
@@ -213,11 +196,11 @@ export const LearningProvider: React.FC<React.PropsWithChildren<{}>> = ({ childr
       endTransition();
       setUserIdState(nextGuestId);
       settleExpired();
-      // 已经是访客了：登录没保存好的提示（「这次已经登录」）过时，收起
+      // 已经是访客了：之前的提示（登录没保存好的「这次已经登录」之类）过时，收起；下面按这次退出的结果再说
       dismissSignInNotice();
       // 退回的访客 ID 没确知存进存储（读访客 ID 卡住用了临时的、写不进）：告诉学习者这次学的可能保不住
       // （启动时校验发现登录失效、静默退回访客的也走这里）
-      // 两样都要说时合成一条（iOS 上紧接着弹的第二个系统提示框会被丢掉）
+      // 两样都要说时合成一条（提示层同一时间只显示一条，后一条会换掉前一条）
       const progressUnsaved = !isGuestIdSaved(nextGuestId);
       if (signOutUnsaved && !markConfirmed && !cannotRestore) showSignOutUnsavedNotice(progressUnsaved ? nextGuestId : null);
       else if (progressUnsaved) showIdentityNotice('progress', nextGuestId);
@@ -277,6 +260,10 @@ export const LearningProvider: React.FC<React.PropsWithChildren<{}>> = ({ childr
     if (expiredTokenRef.current === token) return;
     // 已经在退回访客（启动时静默清理、退出登录）：清完凭证就没了，不再弹提示（不然会闪一下）
     if (sharedClearAuth.current || isAuthTransitioning()) return;
+    // 之前说「这次已经登录」的提示（not-saved、uncertain）说的就是这次失效的登录，过时了：收起。
+    // 在这里收（不等学习者在失效提示上选，静默退回访客的也不等清理做完）：停在、跳到登录注册页时失效提示层不显示，
+    // 登录提示层也就不再让开，不收的话它会在退回访客之前露出来。退回访客以后按退出的结果再说（见 runClearAuth）
+    dismissSignedInNotices();
     // 不管是启动校验还是业务请求的 401 先发现的，都按这个时间窗判断（以前业务请求先回 401 就会弹提示）
     if (!touchedRef.current && Date.now() - launchedAtRef.current < STARTUP_SILENT_MS) {
       await clearAuth();
