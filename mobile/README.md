@@ -1,56 +1,70 @@
-# Welcome to your Expo app 👋
+# 汉语词汇学习 App（React Native）
 
-This is an [Expo](https://expo.dev) project created with [`create-expo-app`](https://www.npmjs.com/package/create-expo-app).
+[自适应对外汉语中级词汇学习系统](https://github.com/kzw-ai/word-learning-system)的手机 App。iOS 和 Android 共用一套代码，学习流程、复习排期和账号都和[网页版](https://learnchinese.kzwbelieve.top)一致，登录同一个账号时学习记录互通。还没有上架应用商店。
 
-## Get started
+- 框架：Expo 58、React Native 0.88、Expo Router（页面在 `src/app/`，一个文件一个页面）、TypeScript。
+- 在本机编译（`npx expo run:ios`、`npx expo run:android`），不用 EAS 云构建。`ios/`、`android/` 由 Expo 生成，不进仓库，原生设置写在 `app.json` 和 `plugins/` 里。
+- 设计和取舍见 [docs/mobile-rn/方案.md](../docs/mobile-rn/方案.md)。
 
-1. Install dependencies
+## 和网页版的关系
 
-   ```bash
-   npm install
-   ```
+- **后端共用**：App 调用网页版的 Flask 接口。**后端代码以 `main` 分支为准**。这个分支是在 #68 时从 `main` 分出来的，里面的后端是旧版本，App 需要的接口（删除账号、身份请求头等，#69）在 `main` 上。
+- 一部分代码从网页版移植过来，文件开头注明了对应的网页版源文件。
+- 登录凭证和访客 ID 存在系统钥匙串（`expo-secure-store`）里。
+- **手写**：笔顺动画和手写判分是自己实现的。笔画数据打包了学习资料里用到的字（`scripts/build_hanzi_subset.js` 从网页版的 `public/hanzi-data/` 生成），其余的字从网站下载后缓存。
+- **发音**：播放网页版的录音（`expo-audio`），取不到时用系统朗读（`expo-speech`）。
 
-2. Start the app
+## 本地运行
 
-   ```bash
-   npx expo start
-   ```
-
-In the output, you'll find options to open the app in a
-
-- [development build](https://docs.expo.dev/develop/development-builds/introduction/)
-- [Android emulator](https://docs.expo.dev/workflow/android-studio-emulator/)
-- [iOS simulator](https://docs.expo.dev/workflow/ios-simulator/)
-- [Expo Go](https://expo.dev/go), a limited sandbox for trying out app development with Expo
-
-You can start developing by editing the files inside the **src/app** directory. This project uses [file-based routing](https://docs.expo.dev/router/introduction).
-
-## Get a fresh project
-
-When you're ready, run:
+需要 Node.js 22；iOS 要装 Xcode 和模拟器，Android 要装 Android SDK 和模拟器。
 
 ```bash
-npm run reset-project
+cd mobile
+npm install   # 装完自动应用 patches/ 里的补丁
 ```
 
-This command will move the starter code to the **example** directory and create a blank **src/app** directory where you can start developing.
+**后端**：开发包默认连 `http://127.0.0.1:5014`。另开一个终端，在 `main` 分支的仓库根目录（依赖和学习素材按根目录 README 准备好）启动后端：
 
-### Other setup steps
+```bash
+python3 -c "import app_phase; app_phase.app.run(host='127.0.0.1', port=5014, threaded=True, use_reloader=False)"
+```
 
-- To set up ESLint for linting, run `npx expo lint`, or follow our guide on ["Using ESLint and Prettier"](https://docs.expo.dev/guides/using-eslint/)
-- If you'd like to set up unit testing, follow our guide on ["Unit Testing with Jest"](https://docs.expo.dev/develop/unit-testing/)
-- Learn more about the TypeScript setup in this template in our guide on ["Using TypeScript"](https://docs.expo.dev/guides/typescript/)
+**iOS 模拟器**：
 
-## Learn more
+```bash
+export LANG=en_US.UTF-8 LC_ALL=en_US.UTF-8   # 不设的话 pod install 会报编码错误退出
+npx expo run:ios
+```
 
-To learn more about developing your project with Expo, look at the following resources:
+**Android 模拟器**：
 
-- [Expo documentation](https://docs.expo.dev/): Learn fundamentals, or go into advanced topics with our [guides](https://docs.expo.dev/guides).
-- [Learn Expo tutorial](https://docs.expo.dev/tutorial/introduction/): Follow a step-by-step tutorial where you'll create a project that runs on Android, iOS, and the web.
+```bash
+adb reverse tcp:5014 tcp:5014   # 让模拟器里的 127.0.0.1:5014 连到电脑上的后端
+npx expo run:android
+```
 
-## Join the community
+**真机**：启动前设 `EXPO_PUBLIC_API_BASE_URL=http://<电脑的局域网地址>:5014`，后端改成监听 `0.0.0.0`。
 
-Join our community of developers creating universal apps.
+**正式包**（Release）默认连线上网站，不连本地后端。别在模拟器上用正式包做测试，作答会写进线上数据。
 
-- [Expo on GitHub](https://github.com/expo/expo): View our open source platform and contribute.
-- [Discord community](https://chat.expo.dev): Chat with Expo users and ask questions.
+## 检查
+
+```bash
+npm test            # Jest 单元测试
+npm run typecheck   # TypeScript
+npm run lint        # ESLint
+```
+
+## 目录
+
+```text
+src/app/              页面（Expo Router）
+src/components/       界面组件
+src/context/          学习状态、身份
+src/hooks/            学习时长统计、步骤切换、取词数据等
+src/lib/              接口调用、身份与存储、手写判分、笔画数据等
+assets/hanzi-data/    打包进 App 的笔画数据
+scripts/              生成笔画数据子集
+plugins/              Expo config plugin（安卓 Gradle 设置）
+patches/              第三方库补丁（安卓端 expo-secure-store 改在 IO 线程读写，钥匙串卡住时不连带卡住网络请求）
+```
