@@ -2,327 +2,287 @@
 
 [![中文文档](https://img.shields.io/badge/文档-中文版-blue)](./README_zh.md)
 [![License: MIT](https://img.shields.io/badge/License-MIT-green.svg)](./LICENSE)
-[![Live Demo](https://img.shields.io/badge/🌐_Live_Demo-learnchinese.kzwbelieve.top-brightgreen)](http://learnchinese.kzwbelieve.top)
-[![GitHub stars](https://img.shields.io/github/stars/1137043480/word-learning-system?style=social)](https://github.com/1137043480/word-learning-system)
-[![PWA Ready](https://img.shields.io/badge/PWA-Ready-5A0FC8?logo=pwa)](http://learnchinese.kzwbelieve.top)
+[![Live](https://img.shields.io/badge/Live-learnchinese.kzwbelieve.top-brightgreen)](https://learnchinese.kzwbelieve.top)
+[![GitHub stars](https://img.shields.io/github/stars/kzw-ai/word-learning-system?style=social)](https://github.com/kzw-ai/word-learning-system)
 
-**Version**: 2.3.0 · **Status**: Production · **Last Updated**: October 2026
+A vocabulary learning website for intermediate learners of Chinese (HSK levels 3 and 4), built from a master's thesis at **Peking University**, *"Research and Design of an Adaptive Intermediate Chinese Vocabulary Learning System"*. Learners study each word in five steps (character → word → collocation → sentence → practice). The system schedules how many times and how often each word is reviewed using the rules from the thesis, and it records learning behavior such as time spent on each question and how often an answer was changed, for research analysis.
 
-> 🌐 **[Try it now → learnchinese.kzwbelieve.top](http://learnchinese.kzwbelieve.top)** — No installation required! Works on mobile & desktop.
-
-An intelligent, adaptive vocabulary learning system for intermediate-level Chinese as a Foreign Language (CFL) learners. Built as part of a master's thesis at **Peking University** — *"Research and Design of an Adaptive Intermediate Chinese Vocabulary Learning System"* — this project implements a full-stack learning platform with AI-driven personalized learning paths, spaced repetition, and comprehensive learning analytics.
+- **Use it online**: <https://learnchinese.kzwbelieve.top>. Works on phones and computers; no sign-up needed.
+- **Mobile app** (React Native): in the `mobile/` folder on the [`feat/react-native`](https://github.com/kzw-ai/word-learning-system/tree/feat/react-native) branch. Not yet in the app stores.
 
 ---
 
-## ✨ Key Features
+## 📚 What you learn
 
-- 🧠 **Adaptive Recommendation Engine** — AI-powered personalized learning path based on user proficiency, learning patterns, and performance history
-- 🔄 **Spaced Repetition (SM-2)** — Scientific review scheduling based on the SuperMemo-2 algorithm with personalized intervals
-- 📊 **Learning Analytics Dashboard** — Real-time data visualization with mastery heatmaps, trend analysis, and predictive insights
-- 📝 **VKS-based Assessment** — Vocabulary Knowledge Scale testing to determine optimal learning entry points
-- ⏱️ **Millisecond-precision Tracking** — Fine-grained learning behavior recording for research-grade data collection
-- 🔊 **TTS Audio Pronunciation** — Built-in text-to-speech for characters, words, collocations, and example sentences
-- 🔗 **Multi-module Learning Chain** — Character → Vocabulary → Collocation → Sentence progressive learning flow
-- 📖 **SLA-informed Curriculum Design** — Learning materials grounded in Second Language Acquisition theory: word frequency-based difficulty grading via BCC corpus (billions of tokens), NLP-powered collocation extraction using dependency parsing and mutual information, automated sentence complexity scoring, and interlanguage corpus-based confused word identification
-- 📱 **PWA Support** — Install as a native-like app on iOS, Android, and desktop; works offline with Service Worker caching
-- ☁️ **Cross-device Progress Sync** — Learning state persisted to backend; switch devices without losing progress
+- **600 HSK 4 words** (the thesis's target words) and **300 HSK 3 words**. On the first visit you choose HSK 3 or HSK 4; you can switch at any time from the top bar.
+- Each word comes with a character breakdown, collocations, example sentences and practice questions. Confusable words (near-synonyms and the like) are paired and get their own contrast exercises.
+- Words, characters, collocations and example sentences all have audio: pre-generated Mandarin recordings, with the browser's speech synthesis as a fallback.
+- The word lists, collocations, example sentences and the wrong options in multiple-choice questions were produced in batches following section 5.3 of the thesis, and each batch was reviewed by the author before going live. See [学习资料制作](./学习资料制作/README.md) (in Chinese).
+
+## 🧭 How learning works
+
+1. **VKS self-rating**: before a new word, the learner rates it on the five-level Vocabulary Knowledge Scale. The level decides where they start and how many reviews follow:
+   | Level | Self-rating | Starts at |
+   |---|---|---|
+   | A | I have never seen this word | Characters |
+   | B | I don't know what it means | Word |
+   | C | I know the meaning, not which words go with it | Collocations |
+   | D | I know the collocations, but can't use it in a sentence yet | Sentences |
+   | E | I can use it in a sentence | Practice |
+2. **Five steps**: character → word → collocation → sentence → practice. Single-character words skip the character step. Swipe or tap the progress bar to move between steps.
+3. **Practice**: three question types, definition, collocation and fill-in. Fill-in questions are handwritten by default and graded stroke by stroke; on a computer, where writing with a mouse is awkward, learners can switch to typing.
+4. **Confusable-word contrast**: a target word and its confusable partner are first learned separately; contrast questions open once both are learned well enough. An HSK 4 word must have finished its learning phase; an HSK 1 to 3 partner must have been learned and reviewed once.
+5. **Today's review and the dashboard**: words due for review are listed under Today's Review; the dashboard shows progress and the recommended next step. Due reviews come first, then new words, balanced across high-, mid- and low-frequency words.
+
+## 🔄 How reviews are scheduled
+
+- **Learning phase** (thesis Table 4.2): definition, collocation and fill-in questions are counted separately.
+  - Collocation and fill-in questions answered correctly on the first practice are reviewed by VKS level: 5 more times for A and B, 4 for C, 3 for D, 2 for E. Answered wrong on the first practice: 6 reviews, whatever the level.
+  - Definition questions: 6 reviews if the first answer was wrong, none if it was right.
+  - Review intervals are 1, 2, 2, 3, 3 and 3 days.
+  - A wrong answer during a review does not change the number of reviews left.
+- **Consolidation phase**: after the learning-phase reviews, intervals grow following a modified SM-2 algorithm, starting at about a week and moving up one step with each passed session.
+  - A failed session is scheduled for the next day. The next pass goes to a relearning step (one more review three days later); passing that restarts consolidation from the first step.
+  - A pass that was a struggle (slow answers, many changed answers) holds the current step once before moving up.
+- **The schedule is derived entirely from the answer history**: answers uploaded late, arriving out of order, or given on several devices all produce the same schedule.
+
+## 👤 Accounts and multiple devices
+
+- **No sign-up needed**: each device gets a random guest ID on its first visit, and learning records are kept under it.
+- **After signing up**, the guest records on that device move into the new account. Once signed in, devices share progress, and another device picks up where you left off.
+- Accounts can be deleted from the website and the app.
 
 ---
 
 ## 📸 Screenshots
 
 <details>
-<summary><b>Click to view all 10 screenshots 👇</b></summary>
+<summary><b>Show all 10 screenshots</b></summary>
 
 <table>
   <tr>
-    <td align="center"><b>Home Page</b></td>
-    <td align="center"><b>VKS Assessment</b></td>
+    <td align="center"><b>Home</b></td>
+    <td align="center"><b>VKS self-rating</b></td>
   </tr>
   <tr>
-    <td><img src="docs/screenshots/01-homepage.png?v=4" width="400" alt="Home Page - Mobile-first welcome interface with navigation to all learning modules"></td>
-    <td><img src="docs/screenshots/02-vks-entrance.png?v=4" width="400" alt="VKS Assessment - Vocabulary Knowledge Scale test to determine learning entry point"></td>
+    <td><img src="docs/screenshots/01-homepage.png?v=4" width="400" alt="Home page"></td>
+    <td><img src="docs/screenshots/02-vks-entrance.png?v=4" width="400" alt="VKS self-rating"></td>
   </tr>
   <tr>
-    <td align="center"><b>Character Learning</b></td>
-    <td align="center"><b>Word Learning</b></td>
+    <td align="center"><b>Characters</b></td>
+    <td align="center"><b>Word</b></td>
   </tr>
   <tr>
-    <td><img src="docs/screenshots/03-character-learning.png?v=4" width="400" alt="Character Learning - Chinese character breakdown with pinyin, stroke order, and definitions"></td>
-    <td><img src="docs/screenshots/04-word-learning.png?v=4" width="400" alt="Word Learning - Deep dive into word meanings, collocations, and usage"></td>
+    <td><img src="docs/screenshots/03-character-learning.png?v=4" width="400" alt="Character step"></td>
+    <td><img src="docs/screenshots/04-word-learning.png?v=4" width="400" alt="Word step"></td>
   </tr>
   <tr>
-    <td align="center"><b>Collocation Learning</b></td>
-    <td align="center"><b>Sentence Learning</b></td>
+    <td align="center"><b>Collocations</b></td>
+    <td align="center"><b>Sentences</b></td>
   </tr>
   <tr>
-    <td><img src="docs/screenshots/04b-collocation-learning.png?v=4" width="400" alt="Collocation Learning - Mastering native-like phrasing combinations"></td>
-    <td><img src="docs/screenshots/04c-sentence-learning.png?v=4" width="400" alt="Sentence Learning - Contextual reading and listening practice"></td>
+    <td><img src="docs/screenshots/04b-collocation-learning.png?v=4" width="400" alt="Collocation step"></td>
+    <td><img src="docs/screenshots/04c-sentence-learning.png?v=4" width="400" alt="Sentence step"></td>
   </tr>
   <tr>
-    <td align="center"><b>Vocabulary Exercise</b></td>
-    <td align="center"><b>Learning Dashboard</b></td>
+    <td align="center"><b>Practice</b></td>
+    <td align="center"><b>Dashboard</b></td>
   </tr>
   <tr>
-    <td><img src="docs/screenshots/07-exercise.png?v=4" width="400" alt="Vocabulary Exercise - Interactive quizzes with immediate feedback"></td>
-    <td><img src="docs/screenshots/05-dashboard.png?v=4" width="400" alt="Learning Dashboard - AI-powered smart recommendations with confidence scoring"></td>
+    <td><img src="docs/screenshots/07-exercise.png?v=4" width="400" alt="Practice"></td>
+    <td><img src="docs/screenshots/05-dashboard.png?v=4" width="400" alt="Learning dashboard"></td>
   </tr>
   <tr>
     <td align="center"><b>Today's Review</b></td>
     <td align="center"><b>Confusable Words</b></td>
   </tr>
   <tr>
-    <td><img src="docs/screenshots/06-today-review.png?v=4" width="400" alt="Spaced Repetition Review - Daily personalized review tasks"></td>
-    <td><img src="docs/screenshots/08-confusable.png?v=4" width="400" alt="Confusable Words - Side-by-side comparison of near-synonyms and how they differ"></td>
+    <td><img src="docs/screenshots/06-today-review.png?v=4" width="400" alt="Today's review"></td>
+    <td><img src="docs/screenshots/08-confusable.png?v=4" width="400" alt="Confusable-word contrast"></td>
   </tr>
 </table>
 
 </details>
 
-## 🛠️ Tech Stack
+---
 
-| Layer | Technology |
-|-------|-----------|
-| **Frontend** | Next.js 15, React, TypeScript, Tailwind CSS, shadcn/ui |
-| **Backend** | Flask, SQLAlchemy, SQLite |
-| **PWA** | Service Worker, Web App Manifest, offline caching |
-| **Algorithm** | Modified SuperMemo-2, Multi-factor recommendation engine |
-| **Research (thesis, not in this codebase)** | ML models (AdaBoost with Multinomial NB, Gaussian NB, XGBoost, voting ensemble) and the NLP pipeline (BCC corpus frequency, dependency parsing, mutual information) were used in the thesis study and to prepare the learning materials; the app itself runs the rule-based adaptive engine and SM-2 scheduling |
-| **Deployment** | Nginx, PM2, VPS with HTTPS |
+## 🔬 Research foundation
+
+- **Corpus-driven word selection**: word frequencies from the BCC corpus (billions of characters) and a self-built corpus of CFL textbooks (13 intermediate textbooks, 165K characters), processed with Pandas and SQL.
+- **Frequency and difficulty**: following Stewart's finding that log corpus frequency correlates strongly with word difficulty (r = 0.8), words are graded automatically.
+- **Collocations**: taken from a collocation knowledge base built with dependency parsing and mutual-information filtering, ranked by collocation strength.
+- **Example sentences**: sentence complexity is the sum of the normalized difficulties of its words; the least complex sentences from the textbook corpus are chosen.
+- **Confusable words**: extracted from the HSK Dynamic Composition Corpus by learner error frequency; target words and their confusable partners are learned separately first, to avoid interference from semantic clustering.
+- **"Relative character-based" teaching**: following Bai Lesan (Joël Bellassen), characters are learned through words at the intermediate level, covering pronunciation, form and high-frequency meanings.
+- **Balanced cognitive load**: high-, mid- and low-frequency words and confusable words are spread evenly across learning sessions.
+- **Teaching experiment**: a two-month experiment with 17 HSK 4 learners (51 users in total) showed statistically significant gains in vocabulary acquisition, collocation learning and word proficiency.
+
+The machine-learning models used in the thesis (AdaBoost over multinomial and Gaussian naive Bayes, XGBoost, a voting ensemble) and the NLP pipeline used to prepare materials are not in this repository; the website runs the rule-based recommendation engine and SM-2 scheduling.
 
 ---
 
-## 📚 Research Foundation
+## 🛠️ Tech stack
 
-This system is built on rigorous academic research at **Peking University**, combining SLA theory, NLP techniques, and adaptive learning algorithms:
-
-- **Corpus-driven vocabulary selection** — Word frequency analysis across BCC corpus (billions of tokens) and a self-collected CFL textbook corpus (165K characters from 13 intermediate-level textbooks) using Pandas and SQL
-- **Frequency-difficulty modeling** — Implements Stewart's finding that log(corpus frequency) strongly correlates with word difficulty (r=0.8), enabling automated difficulty grading
-- **NLP-based collocation extraction** — Collocations sourced from a knowledge base built with dependency parsing and mutual information filtering, ranked by collocation strength
-- **Automated sentence selection** — Sentence complexity computed by summing normalized word difficulties, selecting the lowest-complexity example sentences from textbook corpora
-- **Interlanguage error analysis** — Confused words extracted from the HSK Dynamic Composition Corpus based on learner error frequency, with separated learning to avoid semantic clustering interference
-- **"Relative Character-based" pedagogy** — Following Bai Lesan's theory: learning characters through words (以词带字) at intermediate level, covering pronunciation, form, and high-frequency meanings
-- **Cognitive load balancing** — High/mid/low frequency words and confused words distributed evenly across learning sessions
-- **Validated with real learners** — Two-month teaching experiment with 17 HSK-4 learners, 51 users total, producing statistically significant improvements in vocabulary acquisition, collocation learning, and word proficiency
+| Part | Technology |
+|---|---|
+| Web frontend | Next.js 15 (Pages Router), React 18, TypeScript, Tailwind CSS, shadcn/ui; installable to a phone's home screen (PWA) |
+| Backend | Flask 2, Flask-SQLAlchemy, SQLite; numpy (recommendation engine and review scheduling) |
+| Mobile app | Expo 58, React Native 0.88 (`feat/react-native` branch) |
+| Deployment | Nginx, PM2, gunicorn, HTTPS |
 
 ---
 
-## 🌐 Live Demo
+## 🚀 Running locally
 
-**No installation needed!** Visit the live deployment directly:
-
-👉 **[learnchinese.kzwbelieve.top](http://learnchinese.kzwbelieve.top)**
-
-The system is deployed on a VPS with Nginx reverse proxy, PM2 process management, and full backend/frontend services running 24/7.
-
----
-
-## 🚀 Quick Start (Local Development)
-
-### Prerequisites
-- Python 3.11+ (conda recommended)
-- Node.js 18+
-
-### Installation
+Requires Python 3.11 or 3.12 and Node.js 22 (the versions CI uses).
 
 ```bash
-# Clone the repository
-git clone https://github.com/1137043480/word-learning-system.git
+git clone https://github.com/kzw-ai/word-learning-system.git
 cd word-learning-system
 
-# Install backend dependencies
-pip install -r requirements.txt
-
-# Install frontend dependencies
+python3 -m venv .venv && source .venv/bin/activate
+pip install -r requirements-dev.txt   # backend dependencies plus pytest
 npm install
 ```
 
-### Running the System
+### Learning materials
 
-#### Option 1: One-click Start (Recommended)
-```bash
-# Starts the backend (port 5004) and the frontend dev server (port 3000)
-./start_system.sh
-```
+The repository includes the materials from the thesis teaching experiment (`data/learning_materials/`, about 60 words). The HSK 3 and HSK 4 batch materials and the audio recordings are not in the repository, so a local copy has only these words and no confusable-word contrast; use the [live site](https://learnchinese.kzwbelieve.top) for the full content.
 
-#### Option 2: Manual Start
 ```bash
-# Backend (port 5004). ALLOW_USER_ID_PARAM=1 lets the dev-only user switcher
-# change test users — never set it in production
+# 1. Start the backend once to create the database (words_extended.db);
+#    press Ctrl-C after "Running on http://127.0.0.1:5004"
 ALLOW_USER_ID_PARAM=1 python3 app_phase.py
 
-# Frontend dev server (port 3000)
-npm run dev
+# 2. Import the thesis materials
+python3 scripts/import_learning_materials.py
 ```
 
-Production runs on a VPS under PM2 behind Nginx; see `CLAUDE.md`.
+When the backend starts again it syncs the thesis exercises and fixes known problems in the materials.
 
-### Access
-- **Local**: http://localhost:3000
-- **Live**: http://learnchinese.kzwbelieve.top
-
----
-
-## 🎯 Feature Tour
-
-### Recommended Experience Path
-
-1. **System Status** → `/system-status` — Check service health and architecture overview
-2. **Phase 2 Demo** → `/phase-demo` — Interactive demo of the adaptive recommendation engine
-3. **Learning Dashboard** → `/learning-dashboard` — Full learning analytics and visualization
-4. **Start Learning** → `/word-learning-entrance` — VKS-guided personalized learning experience
-
-### Core Pages
-
-| Page | Route | Description |
-|------|-------|-------------|
-| Home | `/` | Welcome page and learning entry |
-| VKS Assessment | `/word-learning-entrance` | Vocabulary Knowledge Scale test |
-| Character Learning | `/character-learning` | Chinese character module |
-| Vocabulary Learning | `/word-learning` | Word meaning and usage |
-| Collocation Learning | `/collocation-learning` | Word collocation patterns |
-| Sentence Learning | `/sentence-learning` | Contextual sentence practice |
-| Exercises | `/exercise` | Three exercise types |
-| Learning Dashboard | `/learning-dashboard` | Analytics and insights ⭐ |
-| Phase 2 Demo | `/phase-demo` | Feature demonstration ⭐ |
-| System Status | `/system-status` | Health check |
-
----
-
-## 🔌 API Reference
-
-### Service Ports
-| Port | Service |
-|------|---------|
-| 3000 | Next.js Frontend |
-| 5004 | Phase 2 API (primary) ⭐ |
-| 5002 | Phase 1 Extended API |
-| 5001 | Original API |
-
-### Key Endpoints
+### Starting
 
 ```bash
-# System statistics
-GET /api/stats
+./start_system.sh   # backend (5004) and frontend dev server (3000) together
+```
 
-# Adaptive recommendations for a user
-GET /api/adaptive/recommendation/{user_id}
+Or separately:
 
-# Learning dashboard data
-GET /api/analytics/user/{user_id}/dashboard
+```bash
+ALLOW_USER_ID_PARAM=1 python3 app_phase.py   # backend, port 5004
+npm run dev                                  # frontend, port 3000; /api requests are proxied to 5004
+```
 
-# Due review items
-GET /api/review/user/{user_id}/due
+Then open <http://localhost:3000>.
 
-# User list
-GET /api/users
+- `ALLOW_USER_ID_PARAM=1` lets the test-user switcher in the bottom-right corner (shown only in development) change users. **Local use only; never set it in production**: with it set, anyone can read and write another user's data by putting their `user_id` in a request.
+- Handwritten questions need character stroke data. In development, run `node scripts/copy_hanzi_data.js` once (`npm run build` runs it automatically); otherwise handwritten questions fall back to typing.
 
-# Learning state persistence (cross-device sync)
-GET  /api/users/{user_id}/learning-state
+### Tests
+
+```bash
+npm test           # backend pytest on a temporary database; no services needed
+npx tsc --noEmit   # frontend type check
+```
+
+End-to-end tests and the browser regression for multi-device learning position are described in [tests/README.md](./tests/README.md) (in Chinese).
+
+---
+
+## 🗺️ Pages
+
+| Page | Route | What it does |
+|---|---|---|
+| Home | `/` | Choose HSK 3 or HSK 4 on the first visit; continue learning from here afterwards |
+| VKS self-rating | `/word-learning-entrance` | Rate a new word to decide where to start |
+| Characters | `/character-learning` | Pronunciation and meaning of each character in the word |
+| Word | `/word-learning` | Meaning and usage |
+| Collocations | `/collocation-learning` | Common collocations |
+| Sentences | `/sentence-learning` | Example sentences |
+| Practice | `/exercise` | Definition, collocation and fill-in questions |
+| Confusable words | `/confusable-words` | Opened from the practice page |
+| Today's Review | `/today-review` | Words due for review |
+| Dashboard | `/learning-dashboard` | Progress and the recommended next step |
+| Sign in, sign up | `/login`, `/register` | Accounts can also be deleted from the sign-in page |
+| Privacy policy | `/privacy` | |
+
+Development and demo pages: `/system-status` (service status), `/learning-stats` (site-wide data overview), `/phase-demo` (recommendation engine demo), `/time-tracking-demo` (learning-time tracking demo).
+
+---
+
+## 🔌 API
+
+Identity comes from one of two credentials: a session token after signing in (`X-Session-Token` header or cookie), or a guest ID (`guest_id` cookie or `X-Guest-Id` header). A `{user_id}` in the path must belong to the current identity; otherwise the request gets 403.
+
+```text
+GET  /api/stats                                   # word and user counts; whether the engine and scheduling are enabled
+POST /api/auth/register  /api/auth/login  /api/auth/logout
+GET  /api/auth/me
+POST /api/auth/account/delete                     # delete the account
+
+GET  /api/adaptive/recommendation/{user_id}       # what to learn next
+GET  /api/review/user/{user_id}/due               # reviews due
+GET  /api/analytics/user/{user_id}/dashboard      # dashboard data
+GET  /api/users/{user_id}/learning-state          # learning position (multi-device)
 PUT  /api/users/{user_id}/learning-state
 
-# Learning session management
-POST /api/learning/session/start
+POST /api/learning/session/start                  # learning sessions
 POST /api/learning/session/end
-POST /api/learning/events/batch
+POST /api/learning/exercise/record                # practice answers
+POST /api/learning/events/batch                   # learning behavior events
+GET  /api/confusable/pair/{pair_id}               # a confusable-word pair
+```
+
+`/api/users` (list all users) is available only with `ALLOW_USER_ID_PARAM` set; in production it returns 404.
+
+---
+
+## 📂 Project structure
+
+```text
+pages/                 web pages (Next.js Pages Router)
+components/            UI components (components/ui is shadcn/ui)
+src/                   learning state, navigation, API calls, handwriting grading, etc.
+app_phase.py           backend entry point (Flask)
+adaptive_engine.py     recommendation engine and modified SM-2
+confusable_api.py      confusable-word API
+auth.py                sign-up, sign-in, sessions
+models_extended.py     database tables
+gunicorn.conf.py       production gunicorn settings
+scripts/               material import and fixes, backend switch script, etc.
+data/                  thesis experiment materials, HSK 3 and 4 frequency tiers
+学习资料制作/           pipeline and tools for producing learning materials
+tests/                 pytest, end-to-end tests, browser regression
+docs/                  development and testing docs, screenshots
 ```
 
 ---
 
-## 🧠 How the Adaptive Engine Works
+## 🌐 Deployment
 
-### Recommendation Logic
-The system uses a multi-layer recommendation strategy:
+Production runs on a VPS: Nginx as the reverse proxy, PM2 managing the frontend (`next start`) and the backend (gunicorn). The backend must run a single worker process and handle concurrency with threads, because sign-in rate limiting and a few caches live in process memory. Deployment steps and caveats are in [CLAUDE.md](./CLAUDE.md) (in Chinese).
 
-1. **Urgent Review** — Items at risk of being forgotten (based on memory decay model)
-2. **Scheduled Review** — Items due for spaced repetition review
-3. **New Content** — Fresh material matched to the learner's proficiency level
-
-### Key Algorithms
-- **Modified SM-2**: Personalized interval scheduling based on individual performance
-- **Memory Strength Model**: Multi-factor assessment of retention probability
-- **User Pattern Recognition**: Classifies learners by efficiency, accuracy, and preferences
-- **Confidence Scoring**: Each recommendation includes a confidence rating
+After deploying, check that `/api/stats` returns `true` for `adaptiveEngine`, `spacedRepetition` and `learningSessionSchema`.
 
 ---
 
-## 📊 Performance Metrics
+## 📖 Documentation (in Chinese)
 
-### Algorithm Performance
-| Metric | Value |
-|--------|-------|
-| Recommendation response time | < 300ms |
-| Recommendation accuracy | > 85% |
-| Review timing accuracy | > 90% |
-| Learning efficiency improvement | > 25% |
-
-### System Performance
-| Metric | Value |
-|--------|-------|
-| Dashboard load time | < 1.5s |
-| Concurrent request handling (100 req) | < 2s |
-| Data accuracy | 99.5% |
-| Real-time update latency | < 100ms |
-
----
-
-## 📂 Project Structure
-
-```
-├── pages/                    # Next.js pages
-│   ├── index.tsx            # Home page
-│   ├── word-learning-entrance.tsx  # VKS assessment
-│   ├── learning-dashboard.tsx      # Analytics dashboard ⭐
-│   ├── phase-demo.tsx             # Feature demo ⭐
-│   └── exercise.tsx                # Practice exercises
-├── components/ui/            # UI component library (shadcn)
-├── src/
-│   ├── context/             # React Context providers
-│   ├── hooks/               # Custom React hooks
-│   └── lib/                 # Utility functions
-├── app_phase.py            # Phase 2 API server ⭐
-├── adaptive_engine.py       # Adaptive recommendation engine
-├── models_extended.py       # Database models
-├── start_system.sh          # One-click startup script
-└── README.md                # This file
-```
-
----
-
-## 📈 Dataset Scale
-
-| Metric | Count |
-|--------|-------|
-| Test Users | 51 |
-| Learning Sessions | 4,050 |
-| Exercise Records | 15,200 |
-| Learning Events | 50,100 |
-
----
+- [Development guide](./docs/core/开发文档.md)
+- [Testing guide](./docs/core/测试文档.md)
+- [To-do list](./docs/core/待办事项.md)
+- [Test instructions](./tests/README.md)
+- [Producing learning materials](./学习资料制作/README.md)
+- [中文 README](./README_zh.md)
 
 ## 🤝 Contributing
 
-Contributions are welcome! Please feel free to submit issues and pull requests.
-
-### Development Guidelines
-- React components: Functional components + TypeScript
-- Code style: 2-space indentation, PascalCase file naming
-- Python: PEP 8 compliant
-- Commits: [Conventional Commits](https://www.conventionalcommits.org/) format
-
----
+Issues and pull requests are welcome. React components are function components with TypeScript, Python follows PEP 8, and commit messages use the [Conventional Commits](https://www.conventionalcommits.org/) format.
 
 ## 📄 License
 
-This project is open source and available under the [MIT License](./LICENSE).
+[MIT](./LICENSE). The character stroke data used for handwriting grading comes from [hanzi-writer-data](https://github.com/chanind/hanzi-writer-data) and is distributed under the Arphic Public License.
 
 ---
 
-## 📚 Documentation
-
-- [中文文档 (Chinese README)](./README_zh.md)
-
----
-
-**Built with ❤️ for language learners worldwide**
 *Based on a master's thesis at Peking University: "Research and Design of an Adaptive Intermediate Chinese Vocabulary Learning System"*
