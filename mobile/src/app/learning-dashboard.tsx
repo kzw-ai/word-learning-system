@@ -82,7 +82,8 @@ export default function LearningDashboard() {
   const recommendationIsCurrent = () =>
     recommendationForRef.current === userId && recommendationDayRef.current === todayReviewKey();
 
-  const fetchDashboardData = async (requestUser = userId) => {
+  /** retrying：点提示卡上的 Try again 发起的，提示留着、按钮转圈，取到了才撤（先撤的话下半页要空白好一会儿） */
+  const fetchDashboardData = async (requestUser = userId, { retrying = false }: { retrying?: boolean } = {}) => {
     if (!requestUser) return;
     const seq = ++dashboardSeqRef.current;
     const requestedDay = todayReviewKey();
@@ -91,7 +92,7 @@ export default function LearningDashboard() {
       dashboardDayRef.current = null;
       setDashboardData(null);
     }
-    // 重试时提示留着、按钮转圈，取到了才撤：先撤的话下半页要空白好一会儿
+    if (!retrying) setStatsFailed(false);
     setStatsLoading(true);
     try {
       // 带上本地时区偏移：「今天」的数字按用户的本地日期算（后端默认按 UTC，同网页）
@@ -173,7 +174,6 @@ export default function LearningDashboard() {
     // 上一个身份的失败不算到新身份头上
     dashboardFailedRef.current = false;
     recommendationFailedRef.current = false;
-    setStatsFailed(false);
     setRecommendation(null);
     setError(null);
     fetchDashboardData(userId);
@@ -258,8 +258,8 @@ export default function LearningDashboard() {
   const dueWordIds = dashboardData?.dueWordIds;
   const due = dueWordIds ? dueWordIds.filter(id => !reviewed.includes(id)).length : dashboardData?.dueReviews ?? 0;
   const nextReviewTime = recommendation?.next_review_at ? formatReviewTime(recommendation.next_review_at) : null;
-  // 排在现在的都是今天复习过的：下一次见到是明天（同自评页）
-  const nextReview = nextReviewTime === 'now' && dueWordIds && due === 0 ? 'tomorrow' : nextReviewTime;
+  // 到期的都是今天复习过的：下一次见到是明天（同自评页）。一个到期的都没有时，是取数以后才到期的，照写现在
+  const nextReview = nextReviewTime === 'now' && dueWordIds?.length && due === 0 ? 'tomorrow' : nextReviewTime;
 
   // 没取到时念出来；重试又没取到，再念一遍
   const statsNotice = statsFailed && !dashboardData && !error && !loading;
@@ -346,7 +346,7 @@ export default function LearningDashboard() {
               <Icon name="warning" size={17} color={ios.red} />
               <Text style={styles.errorText}>Couldn’t load your progress.</Text>
             </View>
-            <SecondaryButton title="Try again" onCard loading={statsLoading} onPress={() => void fetchDashboardData()} />
+            <SecondaryButton title="Try again" onCard loading={statsLoading} onPress={() => void fetchDashboardData(userId, { retrying: true })} />
           </View>
         )}
 
