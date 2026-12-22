@@ -18,9 +18,12 @@ export default function Component() {
   // 词显示出来了、就是学习位置里的那个：登记「正在学」（服务器位置重试才到、又是另一个词时不打断）
   // 没有学习位置时页面显示默认的 1 号词，也算在学它（同练习页）
   useStudyingMark(word && word.id === (learningSession.wordId ?? 1) ? word.id : null);
-  // 单字词跳过字页（字页和词页内容一样）
-  const singleChar = isSingleCharacter(word);
-  const { previous, next, goTo } = useLearningNavigation('word', { skipCharacter: singleChar });
+  // 单字词跳过字页（字页和词页内容一样）。词还没取到、取不到（或还是上一个词）时先按学习位置里的词形判断：
+  // 不然单字词左上角先闪一下「← Characters」，取不到词时点它会去字页
+  const singleChar = word && word.id === (learningSession.wordId ?? 1)
+    ? isSingleCharacter(word)
+    : Array.from(learningSession.word ?? '').length === 1;
+  const { previous, next, exit, leave, goTo } = useLearningNavigation('word', { skipCharacter: singleChar });
 
   const tracking = useComprehensiveTracking({
     userId,
@@ -69,6 +72,13 @@ export default function Component() {
     interactionTracking.trackButtonClick(`navigate-${direction}`, target.label);
     trackEvent('module_navigate', 'word', { direction, to: target.key });
     goTo(target.key);
+  };
+
+  // 没有上一步（单字词从这一步开始）：左上角离开学习步骤，见 useLearningNavigation 的 exit
+  const handleExit = () => {
+    interactionTracking.trackButtonClick('navigate-exit', exit.label);
+    trackEvent('module_navigate', 'word', { direction: 'exit', to: exit.path });
+    void leave();
   };
 
   // 点上方的步骤直接跳过去
@@ -152,10 +162,9 @@ export default function Component() {
               <Button
                 className="h-9 px-3 rounded-xl bg-white/80 hover:bg-white border border-slate-200/70 shadow-sm text-indigo-700 text-sm font-semibold"
                 variant="ghost"
-                disabled={!previous}
-                onClick={() => handleNavigate('previous')}
+                onClick={() => (previous ? handleNavigate('previous') : handleExit())}
               >
-                ← {previous ? previous.label : 'Back'}
+                ← {previous ? previous.label : exit.label}
               </Button>
               <h1 className="text-xl font-extrabold text-slate-900 tracking-tight leading-none pt-1">Word</h1>
               <Button

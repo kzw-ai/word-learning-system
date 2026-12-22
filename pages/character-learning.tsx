@@ -24,7 +24,7 @@ export default function Component() {
   // 词显示出来了、就是学习位置里的那个（单字词要转去词页，不算在这里学）：登记「正在学」
   // 没有学习位置时页面显示默认的 1 号词，也算在学它（同练习页）
   useStudyingMark(word && word.id === (learningSession.wordId ?? 1) && !singleChar ? word.id : null);
-  const { previous, next, goTo } = useLearningNavigation("character", { skipCharacter: singleChar });
+  const { previous, next, exit, leave, goTo } = useLearningNavigation("character", { skipCharacter: singleChar });
   const { userId } = useLearningContext();
   const router = useRouter();
 
@@ -83,6 +83,13 @@ export default function Component() {
     interactionTracking.trackButtonClick(`navigate-${direction}`, target.label);
     trackEvent('module_navigate', 'character', { direction, to: target.key });
     goTo(target.key);
+  };
+
+  // 没有上一步（这是第一步）：左上角离开学习步骤，见 useLearningNavigation 的 exit
+  const handleExit = () => {
+    interactionTracking.trackButtonClick('navigate-exit', exit.label);
+    trackEvent('module_navigate', 'character', { direction: 'exit', to: exit.path });
+    void leave();
   };
 
   // 点上方的步骤直接跳过去
@@ -159,11 +166,10 @@ export default function Component() {
               <Button
                 variant="ghost"
                 size="sm"
-                disabled={!previous}
                 className="h-9 px-3 rounded-xl bg-white/80 hover:bg-white border border-slate-200/70 shadow-sm text-indigo-700 text-sm font-semibold"
-                onClick={() => handleNavigate("previous")}
+                onClick={() => (previous ? handleNavigate("previous") : handleExit())}
               >
-                ← {previous ? previous.label : "Back"}
+                ← {previous ? previous.label : exit.label}
               </Button>
               <h1 className="text-xl font-extrabold text-slate-900 tracking-tight leading-none pt-1">
                 Characters

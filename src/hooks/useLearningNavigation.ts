@@ -79,7 +79,10 @@ export const useLearningNavigation = (currentModule: string, { skipCharacter = f
 
   const { previous, next } = useMemo(() => {
     const index = order.indexOf(canonical);
-    const prevKey = index > 0 ? order[index - 1] : null;
+    // 字页（单字词是词页）不再退回自评页（同 App）：自评页不带参数时另要一条新词推荐，复习中的词会换成别的新词、
+    // 复习被打断；新词也会多记一条推荐。这一步左上角改为离开（见下面的 exit）
+    const rawPrevKey = index > 0 ? order[index - 1] : null;
+    const prevKey = rawPrevKey === 'entrance' ? null : rawPrevKey;
     const nextKey = index >= 0 && index < order.length - 1 ? order[index + 1] : null;
 
     const toNavigationTarget = (key: string | null): NavigationTarget | null => {
@@ -119,10 +122,19 @@ export const useLearningNavigation = (currentModule: string, { skipCharacter = f
     }).catch(() => false);
   }, [canonical, router, updateSession]);
 
+  // 没有上一步时（字页、单字词的词页）左上角的按钮：复习中回复习列表，平时回首页（同 App）
+  const exit: NavigationTarget = session.reviewMode
+    ? { key: 'exit', label: 'Review', path: '/today-review' }
+    : { key: 'exit', label: 'Home', path: '/' };
+  // 离开学习步骤。同 goTo 吞掉跳转被取消、页面代码加载失败的出错（人留在本页）
+  const leave = useCallback(() => router.push(exit.path).catch(() => false), [router, exit.path]);
+
   return {
     current: canonical,
     previous,
     next,
+    exit,
+    leave,
     goTo
   };
 };
@@ -145,10 +157,12 @@ export const useFollowServerMove = () => {
     // 学习位置被清空了（注册并号后访客名下的空位置）：回首页重新选词。留在步骤页的话，这一页没了学习词，会按兜底的
     // 默认词取题、建会话、记作答（App 的步骤页这时显示「没有学习词」）
     const cleared = serverMove.wordId == null && !serverMove.module;
+    // 服务器上明确记着自评这一步（旧版本的页面退回自评页时会记 entrance）也一样带上词：不带的话自评页另要一条新词推荐
+    const target = serverMove.module ? normaliseModule(serverMove.module) : null;
     const path = cleared ? '/'
-      : serverMove.selfCheck && serverMove.wordId != null
+      : (serverMove.selfCheck || target === 'entrance') && serverMove.wordId != null
         ? `${moduleRouteMap.entrance}?wordId=${serverMove.wordId}`
-        : serverMove.module ? moduleRouteMap[normaliseModule(serverMove.module)] : undefined;
+        : target ? moduleRouteMap[target] : undefined;
     if (!STEP_ROUTES.has(router.pathname) || !path || path === router.pathname) {
       settleServerMove(guardId);
       return;

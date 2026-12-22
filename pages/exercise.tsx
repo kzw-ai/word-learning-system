@@ -9,7 +9,7 @@ import { fetchWordExercises } from '@/src/lib/apiClient';
 import { authenticatedGet } from '@/src/lib/authClient';
 import type { ExerciseQuestionPayload } from '@/src/lib/types';
 import { useLearningContext } from '@/src/context/LearningContext';
-import { afterWordRoute, reviewedToday, todayReviewKey, useFollowingAway, useLearningSession, useStudyingMark } from '@/src/context/LearningSessionContext';
+import { afterWordRoute, todayReviewKey, useFollowingAway, useLearningSession, useStudyingMark } from '@/src/context/LearningSessionContext';
 import { isSingleCharacter, useLearningNavigation, resolveModuleLabel } from '@/src/hooks/useLearningNavigation';
 import { useWordData } from '@/hooks/useWordData';
 import AudioPlayer from '@/components/AudioPlayer';
@@ -35,6 +35,8 @@ function SaveErrorNotice({ message, className = '' }: { message: string; classNa
 }
 
 const LEAVE_UNSAVED_PROMPT = 'Some of your answers haven’t been saved yet. Leave anyway? They will be lost.';
+// 作答传不上之后多久内的新作答不逐题重试前面没存上的（见 lastRecordFailAtRef，同 App）
+const RECORD_RETRY_GAP_MS = 15_000;
 
 /** 一次作答的编号：重传沿用同一个，服务器据此认出重复，不多记一条 */
 const newAttemptId = (): string =>
@@ -149,6 +151,14 @@ const Exercise = () => {
   // 记上身份和词：身份或词变了，就不能把这些作答发进新的会话
   const pendingRecordRef = useRef<Promise<void>>(Promise.resolve());
   const failedRecordsRef = useRef<{ userId: string; wordId: number; record: ExerciseData }[]>([]);
+  // 最近一次传不上的时刻：之后 RECORD_RETRY_GAP_MS 内的新作答不逐题重试前面没存上的，直接排在它们后面，
+  // 收尾时照常统一再试。弱网下请求挂住时每次重试都要等满超时（20 秒），以前每道新题都先重试一遍，
+  // 最后点 Continue 要等一两分钟（同 App）。用单调时钟（performance.now）：设备时间往回调时墙钟差是负的，
+  // 会一直当成「刚失败过」
+  const lastRecordFailAtRef = useRef(-Infinity);
+  // 最后一次「第一次作答」是哪天答的（本地日期）：收尾拖过午夜时，只有它是今天才记成「今天已复习」（同 App）。
+  // 只认每道题的第一次：复习日程只看第一次作答（后端 session_first_answers），午夜后的再选、照写、一轮最后的再考不改它
+  const lastAnswerDayRef = useRef<string | null>(null);
   // 当前渲染的身份和词。排队的作答、收尾的重传每等一次都拿它核对：等的时候身份或词变了，
   // 追踪器已经换成新的会话，旧作答发进去就记到了别人或别的词上
   const ownerRef = useRef<{ userId: string; wordId: number }>({ userId: '', wordId: 0 });
@@ -171,6 +181,10 @@ const Exercise = () => {
   const [gradingKey, setGradingKey] = useState<string | null>(null);
   // 哪个人、哪个词的这一轮做完了（收尾时作答都已存上）：卸载时按它决定这节会话算不算做完。取到新一轮题时清掉
   const finishedOwnerRef = useRef<string | null>(null);
+  // 同上，给界面用：这一轮收尾过了（会话已结束）、跳转却没成时，「再写一次」不能再点（见 handleCopyAgain）
+  const [roundFinished, setRoundFinished] = useState(false);
+  // 同理，这一轮的「进入辨析」也只记一次（跳转没成、再点 Continue 会再查一次）。单独记：第一次没查到、第二次查到时照样要记
+  const confusableTrackedRef = useRef<string | null>(null);
   // 只看这个人、这个词的：换了词以后，上一个词没存上的作答已经发不出去，不该让新词的离开也弹提醒
   const hasUnsavedAnswers = (owner: { userId: string; wordId: number } = ownerRef.current) =>
     (inFlightRecordsRef.current.get(ownerKey(owner)) ?? 0) > 0
@@ -186,6 +200,9 @@ const Exercise = () => {
   // 每加载一次题目加一：手写判分等异步结果回来时题目已经换了，就不再用它
   const roundRef = useRef(0);
   const finishingRef = useRef(false);
+  // Continue 已经点过、下一题还没换上：再点不算（两次点击拿的是同一份旧状态，会跳过一道题或整轮重考，同 App）。
+  // 新题换上、反馈收起时（切题 effect 下面那个）、换题集（loadExercises）时清掉
+  const advancingRef = useRef(false);
   const [finishing, setFinishing] = useState(false);
   const [saveError, setSaveError] = useState<string | null>(null);
   // 收尾没存上：提示插在 Continue 上面，矮屏上会把 Continue 挤出屏幕，而提示正是让人点 Continue 重试。
@@ -206,7 +223,8 @@ const Exercise = () => {
   }, [saveError]);
   const repeatQueueRef = useRef<ExerciseQuestion[]>([]);
   const isRepeat = questionIndex >= baseCount && baseCount > 0;
-  const [sessionStartTime] = useState(new Date());
+  // 这一轮题开始的时刻：页面不卸载、换了词（学习位置换了）时，「做完了」的总用时从新一轮算起
+  const roundStartRef = useRef(Date.now());
   const [wordId, setWordId] = useState(initialWordId);
   const grading = gradingKey !== null && gradingKey === ownerKey({ userId, wordId });
   const [wordLabel, setWordLabel] = useState(initialWordLabel);
@@ -247,7 +265,6 @@ const Exercise = () => {
     trackEvent,
     trackExercise,
     endSession,
-    updateConfig,
     sessionInfo
   } = useComprehensiveTracking({
     userId,
@@ -304,11 +321,16 @@ const Exercise = () => {
       setWordLabel(effectiveWordLabel);
       setWordDefinition(data.definition ?? '');
       finishedOwnerRef.current = null;
+      setRoundFinished(false);
+      confusableTrackedRef.current = null;
+      roundStartRef.current = Date.now();
       setExerciseQuestions(normalizedQuestions);
       setQuestionsOwner(owner);
       setBaseCount(normalizedQuestions.length);
       attemptsRef.current = {};
       repeatQueueRef.current = [];
+      advancingRef.current = false;
+      lastAnswerDayRef.current = null;
       setSaveError(null);
       setQuestionIndex(0);
       setCurrentQuestion(normalizedQuestions[0]);
@@ -375,10 +397,6 @@ const Exercise = () => {
     }
   }, [sessionHydrated, sessionRestored, followingAway, desiredWordId, desiredWordLabel, learningSession.word, wordId, exerciseQuestions.length, loadExercises, userId]);
 
-  useEffect(() => {
-    updateConfig({ userId });
-  }, [updateConfig, userId]);
-
   // 按本轮原有的题数：一轮最后补上再考的题时题数变了，不能当成又开始了一节
   useEffect(() => {
     if (!baseCount) {
@@ -390,13 +408,14 @@ const Exercise = () => {
       wordId,
       word: wordLabel,
       totalQuestions: baseCount,
-      startTime: sessionStartTime.toISOString()
+      // 这一轮题开始的时刻：页面不卸载、换了词时不沿用第一次打开的时刻
+      startTime: new Date(roundStartRef.current).toISOString()
     });
 
     return () => {
       trackPageLeave('exercise');
     };
-  }, [baseCount, trackEvent, trackPageEnter, trackPageLeave, sessionStartTime, wordId, wordLabel]);
+  }, [baseCount, trackEvent, trackPageEnter, trackPageLeave, wordId, wordLabel]);
 
   useEffect(() => {
     if (!exerciseQuestions.length) {
@@ -426,6 +445,12 @@ const Exercise = () => {
       repeat: questionIndex >= baseCount
     });
   }, [exerciseQuestions, questionIndex, baseCount, startTimer, trackEvent]);
+
+  // 新题真正换上、反馈收起（Continue 随之消失）以后才放开 Continue。在上面的切题 effect 里放开太早：那时新题号已经
+  // 提交，旧题的反馈和 Continue 却还在页面上，这一刻再点会按新题号再前进一次
+  useEffect(() => {
+    if (!showFeedback) advancingRef.current = false;
+  }, [showFeedback, currentQuestion]);
 
   // 发音由 AudioPlayer 负责，这里只记录埋点
   const playAudio = (id: string) => {
@@ -461,6 +486,8 @@ const Exercise = () => {
     // 这一页正被带去别处（另一台设备换了词或步骤、跳转还没完成）：不收新作答。追踪器这时不建，作答会留在补发队列里，
     // 跳走时随页面一起丢掉
     if (followingAwayRef.current) return;
+    // 这一轮已经收尾（会话结束了）：不再收作答，写进去的会落在结束时间之后（见 handleCopyAgain）
+    if (finishedOwnerRef.current === ownerKey({ userId, wordId })) return;
     // 上一次 CHECK 还在判分：连点不重复记。按身份和词判断：旧词还在等笔画数据时换到了新词，
     // 新词的 CHECK 不能被旧词卡住（旧词的结果回来时 stillHere() 不成立，会被丢掉）
     const key = ownerKey({ userId, wordId });
@@ -495,6 +522,8 @@ const Exercise = () => {
     }
     // 用时在点 CHECK 这一刻定下：手写判分要等笔画数据，等的时候切到后台也不算进这道题
     const endTime = new Date();
+    // 作答日也在这一刻定下（手写判分要等的时候跨了午夜也不变）；是不是第一次作答要到下面判完分才知道
+    const answerDay = todayReviewKey(endTime);
     const activeSeconds = getActiveSeconds();
     const waitFrom = activeNow();
     // 填字题的 options 放的是另一种也对的写法（如「师傅 / 师父」的「父」，见 学习资料制作/工具/step7_build.py 的 ALSO_CORRECT）
@@ -564,6 +593,7 @@ const Exercise = () => {
 
     const attemptCount = (attemptsRef.current[currentQuestion.id] ?? 0) + 1;
     attemptsRef.current[currentQuestion.id] = attemptCount;
+    if (attemptCount === 1) lastAnswerDayRef.current = answerDay;
     // 第一次就答错的题（再练、再选都不算）一轮最后再考一次；再考的题本身不再排队
     if (!correct && attemptCount === 1 && !isRepeat) {
       const repeat = currentQuestion.type === 'fill_word'
@@ -608,11 +638,15 @@ const Exercise = () => {
       if (!isCurrentOwner(recordOwner)) return;
       // 前面有没存上的作答：先按顺序重传；还传不上，这条也排到它们后面，不抢先入库。
       // 后端按到达顺序认一道题的第一次作答，抢先入库会把第二次当成第一次，掌握度和复习日程都算错
-      if (!(await flushFailedRecords(recordOwner))) {
+      // 刚传失败过（RECORD_RETRY_GAP_MS 内）就不再试，直接排到后面，收尾时统一再试
+      const recentlyFailed = failedRecordsRef.current.some(f => f.userId === recordOwner.userId && f.wordId === recordOwner.wordId)
+        && performance.now() - lastRecordFailAtRef.current < RECORD_RETRY_GAP_MS;
+      if (recentlyFailed || !(await flushFailedRecords(recordOwner))) {
         if (isCurrentOwner(recordOwner)) failedRecordsRef.current.push({ ...recordOwner, record });
         return;
       }
       const saved = await trackExercise(record).catch(() => false);
+      if (!saved) lastRecordFailAtRef.current = performance.now();
       if (!saved && isCurrentOwner(recordOwner)) failedRecordsRef.current.push({ ...recordOwner, record });
     }).finally(() => {
       changeInFlight(recordOwner, -1);
@@ -642,8 +676,12 @@ const Exercise = () => {
 
   // 填字题答错后照着再写（打）一遍：收起反馈，答案字放在题目卡里对照
   const handleCopyAgain = () => {
-    // 收尾（存作答、结束会话、跳转）进行中：再进入作答，几百毫秒后页面会突然跳走
-    if (finishingRef.current) return;
+    // 收尾（存作答、结束会话、跳转）进行中：再进入作答，几百毫秒后页面会突然跳走。
+    // 已经点了 Continue、下一题还没换上：再进入照写会盖掉切题时的复位，重考同一道题时直接显示答案
+    if (finishingRef.current || advancingRef.current) return;
+    // 这一轮已经收尾：作答都存好、会话已经结束，只是跳转没成（被取消、整页跳转还没完成）。这时只能点 Continue 再走，
+    // 不能再作答：新作答会写进已经结束的会话，时间在结束之后、也不算进它的时长
+    if (finishedOwnerRef.current === ownerKey(ownerRef.current)) return;
     trackButtonClick('copy-again-button', fillMode === 'write' ? 'Write it again' : 'Type it again', {
       questionId: currentQuestion?.id
     });
@@ -659,6 +697,7 @@ const Exercise = () => {
   };
 
   const handleContinue = async () => {
+    if (advancingRef.current) return;
     trackButtonClick('continue-button', 'CONTINUE', {
       questionIndex: questionIndex + 1,
       totalQuestions: exerciseQuestions.length
@@ -669,6 +708,7 @@ const Exercise = () => {
       const repeats = repeatQueueRef.current;
       repeatQueueRef.current = [];
       trackEvent('repeat_round', 'continue-button', { questionIds: repeats.map(q => q.id) });
+      advancingRef.current = true;
       setExerciseQuestions([...exerciseQuestions, ...repeats]);
       setQuestionIndex(questionIndex + 1);
       return;
@@ -679,6 +719,7 @@ const Exercise = () => {
         completedQuestionIndex: questionIndex + 1,
         remainingQuestions: exerciseQuestions.length - questionIndex - 1
       });
+      advancingRef.current = true;
       setQuestionIndex(questionIndex + 1);
       return;
     }
@@ -707,6 +748,7 @@ const Exercise = () => {
     failedRecordsRef.current = failedRecordsRef.current.filter(f => f.userId === owner.userId && f.wordId === owner.wordId);
     for (const item of [...failedRecordsRef.current]) {
       const saved = await trackExercise(item.record).catch(() => false);
+      if (!saved) lastRecordFailAtRef.current = performance.now();
       if (!isCurrentOwner(owner) || !saved) return false;
       failedRecordsRef.current = failedRecordsRef.current.filter(f => f !== item);
     }
@@ -728,17 +770,22 @@ const Exercise = () => {
       setSaveError('Couldn’t save your answers. Check your connection and tap Continue to try again.');
       return false;
     }
+    // 这一轮的「做完了」只记一次：收尾以后跳转没成（被别的跳转取消）、再点 Continue 会再走一遍收尾
+    const firstFinish = finishedOwnerRef.current !== ownerKey(owner);
     finishedOwnerRef.current = ownerKey(owner);
+    setRoundFinished(true);
 
-    trackEvent('exercise_complete', 'exercise-end', {
-      totalQuestions: exerciseQuestions.length,
-      totalTime: Date.now() - sessionStartTime.getTime(),
-      sessionId: sessionInfo?.sessionId
-    });
+    if (firstFinish) {
+      trackEvent('exercise_complete', 'exercise-end', {
+        totalQuestions: exerciseQuestions.length,
+        totalTime: Date.now() - roundStartRef.current,
+        sessionId: sessionInfo?.sessionId
+      });
+    }
 
     // 主线收尾环节：若本词存在易混淆词，先进入辨析再看学习分析。
     // 必须在 endSession 之前查询并埋点：endSession 会发出最后一批事件并把追踪器
-    // 标记为已结束，之后再 trackEvent 的事件不会再被发送。
+    // 标记为已结束，之后记的事件只在关页时补发一次（站内跳走就丢了）。
     let confusablePairId: number | null = null;
     let confusableAttempted = false;
     try {
@@ -749,7 +796,10 @@ const Exercise = () => {
       if (result.success && result.pair_id) {
         confusablePairId = result.pair_id;
         confusableAttempted = result.attempted === true;
-        trackEvent('confusable_step', 'exercise-end', { wordId, pairId: result.pair_id });
+        if (confusableTrackedRef.current !== ownerKey(owner)) {
+          confusableTrackedRef.current = ownerKey(owner);
+          trackEvent('confusable_step', 'exercise-end', { wordId, pairId: result.pair_id });
+        }
       }
     } catch {
       // 查询失败不阻塞主流程
@@ -761,11 +811,16 @@ const Exercise = () => {
     if (!alive()) return false;
 
     // 复习模式下这个词的练习做完了：今天的复习列表不再显示它（作答万一没记下，也不会一直重复同一个词）。
-    // 只在做完时记，点开始复习时不记：中途退出的词还要留在列表里
-    if (learningSession.reviewMode) {
+    // 只在做完时记，点开始复习时不记：中途退出的词还要留在列表里。
+    // 最后一道题是今天答的才记：收尾拖过午夜（停在反馈界面过夜）时，这是昨天的复习，服务器按昨天的作答排期，
+    // 今天到期时不能被当成「今天已复习」藏起来（同 App）
+    // 日期只取一次：判断和写入用同一个（恰好在中间跨过午夜时不会一个按昨天、一个按今天）
+    const today = todayReviewKey();
+    if (learningSession.reviewMode && lastAnswerDayRef.current === today) {
+      const earlier = learningSession.reviewDate === today ? learningSession.reviewedWordIds ?? [] : [];
       updateLearningSession({
-        reviewedWordIds: [...reviewedToday(learningSession).filter(id => id !== wordId), wordId],
-        reviewDate: todayReviewKey()
+        reviewedWordIds: [...earlier.filter(id => id !== wordId), wordId],
+        reviewDate: today
       });
     }
 
@@ -1300,7 +1355,7 @@ const Exercise = () => {
                          <div className="flex flex-col gap-2">
                            <Button
                              onClick={handleCopyAgain}
-                             disabled={finishing}
+                             disabled={finishing || roundFinished}
                              data-copy-again
                              className="w-full h-12 short:h-11 rounded-2xl border-none font-bold text-base text-white shadow-md bg-rose-600 hover:bg-rose-700 shadow-rose-600/20 active:scale-[0.99]"
                            >
