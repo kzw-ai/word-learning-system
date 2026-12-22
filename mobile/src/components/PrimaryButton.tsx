@@ -2,6 +2,7 @@ import { ActivityIndicator, Pressable, StyleSheet, Text, View, type StyleProp, t
 import { GlassView, isLiquidGlassAvailable } from 'expo-glass-effect';
 import { ios, textStyle } from '@/theme';
 import { useNoteUserActivity } from '@/context/LearningSessionContext';
+import { useCarriedTapGuard } from '@/hooks/useTapSettle';
 
 // 只在启动时判断一次：iOS 26 起有液态玻璃，旧系统和安卓用实心按钮
 const GLASS = isLiquidGlassAvailable();
@@ -32,13 +33,15 @@ export default function PrimaryButton({
 
   // 读屏器的点击不经过触摸事件：按下时自己告诉学习位置「用户动了」
   const noteUserActivity = useNoteUserActivity();
+  // 上一页（或刚才那个按钮）连点的第二下不收
+  const guard = useCarriedTapGuard();
 
   return (
     <Pressable
-      onPress={() => {
+      onPress={guard(() => {
         noteUserActivity();
         onPress();
-      }}
+      })}
       disabled={disabled || loading}
       accessibilityRole="button"
       accessibilityLabel={title}

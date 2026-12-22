@@ -1,4 +1,4 @@
-import { TAP_SETTLE_MS, useTapSettle } from '../useTapSettle';
+import { TAP_SETTLE_MS, useCarriedTapGuard, useTapSettle } from '../useTapSettle';
 
 // 只测这段逻辑：把 React 的几个 hook 换成最小的实现，每次「渲染」就是调一次
 let mockRefs: { current: unknown }[] = [];
@@ -41,6 +41,46 @@ describe('useTapSettle', () => {
     t += 1;
     press();
     expect(run).toHaveBeenCalledTimes(1);
+  });
+
+  it('连点两下，第二下落在这之后才出现的按钮上：不收；同一个按钮、隔得久的照常收', () => {
+    const first = jest.fn();
+    const second = jest.fn();
+    mockLastShown = null; // 没有依赖的 useEffect 也要跑一次
+    const pressFirst = useCarriedTapGuard()(first);
+    pressFirst(); // 页面刚打开，之前没点过：第一下照常收
+    expect(first).toHaveBeenCalledTimes(1);
+    t += 100;
+    pressFirst(); // 同一个按钮：由它自己决定连点怎么办
+    expect(first).toHaveBeenCalledTimes(2);
+
+    t += 100; // 换页，新页的按钮这时才出现
+    mockRefs = [];
+    mockLastShown = null;
+    const pressSecond = useCarriedTapGuard()(second);
+    t += 100;
+    pressSecond();
+    expect(second).not.toHaveBeenCalled();
+    t += TAP_SETTLE_MS - 200;
+    pressSecond();
+    expect(second).toHaveBeenCalledTimes(1);
+  });
+
+  it('间隔按手指点下的时间算：新页渲染时点按排队，处理得晚也算连点', () => {
+    const touch = (timestamp: number) => ({ nativeEvent: { timestamp } }) as any;
+    const second = jest.fn();
+    t += 60_000;
+    mockLastShown = null;
+    useCarriedTapGuard()(jest.fn())(touch(1000));
+    t += 100;
+    mockRefs = [];
+    mockLastShown = null;
+    const pressSecond = useCarriedTapGuard()(second);
+    t += 1500; // 点下只隔 0.2 秒，轮到处理时已经过了 1.6 秒
+    pressSecond(touch(1200));
+    expect(second).not.toHaveBeenCalled();
+    pressSecond(touch(1000 + TAP_SETTLE_MS));
+    expect(second).toHaveBeenCalledTimes(1);
   });
 
   it('按钮撤下再换上来，重新算', () => {

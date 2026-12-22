@@ -10,6 +10,11 @@ jest.mock('expo-glass-effect', () => ({
   GlassView: 'GlassView',
   isLiquidGlassAvailable: () => false,
 }));
+// 连点的第二下不收（逻辑在 useTapSettle.test.ts 里测），这里只看按钮有没有用上它
+let mockAccepts = true;
+jest.mock('@/hooks/useTapSettle', () => ({
+  useCarriedTapGuard: () => (run: () => void) => () => { if (mockAccepts) run(); },
+}));
 jest.mock('@/context/LearningContext', () => ({ useLearningContext: () => ({ userId: 'guest_1' }) }));
 jest.mock('@/lib/apiClient', () => ({ fetchLearningState: jest.fn(), saveLearningState: jest.fn() }));
 jest.mock('@/lib/storage', () => ({ getLocal: jest.fn(), setLocal: jest.fn(), removeLocal: jest.fn() }));
@@ -39,5 +44,13 @@ describe.each([
     const onPress = jest.fn();
     press(Button({ title: 'Continue', onPress }));
     expect(onPress).toHaveBeenCalledTimes(1);
+  });
+
+  it('上一页同一处连点的第二下不算数', () => {
+    mockAccepts = false;
+    const onPress = jest.fn();
+    press(Button({ title: 'Continue', onPress }));
+    mockAccepts = true;
+    expect(onPress).not.toHaveBeenCalled();
   });
 });

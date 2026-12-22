@@ -119,11 +119,6 @@ export default function HandwritingPad({ strokes, onChange, disabled = false, re
       {...panResponder.panHandlers}
       accessibilityLabel="Handwriting area: write the missing character here"
     >
-      {allStrokes.length === 0 && !disabled && (
-        <Text style={styles.placeholder} pointerEvents="none">
-          Write here
-        </Text>
-      )}
       <Svg width="100%" height="100%" viewBox={`0 0 ${SIZE} ${SIZE}`} pointerEvents="none">
         <Line x1={SIZE / 2} y1={0} x2={SIZE / 2} y2={SIZE} stroke={GRID} strokeWidth={1.5} strokeDasharray="6 6" />
         <Line x1={0} y1={SIZE / 2} x2={SIZE} y2={SIZE / 2} stroke={GRID} strokeWidth={1.5} strokeDasharray="6 6" />
@@ -143,6 +138,12 @@ export default function HandwritingPad({ strokes, onChange, disabled = false, re
           )
         )}
       </Svg>
+      {/* 放在格线上面、带底色：虚线不从字中间穿过 */}
+      {allStrokes.length === 0 && !disabled && (
+        <Text style={styles.placeholder} pointerEvents="none">
+          Write here
+        </Text>
+      )}
     </View>
   );
 }
@@ -189,6 +190,9 @@ const styles = StyleSheet.create({
     position: 'absolute',
     ...textStyle.subheadline,
     color: ios.secondaryLabel,
+    backgroundColor: ios.surface,
+    paddingHorizontal: 8,
+    paddingVertical: 4,
   },
   thumb: {
     borderRadius: 12,

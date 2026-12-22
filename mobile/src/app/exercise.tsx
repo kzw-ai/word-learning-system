@@ -1462,10 +1462,12 @@ const styles = StyleSheet.create({
   repeatBadge: {
     backgroundColor: ios.fill,
     borderRadius: 999,
-    paddingHorizontal: 10,
+    paddingHorizontal: 8,
     paddingVertical: 4,
+    // 有底色的块和下面的卡片右边对齐
+    marginRight: spacing.xl - spacing.md,
   },
-  repeatBadgeText: { fontSize: 14, fontWeight: '600', color: ios.label, fontVariant: ['tabular-nums'] },
+  repeatBadgeText: { fontSize: 13, textAlign: 'center', fontWeight: '600', color: ios.label, fontVariant: ['tabular-nums'] },
   copyPrompt: {
     flexDirection: 'row',
     alignItems: 'center',
@@ -1522,7 +1524,8 @@ const styles = StyleSheet.create({
   feedbackWordDef: { color: ios.secondaryLabel },
   compareRow: { flexDirection: 'row', alignItems: 'flex-start', gap: spacing.lg, marginTop: spacing.sm },
   compareItem: { alignItems: 'center', gap: spacing.xs },
-  compareLabel: { ...textStyle.subheadline, fontWeight: '500', color: ios.secondaryLabel },
+  // 行高同旁边的 Replay 按钮，两行字对齐
+  compareLabel: { ...textStyle.subheadline, lineHeight: 36, fontWeight: '500', color: ios.secondaryLabel },
   typedThumb: {
     width: 88,
     height: 88,
