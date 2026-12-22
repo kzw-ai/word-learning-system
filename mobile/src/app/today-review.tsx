@@ -17,7 +17,7 @@ import { addBackListener } from '@/lib/expiredPrompt';
 
 const REVIEW_TYPE_LABELS: Record<string, string> = {
   definition: 'meaning',
-  collocation: 'collocations',
+  collocation: 'phrases',
   // 窄屏不折行，用连字符
   fill_word: 'fill\u2011in',
 };
@@ -33,7 +33,7 @@ const MODULE_ROUTES: Record<string, string> = {
 const MODULE_LABELS: Record<string, string> = {
   character: 'Characters',
   word: 'Word',
-  collocation: 'Collocations',
+  collocation: 'Phrases',
   sentence: 'Sentences',
   exercise: 'Practice',
 };
@@ -178,9 +178,13 @@ export default function TodayReview() {
 
   if (loading) {
     return (
-      <Screen center>
-        <ActivityIndicator color={ios.secondaryLabel} />
-        <Text style={styles.muted}>Loading reviews…</Text>
+      <Screen>
+        {/* 弱网下可能要等很久：加载中也能回首页（iOS 关了边缘右滑返回） */}
+        <NavBar title="Review" left={<NavButton label="Home" direction="back" onPress={leaveReview} />} />
+        <View style={styles.centerPane}>
+          <ActivityIndicator color={ios.secondaryLabel} />
+          <Text style={styles.muted}>Loading reviews…</Text>
+        </View>
       </Screen>
     );
   }
@@ -294,6 +298,7 @@ export default function TodayReview() {
 
 const styles = StyleSheet.create({
   flex: { flex: 1 },
+  centerPane: { flex: 1, alignItems: 'center', justifyContent: 'center', gap: spacing.md },
   muted: { ...textStyle.subheadline, color: ios.secondaryLabel },
   content: { paddingHorizontal: spacing.xl, paddingTop: spacing.md, paddingBottom: spacing.xl, gap: spacing.md },
   errorBlock: { gap: spacing.md },

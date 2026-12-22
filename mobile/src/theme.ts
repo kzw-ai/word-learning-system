@@ -40,7 +40,7 @@ export const ios = {
   groupedBg: '#f2f2f7', // systemGroupedBackground
   surface: '#ffffff', // secondarySystemGroupedBackground
   label: '#111114',
-  secondaryLabel: '#6c6c72', // 白底上对比度 ≥ 4.5
+  secondaryLabel: '#67676d', // 白底、灰底、灰按钮上对比度都 ≥ 4.5（同网页）
   tertiaryLabel: '#a1a1a8',
   separator: '#e3e3e8',
   fill: '#e9e9ee', // 未选中的填充（进度条底、字母圆圈）
@@ -51,7 +51,7 @@ export const ios = {
   green: '#1b8259', // 图标/字母对比度 ≥ 4.5
   greenBar: '#28a372', // 进度条用更清透的一档
   greenBg: '#e8f6f0',
-  red: '#d44842', // 珊瑚红，白底对比度 ≥ 4.5
+  red: '#c63b35', // 珊瑚红，白底、灰底上对比度都 ≥ 4.5（同网页）
   redBg: '#fdeeed',
   amberBar: '#e69738', // 练习进度条「待重做」：和青玉绿邻近和谐，不刺眼
 };

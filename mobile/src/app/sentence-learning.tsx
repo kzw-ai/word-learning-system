@@ -12,19 +12,7 @@ import { isSingleCharacter, useLearningNavigation } from '@/hooks/useLearningNav
 import { useComprehensiveTracking } from '@/hooks/useTimeTracking';
 import { ios, pinyinColor, spacing, textStyle } from '@/theme';
 import { isRealWordForm } from '@/lib/wordForm';
-
-/**
- * 例句拼音：素材是「汉字/拼音」一词一段、中文标点前后带空格（「对/duì  ， 我/wǒ」）。
- * 去掉汉字前缀；拼音按西文排版，中文标点换成西文标点、贴住前一个音节：「duì, wǒ …」
- */
-const PINYIN_PUNCT: Record<string, string> = { '，': ',', '、': ',', '。': '.', '！': '!', '？': '?', '；': ';', '：': ':' };
-const cleanPinyin = (raw: string) =>
-  raw
-    .replace(/[\u4e00-\u9fff]+\//g, '')
-    // 只换中文全角标点：半角的「.」「:」可能在数字里（20.5、8:30）
-    .replace(/\s*([，、。！？；：])\s*/g, (_, p: string) => `${PINYIN_PUNCT[p]} `)
-    .replace(/\s+/g, ' ')
-    .trim();
+import { pinyinLine } from '@/lib/pinyinLine';
 
 /** 在例句里用淡灰底标出目标词（和搭配页 CollocationText 的样式一致） */
 function HighlightedSentence({ sentence, target }: { sentence: string; target?: string | null }) {
@@ -101,7 +89,7 @@ export default function SentenceLearning() {
               <View style={styles.rowText}>
                 <HighlightedSentence sentence={e.sentence} target={word.hanzi || session.word} />
                 {/* 素材里的拼音是「对/duì 我/wǒ」，汉字上一行已经有了，只留拼音；词之间的空格保留分词（同网页版 WordBlocks） */}
-                {e.pinyin ? <Text style={styles.pinyin}>{cleanPinyin(e.pinyin)}</Text> : null}
+                {e.pinyin ? <Text style={styles.pinyin}>{pinyinLine(e.pinyin)}</Text> : null}
                 {e.translation ? <Text style={styles.translation}>{e.translation}</Text> : null}
               </View>
               <AudioPlayer text={e.sentence} audioUrl={e.audio || undefined} language="zh-CN" />

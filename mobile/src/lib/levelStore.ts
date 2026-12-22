@@ -49,6 +49,13 @@ export const getLevelState = (owner: string): LevelState => states.get(owner) ??
 /** 显示哪个等级：正在存的选择，其次服务器上的，都不知道时默认 4 */
 export const shownLevel = (state: LevelState): Level => state.chosen ?? state.confirmed ?? DEFAULT_LEVEL;
 
+/**
+ * 知不知道学过的人是哪一级：正在存的选择、存成功过的、或者从服务器读到的。都没有时显示的只是默认值，
+ * 界面不能把它当成选中的（学三级的人会先看到选中四级）
+ */
+export const levelIsKnown = (state: LevelState): boolean =>
+  state.chosen !== null || state.confirmed !== null || state.serverKnown;
+
 const update = (owner: string, patch: Partial<LevelState>) => {
   states.set(owner, { ...getLevelState(owner), ...patch });
   listeners.get(owner)?.forEach(listener => listener());

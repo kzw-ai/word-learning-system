@@ -188,7 +188,7 @@ const styles = StyleSheet.create({
   placeholder: {
     position: 'absolute',
     ...textStyle.subheadline,
-    color: ios.tertiaryLabel,
+    color: ios.secondaryLabel,
   },
   thumb: {
     borderRadius: 12,

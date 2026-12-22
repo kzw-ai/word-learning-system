@@ -238,8 +238,6 @@ export default function Register() {
         <ScrollView style={styles.flex} contentContainerStyle={styles.content} keyboardShouldPersistTaps="handled">
           <Text style={styles.subtitle}>Create an account to keep your progress on any device.</Text>
 
-          {error && <FormError message={error} />}
-
           <View style={styles.fields}>
             <FormField
               label="Username"
@@ -262,10 +260,11 @@ export default function Register() {
             />
             <FormField
               label="Password"
+              hint="At least 6 characters"
               password
               value={password}
               onChangeText={setPassword}
-              placeholder="At least 6 characters"
+              placeholder="Password"
               editable={!loading}
               textContentType="newPassword"
               autoComplete="new-password"
@@ -304,7 +303,11 @@ export default function Register() {
             </View>
           </View>
 
-          <PrimaryButton title="Sign up" onPress={handleSubmit} loading={loading} />
+          {/* 报错写在按钮正上方：表单长，写在最上面的话点完按钮看不到 */}
+          <View style={styles.submit}>
+            {error && <FormError message={error} />}
+            <PrimaryButton title="Sign up" onPress={handleSubmit} loading={loading} />
+          </View>
 
           <Pressable style={styles.linkBtn} disabled={loading} onPress={() => router.replace('/login')} accessibilityRole="link">
             <Text style={styles.linkText}>
@@ -322,6 +325,7 @@ const styles = StyleSheet.create({
   content: { paddingHorizontal: spacing.xl, paddingTop: spacing.md, paddingBottom: spacing.xl, gap: spacing.xl },
   subtitle: { ...textStyle.body, color: ios.secondaryLabel },
   fields: { gap: spacing.lg },
+  submit: { gap: spacing.md },
   label: { ...textStyle.subheadline, fontWeight: '600', color: ios.secondaryLabel, paddingHorizontal: spacing.xs },
   langField: { gap: 6 },
   langWrap: { flexDirection: 'row', flexWrap: 'wrap', gap: spacing.sm },

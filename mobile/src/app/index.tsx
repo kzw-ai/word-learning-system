@@ -12,6 +12,7 @@ import {
   beginLevelRead,
   chooseLevel,
   getLevelState,
+  levelIsKnown,
   levelSaved,
   noteServerLevel,
   shownLevel,
@@ -19,7 +20,9 @@ import {
   type Level,
 } from '@/lib/levelStore';
 import { useForegroundRefresh } from '@/hooks/useForegroundRefresh';
+import { announce } from '@/lib/announce';
 import { authenticatedFetch } from '@/lib/authClient';
+import { definitionLine } from '@/lib/definition';
 import type { DashboardData } from '@/lib/types';
 import { useLearningContext } from '@/context/LearningContext';
 import { reviewedToday, todayReviewKey, useLearningSession, useNotStudyingPage } from '@/context/LearningSessionContext';
@@ -30,6 +33,8 @@ const LEVELS: { level: Level; words: number; example: { chars: string; pinyin: s
   { level: 3, words: 300, example: { chars: '礼物', pinyin: 'lǐwù', meaning: 'gift; present' } },
   { level: 4, words: 600, example: { chars: '师傅', pinyin: 'shīfu', meaning: 'master; qualified worker' } },
 ];
+
+const LEVEL_NOT_SAVED = 'Couldn’t save your level. Check your connection and try again.';
 
 /** 每个词的学习步骤，名称同学习页顶部的步骤条 */
 const STEPS = ['Chars', 'Word', 'Phrases', 'Sentences', 'Practice'];
@@ -105,12 +110,16 @@ export default function HomeScreen() {
   // 或位置 3 秒内没回来）老用户会被当成新用户，主按钮直接去学新词，到期复习被跳过
   const returning =
     Boolean(session.wordId) || (dueIds?.length ?? 0) > 0 || (overview?.overallProgress?.studiedWords ?? 0) > 0;
+  // 学过的人在统计取回来以前（或取不到时）还不知道是哪一级：两个都不选中，不先显示成四级再跳到三级
+  const levelKnown = !returning || levelIsKnown(levelState);
   const isGuest = !userId || userId.startsWith('guest_');
 
   // 常驻后台久了再回来：到期数、本级进度重取（第二天回来不能还是昨天的）
   // 按到期列表是哪天取的判断（同复习页）；到期列表或统计上次没取到，下次回来接着重取
   const refreshKey = useForegroundRefresh(undefined, () =>
     dueRefreshFailedRef.current || overviewFailed ? null : dueDayRef.current);
+  // 点「Try again」时加一：到期列表和统计都重取
+  const [reloadKey, setReloadKey] = useState(0);
 
   // 取上次那个词的拼音和释义；到期复习和统计（本级进度、服务端已存的 HSK 等级）对每个身份都取：
   // 是不是学过的人要靠它们判断（见 returning）
@@ -154,7 +163,7 @@ export default function HomeScreen() {
       return () => {
         alive = false;
       };
-    }, [userId, session.wordId, refreshKey])
+    }, [userId, session.wordId, refreshKey, reloadKey])
   );
 
   // 统计（本级进度、服务器上存的等级）。等级保存每完成一次（成没成）也重取：发出时有保存在路上的，
@@ -185,13 +194,13 @@ export default function HomeScreen() {
       return () => {
         alive = false;
       };
-    }, [userId, refreshKey, levelState.version])
+    }, [userId, refreshKey, reloadKey, levelState.version])
   );
 
   const pickLevel = (next: Level) => {
-    // 点的就是现在显示的：正在存它，或者服务器上就是它（还不知道服务器的时候是默认显示的，不拿它去改服务器）。
-    // 正提示没存上时例外：学习者点哪个就存哪个（重试）
-    if (!userId || (next === level && !levelState.failed)) return;
+    // 点的就是现在选中的：正在存它，或者服务器上就是它（新访客是默认选中的 4 级，服务器没存过时也按 4 算）。
+    // 还不知道学过的人是哪一级时两个都没选中，点哪个就存哪个；正提示没存上时也一样（重试）
+    if (!userId || (next === level && levelKnown && !levelState.failed)) return;
     setError(false);
     // 排队保存，没存上时 levelStore 会退回显示、记下没存上（下面的提示）
     void chooseLevel(userId, next);
@@ -260,6 +269,40 @@ export default function HomeScreen() {
   const levelWords = levelProgress?.words ?? levelInfo.words;
   const levelStudied = levelProgress?.studied ?? 0;
 
+  const levelFailed = error || levelState.failed;
+  useEffect(() => {
+    if (levelFailed) announce(LEVEL_NOT_SAVED);
+  }, [levelFailed]);
+
+  // 分段控件（同 iOS UISegmentedControl）：灰色底槽里白色滑块表示选中，不用颜色
+  const levelSection = (
+    <View style={styles.section}>
+      <SectionHeader title="Your level" icon="level" />
+      <View style={styles.segments} accessibilityRole="radiogroup">
+        {LEVELS.map(({ level: l, words }) => {
+          const active = levelKnown && level === l;
+          return (
+            <Pressable
+              key={l}
+              style={[styles.segment, active && styles.segmentActive]}
+              disabled={saving}
+              onPress={() => {
+                hapticSelection();
+                pickLevel(l);
+              }}
+              accessibilityRole="radio"
+              accessibilityState={{ selected: active, disabled: saving }}
+              accessibilityLabel={`HSK ${l}, ${words} words`}
+            >
+              <Text style={[styles.segmentTitle, !active && styles.segmentTitleIdle]}>HSK {l}</Text>
+              <Text style={styles.segmentWords}>{words} words</Text>
+            </Pressable>
+          );
+        })}
+      </View>
+    </View>
+  );
+
   return (
     <Screen>
       {/* 右上角账号入口（单色，同 iOS 导航栏）；隐私政策放在账号页和登录页，不抢首页视觉 */}
@@ -278,9 +321,25 @@ export default function HomeScreen() {
             {returning ? 'Welcome back' : `Learn the ${levelInfo.words} HSK ${level} words`}
           </Text>
           <Text style={styles.subtitle}>
-            {!returning ? 'Five steps for each word.' : hasDue ? 'Reviews first, then a new word.' : 'Time for a new word.'}
+            {!returning
+              ? 'Five steps for each word.'
+              : dueFailed
+                ? 'Couldn’t check reviews. Check your connection. '
+                : due === null
+                  ? 'Checking what’s due…'
+                  : hasDue
+                    ? 'Reviews first, then a new word.'
+                    : 'Time for a new word.'}
+            {returning && dueFailed ? (
+              <Text style={styles.retry} onPress={() => setReloadKey(k => k + 1)} accessibilityRole="button">
+                Try again
+              </Text>
+            ) : null}
           </Text>
         </View>
+
+        {/* 第一次来的人先选等级，下面的示例词跟着变：放在最后的话，小屏上被底栏挡住，不知道能选 */}
+        {!returning && levelSection}
 
         {/* 学过的人：上次学的词；新访客：所选等级里的一个示例词，先看看要学的是什么样子 */}
         <View style={styles.section}>
@@ -297,7 +356,7 @@ export default function HomeScreen() {
                   <>
                     <Text style={styles.wordPinyin}>{lastWord.pinyin}</Text>
                     <Text style={styles.wordMeaning} numberOfLines={2}>
-                      {lastWord.definition.replace(/\s*\|\s*/g, '; ')}
+                      {definitionLine(lastWord.definition)}
                     </Text>
                   </>
                 ) : (
@@ -321,15 +380,15 @@ export default function HomeScreen() {
               <ListRow
                 icon="review"
                 label="Today’s review"
-                detail={dueFailed ? 'Tap to check' : due === null ? undefined : hasDue ? `${due > 99 ? '99+' : due} due` : 'All done'}
+                detail={dueFailed ? 'Not loaded' : due === null ? undefined : hasDue ? `${due > 99 ? '99+' : due} due` : 'All done'}
                 accessibilityLabel={hasDue ? `Today’s review, ${due} due` : 'Today’s review'}
                 onPress={() => router.replace('/today-review')}
               />
               <ListRow
                 icon="progress"
-                label={`HSK ${level} progress`}
-                detail={overview ? `${levelStudied} / ${levelWords}` : undefined}
-                accessibilityLabel={`HSK ${level} progress: ${levelStudied} of ${levelWords} words learned`}
+                label={levelKnown ? `HSK ${level} progress` : 'Your progress'}
+                detail={levelKnown && overview ? `${levelStudied} / ${levelWords}` : undefined}
+                accessibilityLabel={levelKnown && overview ? `HSK ${level} progress: ${levelStudied} of ${levelWords} words learned` : 'Your progress'}
                 onPress={async () => {
                   // 看板读服务器上的等级：刚切换的要先存上；等的时候去了别处、换了号就不再跳
                   if (!userId) return;
@@ -359,42 +418,17 @@ export default function HomeScreen() {
           </View>
         )}
 
-        <View style={styles.section}>
-          <SectionHeader title="Your level" icon="level" />
-          {/* 分段控件（同 iOS UISegmentedControl）：灰色底槽里白色滑块表示选中，不用颜色 */}
-          <View style={styles.segments} accessibilityRole="radiogroup">
-            {LEVELS.map(({ level: l, words }) => {
-              const active = level === l;
-              return (
-                <Pressable
-                  key={l}
-                  style={[styles.segment, active && styles.segmentActive]}
-                  disabled={saving}
-                  onPress={() => {
-                    hapticSelection();
-                    pickLevel(l);
-                  }}
-                  accessibilityRole="radio"
-                  accessibilityState={{ selected: active, disabled: saving }}
-                  accessibilityLabel={`HSK ${l}, ${words} words`}
-                >
-                  <Text style={[styles.segmentTitle, !active && styles.segmentTitleIdle]}>HSK {l}</Text>
-                  <Text style={styles.segmentWords}>{words} words</Text>
-                </Pressable>
-              );
-            })}
-          </View>
-        </View>
-
-        {(error || levelState.failed) && (
-          <View style={styles.errorRow} accessibilityRole="alert">
-            <Icon name="warning" size={17} color={ios.red} />
-            <Text style={styles.error}>Couldn’t save your level. Check your connection and try again.</Text>
-          </View>
-        )}
+        {returning && levelSection}
       </ScrollView>
 
       <View style={styles.footer}>
+        {/* 等级没存上时点开始会停在首页：原因写在按钮上面，不用往下滚才看得到 */}
+        {levelFailed && (
+          <View style={styles.errorRow} accessibilityRole="alert">
+            <Icon name="warning" size={17} color={ios.red} />
+            <Text style={styles.error}>{LEVEL_NOT_SAVED}</Text>
+          </View>
+        )}
         <PrimaryButton
           title={
             historyUnknown
@@ -403,7 +437,9 @@ export default function HomeScreen() {
               ? 'Start my first word'
               : hasDue
                 ? `Review ${due} ${due === 1 ? 'word' : 'words'}`
-                : 'Learn a new word'
+                : dueFailed
+                  ? 'Go to today’s review'
+                  : 'Learn a new word'
           }
           onPress={handleStart}
           loading={saving}
@@ -522,5 +558,6 @@ const styles = StyleSheet.create({
   segmentWords: { fontSize: 14, fontWeight: '500', color: ios.secondaryLabel },
   errorRow: { flexDirection: 'row', alignItems: 'flex-start', gap: spacing.sm },
   error: { ...textStyle.subheadline, color: ios.red, flex: 1 },
-  footer: { paddingHorizontal: spacing.xl, paddingVertical: spacing.sm },
+  retry: { fontWeight: '600', color: ios.tint },
+  footer: { paddingHorizontal: spacing.xl, paddingVertical: spacing.sm, gap: spacing.md },
 });

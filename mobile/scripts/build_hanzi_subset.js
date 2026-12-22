@@ -1,66 +1,82 @@
 #!/usr/bin/env node
-// 扫描学习资料提取所有唯一汉字，从 public/hanzi-data/ 复制子集到 mobile/assets/hanzi-data/，
+// 把词库里所有字的笔画数据打包进 App（没打包的字要联网取，断网就写不了字），
 // 生成 mobile/src/lib/hanziIndex.ts（char → require 静态索引）。
 // 与网页版 scripts/copy_hanzi_data.js 同源：笔画数据按文鼎公众许可（Arphic Public License）分发。
+//
+// 用法：node scripts/build_hanzi_subset.js [网页仓库的位置]
+//   默认用 word-app-rn 旁边的「word learning system」。需要那里的 public/hanzi-data（网页构建时生成）、
+//   批次素材 data/learning_materials/hsk3、hsk4，和词库 words_extended.db（论文词库的字只在这里）。
+//   词库更新以后要重跑。已经打包的字不会去掉。
+const { execFileSync } = require('child_process');
 const fs = require('fs');
 const path = require('path');
 
-const ROOT = path.resolve(__dirname, '../..'); // word-app-rn 根
-const MOBILE = path.resolve(__dirname, '..'); // mobile/
-const SRC_DIRS = [
-  path.join(ROOT, 'data/learning_materials/hsk3'),
-  path.join(ROOT, 'data/learning_materials/hsk4'),
-];
-const HANZI_SRC = path.join(ROOT, 'public/hanzi-data');
+const MOBILE = path.resolve(__dirname, '..');
+const WEB = path.resolve(process.argv[2] || process.env.WEB_REPO || path.join(MOBILE, '../../word learning system'));
+const HANZI_SRC = path.join(WEB, 'public/hanzi-data');
+const DB = path.join(WEB, 'words_extended.db');
 const DEST = path.join(MOBILE, 'assets/hanzi-data');
 const INDEX = path.join(MOBILE, 'src/lib/hanziIndex.ts');
 
-const chars = new Set();
-
-for (const dir of SRC_DIRS) {
-  if (!fs.existsSync(dir)) continue;
-  for (const name of fs.readdirSync(dir)) {
-    if (!name.endsWith('.json')) continue;
-    try {
-      const data = JSON.parse(fs.readFileSync(path.join(dir, name), 'utf8'));
-      const words = Array.isArray(data) ? data : data.words || [];
-      for (const w of words) {
-        if (typeof w.hanzi === 'string') for (const ch of w.hanzi) chars.add(ch);
-        if (Array.isArray(w.characters)) {
-          for (const c of w.characters) {
-            if (c && typeof c.character === 'string') for (const ch of c.character) chars.add(ch);
-          }
-        }
-      }
-    } catch (e) {
-      console.warn('跳过', name, e.message);
-    }
+for (const needed of [HANZI_SRC, DB]) {
+  if (!fs.existsSync(needed)) {
+    console.error(`找不到 ${needed}，没有改动任何文件`);
+    process.exit(1);
   }
 }
 
+const isHanzi = ch => /^\p{Script=Han}$/u.test(ch);
+const chars = new Set();
+const add = text => {
+  for (const ch of text || '') if (isHanzi(ch)) chars.add(ch);
+};
+
 fs.mkdirSync(DEST, { recursive: true });
-let copied = 0;
+for (const name of fs.readdirSync(DEST)) if (name.endsWith('.json')) add(name.slice(0, -5));
+const before = chars.size;
+
+for (const level of ['hsk3', 'hsk4']) {
+  const dir = path.join(WEB, 'data/learning_materials', level);
+  if (!fs.existsSync(dir)) {
+    console.warn(`没有 ${dir}，只按词库里的字打包`);
+    continue;
+  }
+  for (const name of fs.readdirSync(dir).filter(n => n.endsWith('.json'))) {
+    const data = JSON.parse(fs.readFileSync(path.join(dir, name), 'utf8'));
+    for (const w of data.words || []) {
+      add(w.hanzi);
+      for (const c of w.characters || []) add(c.character);
+    }
+  }
+}
+add(execFileSync('sqlite3', ['-readonly', DB, 'SELECT DISTINCT character FROM character'], { encoding: 'utf8' }));
+
 const bundled = [];
-for (const ch of chars) {
-  const src = path.join(HANZI_SRC, `${ch}.json`);
-  if (!fs.existsSync(src)) continue;
+const missing = [];
+for (const ch of [...chars].sort()) {
   const target = path.join(DEST, `${ch}.json`);
   if (!fs.existsSync(target)) {
+    const src = path.join(HANZI_SRC, `${ch}.json`);
+    if (!fs.existsSync(src)) {
+      missing.push(ch);
+      continue;
+    }
     fs.copyFileSync(src, target);
-    copied += 1;
   }
   bundled.push(ch);
 }
 
-bundled.sort();
 const lines = bundled.map(ch => `  '${ch}': require('../../assets/hanzi-data/${ch}.json'),`);
-const content = `// 自动生成，勿手改。由 scripts/build_hanzi_subset.js 生成。
+fs.writeFileSync(
+  INDEX,
+  `// 自动生成，勿手改。由 scripts/build_hanzi_subset.js 生成。
 import type { CharacterData } from './handwriting';
 
 export const bundledHanzi: Record<string, CharacterData> = {
 ${lines.join('\n')}
 };
-`;
-fs.writeFileSync(INDEX, content);
+`
+);
 
-console.log(`hanzi 子集：${bundled.length} 个字（本次新增复制 ${copied} 个），索引写入 mobile/src/lib/hanziIndex.ts`);
+console.log(`打包 ${bundled.length} 个字，新增 ${bundled.length - before} 个`);
+if (missing.length) console.warn(`没有笔画数据的字：${missing.join('')}`);

@@ -20,7 +20,9 @@ import { authenticatedFetch, authenticatedGet } from '@/lib/authClient';
 import { parseFillHint, completeSentence } from '@/lib/fillHint';
 import { hapticError, hapticLight, hapticSelection, hapticSuccess, hapticWarning } from '@/lib/haptics';
 import { gradeHandwriting, type Stroke } from '@/lib/handwriting';
-import { formatReviewTime } from '@/lib/reviewTime';
+import { definitionLine } from '@/lib/definition';
+import { asLabel, formatHiddenReviewTime, formatReviewTime } from '@/lib/reviewTime';
+import { announce } from '@/lib/announce';
 import { loadCharacterData } from '@/lib/strokeData';
 import { activeNow } from '@/lib/activeClock';
 import { isRealWordForm } from '@/lib/wordForm';
@@ -36,14 +38,18 @@ import Screen from '@/components/Screen';
 import SecondaryButton from '@/components/SecondaryButton';
 import NoWordNotice from '@/components/NoWordNotice';
 import { useLearningContext } from '@/context/LearningContext';
-import { afterWordRoute, reviewedToday, todayReviewKey, useFollowingAway, useLearningSession, useStudyingMark } from '@/context/LearningSessionContext';
+import { reviewedToday, todayReviewKey, useFollowingAway, useLearningSession, useStudyingMark } from '@/context/LearningSessionContext';
 import { useComprehensiveTracking } from '@/hooks/useTimeTracking';
+import { useTapSettle } from '@/hooks/useTapSettle';
 import { useWordData } from '@/hooks/useWordData';
 import { fontSize, hanzi, ios, pinyinColor, spacing, textStyle, warm } from '@/theme';
 import { addBackListener, isExpiredPromptVisible } from '@/lib/expiredPrompt';
 import { flushOutbox, recordOutcome } from '@/lib/answerOutbox';
 
 const DEFAULT_WORD_ID = 1;
+
+const NEED_HANZI = 'Type a Chinese character, not pinyin.';
+const CHOOSE_AGAIN = 'Not quite. Think again and choose another one.';
 
 /** 一次作答的编号：重传沿用同一个，服务器据此认出重复，不多记一条 */
 let attemptSeq = 0;
@@ -73,7 +79,15 @@ interface WordSummary {
   nextReviewAt: string | null;
   /** 有作答被服务器拒收、没存上：不说「做完了」，告诉学习者这个词还会再出现 */
   unsaved: boolean;
+  /** 做完时是不是在复习：离开时会清掉复习模式，跳转途中按钮不跟着换 */
+  reviewing: boolean;
+  /** 记成今天复习过了：今天的复习列表里不再有它 */
+  hiddenToday: boolean;
 }
+
+const HAS_HANZI = /[\u3400-\u9fff]/;
+/** 拉丁字母，带声调的也算（sheng、shēng） */
+const HAS_LATIN = /[a-z\u00c0-\u024f]/i;
 
 /** 归一化作答后再比对：去首尾空白、全角转半角、英文统一小写。 */
 const normaliseAnswer = (value: string): string =>
@@ -83,7 +97,7 @@ const normaliseAnswer = (value: string): string =>
     .replace(/　/g, ' ')
     .toLowerCase();
 
-const getQuestionTitle = (q: ExerciseQuestion) => {
+const getQuestionTitle = (q: ExerciseQuestion, { isWriting, reviewing }: { isWriting: boolean; reviewing: boolean }) => {
   switch (q.type) {
     case 'definition':
       return 'Choose the word that matches the meaning.';
@@ -92,7 +106,7 @@ const getQuestionTitle = (q: ExerciseQuestion) => {
     case 'choose_word':
       return 'Choose the right word.';
     case 'fill_word':
-      return 'Write the missing character of the word you just learned.';
+      return `${isWriting ? 'Write' : 'Type'} the missing character of the word ${reviewing ? 'you’re reviewing' : 'you just learned'}.`;
     default:
       return 'Practice';
   }
@@ -130,6 +144,8 @@ export default function Exercise() {
   const [selected, setSelected] = useState('');
   const [fillAnswer, setFillAnswer] = useState('');
   const [fillMode, setFillMode] = useState<'write' | 'type'>('write');
+  // 打字只打了拼音（或汉字里还夹着拼音）就点了 Check：不判分，提示要打汉字。记下是哪串字，改了就收起提示
+  const [rejectedText, setRejectedText] = useState<string | null>(null);
   // 取不到答案字的笔画数据、没法判手写：这道题先改打字并说明原因；换下一题回到手写（同网页）。
   // 只复位这种被迫的改打字，学习者自己点的 Type instead 照旧
   const [writeUnavailable, setWriteUnavailable] = useState(false);
@@ -176,6 +192,8 @@ export default function Exercise() {
   // 这一轮最后一次作答是哪天（复习日）：收尾拖过了午夜（切到后台过夜）时，不能把昨天的复习记成今天复习过
   const lastAnswerDayRef = useRef<string | null>(null);
   const failedRecordsRef = useRef<ExerciseData[]>([]);
+  // 已经写进本机待传队列的作答：离开页面也不会丢，之后自动补传
+  const keptRecordsRef = useRef(new WeakSet<ExerciseData>());
   // 最近一次传不上的时刻：之后 RECORD_RETRY_GAP_MS 内的新作答不逐题重试前面没存上的（弱网下每次要等到超时，
   // 一题等一次，最后点 Continue 要等几分钟），直接排在它们后面；收尾时照常统一再试
   const lastRecordFailAtRef = useRef(0);
@@ -215,17 +233,20 @@ export default function Exercise() {
       });
     }
     // 这一轮还在路上的：原请求慢、后台补传先拿到了答复的不算没存上（原请求的结果回来时自己会再记）
-    let inFlightUnsettled = 0;
+    const inFlightUnsettled: ExerciseData[] = [];
     for (const rec of inFlightRecordsRef.current) {
       const outcome = outcomeOf(rec);
       if (outcome === 'rejected') rejectedRoundRef.current = roundIdRef.current;
-      if (!outcome) inFlightUnsettled += 1;
+      if (!outcome) inFlightUnsettled.push(rec);
     }
     // 收尾（点了 Continue）本身不算：它重传的作答还在上面两项里，作答都有了结论以后只剩查辨析、结束会话，离开不丢作答
     const hasPendingOrUnsaved =
       failedRecordsRef.current.length > 0 ||
-      inFlightUnsettled > 0 ||
+      inFlightUnsettled.length > 0 ||
       submittingRef.current;
+    // 没存上的都已经留在本机、会自动补传：照实说，不吓人。正在判分的这一题还没记下来，仍然会丢
+    const allKept = !submittingRef.current
+      && [...failedRecordsRef.current, ...inFlightUnsettled].every(rec => keptRecordsRef.current.has(rec));
     // 有作答被服务器明确拒收（重试也存不上）：小结出来之前离开的，离开前说一次（小结里也是这么说的）
     const rejected = rejectedRoundRef.current === roundIdRef.current;
     if (!hasPendingOrUnsaved && rejected && !summary) {
@@ -247,13 +268,15 @@ export default function Exercise() {
     }
     if (hasPendingOrUnsaved && !summary) {
       Alert.alert(
-        'Unsaved answers',
-        'Some answers are still saving or haven’t been saved yet. If you leave now, they may be lost.',
+        allKept ? 'Answers not uploaded yet' : 'Unsaved answers',
+        allKept
+          ? 'Some of your answers haven’t been uploaded yet. They’re kept on this phone and will upload on their own.'
+          : 'Some answers are still saving or haven’t been saved yet. If you leave now, they may be lost.',
         [
           { text: 'Stay', style: 'cancel' },
           {
-            text: 'Leave anyway',
-            style: 'destructive',
+            text: allKept ? 'Leave' : 'Leave anyway',
+            style: allKept ? 'default' : 'destructive',
             onPress: () => {
               leavingRef.current = true;
               router.replace(exitRoute);
@@ -328,6 +351,7 @@ export default function Exercise() {
   const clearAnswerState = useCallback(() => {
     setSelected('');
     setFillAnswer('');
+    setRejectedText(null);
     setHandStrokes([]);
     setWriting(false);
     setShowFeedback(false);
@@ -451,6 +475,7 @@ export default function Exercise() {
     tracking.exerciseTimer.startTimer();
   }, [roundId, index, clearAnswerState]);
 
+  const needHanzi = isFill && !isWriting && !showFeedback && rejectedText !== null && rejectedText === fillAnswer;
   const hasAnswer = isFill ? (isWriting ? handStrokes.length > 0 : fillAnswer.trim().length > 0) : selected.length > 0;
   // 要保护的是题上还留着的所有内容，不只是当前输入方式的：手写了几笔再切到打字（或反过来），切回去还在（同网页）
   // 渲染时就更新（不等 effect）：刚写下第一笔的那一帧里取到服务器位置，也知道题上有内容
@@ -460,6 +485,15 @@ export default function Exercise() {
     if (!current || !hasAnswer || showFeedback || submittingRef.current || finishingRef.current || followingAway) return;
     // 登录失效提示开着（键盘的 Done、读屏还能点到底下）：先等学习者在提示里选
     if (isExpiredPromptVisible()) return;
+    // 只打了拼音，或者汉字里还夹着拼音（「sheng生」）：不判分，提示要打汉字（同网页）。
+    // 输入框里的字不动：拼音键盘还没选字的，候选还在，接着选就行
+    if (isFill && !isWriting && HAS_HANZI.test(current.correctAnswer)
+      && (!HAS_HANZI.test(fillAnswer) || HAS_LATIN.test(fillAnswer))) {
+      hapticWarning();
+      setRejectedText(fillAnswer);
+      announce(NEED_HANZI);
+      return;
+    }
     const submitUserId = userIdRef.current;
     const submitRoundId = roundIdRef.current;
     const mySubmitSeq = ++submitSeqRef.current;
@@ -559,6 +593,7 @@ export default function Exercise() {
       const canChooseAgain = !isFill && !correct && eliminated.length === 0 && current.options.length - 1 >= 2;
       if (canChooseAgain) {
         hapticWarning();
+        announce(CHOOSE_AGAIN);
         setEliminated([selected]);
         setSelected('');
         setStreak(0);
@@ -601,6 +636,8 @@ export default function Exercise() {
           return next;
         });
         setShowFeedback(true);
+        // 对错、正确答案在屏幕上靠图标和颜色标出来，读屏器听不到：念一遍
+        announce(correct ? 'Correct.' : `Incorrect. The correct answer is ${current.correctAnswer}.`);
       }
 
       tracking.exerciseTimer.submitAnswer();
@@ -630,8 +667,11 @@ export default function Exercise() {
 
       // 判完分就记进本机待传队列，不等前面的作答存上：网络发送照旧串行，但前面的没传上、页面被关、
       // App 被回收时，这一条也不丢（下次打开补传）
-      void tracking.persistExercise(recordPayload);
-      lastAnswerDayRef.current = answerDay;
+      void tracking.persistExercise(recordPayload).then(kept => {
+        if (kept) keptRecordsRef.current.add(recordPayload);
+      });
+      // 只看每道题的第一次作答（同网页）：服务器按它排复习。照写、最后再考拖过午夜的，复习仍排在今天，不能记成今天复习过
+      if (attemptCount === 1) lastAnswerDayRef.current = answerDay;
       // 把上报挂到 pendingRecordRef 串行队列；实际发送前再次校验身份与轮次，绝不把旧账号答案发给新身份
       const roundInFlight = inFlightRecordsRef.current;
       roundInFlight.add(recordPayload);
@@ -782,7 +822,8 @@ export default function Exercise() {
 
       // 复习模式下这个词的练习已确认保存：今天的复习列表不再显示它
       // 只在最后一次作答就是今天时记：收尾拖过了午夜的，作答是昨天的，服务器按昨天排了今天的复习，不能把它藏掉
-      if (session.reviewMode && wordId && allSaved && lastAnswerDayRef.current === todayReviewKey()) {
+      const hiddenToday = Boolean(session.reviewMode && wordId && allSaved && lastAnswerDayRef.current === todayReviewKey());
+      if (hiddenToday && wordId) {
         updateSession({
           reviewedWordIds: [...reviewedToday(session).filter(id => id !== wordId), wordId],
           reviewDate: todayReviewKey(),
@@ -817,7 +858,7 @@ export default function Exercise() {
       const totalBase = baseCount || questions.length;
       const correctFirstTry = firstTryRef.current.slice(0, totalBase).filter(v => v === true).length;
       if (allSaved) hapticSuccess();
-      setSummary({ correctFirstTry, totalBase, nextReviewAt, unsaved: !allSaved });
+      setSummary({ correctFirstTry, totalBase, nextReviewAt, unsaved: !allSaved, reviewing: Boolean(session.reviewMode), hiddenToday });
     } finally {
       // 换了人或换了一轮：新一轮开始时已经复位过这把锁，之后它自己的收尾可能正锁着，这里不替它解开
       const otherRound = userIdRef.current !== startUserId || roundIdRef.current !== startRoundId;
@@ -828,16 +869,50 @@ export default function Exercise() {
     }
   };
 
-  const handleDone = () => {
-    router.replace(afterWordRoute(session) as any);
+  // Check 和答完以后的 Continue、Write it again 在底栏同一个位置；小结换上来的主按钮又在 Continue 的位置
+  const settle = useTapSettle(showFeedback);
+  const settleSummary = useTapSettle(Boolean(summary));
+  // 已经从小结离开：跳转途中旧页面还收点按，第二下不再跳一次、也不跳到别处
+  const summaryLeftRef = useRef(false);
+  useEffect(() => {
+    summaryLeftRef.current = false;
+  }, [summary]);
+  const leaveSummary = (go: () => void) => {
+    if (summaryLeftRef.current) return;
+    summaryLeftRef.current = true;
+    go();
+  };
+
+  // 作答没存上的提示出现在底栏，读屏器不会自己念
+  useEffect(() => {
+    if (saveError) announce(saveError);
+  }, [saveError]);
+
+  const goHome = () => {
+    router.replace('/');
+    if (session.reviewMode) updateSession({ reviewMode: null });
   };
 
   // 学习位置还没恢复完（含身份刚切换）也显示加载中：不显示上一个身份的题，也不抢先显示「没有要练的词」
   if (loading || !hydrated || !restored || !stateIsCurrent) {
     return (
-      <Screen center>
-        <ActivityIndicator color={ios.secondaryLabel} />
-        <Text style={styles.muted}>Loading the exercises…</Text>
+      <Screen>
+        {/* 弱网下可能要等很久：加载中也能离开（iOS 关了边缘右滑返回） */}
+        <NavBar
+          title={session.reviewMode ? 'Review' : 'Practice'}
+          left={
+            <NavButton
+              label={exitLabel}
+              direction="back"
+              onPress={requestExit}
+              accessibilityLabel={session.reviewMode ? 'Back to review list' : 'Back to home'}
+            />
+          }
+        />
+        <View style={styles.centerPane}>
+          <ActivityIndicator color={ios.secondaryLabel} />
+          <Text style={styles.muted}>Loading the exercises…</Text>
+        </View>
       </Screen>
     );
   }
@@ -848,14 +923,7 @@ export default function Exercise() {
         <Text style={styles.error}>{error}</Text>
         <PrimaryButton title="Try again" onPress={() => setReloadKey(k => k + 1)} style={styles.wide} />
         {/* 学习步骤之间都是 replace 过来的，栈里没有上一页，router.back() 会点不动 */}
-        <SecondaryButton
-          title="Back to home"
-          onPress={() => {
-            if (session.reviewMode) updateSession({ reviewMode: null });
-            router.replace('/');
-          }}
-          style={styles.wide}
-        />
+        <SecondaryButton title="Back to home" onPress={goHome} style={styles.wide} />
       </Screen>
     );
   }
@@ -868,10 +936,10 @@ export default function Exercise() {
           title={summary.unsaved ? 'Practice' : 'Complete'}
           left={
             <NavButton
-              label={exitLabel}
+              label={summary.reviewing ? 'Review' : 'Home'}
               direction="back"
-              onPress={() => router.replace(exitRoute)}
-              accessibilityLabel={session.reviewMode ? 'Back to review list' : 'Back to home'}
+              onPress={() => leaveSummary(() => router.replace(summary.reviewing ? '/today-review' : '/'))}
+              accessibilityLabel={summary.reviewing ? 'Back to review list' : 'Back to home'}
             />
           }
         />
@@ -890,8 +958,8 @@ export default function Exercise() {
               </View>
             ) : null}
             {word?.definition ? (
-              <Text style={styles.summaryDef} numberOfLines={2}>
-                {word.definition.replace(/\s*\|\s*/g, '; ')}
+              <Text style={styles.summaryDef} numberOfLines={2} textBreakStrategy="balanced">
+                {definitionLine(word.definition)}
               </Text>
             ) : null}
           </View>
@@ -906,7 +974,7 @@ export default function Exercise() {
             {summary.nextReviewAt ? (
               <View style={[styles.summaryRow, styles.summaryRowDivider]}>
                 <Text style={styles.summaryRowLabel}>Next review</Text>
-                <Text style={styles.summaryRowValue}>{formatReviewTime(summary.nextReviewAt)}</Text>
+                <Text style={styles.summaryRowValue}>{asLabel(summary.hiddenToday ? formatHiddenReviewTime(summary.nextReviewAt) : formatReviewTime(summary.nextReviewAt))}</Text>
               </View>
             ) : null}
           </View>
@@ -918,21 +986,15 @@ export default function Exercise() {
         </ScrollView>
 
         <View style={styles.summaryFooter}>
-          {session.reviewMode ? (
+          {summary.reviewing ? (
             <>
-              <PrimaryButton title="Continue reviewing" onPress={() => router.replace('/today-review')} />
-              <SecondaryButton
-                title="Back to home"
-                onPress={() => {
-                  updateSession({ reviewMode: null });
-                  router.replace('/');
-                }}
-              />
+              <PrimaryButton title="Continue reviewing" onPress={settleSummary(() => leaveSummary(() => router.replace('/today-review')))} />
+              <SecondaryButton title="Back to home" onPress={settleSummary(() => leaveSummary(goHome))} />
             </>
           ) : (
             <>
-              <PrimaryButton title="Next word" onPress={() => router.replace('/word-learning-entrance')} />
-              <SecondaryButton title="See my progress" onPress={() => router.replace('/learning-dashboard')} />
+              <PrimaryButton title="Next word" onPress={settleSummary(() => leaveSummary(() => router.replace('/word-learning-entrance')))} />
+              <SecondaryButton title="See my progress" onPress={settleSummary(() => leaveSummary(() => router.replace('/learning-dashboard')))} />
             </>
           )}
         </View>
@@ -954,7 +1016,7 @@ export default function Exercise() {
     return (
       <Screen center>
         <Text style={styles.muted}>No exercises available</Text>
-        <PrimaryButton title="Back to home" onPress={handleDone} style={styles.wide} />
+        <PrimaryButton title="Back to home" onPress={goHome} style={styles.wide} />
       </Screen>
     );
   }
@@ -1019,14 +1081,14 @@ export default function Exercise() {
         scrollEnabled={!writing}
         // 判题后反馈卡出现在选项下面；小屏（iPhone SE）上会落到按钮后面，内容变高时滚到底让它露出来
         onContentSizeChange={() => {
-          if (showFeedback) scrollRef.current?.scrollToEnd({ animated: true });
+          if (showFeedback || needHanzi) scrollRef.current?.scrollToEnd({ animated: true });
         }}
       >
         <View style={[styles.card, compact && styles.cardCompact]}>
-          <Text style={styles.questionTitle}>{getQuestionTitle(current)}</Text>
+          <Text style={styles.questionTitle}>{getQuestionTitle(current, { isWriting, reviewing: Boolean(session.reviewMode) })}</Text>
           {/* 题干统一使用系统黑体，中英文混排干净利落、小字号扫读更清晰 */}
-          <Text style={styles.questionStem}>
-            {fillHint ? fillHint.stem : current.question}
+          <Text style={styles.questionStem} textBreakStrategy="balanced" lineBreakStrategyIOS="push-out">
+            {current.type === 'definition' ? definitionLine(current.question) : fillHint ? fillHint.stem : current.question}
           </Text>
           {current.type === 'collocation' && current.gloss ? (
             <Text style={styles.gloss}>{current.gloss}</Text>
@@ -1085,12 +1147,20 @@ export default function Exercise() {
                   autoCapitalize="none"
                   autoCorrect={false}
                   returnKeyType="done"
+                  accessibilityLabel="Type the missing character"
+                  // 按 Done 不收键盘：打的是拼音时要接着打。判完分输入框撤掉，键盘跟着收起
+                  submitBehavior="submit"
                   onSubmitEditing={() => {
                     // 键盘上的 Done 不经过 Check 按钮：自己告诉学习位置「用户动了」
                     noteUserActivity();
                     handleSubmit();
                   }}
                 />
+                {needHanzi && (
+                  <Text style={styles.error} accessibilityRole="alert">
+                    {NEED_HANZI}
+                  </Text>
+                )}
                 {writeUnavailable && (
                   <Text style={styles.error} accessibilityRole="alert">
                     Couldn’t check handwriting right now. Type the character instead.
@@ -1107,7 +1177,7 @@ export default function Exercise() {
             )}
           </View>
         ) : (
-          <View style={[styles.options, compact && styles.optionsCompact]}>
+          <View style={[styles.options, compact && styles.optionsCompact]} accessibilityRole="radiogroup">
             {current.options.map((option, i) => {
               const letter = String.fromCharCode(65 + i);
               const isSelected = selected === option;
@@ -1135,7 +1205,10 @@ export default function Exercise() {
                     setSelected(option);
                   }}
                   disabled={showFeedback || isEliminated}
+                  // 判完以后这一行里有发音按钮：整行不再是一个元素，对错写在下面选项文字的标签里
                   accessible={!showFeedback}
+                  accessibilityRole="radio"
+                  accessibilityState={{ selected: isSelected, disabled: showFeedback || isEliminated }}
                   accessibilityLabel={isEliminated ? `${letter}., ${option}: not this one` : `${letter}., ${option}`}
                 >
                   <View
@@ -1163,6 +1236,11 @@ export default function Exercise() {
                       isEliminated && styles.optionTextEliminated,
                       faded && styles.optionTextFaded,
                     ]}
+                    accessibilityLabel={
+                      showCorrect ? `${option}: ${isSelected ? 'your answer, correct' : 'the correct answer'}`
+                        : showWrong ? `${option}: your answer, not correct`
+                          : undefined
+                    }
                   >
                     {option}
                   </Text>
@@ -1181,9 +1259,9 @@ export default function Exercise() {
               );
             })}
             {eliminated.length > 0 && !showFeedback ? (
-              <View style={styles.tryAgainRow} accessibilityLiveRegion="polite">
+              <View style={styles.tryAgainRow}>
                 <Icon name="warning" size={16} color={ios.red} />
-                <Text style={styles.tryAgainText}>Not quite. Think again and choose another one.</Text>
+                <Text style={styles.tryAgainText}>{CHOOSE_AGAIN}</Text>
               </View>
             ) : null}
           </View>
@@ -1228,7 +1306,7 @@ export default function Exercise() {
                 )}
                 {word.pinyin}
                 {current.type !== 'definition' && (
-                  <Text style={styles.feedbackWordDef}> · {word.definition.replace(/\s*\|\s*/g, '; ')}</Text>
+                  <Text style={styles.feedbackWordDef}> · {definitionLine(word.definition)}</Text>
                 )}
               </Text>
             )}
@@ -1272,11 +1350,11 @@ export default function Exercise() {
             <PrimaryButton title="Check" onPress={handleSubmit} disabled={!hasAnswer || submitting || finishing || followingAway} loading={submitting} />
           ) : !isCorrect && isFill ? (
             <View style={styles.footerStack}>
-              <PrimaryButton title={isWriting ? 'Write it again' : 'Type it again'} onPress={handleCopyAgain} disabled={finishing} />
-              <SecondaryButton title="Continue" onPress={handleContinue} loading={finishing} />
+              <PrimaryButton title={isWriting ? 'Write it again' : 'Type it again'} onPress={settle(handleCopyAgain)} disabled={finishing} />
+              <SecondaryButton title="Continue" onPress={settle(handleContinue)} loading={finishing} />
             </View>
           ) : (
-            <PrimaryButton title="Continue" onPress={handleContinue} loading={finishing} />
+            <PrimaryButton title="Continue" onPress={settle(handleContinue)} loading={finishing} />
           )}
         </View>
       </KeyboardAvoidingView>
@@ -1487,6 +1565,7 @@ const styles = StyleSheet.create({
   summaryRowValue: { ...textStyle.callout, fontWeight: '600', color: ios.label, fontVariant: ['tabular-nums'], flexShrink: 1, textAlign: 'right' },
   summaryFooter: { paddingHorizontal: spacing.xl, paddingVertical: spacing.sm, gap: spacing.sm },
   wide: { alignSelf: 'stretch' },
+  centerPane: { flex: 1, alignItems: 'center', justifyContent: 'center', gap: spacing.md },
   muted: { ...textStyle.subheadline, color: ios.secondaryLabel },
   error: { ...textStyle.subheadline, color: ios.red, textAlign: 'center' },
 });

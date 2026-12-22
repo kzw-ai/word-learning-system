@@ -12,6 +12,8 @@ import { useLearningSession, useStudyingMark } from '@/context/LearningSessionCo
 import { isSingleCharacter, useLearningNavigation } from '@/hooks/useLearningNavigation';
 import { useComprehensiveTracking } from '@/hooks/useTimeTracking';
 import { hanzi, ios, pinyinColor, spacing, textStyle } from '@/theme';
+import { definitionLine, definitionParts } from '@/lib/definition';
+import { toneMarks } from '@/lib/pinyinLine';
 import { isRealWordForm } from '@/lib/wordForm';
 
 export default function WordLearning() {
@@ -99,8 +101,8 @@ export default function WordLearning() {
                     <Text style={styles.charHanzi}>{c.character}</Text>
                   </View>
                   <View style={styles.charInfo}>
-                    <Text style={styles.charPinyin}>{c.pinyin}</Text>
-                    <Text style={styles.charDef}>{c.definition}</Text>
+                    <Text style={styles.charPinyin}>{toneMarks(c.pinyin)}</Text>
+                    <Text style={styles.charDef}>{definitionLine(c.definition)}</Text>
                   </View>
                   <AudioPlayer text={c.character} audioUrl={c.audio || undefined} language="zh-CN" />
                 </View>
@@ -137,17 +139,14 @@ export default function WordLearning() {
 
 /**
  * 释义：素材里多个词性用「 | 」隔开（「n. science | adj. scientific」），拆成几段；
- * 每段开头的词性缩写（aux. / v. / n. …）做成小标签，后面是释义正文。
+ * 每段开头的词性缩写（v.、n.、aux.，兼类的「v./adj./n.」）做成小标签，后面是释义正文。
  */
 function Definition({ text }: { text: string }) {
-  const parts = text
-    .split(/\s*\|\s*/)
-    .map(p => p.trim())
-    .filter(Boolean);
+  const parts = definitionParts(text);
   return (
     <View style={styles.defList}>
       {parts.map((part, i) => {
-        const m = /^([a-z]{1,6}\.)\s+([\s\S]+)$/.exec(part);
+        const m = /^([a-z]{1,6}\.(?:\s*[/;]\s*[a-z]{1,6}\.)*)\s+([\s\S]+)$/.exec(part);
         return (
           <View key={i} style={styles.defRow}>
             {m ? (

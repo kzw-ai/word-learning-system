@@ -168,13 +168,16 @@ export default function StrokeOrderAnimation({
   }
 
   if (!data) {
+    // 笔画还没到（没打包的字要下载）：先用浅灰的楷体垫着，弱网下也看得到是哪个字。下面留出 Replay 的高度，到了不跳
     return (
-      <View
-        style={[
-          styles.placeholder,
-          { width: size, height: size, borderRadius: radius.lg },
-        ]}
-      />
+      <View style={styles.wrap}>
+        <View style={[styles.frame, styles.fallback, { width: size, height: size }]} accessible accessibilityLabel={character}>
+          <Text style={[styles.fallbackChar, styles.loadingChar, { fontSize: Math.round(size * 0.68), lineHeight: Math.round(size * 0.9) }]}>
+            {character}
+          </Text>
+        </View>
+        <View style={styles.replay} />
+      </View>
     );
   }
 
@@ -248,7 +251,6 @@ export default function StrokeOrderAnimation({
 const styles = StyleSheet.create({
   wrap: { alignItems: 'center', gap: 4 },
   // 浅灰方块当字格（同单词页的字块），不加边框
-  placeholder: { backgroundColor: ios.groupedBg },
   frame: {
     backgroundColor: ios.groupedBg,
     borderRadius: radius.xl,
@@ -265,5 +267,7 @@ const styles = StyleSheet.create({
   replayPressed: { opacity: 0.5 },
   fallback: { alignItems: 'center', justifyContent: 'center' },
   fallbackChar: { ...hanzi, color: ios.label, textAlign: 'center' },
+  // 同动画底层的字形轮廓
+  loadingChar: { color: '#dcdce2' },
   replayText: { fontSize: 15, fontWeight: '600', color: ios.tint },
 });

@@ -32,7 +32,7 @@ const MODULE_ROUTES: Record<string, string> = {
 const MODULE_LABELS: Record<string, string> = {
   character: 'Characters',
   word: 'Word',
-  collocation: 'Collocations',
+  collocation: 'Phrases',
   sentence: 'Sentences',
   exercise: 'Practice',
   urgent_review: 'Urgent review',
@@ -56,6 +56,8 @@ export default function LearningDashboard() {
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
   const [dashboardData, setDashboardData] = useState<DashboardData | null>(null);
+  // 统计没取到（屏幕上也没有上次的）：说一声，能重试
+  const [statsFailed, setStatsFailed] = useState(false);
   const [recommendation, setRecommendation] = useState<Recommendation | null>(null);
   const currentUserRef = useRef(userId);
   currentUserRef.current = userId;
@@ -86,6 +88,7 @@ export default function LearningDashboard() {
       dashboardDayRef.current = null;
       setDashboardData(null);
     }
+    setStatsFailed(false);
     try {
       // 带上本地时区偏移：「今天」的数字按用户的本地日期算（后端默认按 UTC，同网页）
       const response = await authenticatedFetch(`/api/analytics/user/${requestUser}/dashboard?tzOffset=${new Date().getTimezoneOffset()}`);
@@ -97,10 +100,14 @@ export default function LearningDashboard() {
         setDashboardData(result.data);
       } else {
         dashboardFailedRef.current = true;
+        setStatsFailed(true);
       }
     } catch {
       /* 看板数据取不到不阻塞推荐 */
-      if (currentUserRef.current === requestUser && dashboardSeqRef.current === seq) dashboardFailedRef.current = true;
+      if (currentUserRef.current === requestUser && dashboardSeqRef.current === seq) {
+        dashboardFailedRef.current = true;
+        setStatsFailed(true);
+      }
     }
   };
 
@@ -239,6 +246,7 @@ export default function LearningDashboard() {
   const learnedRatio = levelWords ? levelStudied / levelWords : 0;
   const mastery = dashboardData?.overallProgress.averageMastery ?? 0;
   const due = dashboardData?.dueReviews ?? 0;
+  const nextReview = recommendation?.next_review_at ? formatReviewTime(recommendation.next_review_at) : null;
 
   return (
     <Screen>
@@ -263,17 +271,21 @@ export default function LearningDashboard() {
         )}
 
         {/* 暂时没有任务：学完是成就，暖橙色图标 */}
-        {recommendation && !recommendation.word_id && (
+        {recommendation && !recommendation.word_id && (nextReview === 'now' ? (
+          // 新词学完了，但有词已经到期：不能说「全部完成」（同自评页）
+          <View style={[styles.card, styles.centerCard]}>
+            <Text style={styles.caughtUpTitle}>No new words left</Text>
+            <Text style={styles.caughtUpText}>Check today’s review for words that are due.</Text>
+          </View>
+        ) : (
           <View style={[styles.card, styles.centerCard]}>
             <Icon name="done" size={40} color={warm.icon} />
             <Text style={styles.caughtUpTitle}>You’re all caught up</Text>
             <Text style={styles.caughtUpText}>
-              {recommendation.next_review_at
-                ? `Your next review is ${formatReviewTime(recommendation.next_review_at)}.`
-                : 'There are no new words to learn right now.'}
+              {nextReview ? `Your next review is ${nextReview}.` : 'There are no new words to learn right now.'}
             </Text>
           </View>
-        )}
+        ))}
 
         {/* 推荐的下一个词：词放在浅灰字格里（同单词页的字块），这一屏唯一的主按钮 */}
         {recommendation?.word_id && (
@@ -299,6 +311,17 @@ export default function LearningDashboard() {
               </View>
               <PrimaryButton title="Start now" onPress={startRecommendedLearning} />
             </View>
+          </View>
+        )}
+
+        {/* 推荐取到了、只有统计没取到：说一声，能重试（两样都没取到时上面已经有 Reload） */}
+        {statsFailed && !dashboardData && !error && !loading && (
+          <View style={styles.card} accessibilityRole="alert">
+            <View style={styles.errorRow}>
+              <Icon name="warning" size={17} color={ios.red} />
+              <Text style={styles.errorText}>Couldn’t load your progress.</Text>
+            </View>
+            <SecondaryButton title="Try again" onPress={() => void fetchDashboardData()} />
           </View>
         )}
 

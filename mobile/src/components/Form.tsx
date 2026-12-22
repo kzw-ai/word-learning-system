@@ -5,17 +5,22 @@ import { ios, spacing, textStyle } from '@/theme';
 
 /**
  * 表单（登录、注册）：灰底上的白色圆角输入框（同 iOS 分组表单），标签在上方用灰字。
+ * hint：要求写在标签右边（「At least 6 characters」）。写成占位字的话，一输入就看不到了。
  * password：右侧一个「Show / Hide」文字按钮（靛蓝，能点）。
  */
 export function FormField({
   label,
+  hint,
   password = false,
   ...inputProps
-}: { label: string; password?: boolean } & TextInputProps) {
+}: { label: string; hint?: string; password?: boolean } & TextInputProps) {
   const [shown, setShown] = useState(false);
   return (
     <View style={styles.field}>
-      <Text style={styles.label}>{label}</Text>
+      <View style={styles.labelRow}>
+        <Text style={styles.label}>{label}</Text>
+        {hint ? <Text style={styles.hint}>{hint}</Text> : null}
+      </View>
       <View style={styles.inputWrap}>
         <TextInput
           style={styles.input}
@@ -23,7 +28,7 @@ export function FormField({
           autoCapitalize="none"
           autoCorrect={false}
           secureTextEntry={password && !shown}
-          accessibilityLabel={label}
+          accessibilityLabel={hint ? `${label}, ${hint}` : label}
           {...inputProps}
         />
         {password && (
@@ -83,7 +88,9 @@ export function FormError({ message }: { message: string }) {
 
 const styles = StyleSheet.create({
   field: { gap: 6 },
-  label: { ...textStyle.subheadline, fontWeight: '600', color: ios.secondaryLabel, paddingHorizontal: spacing.xs },
+  labelRow: { flexDirection: 'row', flexWrap: 'wrap', alignItems: 'baseline', justifyContent: 'space-between', columnGap: spacing.md, paddingHorizontal: spacing.xs },
+  label: { ...textStyle.subheadline, fontWeight: '600', color: ios.secondaryLabel },
+  hint: { ...textStyle.subheadline, color: ios.secondaryLabel },
   inputWrap: {
     flexDirection: 'row',
     alignItems: 'center',

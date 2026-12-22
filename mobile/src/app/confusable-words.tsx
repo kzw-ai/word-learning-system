@@ -1,6 +1,6 @@
 // 源文件：pages/confusable-words.tsx（网页版）。RN 版：跳转用 router.replace，音频 M8 补。
 import { router, useFocusEffect, useLocalSearchParams } from 'expo-router';
-import { useCallback, useEffect, useRef, useState } from 'react';
+import { useCallback, useEffect, useLayoutEffect, useRef, useState, type ComponentRef } from 'react';
 import { ActivityIndicator, Alert, Pressable, ScrollView, StyleSheet, Text, View } from 'react-native';
 import * as Crypto from 'expo-crypto';
 import { authenticatedFetch } from '@/lib/authClient';
@@ -9,6 +9,7 @@ import { hapticError, hapticSuccess } from '@/lib/haptics';
 import type { ConfusablePair, ContrastQuestion } from '@/lib/types';
 import { afterWordRoute, useLearningSession } from '@/context/LearningSessionContext';
 import { useLearningContext } from '@/context/LearningContext';
+import { useTapSettle } from '@/hooks/useTapSettle';
 import { useTimeTracking } from '@/hooks/useTimeTracking';
 import AudioPlayer from '@/components/AudioPlayer';
 import Icon from '@/components/Icon';
@@ -18,6 +19,8 @@ import Screen from '@/components/Screen';
 import SecondaryButton from '@/components/SecondaryButton';
 import SectionHeader from '@/components/SectionHeader';
 import { activeNow } from '@/lib/activeClock';
+import { announce } from '@/lib/announce';
+import { definitionLine } from '@/lib/definition';
 import { hanzi, ios, pinyinColor, spacing, textStyle, warm } from '@/theme';
 import { addBackListener } from '@/lib/expiredPrompt';
 
@@ -127,11 +130,13 @@ function ContrastQuiz({
 
   const choose = (index: number, option: string) => {
     if (picked[index]) return;
-    if (option === questions[index].correct_answer) {
+    const answer = questions[index].correct_answer;
+    if (option === answer) {
       hapticSuccess();
     } else {
       hapticError();
     }
+    announce(option === answer ? 'Correct.' : `Not quite. The answer is ${answer}.`);
     setPicked(prev => ({ ...prev, [index]: option }));
     // 后端拒收负用时，拒了重试也是同一个数：钳到不小于 0
     elapsed.current[index] = Math.max(0, (activeNow() - shownAt.current) / 1000);
@@ -236,6 +241,47 @@ function ContrastQuiz({
   );
 }
 
+/** 讲解里跟在词后面的 ✓、✗：绿、红色，和前一个字连着，不单独折到下一行（像在标后面的内容） */
+const withMarks = (text: string) =>
+  text.split(/(\s*[✓✔✗✘])/).map((piece, i) => {
+    if (i % 2 === 0) return piece;
+    const right = /[✓✔]/.test(piece);
+    return (
+      <Text key={i} style={right ? styles.markRight : styles.markWrong}>
+        {`${/^\s/.test(piece) ? '\u00a0' : ''}${right ? '✓' : '✗'}`}
+      </Text>
+    );
+  });
+
+/** 讲解的正文：素材里一行一段；「·」「1.」开头的是列表，折行后和上一行的字对齐；「Collocations:」这类单独一行的是小标题（同网页） */
+function BodyText({ children }: { children: string | null }) {
+  return (
+    <View style={styles.body}>
+      {(children ?? '')
+        .split('\n')
+        .map(line => line.trim())
+        .filter(Boolean)
+        .map((line, i) => {
+          const item = /^(·|\d+\.(?!\d))\s*(.+)$/.exec(line);
+          if (item) {
+            return (
+              <View key={i} style={styles.bodyItem}>
+                <Text style={[styles.bodyText, item[1] === '·' && styles.bodyBullet]}>{item[1] === '·' ? '•' : item[1]}</Text>
+                <Text style={[styles.bodyText, styles.flex]}>{withMarks(item[2])}</Text>
+              </View>
+            );
+          }
+          const heading = line.length <= 30 && /[:：]$/.test(line);
+          return (
+            <Text key={i} style={[styles.bodyText, heading && styles.bodyHeading]} accessibilityRole={heading ? 'header' : undefined}>
+              {withMarks(line)}
+            </Text>
+          );
+        })}
+    </View>
+  );
+}
+
 export default function ConfusableWordsPage() {
   const { session, updateSession } = useLearningSession();
   const { userId } = useLearningContext();
@@ -250,7 +296,8 @@ export default function ConfusableWordsPage() {
   const revisit = revisitParam === '1';
   const loadSeq = useRef(0);
 
-  const loadConfusablePairs = useCallback(async () => {
+  /** keepPairId：题目更新后重取，仍停在这一对、讲解照样展开 */
+  const loadConfusablePairs = useCallback(async (keepPairId?: number) => {
     if (!userId) return;
     const requestUser = userId;
     const seq = ++loadSeq.current;
@@ -264,7 +311,7 @@ export default function ConfusableWordsPage() {
 
       if (data.success) {
         // 从练习带入的那一对不一定在列表的前 20 对里：单独取来放在最前面
-        const pairId = Number(pairParam);
+        const pairId = keepPairId ?? Number(pairParam);
         let list: ConfusablePair[] = data.pairs;
         if (pairId && !list.some(p => p.id === pairId)) {
           const resp = await authenticatedFetch(`/api/confusable/pair/${pairId}`);
@@ -282,7 +329,7 @@ export default function ConfusableWordsPage() {
         setPairs(list);
         setLoadedFor(requestUser);
         setCurrentIndex(Math.max(idx, 0));
-        setShowAnswer(idx >= 0 && revisit);
+        setShowAnswer(idx >= 0 && (revisit || keepPairId !== undefined));
       } else {
         setError(data.error || 'Failed to load');
       }
@@ -299,6 +346,15 @@ export default function ConfusableWordsPage() {
   }, [loadConfusablePairs]);
 
   const currentPair = pairs[currentIndex];
+
+  // 换了一对：从头看。画出来之前就滚上去，不先闪一下新讲解的中间
+  const scrollRef = useRef<ComponentRef<typeof ScrollView>>(null);
+  useLayoutEffect(() => {
+    scrollRef.current?.scrollTo({ y: 0, animated: false });
+  }, [currentIndex]);
+
+  // 「看完整对比」换成 Done：连点两下时第二下不直接离开
+  const settle = useTapSettle(showAnswer);
 
   // 停留时长：每对按目标词（word1）记一个学习会话，模块记作 contrast；不计入论文表 4.2 的复习。
   // 换到另一对时结束上一个会话，目标词相同的两对也分开记（sessionKey）。
@@ -385,9 +441,13 @@ export default function ConfusableWordsPage() {
 
   if (loading) {
     return (
-      <Screen center>
-        <ActivityIndicator color={ios.secondaryLabel} />
-        <Text style={styles.muted}>Loading easily confused words…</Text>
+      <Screen>
+        {/* 弱网下可能要等很久：加载中也能离开（iOS 关了边缘右滑返回） */}
+        <NavBar title="Easily confused" left={<NavButton label="Home" direction="back" onPress={leaveToHome} />} />
+        <View style={styles.centerPane}>
+          <ActivityIndicator color={ios.secondaryLabel} />
+          <Text style={styles.muted}>Loading easily confused words…</Text>
+        </View>
       </Screen>
     );
   }
@@ -398,7 +458,7 @@ export default function ConfusableWordsPage() {
         <NavBar title="Easily confused" left={<NavButton label="Home" direction="back" onPress={leaveToHome} />} />
         <View style={styles.centerPane}>
           <Text style={styles.error}>{error}</Text>
-          <SecondaryButton title="Retry" onPress={loadConfusablePairs} style={styles.retryWide} />
+          <SecondaryButton title="Retry" onPress={() => void loadConfusablePairs()} style={styles.retryWide} />
         </View>
       </Screen>
     );
@@ -410,7 +470,7 @@ export default function ConfusableWordsPage() {
         <NavBar title="Easily confused" left={<NavButton label="Home" direction="back" onPress={leaveToHome} />} />
         <View style={styles.centerPane}>
           <Text style={styles.muted}>No easily confused words yet</Text>
-          <SecondaryButton title="Retry" onPress={loadConfusablePairs} style={styles.retryWide} />
+          <SecondaryButton title="Retry" onPress={() => void loadConfusablePairs()} style={styles.retryWide} />
         </View>
       </Screen>
     );
@@ -432,7 +492,7 @@ export default function ConfusableWordsPage() {
         }
       />
 
-      <ScrollView style={styles.flex} contentContainerStyle={styles.content}>
+      <ScrollView ref={scrollRef} style={styles.flex} contentContainerStyle={styles.content}>
         {/* 两个词并排，同样的白卡、同样的黑字（不用两种颜色区分，免得颜色带上对错的意思） */}
         <View style={styles.compareRow}>
           {words.map((w, i) => (
@@ -444,7 +504,7 @@ export default function ConfusableWordsPage() {
                 <AudioPlayer text={w.hanzi ?? w.pinyin} audioUrl={w.audio || undefined} language="zh-CN" />
               </View>
               {w.hanzi ? <Text style={styles.wordPinyin}>{w.pinyin}</Text> : null}
-              <Text style={styles.wordDef}>{w.definition}</Text>
+              <Text style={styles.wordDef}>{definitionLine(w.definition)}</Text>
             </View>
           ))}
         </View>
@@ -452,7 +512,7 @@ export default function ConfusableWordsPage() {
         <View style={styles.section}>
           <SectionHeader title="Why they get mixed up" icon="reason" />
           <View style={styles.card}>
-            <Text style={styles.bodyText}>{currentPair.reason}</Text>
+            <BodyText>{currentPair.reason}</BodyText>
           </View>
         </View>
 
@@ -461,7 +521,7 @@ export default function ConfusableWordsPage() {
             <View style={styles.section}>
               <SectionHeader title="The difference" icon="difference" />
               <View style={styles.card}>
-                <Text style={styles.bodyText}>{currentPair.difference}</Text>
+                <BodyText>{currentPair.difference}</BodyText>
               </View>
             </View>
 
@@ -480,7 +540,13 @@ export default function ConfusableWordsPage() {
                         const isOk = Boolean(okMatch);
                         const content = okMatch ? okMatch[1] : badMatch![1];
                         return (
-                          <View key={i} style={[styles.exampleRow, i > 0 && styles.exampleRowDivider]}>
+                          // 图标不出声：对错写进读屏标签
+                          <View
+                            key={i}
+                            style={[styles.exampleRow, i > 0 && styles.exampleRowDivider]}
+                            accessible
+                            accessibilityLabel={`${isOk ? 'Right' : 'Wrong'}: ${content}`}
+                          >
                             <View style={styles.exampleIcon}>
                               <Icon name={isOk ? 'correct' : 'wrong'} size={18} color={isOk ? ios.green : ios.red} />
                             </View>
@@ -502,7 +568,7 @@ export default function ConfusableWordsPage() {
               <View style={styles.section}>
                 <SectionHeader title="Memory tip" icon="tip" />
                 <View style={styles.card}>
-                  <Text style={styles.bodyText}>{currentPair.tips}</Text>
+                  <BodyText>{currentPair.tips}</BodyText>
                 </View>
               </View>
             ) : null}
@@ -510,7 +576,7 @@ export default function ConfusableWordsPage() {
             <ContrastQuiz
               key={`${userId}-${currentPair.id}`}
               pair={currentPair}
-              onReload={() => confirmLeave(loadConfusablePairs)}
+              onReload={() => confirmLeave(() => void loadConfusablePairs(currentPair.id))}
               onUnsavedChange={noteQuizUnsaved}
             />
           </>
@@ -528,7 +594,7 @@ export default function ConfusableWordsPage() {
         ) : fromExercise ? (
           <PrimaryButton
             title={session.reviewMode ? 'Done · continue reviewing' : 'Done · see my progress'}
-            onPress={leaveToNextStep}
+            onPress={settle(leaveToNextStep)}
           />
         ) : null}
         {/* 从练习流程进来时只专注当前这一对，不显示上一对/下一对避免把学习者带离主线 */}
@@ -576,7 +642,13 @@ const styles = StyleSheet.create({
   wordHanzi: { fontSize: 30, color: ios.label, flexShrink: 1, ...hanzi },
   wordPinyin: { fontSize: 17, fontWeight: '500', color: pinyinColor },
   wordDef: { ...textStyle.subheadline, color: ios.secondaryLabel, marginTop: 2 },
+  body: { gap: spacing.sm },
+  bodyItem: { flexDirection: 'row', gap: spacing.sm },
+  bodyBullet: { color: ios.secondaryLabel },
+  bodyHeading: { fontWeight: '600', marginTop: spacing.xs },
   bodyText: { ...textStyle.callout, color: ios.label },
+  markRight: { color: ios.green, fontWeight: '700' },
+  markWrong: { color: ios.red, fontWeight: '700' },
   // 顶部对比大字保留文楷；例句、讲解与测验题干/选项统一用系统黑体，小字号扫读更干脆
   exampleText: { ...textStyle.body, lineHeight: 28, color: ios.label },
   exampleRow: { flexDirection: 'row', alignItems: 'flex-start', gap: spacing.sm },

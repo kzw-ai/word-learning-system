@@ -13,6 +13,8 @@ import { useFollowingAway, useLearningSession, useStudyingMark } from '@/context
 import { isSingleCharacter, useLearningNavigation } from '@/hooks/useLearningNavigation';
 import { useComprehensiveTracking } from '@/hooks/useTimeTracking';
 import { ios, pinyinColor, spacing, textStyle } from '@/theme';
+import { definitionLine } from '@/lib/definition';
+import { toneMarks } from '@/lib/pinyinLine';
 import { isRealWordForm } from '@/lib/wordForm';
 
 export default function CharacterLearning() {
@@ -94,12 +96,12 @@ export default function CharacterLearning() {
               onComplete={() => setPlayUpTo(prev => Math.max(prev, i + 1))}
             />
             <View style={styles.pinyinRow}>
-              <Text style={styles.charPinyin} accessibilityLabel={`${c.character}, ${c.pinyin}`}>
-                {c.pinyin}
+              <Text style={styles.charPinyin} accessibilityLabel={`${c.character}, ${toneMarks(c.pinyin)}`}>
+                {toneMarks(c.pinyin)}
               </Text>
               <AudioPlayer text={c.character} audioUrl={c.audio || undefined} language="zh-CN" />
             </View>
-            <Text style={styles.charDef}>{c.definition}</Text>
+            <Text style={styles.charDef}>{definitionLine(c.definition)}</Text>
           </View>
         ))}
       </>

@@ -13,6 +13,7 @@ import {
   beginLevelRead,
   chooseLevel,
   getLevelState,
+  levelIsKnown,
   levelSaved,
   noteServerLevel,
   resetLevelStoreForTests,
@@ -36,6 +37,15 @@ describe('levelStore', () => {
   beforeEach(() => {
     resetLevelStoreForTests();
     mockActiveUserId = 'guest_a';
+  });
+
+  it('没读到也没选过时不知道是哪一级；正在存、读到以后才算知道', () => {
+    expect(levelIsKnown(getLevelState('guest_a'))).toBe(false);
+    const { save } = makeSaver();
+    void chooseLevel('guest_a', 3, save);
+    expect(levelIsKnown(getLevelState('guest_a'))).toBe(true);
+    noteServerLevel('guest_b', beginLevelRead('guest_b'), 4);
+    expect(levelIsKnown(getLevelState('guest_b'))).toBe(true);
   });
 
   it('连点按先后存，被后来的选择取代、还没发的不发', async () => {

@@ -10,36 +10,38 @@ const SECTIONS: { title: string; paragraphs: string[] }[] = [
   {
     title: 'Overview',
     paragraphs: [
-      'Word Learning is a Chinese vocabulary learning app designed for HSK learners. We collect only the minimum information required to save your study progress, schedule reviews, and keep your account secure.',
+      'Word Learning is a Chinese vocabulary learning app designed for HSK learners. We collect the information we need to save your study progress, schedule reviews, keep your account secure, and see how the learning features are used.',
     ],
   },
   {
     title: 'Information We Collect',
     paragraphs: [
-      'Guest mode: When you study without signing in, the app generates a random guest identifier stored in local app storage on your device so your progress can be saved and restored until the app is uninstalled.',
+      'Guest mode: When you study without signing in, the app generates a random guest identifier and keeps it on your device, so your progress can be saved and restored. Your study records are stored on our server under this identifier. If you uninstall the app, it can no longer get back to them, but they are not deleted from the server.',
       'Optional account: If you choose to register, we store your username, a salted cryptographic hash of your password, your optional email address, and your native language preference (defaults to English and can be changed during sign-up).',
-      'Learning records: Words studied, self-check ratings, exercise answers, handwriting practice scores, review schedules, active study time, and in-app study interaction events (such as module navigation, foreground/background transitions, and idle intervals).',
+      'Learning records: The HSK level you choose, words studied, words we recommend and whether you follow them, self-check ratings, exercise answers with the time taken and how often you changed your choice, handwriting practice results (your strokes stay on your device), review schedules, active study time, study interaction events (such as module navigation, switching to and from the app, and idle intervals), and that you study in the mobile app.',
+      'Server logs: Our server records requests (IP address, app or system version, address requested, and time) to keep the service running and secure.',
     ],
   },
   {
     title: 'How We Use Information',
     paragraphs: [
-      'Your data is used solely to provide core learning features: syncing progress across sessions, merging guest history into your account upon sign-up, scheduling spaced-repetition reviews, and personalizing word recommendations.',
+      'Your data is used to provide the learning features: syncing progress across sessions, merging guest history into your account upon sign-up, scheduling spaced-repetition reviews, and personalizing word recommendations.',
+      'We also analyze learning records to understand how people learn with the app and to improve it, including for research on vocabulary learning.',
       'We do not sell your personal information, serve third-party advertisements, or track you across other apps or websites.',
     ],
   },
   {
     title: 'Permissions & Audio',
     paragraphs: [
-      'The app uses network access to sync learning progress and play pronunciation audio from learnchinese.kzwbelieve.top, with on-device speech synthesis as a fallback.',
+      'The app uses network access to sync learning progress, play pronunciation audio, and download stroke-order data from learnchinese.kzwbelieve.top, with your phone’s speech synthesis as a fallback.',
       'Word Learning does not request access to your microphone, camera, photos, contacts, or location.',
     ],
   },
   {
     title: 'Storage, Security & Account Deletion',
     paragraphs: [
-      'When you choose to stay signed in, authentication tokens are stored in encrypted on-device storage (iOS Keychain / Android Keystore); otherwise they are kept in memory for the current session only. Guest identifiers and local session mirrors are stored in standard app-private local storage and cleared when the app is uninstalled. Production network requests use HTTPS.',
-      'You can permanently delete your account and all associated learning records at any time inside the app under Account → Delete my account.',
+      'When you choose to stay signed in, authentication tokens are stored in encrypted on-device storage (iOS Keychain / Android Keystore); otherwise they are kept in memory for the current session only. Guest identifiers, a copy of your current study session, and answers waiting to be uploaded are stored in the app’s private storage on your device and cleared when the app is uninstalled. Production network requests use HTTPS.',
+      'You can permanently delete your account and all associated learning records at any time inside the app under Account → Delete my account. Guest records are not tied to an account and can’t be deleted in the app.',
     ],
   },
   {
@@ -51,7 +53,7 @@ const SECTIONS: { title: string; paragraphs: string[] }[] = [
   {
     title: 'Changes & Contact',
     paragraphs: [
-      'We may update this policy as the app evolves; the latest version is always available here and on learnchinese.kzwbelieve.top. For privacy inquiries or data deletion requests, please use the developer support contact listed on the app store page.',
+      'We may update this policy as the app evolves; the latest version is always available here. For privacy inquiries or data deletion requests, please use the developer support contact listed on the app store page.',
     ],
   },
 ];

@@ -84,7 +84,7 @@ export default function CollocationLearning() {
 
   return (
     <LearningScreen
-      title="Collocations"
+      title="Phrases"
       module="collocation"
       entry={session.entryModule}
       skipCharacter={singleChar}

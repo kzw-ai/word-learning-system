@@ -6,7 +6,7 @@ import NavBar, { NavButton } from '@/components/NavBar';
 import PrimaryButton from '@/components/PrimaryButton';
 import Screen from '@/components/Screen';
 import { authenticatedFetch, sendRecommendationFeedback } from '@/lib/authClient';
-import { formatReviewTime } from '@/lib/reviewTime';
+import { formatHiddenReviewTime } from '@/lib/reviewTime';
 import { fetchWord } from '@/lib/apiClient';
 import { isRealWordForm } from '@/lib/wordForm';
 import { useLearningContext } from '@/context/LearningContext';
@@ -21,7 +21,7 @@ const DEFAULT_WORD_ID = 1;
 const learningOptions = [
   { value: 'A', module: 'character', path: '/character-learning', label: 'Characters', text: 'I have never seen this word.' },
   { value: 'B', module: 'word', path: '/word-learning', label: 'Word', text: "I don't know what it means." },
-  { value: 'C', module: 'collocation', path: '/collocation-learning', label: 'Collocations', text: 'I know what it means, but not which words go with it.' },
+  { value: 'C', module: 'collocation', path: '/collocation-learning', label: 'Phrases', text: 'I know what it means, but not which words go with it.' },
   { value: 'D', module: 'sentence', path: '/sentence-learning', label: 'Sentences', text: "I know which words go with it, but I can't use it in a sentence yet." },
   { value: 'E', module: 'exercise', path: '/exercise', label: 'Practice', text: 'I can use it in a sentence.' },
 ];
@@ -317,8 +317,9 @@ export default function WordLearningEntrance() {
                 <Icon name="done" size={44} color={warm.icon} />
                 <Text style={styles.caughtUpTitle}>You’re all caught up</Text>
                 <Text style={styles.caughtUpText}>
+                  {/* 到这里今天已经没有要复习的了：还排在今天的（今天复习过的词），下次见到是明天 */}
                   {caughtUp.nextReviewAt
-                    ? `Your next review is ${formatReviewTime(caughtUp.nextReviewAt)}.`
+                    ? `Your next review is ${formatHiddenReviewTime(caughtUp.nextReviewAt)}.`
                     : 'There are no new words to learn right now.'}
                 </Text>
               </View>
@@ -337,6 +338,19 @@ export default function WordLearningEntrance() {
             )}
           </View>
         </>
+      ) : loadFailed && !targetWord ? (
+        // 没取到词：不留着问题和点不了的选项，只说原因，下面是 Try again
+        <>
+          <View style={styles.failedPane}>
+            <View style={styles.failedRow} accessibilityRole="alert">
+              <Icon name="warning" size={17} color={ios.red} />
+              <Text style={styles.loadError}>Couldn’t load a new word. Check your connection and try again.</Text>
+            </View>
+          </View>
+          <View style={styles.footer}>
+            <PrimaryButton title="Try again" onPress={() => setReloadKey(k => k + 1)} />
+          </View>
+        </>
       ) : (
         <>
           <ScrollView style={styles.flex} contentContainerStyle={[styles.content, compact && styles.contentCompact]}>
@@ -350,11 +364,7 @@ export default function WordLearningEntrance() {
               ) : (
                 // 推荐的词还没到：占住大字的高度转圈，不先画一个默认词再跳成别的
                 <View style={[styles.wordPlaceholder, compact && styles.wordPlaceholderCompact]}>
-                  {loadFailed ? (
-                    <Text style={styles.loadError}>Couldn’t load a new word. Check your connection and try again.</Text>
-                  ) : (
-                    <ActivityIndicator color={ios.secondaryLabel} />
-                  )}
+                  <ActivityIndicator color={ios.secondaryLabel} />
                 </View>
               )}
               <Text style={styles.question}>How well do you know this word?</Text>
@@ -369,15 +379,16 @@ export default function WordLearningEntrance() {
                     key={option.value}
                     style={[styles.option, compact && styles.optionCompact, active && styles.optionActive]}
                     // 词还没显示出来不能选：没看到词就选的档位，恰好推荐到默认词时会被当成对它的自评
-                    disabled={!wordReadyForCurrentUser || !targetWord}
+                    // 正在提交时也不能改：显示的要和记下的是同一档
+                    disabled={!wordReadyForCurrentUser || !targetWord || submitting}
                     onPress={() => {
-                      if (!wordReadyForCurrentUser || !targetWord) return;
+                      if (!wordReadyForCurrentUser || !targetWord || submitting) return;
                       hapticSelection();
                       pickedForRef.current = targetWord.id;
                       setSelected(option.value);
                     }}
                     accessibilityRole="radio"
-                    accessibilityState={{ selected: active, disabled: !wordReadyForCurrentUser || !targetWord }}
+                    accessibilityState={{ selected: active, disabled: !wordReadyForCurrentUser || !targetWord || submitting }}
                   >
                     <View style={[styles.optionBadge, active && styles.optionBadgeActive]}>
                       <Text style={[styles.optionBadgeText, active && styles.optionBadgeTextActive]}>{index + 1}</Text>
@@ -390,11 +401,7 @@ export default function WordLearningEntrance() {
           </ScrollView>
 
           <View style={styles.footer}>
-            {loadFailed && !targetWord ? (
-              <PrimaryButton title="Try again" onPress={() => setReloadKey(k => k + 1)} />
-            ) : (
-              <PrimaryButton title="Continue" onPress={handleContinue} disabled={!selected || !wordReadyForCurrentUser} loading={submitting} />
-            )}
+            <PrimaryButton title="Continue" onPress={handleContinue} disabled={!selected || !wordReadyForCurrentUser} loading={submitting} />
           </View>
         </>
       )}
@@ -420,7 +427,9 @@ const styles = StyleSheet.create({
   wordTextCompact: { fontSize: 44, lineHeight: 54 },
   wordPlaceholder: { height: 68, alignItems: 'center', justifyContent: 'center' },
   wordPlaceholderCompact: { height: 54 },
-  loadError: { ...textStyle.subheadline, color: ios.red, textAlign: 'center' },
+  failedPane: { flex: 1, alignItems: 'center', paddingHorizontal: spacing.xl, paddingTop: spacing.lg },
+  failedRow: { flexDirection: 'row', alignItems: 'flex-start', gap: spacing.sm, maxWidth: 300 },
+  loadError: { ...textStyle.subheadline, color: ios.red, flexShrink: 1 },
   question: { ...textStyle.headline, color: ios.label, textAlign: 'center' },
   caughtUpCard: {
     backgroundColor: ios.surface,
