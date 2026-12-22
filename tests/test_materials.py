@@ -184,7 +184,7 @@ class TestCleanMaterials:
         assert conn.execute('SELECT definition FROM character WHERE id = 21').fetchone()[0] == deep
         assert conn.execute('SELECT definition FROM word WHERE id = 14').fetchone()[0] == 'n. feeling (edited)', '不是旧值的不动'
         assert conn.execute('SELECT definition FROM word WHERE id = 15').fetchone()[0] == 'v. to work as; to serve as; to be | prep. when'
-        assert conn.execute('SELECT definition FROM character WHERE id = 28').fetchone()[0] == 'v. to work as; to serve as; to be'
+        assert conn.execute('SELECT definition FROM character WHERE id = 28').fetchone()[0] == 'v. to work as; to serve as; to be | prep. when'
         assert conn.execute('SELECT pinyin FROM word WHERE id = 16').fetchone()[0] == 'dìfang'
         assert [p for (p,) in conn.execute('SELECT pinyin FROM character WHERE word_id = 16 ORDER BY id')] == ['dì', 'fang'], '轻声不再补回声调'
         assert conn.execute('SELECT id, translation FROM collocation WHERE word_id = 12 ORDER BY id').fetchall() == \

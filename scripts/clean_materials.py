@@ -101,13 +101,13 @@ WORD_DEFINITION_FIXES = {
     ('最好', 'adj. best; first-rate(opp. )'): 'adj. best; first-rate | adv. had better; it would be best',
     ('暖和', 'adv. （ of weather, environment, etc. ） warm; mild'): 'adj. (of weather, environment, etc.) warm; mild',
     ('更好', 'n. better'): 'adj. better',
-    ('堵车', 'v. traffic jam; heavy traffic'): 'v. to be stuck in traffic | n. traffic jam; heavy traffic',
+    ('堵车', 'v. traffic jam; heavy traffic'): 'v. to have a traffic jam; to be stuck in traffic | n. traffic jam; heavy traffic',
     ('当', 'v. works as; serve as; be'): 'v. to work as; to serve as; to be | prep. when',
     ('发现', 'n. find; realize; perceive; notice; be aware of'): 'v. to find; to discover; to realize; to notice | n. discovery',
 }
 CHAR_DEFINITION_FIXES = {
     ('深', '深', 'adj. (of relations or feelings)close; intimate'): 'adj. deep; (of relations or feelings) close; intimate',
-    ('当', '当', 'v. works as; serve as; be'): 'v. to work as; to serve as; to be',
+    ('当', '当', 'v. works as; serve as; be'): 'v. to work as; to serve as; to be | prep. when',
     ('景色', '景', 'n. view; scenary ; scene'): 'n. view; scenery; scene',
     ('景色', '色', 'n. scene; scenary'): 'n. scene; scenery',
 }

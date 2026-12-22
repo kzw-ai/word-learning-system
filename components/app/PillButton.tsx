@@ -17,19 +17,13 @@ const Label = ({ loading, children }: { loading: boolean; children: React.ReactN
   </>
 );
 
-/** 上一页（或刚才那个按钮）连点的第二下不收；type=submit 没有 onClick，由表单自己防重复提交 */
-const useGuarded = (onClick: Props['onClick']): Props['onClick'] => {
-  const accept = useCarriedClickGuard();
-  return onClick && (event => { if (accept(event)) onClick(event); });
-};
-
 /** 主按钮（同 App）：蓝色胶囊形，文字句首大写。一屏只有一个 */
 export const PrimaryButton = React.forwardRef<HTMLButtonElement, Props>(({ loading = false, disabled, className = '', children, onClick, ...props }, ref) => (
   <button
     ref={ref}
     type="button"
     {...props}
-    onClick={useGuarded(onClick)}
+    onClick={useCarriedClickGuard(onClick)}
     disabled={disabled || loading}
     aria-busy={loading || undefined}
     // 提交中仍用主色：灰底上的转圈几乎看不见，像一条空灰条
@@ -51,7 +45,7 @@ export const SecondaryButton = React.forwardRef<HTMLButtonElement, Props & {
     ref={ref}
     type="button"
     {...props}
-    onClick={useGuarded(onClick)}
+    onClick={useCarriedClickGuard(onClick)}
     disabled={disabled || loading}
     aria-busy={loading || undefined}
     className={`${SHAPE} ${onCard ? 'bg-ios-bg' : 'bg-ios-surface'} ${destructive ? 'text-ios-red' : 'text-ios-label'} hover:bg-ios-fill active:bg-ios-fill ${disabled && !loading ? 'opacity-40' : ''} ${className}`}

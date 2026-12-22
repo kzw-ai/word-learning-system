@@ -58,6 +58,11 @@ class TestTidyCheck:
         s6.join_split_pinyin(a)
         assert a['examples'][0]['pinyin'] == '一个/yíge 活动/huódòng'
 
+    def test_fixes_known_wrong_readings(self):
+        a = {'examples': [{'sentence': '这个地方很美。', 'pinyin': '这个/zhège 地方/dìfāng 很/hěn 美/měi 。'}]}
+        s6.fix_pinyin(a)
+        assert a['examples'][0]['pinyin'] == '这个/zhège 地方/dìfang 很/hěn 美/měi 。'
+
     def test_drops_conflicts_outside_options_and_restores_collocation_spaces(self):
         task = {'collocations': ['收 好'], 'examples': [], 'exercises': {
             'collocation1': {'options': ['流行', '北京'], 'spares': ['饿'], 'correct_answer': '流行'}}}
