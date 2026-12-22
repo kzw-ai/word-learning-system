@@ -1,6 +1,7 @@
 import React from 'react';
 import { useRouter } from 'next/router';
-import { Button } from '@/components/ui/button';
+import Screen from '@/components/app/Screen';
+import { SecondaryButton } from '@/components/app/PillButton';
 import { useLearningSession } from '@/src/context/LearningSessionContext';
 
 /**
@@ -11,21 +12,19 @@ export default function NoWordNotice() {
   const router = useRouter();
   const { session, updateSession } = useLearningSession();
   return (
-    <div className="min-h-[100dvh] flex items-center justify-center bg-gray-50">
-      <div className="w-full max-w-[430px] h-[100dvh] modern-gradient-bg flex flex-col items-center justify-center text-center gap-4 px-8">
-        <p className="text-base text-slate-600 leading-relaxed text-balance">
-          There’s no word to study here yet. Pick your next word from the home screen.
-        </p>
-        <Button
-          onClick={() => {
-            if (session.reviewMode) updateSession({ reviewMode: null });
-            router.push('/');
-          }}
-          className="h-11 px-8 rounded-2xl border-none text-white font-bold text-base bg-gradient-to-r from-indigo-600 to-violet-600 hover:from-indigo-500 hover:to-violet-500 shadow-md shadow-indigo-500/20"
-        >
-          Back to home
-        </Button>
-      </div>
-    </div>
+    <Screen center>
+      <p className="text-[17px] text-ios-secondary leading-relaxed text-balance">
+        There’s no word to study here yet. Pick your next word from the home screen.
+      </p>
+      <SecondaryButton
+        className="mt-2 max-w-xs"
+        onClick={() => {
+          if (session.reviewMode) updateSession({ reviewMode: null });
+          router.push('/');
+        }}
+      >
+        Back to home
+      </SecondaryButton>
+    </Screen>
   );
 }

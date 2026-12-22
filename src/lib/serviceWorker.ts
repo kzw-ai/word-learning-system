@@ -35,8 +35,8 @@ export function registerServiceWorker(config?: ServiceWorkerConfig) {
           installingWorker.onstatechange = () => {
             if (installingWorker.state === 'installed') {
               if (navigator.serviceWorker.controller) {
-                // 新的 Service Worker 安装时自行 skipWaiting 接管，接管后由下面的
-                // controllerchange 刷新页面，无需再弹窗询问
+                // 新版装好后等旧页面都关掉再接管，不打断正开着的页面；只有还留着最早 v1 缓存的用户立即接管，
+                // 接管后由下面的 controllerchange 刷新一次（见 public/service-worker.js）
                 console.log('🔄 检测到新版本，准备更新...');
                 config?.onUpdate?.(registration);
               } else {

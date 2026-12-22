@@ -1,9 +1,12 @@
 import React, { useEffect, useRef, useState } from 'react';
 import { useRouter } from 'next/router';
-import { Button } from "@/components/ui/button";
-import { Label } from "@/components/ui/label";
-import { AlertCircle, Eye, EyeOff, Info, LogIn } from 'lucide-react';
-import { authenticatedFetch } from "@/src/lib/authClient";
+import { FormField, FormLink, FormSwitch } from '@/components/app/Form';
+import NavBar, { NavButton } from '@/components/app/NavBar';
+import { PrimaryButton, SecondaryButton } from '@/components/app/PillButton';
+import Screen from '@/components/app/Screen';
+import { Card } from '@/components/app/Section';
+import { NoticeLine } from '@/components/app/icons';
+import { authenticatedFetch } from '@/src/lib/authClient';
 import {
   clearLocalLogin, forgetAccountLocally, revokeSignIn, rewriteSessionCookie, useLearningContext, wasExpiredLoginDropped
 } from '@/src/context/LearningContext';
@@ -18,7 +21,6 @@ const Login = () => {
     password: '',
     remember_me: false
   });
-  const [showPassword, setShowPassword] = useState(false);
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [deleteOpen, setDeleteOpen] = useState(false);
@@ -72,11 +74,12 @@ const Login = () => {
       openDelete();
     }
   }, [userId]);
-  // 展开后再滚：展开前滚的话，确认框撑开后两个按钮会落到屏幕下面
+  // 展开以后原来的链接没了：焦点交给确认框，键盘和读屏接着从这里走。
+  // 展开后再滚：展开前滚的话，确认框撑开后两个按钮会落到屏幕下面。自己点开的只滚到刚好露出来
   useEffect(() => {
-    if (deleteOpen && scrollToDelete.current) {
-      deleteSectionRef.current?.scrollIntoView({ block: 'center' });
-    }
+    if (!deleteOpen) return;
+    deleteSectionRef.current?.focus({ preventScroll: true });
+    deleteSectionRef.current?.scrollIntoView({ block: scrollToDelete.current ? 'center' : 'nearest' });
   }, [deleteOpen]);
 
   // 登录或删号进行中（同步）：同一帧里连按两次回车时 loading 还没渲染出来，靠它挡住第二次；两件事也不同时做
@@ -213,182 +216,77 @@ const Login = () => {
     }
   };
 
-  const inputClass =
-    // 浅灰底加细边框，放在白卡片上也看得出是输入框
-    // 手机上 16px（text-base）：iOS Safari 聚焦小于 16px 的输入框会放大页面，这个类会盖过 mobile.css 的全局 16px
-    'w-full px-4 py-3 text-base md:text-sm bg-slate-50 border border-slate-200 rounded-xl ' +
-    'placeholder:text-slate-500 focus:outline-none focus:bg-white focus:border-indigo-400 focus:ring-2 focus:ring-indigo-200 ' +
-    'transition-all';
-
   return (
-    <div className="flex items-center justify-center min-h-[100dvh] bg-gray-50">
-      <div className="w-full max-w-[430px] h-[100dvh] overflow-hidden modern-gradient-bg relative">
-        <div className="h-full pt-[calc(env(safe-area-inset-top)+1rem)] pb-[calc(env(safe-area-inset-bottom)+1rem)] px-5 flex flex-col relative z-20 overflow-y-auto">
-          {/* Header */}
-          <div className="mt-6 mb-8">
-            <div className="w-14 h-14 rounded-2xl bg-gradient-to-tr from-indigo-500 to-violet-600 flex items-center justify-center shadow-sm shadow-indigo-200 mb-4">
-              <LogIn size={26} className="text-white" strokeWidth={2.2} />
-            </div>
-            <h1 className="text-2xl font-bold text-slate-900 tracking-tight">
-              Sign in
-            </h1>
-            <p className="text-sm text-slate-600 mt-1 font-medium">Sign in to continue learning</p>
+    <Screen nav={<NavBar title="Sign in" left={<NavButton direction="back" onClick={() => router.push('/')}>Home</NavButton>} />}>
+      <main className="w-full desk:max-w-[440px] mx-auto flex flex-col gap-5 pb-[env(safe-area-inset-bottom)] desk:pb-10">
+        <p className="text-[17px] desk:text-lg text-ios-secondary">Sign in to continue learning.</p>
+
+        <form onSubmit={handleSubmit} className="flex flex-col gap-5">
+          <div className="flex flex-col gap-4">
+            <FormField
+              id="username"
+              label="Username or email"
+              value={formData.username}
+              onChange={(e) => setFormData({ ...formData, username: e.target.value })}
+              placeholder="Username or email"
+              autoComplete="username"
+              required
+            />
+            <FormField
+              id="password"
+              label="Password"
+              password
+              value={formData.password}
+              onChange={(e) => setFormData({ ...formData, password: e.target.value })}
+              placeholder="Password"
+              autoComplete="current-password"
+              required
+            />
+            <FormSwitch
+              id="remember"
+              label="Keep me signed in for 7 days"
+              checked={formData.remember_me}
+              onChange={(checked) => setFormData({ ...formData, remember_me: checked })}
+            />
           </div>
+          {error && <NoticeLine role="alert">{error}</NoticeLine>}
+          {/* 删号进行中不能同时登录（两个操作都改共用的登录凭证，交错时谁先谁后说不清） */}
+          <PrimaryButton type="submit" loading={loading} disabled={deleting}>Sign in</PrimaryButton>
+        </form>
 
-          {/* Form */}
-          <form onSubmit={handleSubmit} className="space-y-4">
-            {error && (
-              <div className="glass-panel rounded-2xl p-4 border-red-200 bg-red-50/80">
-                <p className="text-sm text-red-600 flex items-start gap-2" role="alert"><AlertCircle size={18} className="shrink-0 mt-px" aria-hidden="true" /><span>{error}</span></p>
-              </div>
-            )}
-
-            <div className="glass-panel rounded-2xl p-5 space-y-4">
-              <div className="space-y-1.5">
-                <Label htmlFor="username" className="text-sm font-medium text-gray-700">
-                  Username or email
-                </Label>
-                <input
-                  id="username"
-                  type="text"
-                  value={formData.username}
-                  onChange={(e) => setFormData({ ...formData, username: e.target.value })}
-                  className={inputClass}
-                  placeholder="Username or email"
-                  required
-                />
-              </div>
-
-              <div className="space-y-1.5">
-                <Label htmlFor="password" className="text-sm font-medium text-gray-700">
-                  Password
-                </Label>
-                <div className="relative">
-                  <input
-                    id="password"
-                    type={showPassword ? 'text' : 'password'}
-                    value={formData.password}
-                    onChange={(e) => setFormData({ ...formData, password: e.target.value })}
-                    className={`${inputClass} pr-11`}
-                    placeholder="Password"
-                    required
-                  />
-                  <button
-                    type="button"
-                    onClick={() => setShowPassword(!showPassword)}
-                    aria-label={showPassword ? 'Hide password' : 'Show password'}
-                    className="absolute right-1 top-1/2 -translate-y-1/2 p-2.5 text-slate-500 hover:text-slate-700 transition-colors"
-                  >
-                    {showPassword ? <EyeOff size={18} /> : <Eye size={18} />}
-                  </button>
-                </div>
-              </div>
-
-              <div className="flex items-center min-h-9 pt-1">
-                <input
-                  id="remember"
-                  type="checkbox"
-                  checked={formData.remember_me}
-                  onChange={(e) => setFormData({ ...formData, remember_me: e.target.checked })}
-                  className="mr-2.5 w-5 h-5 accent-indigo-600"
-                />
-                <Label htmlFor="remember" className="py-2 text-sm text-slate-600 cursor-pointer">
-                  Keep me signed in for 7 days
-                </Label>
-              </div>
-            </div>
-
-            <Button
-              type="submit"
-              // 删号进行中不能同时登录（两个操作都改共用的登录凭证，交错时谁先谁后说不清）
-              disabled={loading || deleting}
-              className="w-full h-12 rounded-2xl border-none text-white font-bold tracking-wide text-sm bg-gradient-to-r from-indigo-600 to-violet-600 hover:from-indigo-500 hover:to-violet-500 shadow-md shadow-indigo-500/20 disabled:from-gray-300 disabled:to-gray-300 disabled:shadow-none transition-all duration-300"
-            >
-              {loading ? 'Signing in…' : 'Sign in'}
-            </Button>
-
-            <div className="text-center">
-              <button
-                type="button"
-                onClick={() => router.push('/register')}
-                className="inline-block py-2 text-sm text-indigo-700 hover:text-indigo-800 font-semibold transition-colors"
-              >
-                No account yet? Sign up
-              </button>
-            </div>
-
-            {/* 测试账号只在开发库里有密码（生产启动时不设测试密码，见 migrate_auth_system） */}
-            {process.env.NODE_ENV !== 'production' && (
-              <div className="glass-card rounded-2xl p-4 bg-indigo-50/60">
-                <p className="text-sm text-indigo-900 mb-1 font-semibold flex items-center gap-1.5"><Info size={15} aria-hidden="true" /> Test accounts</p>
-                <p className="text-sm text-indigo-700">
-                  Default password for the test users:
-                  <code className="bg-indigo-100 px-1.5 py-0.5 rounded-md ml-1">password123</code>
-                </p>
-              </div>
-            )}
-          </form>
-
-          {/* 删除账号（上架要求：App 内可删除账号） */}
-          <div id="delete-account" ref={deleteSectionRef} className="pt-6">
-            {deleteError && (
-              <p className="text-sm text-rose-700 mb-2 text-center" role="alert">{deleteError}</p>
-            )}
-            {deleteOpen ? (
-              <div className="glass-panel rounded-2xl p-4 border border-rose-200 bg-rose-50/70 space-y-3 text-center">
-                <p className="text-sm font-semibold text-rose-800">
-                  {deleteTarget.username
-                    ? <>Delete the account <span className="font-bold">{deleteTarget.username}</span> permanently?</>
-                    : 'Delete your account permanently?'}
-                </p>
-                <p className="text-sm text-slate-600">
-                  This deletes your account and all learning records. This cannot be undone.
-                </p>
-                <div className="flex gap-2">
-                  <Button
-                    variant="ghost"
-                    onClick={() => setDeleteOpen(false)}
-                    disabled={deleting}
-                    className="flex-1 h-10 rounded-xl bg-white border border-slate-200 text-slate-700 text-sm font-semibold hover:bg-slate-50"
-                  >
-                    Cancel
-                  </Button>
-                  <Button
-                    onClick={handleDeleteAccount}
-                    // 登录进行中同样不能删号
-                    disabled={deleting || loading}
-                    className="flex-1 h-10 rounded-xl bg-rose-600 hover:bg-rose-700 text-white text-sm font-bold disabled:opacity-60"
-                  >
-                    {deleting ? 'Deleting…' : 'Delete permanently'}
-                  </Button>
-                </div>
-              </div>
-            ) : (
-              <div className="text-center">
-                <button
-                  type="button"
-                  onClick={openDelete}
-                  className="inline-block py-2 text-sm text-rose-700 hover:text-rose-800 font-semibold transition-colors"
-                >
-                  Delete my account
-                </button>
-              </div>
-            )}
-          </div>
-
-          {/* Bottom Action */}
-          <div className="mt-auto pt-6">
-            <Button
-              variant="ghost"
-              onClick={() => router.push('/')}
-              className="w-full h-11 rounded-2xl text-gray-600 bg-white/50 hover:bg-white/80 border border-white/60 transition-all"
-            >
-              Back to home
-            </Button>
-          </div>
+        <div className="flex flex-col">
+          <FormLink action="Sign up" onClick={() => router.push('/register')}>No account yet?</FormLink>
+          <FormLink action="Privacy policy" onClick={() => router.push('/privacy')} />
         </div>
-      </div>
-    </div>
+
+        {/* 测试账号只在开发库里有密码（生产启动时不设测试密码，见 migrate_auth_system） */}
+        {process.env.NODE_ENV !== 'production' && (
+          <p className="text-center text-[15px] text-ios-secondary">Test accounts use the password <code>password123</code></p>
+        )}
+
+        {/* 删除账号（上架要求：App 内可删除账号） */}
+        <div id="delete-account" ref={deleteSectionRef} tabIndex={-1} className="flex flex-col gap-3 outline-none">
+          {deleteError && <NoticeLine role="alert" className="justify-center">{deleteError}</NoticeLine>}
+          {deleteOpen ? (
+            <Card className="p-5 flex flex-col gap-3">
+              <h2 className="text-[17px] desk:text-lg font-semibold leading-snug text-ios-label">
+                {deleteTarget.username
+                  ? <>Delete the account <span className="break-words [overflow-wrap:anywhere]">{deleteTarget.username}</span> permanently?</>
+                  : 'Delete your account permanently?'}
+              </h2>
+              <p className="text-[15px] desk:text-base leading-snug text-ios-secondary">This deletes your account and all learning records. This cannot be undone.</p>
+              <div className="mt-1 flex flex-col gap-2">
+                {/* 登录进行中同样不能删号 */}
+                <SecondaryButton onCard destructive loading={deleting} disabled={loading} onClick={handleDeleteAccount}>Delete permanently</SecondaryButton>
+                <SecondaryButton onCard disabled={deleting} onClick={() => setDeleteOpen(false)}>Cancel</SecondaryButton>
+              </div>
+            </Card>
+          ) : (
+            <FormLink action="Delete my account" onClick={openDelete} />
+          )}
+        </div>
+      </main>
+    </Screen>
   );
 };
 

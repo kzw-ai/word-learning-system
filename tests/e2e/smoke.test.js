@@ -24,29 +24,26 @@ const CHROME =
 const ROUTES = [
   '/', '/character-learning', '/collocation-learning', '/confusable-words',
   '/exercise', '/learning-dashboard',
-  '/learning-stats', '/login', '/phase-demo', '/register', '/sentence-learning',
-  '/system-status', '/time-tracking-demo', '/today-review', '/word-learning',
-  '/word-learning-entrance',
+  '/login', '/privacy', '/register', '/sentence-learning',
+  '/today-review', '/word-learning', '/word-learning-entrance',
 ];
 
-// system-status 页的职责就是探测其他端口的服务，未启动的服务会产生
-// 预期内的连接失败——不算错误
-const EXPECTED_ERROR_PATTERNS = {
-  '/system-status': [/ERR_CONNECTION_REFUSED/, /localhost:500[12]/],
-};
+// 只给开发用的页面：正式构建里要取不到（404）
+const DEV_ROUTES = ['/learning-stats', '/phase-demo', '/system-status', '/time-tracking-demo'];
 
 // 首页各入口的 router.push 目标（对应 pages/index.tsx；
-// 今日复习/易混词辨析已融入主流程，不再是首页入口）
-const HOME_NAV_TARGETS = [
-  '/word-learning-entrance', '/learning-dashboard',
-  '/learning-stats', '/login', '/system-status',
-];
+// 易混词辨析已融入主流程，不是首页入口）
+const HOME_NAV_TARGETS = ['/word-learning-entrance', '/today-review', '/learning-dashboard', '/login'];
 
-// 学习链路页面（每页顶部有 ← / → 导航按钮）
-const CHAIN_PAGES = [
-  '/character-learning', '/word-learning', '/collocation-learning',
-  '/sentence-learning', '/exercise',
-];
+// 学习链路页面：每页要能点的按钮（aria-label 或文字）→ 点了之后该到的地方。
+// 顶栏左上角离开，底部 Continue 到下一步，步骤条跳到任意一步（练习页没有步骤条）
+const CHAIN_PAGES = {
+  '/character-learning': { 'Back to home': '/', 'Continue': '/word-learning', 'Phrases': '/collocation-learning' },
+  '/word-learning': { 'Back to home': '/', 'Continue': '/collocation-learning', 'Chars': '/character-learning' },
+  '/collocation-learning': { 'Back to home': '/', 'Continue': '/sentence-learning', 'Word': '/word-learning' },
+  '/sentence-learning': { 'Back to home': '/', 'Continue': '/exercise', 'Phrases': '/collocation-learning' },
+  '/exercise': { 'Back to home': '/' },
+};
 
 let failures = 0;
 
@@ -87,13 +84,10 @@ async function testPageRendering(browser) {
       await new Promise((r) => setTimeout(r, 1200));
       const bodyText = await page.evaluate(() => document.body.innerText.trim());
 
-      const expected = EXPECTED_ERROR_PATTERNS[route] || [];
-      const realErrors = errors.filter((e) => !expected.some((p) => p.test(e)));
-
       if (bodyText.length < 20) {
         fail(`${route} 页面内容为空`, [bodyText]);
-      } else if (realErrors.length > 0) {
-        fail(`${route} 有运行时错误`, [...new Set(realErrors)]);
+      } else if (errors.length > 0) {
+        fail(`${route} 有运行时错误`, [...new Set(errors)]);
       } else {
         pass(route);
       }
@@ -101,6 +95,11 @@ async function testPageRendering(browser) {
       fail(`${route} 加载失败`, [e.message.split('\n')[0]]);
     }
     await page.close();
+  }
+  for (const route of DEV_ROUTES) {
+    const { status } = await fetch(BASE + route);
+    if (status === 404) pass(`${route} 正式构建里取不到`);
+    else fail(`${route} 应该是 404，实际 ${status}`);
   }
 }
 
@@ -155,42 +154,30 @@ async function testNavigation(browser) {
     }));
   });
 
-  for (const route of CHAIN_PAGES) {
-    let buttons = [];
-    try {
-      await page.goto(BASE + route, { waitUntil: 'networkidle2', timeout: 20000 });
-      await new Promise((r) => setTimeout(r, 600));
-      buttons = await page.evaluate(() =>
-        [...document.querySelectorAll('button, [role="button"], a, div[class*="cursor-pointer"]')]
-          .map((el) => (el.innerText || '').trim().slice(0, 20))
-          .filter((t) => t.includes('←') || t.includes('→'))
-      );
-    } catch (e) {
-      fail(`${route} 加载失败，跳过导航检查`, [e.message.split('\n')[0]]);
-      continue;
-    }
-    if (buttons.length === 0) {
-      fail(`${route} 未找到 ←/→ 导航按钮`);
-      continue;
-    }
-    for (const text of buttons) {
+  for (const [route, targets] of Object.entries(CHAIN_PAGES)) {
+    for (const [name, target] of Object.entries(targets)) {
       try {
         await page.goto(BASE + route, { waitUntil: 'networkidle2', timeout: 20000 });
         await new Promise((r) => setTimeout(r, 400));
-        await page.evaluate((t) => {
-          const els = [...document.querySelectorAll('button, [role="button"], a, div[class*="cursor-pointer"]')];
-          const el = els.find((e) => (e.innerText || '').trim().slice(0, 20) === t);
+        const clicked = await page.evaluate((t) => {
+          const el = [...document.querySelectorAll('button')].find((e) =>
+            [e.getAttribute('aria-label'), e.innerText].some((text) => (text || '').trim() === t));
           if (el) el.click();
-        }, text);
+          return Boolean(el);
+        }, name);
+        if (!clicked) {
+          fail(`${route} 没有「${name}」按钮`);
+          continue;
+        }
         await new Promise((r) => setTimeout(r, 1000));
         const landed = new URL(page.url()).pathname;
-        if (landed !== route) {
-          pass(`${route} [${text}] → ${landed}`);
+        if (landed === target) {
+          pass(`${route} [${name}] → ${landed}`);
         } else {
-          fail(`${route} [${text}] 点击后未跳转`);
+          fail(`${route} [${name}] 应到 ${target}，实际落在 ${landed}`);
         }
       } catch (e) {
-        fail(`${route} [${text}] 点击异常`, [e.message.split('\n')[0]]);
+        fail(`${route} [${name}] 点击异常`, [e.message.split('\n')[0]]);
       }
     }
   }

@@ -5,46 +5,40 @@
 // v2 改为：接口不缓存；页面网络优先、断网才用缓存；只有带内容哈希的
 // /_next/static/ 静态资源缓存优先。改名为 v2 后，activate 会删掉 v1 的旧缓存。
 // v3：界面改为英文，换掉缓存里的中文离线页与清单。
-const CACHE_NAME = 'word-learning-v3';
+// v4：界面和图标改成 App 的样子，换掉缓存里的旧离线页、清单和图标。从这一版起，新版本装好后等旧标签页都关掉再接管（见 install）。
+const CACHE_NAME = 'word-learning-v4';
 const urlsToCache = [
   '/manifest.json',
   '/offline.html'
 ];
 
-// 安装 Service Worker
+// 安装 Service Worker。离线页没存下来（部署切换、弱网）就让这次安装失败：旧版本和它的缓存继续用，浏览器以后再试。
+// 以前失败也照样接管、删掉旧缓存，随后断网时连离线页都没有。
+// 装好了不抢着接管：接管会让所有开着的标签页刷新（见 src/lib/serviceWorker.ts），正在做的练习、正在填的表单就没了；
+// 页面本来就是网络优先，不接管看到的也是新版。只有还在用 v1（页面缓存优先，不换掉就一直是旧页面）的才立即接管
 self.addEventListener('install', (event) => {
   console.log('[Service Worker] 安装中...');
   event.waitUntil(
     caches.open(CACHE_NAME)
-      .then((cache) => {
-        console.log('[Service Worker] 缓存文件');
-        return cache.addAll(urlsToCache);
-      })
-      .catch((error) => {
-        console.error('[Service Worker] 缓存失败:', error);
-      })
+      .then((cache) => cache.addAll(urlsToCache))
+      .then(() => caches.has('word-learning-v1'))
+      .then((fromV1) => (fromV1 ? self.skipWaiting() : undefined))
   );
-  // 强制新的 Service Worker 立即激活
-  self.skipWaiting();
 });
 
-// 激活 Service Worker
+// 激活 Service Worker：删掉旧版本的缓存，再接管所有页面
 self.addEventListener('activate', (event) => {
   console.log('[Service Worker] 激活中...');
   event.waitUntil(
-    caches.keys().then((cacheNames) => {
-      return Promise.all(
-        cacheNames.map((cacheName) => {
-          if (cacheName !== CACHE_NAME) {
-            console.log('[Service Worker] 删除旧缓存:', cacheName);
-            return caches.delete(cacheName);
-          }
+    caches.keys()
+      .then((cacheNames) => Promise.all(
+        cacheNames.filter((cacheName) => cacheName !== CACHE_NAME).map((cacheName) => {
+          console.log('[Service Worker] 删除旧缓存:', cacheName);
+          return caches.delete(cacheName);
         })
-      );
-    })
+      ))
+      .then(() => self.clients.claim())
   );
-  // 立即控制所有页面
-  return self.clients.claim();
 });
 
 // 拦截请求
@@ -62,8 +56,8 @@ self.addEventListener('fetch', (event) => {
     return;
   }
 
-  // 文件名带内容哈希，内容变了文件名就变，可以安全地缓存优先
-  if (url.pathname.startsWith('/_next/static/')) {
+  // 文件名带内容哈希（字体也是），内容变了文件名就变，可以安全地缓存优先
+  if (url.pathname.startsWith('/_next/static/') || (url.pathname.startsWith('/fonts/') && url.pathname.endsWith('.woff2'))) {
     event.respondWith(
       caches.match(request).then((cached) => cached || fetchAndCache(request))
     );
@@ -75,7 +69,13 @@ self.addEventListener('fetch', (event) => {
     fetchAndCache(request).catch(() =>
       caches.match(request).then((cached) => {
         if (cached) return cached;
-        if (request.mode === 'navigate') return caches.match('/offline.html');
+        if (request.mode === 'navigate') {
+          // 离线页万一不在（浏览器清过缓存），也给一句话，不留浏览器自己的错误页
+          return caches.match('/offline.html').then((page) => page || new Response(
+            '<!doctype html><meta name="viewport" content="width=device-width"><title>Offline</title><p>You’re offline. Check your connection and reload.</p>',
+            { status: 503, headers: { 'Content-Type': 'text/html; charset=utf-8' } }
+          ));
+        }
         return new Response('Network error', {
           status: 408,
           statusText: 'Network Error',

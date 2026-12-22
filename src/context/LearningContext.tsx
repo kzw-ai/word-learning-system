@@ -1,5 +1,6 @@
 import React, { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
+import { PrimaryButton, SecondaryButton } from '@/components/app/PillButton';
 import Router from 'next/router';
 import {
   fetchUsers,
@@ -901,57 +902,37 @@ export const LearningProvider: React.FC<React.PropsWithChildren<{}>> = ({ childr
           aria-describedby="identity-change-body"
           ref={overlayRef}
           // 能纵向滚动、白框 my-auto：空间够时居中，横屏或放大字号放不下时从顶上开始、能滚到按钮
-          className="fixed inset-0 z-[1000] flex flex-col items-center overflow-y-auto bg-slate-900/40 px-4 pt-[max(1rem,env(safe-area-inset-top))] pb-[max(1rem,env(safe-area-inset-bottom))]"
+          className="fixed inset-0 z-[1000] flex flex-col items-center overflow-y-auto bg-ios-label/45 px-6 pt-[max(1rem,env(safe-area-inset-top))] pb-[max(1rem,env(safe-area-inset-bottom))]"
         >
           {identityChange ? (
-            <div className="my-auto w-full max-w-[360px] shrink-0 rounded-2xl bg-white p-5 shadow-xl space-y-3 text-center">
-              <h2 id="identity-change-title" className="text-lg font-bold text-slate-900">
+            <div className="my-auto w-full max-w-[400px] shrink-0 rounded-[22px] bg-ios-surface p-6 flex flex-col gap-3">
+              <h2 id="identity-change-title" className="text-[17px] desk:text-xl font-semibold leading-snug text-ios-label">
                 {identityChange.signedIn
                   ? identityChange.username
                     ? <>Signed in as <span className="break-all">{identityChange.username}</span> in another tab</>
                     : 'Signed in to another account in another tab'
                   : 'Signed out in another tab'}
               </h2>
-              <p id="identity-change-body" className="text-sm text-slate-600">
+              <p id="identity-change-body" className="text-[15px] desk:text-base leading-snug text-ios-secondary">
                 {identityChange.signedIn
                   ? 'Reload this page to continue with that account.'
                   : 'Reload this page to continue as a guest.'}
               </p>
-              <button
-                ref={reloadButtonRef}
-                type="button"
-                onClick={() => window.location.reload()}
-                className="w-full h-11 rounded-xl text-white font-bold text-sm bg-gradient-to-r from-indigo-600 to-violet-600 hover:from-indigo-500 hover:to-violet-500"
-              >
-                Reload page
-              </button>
+              <PrimaryButton ref={reloadButtonRef} className="mt-2" onClick={() => window.location.reload()}>Reload page</PrimaryButton>
             </div>
           ) : (
-            <div className="my-auto w-full max-w-[360px] shrink-0 rounded-2xl bg-white p-5 shadow-xl space-y-3 text-center">
-              <h2 id="identity-change-title" className="text-lg font-bold text-slate-900">
+            <div className="my-auto w-full max-w-[400px] shrink-0 rounded-[22px] bg-ios-surface p-6 flex flex-col gap-3">
+              <h2 id="identity-change-title" className="text-[17px] desk:text-xl font-semibold leading-snug text-ios-label">
                 Your sign-in has expired
               </h2>
-              <p id="identity-change-body" className="text-sm text-slate-600">
+              <p id="identity-change-body" className="text-[15px] desk:text-base leading-snug text-ios-secondary">
                 Sign in again to keep saving your progress to your account. Either way, anything on this page that
                 hasn’t been saved yet will be lost.
               </p>
-              <button
-                ref={reloadButtonRef}
-                type="button"
-                disabled={signingInAgain}
-                onClick={signInAgain}
-                className="w-full h-11 rounded-xl text-white font-bold text-sm bg-gradient-to-r from-indigo-600 to-violet-600 hover:from-indigo-500 hover:to-violet-500"
-              >
-                Sign in again
-              </button>
-              <button
-                type="button"
-                disabled={signingInAgain}
-                onClick={continueAsGuest}
-                className="w-full h-11 rounded-xl border border-slate-200 bg-white text-slate-700 font-semibold text-sm hover:bg-slate-50"
-              >
-                Continue as a guest
-              </button>
+              <div className="mt-2 flex flex-col gap-2">
+                <PrimaryButton ref={reloadButtonRef} disabled={signingInAgain} onClick={signInAgain}>Sign in again</PrimaryButton>
+                <SecondaryButton onCard disabled={signingInAgain} onClick={continueAsGuest}>Continue as a guest</SecondaryButton>
+              </div>
             </div>
           )}
         </div>,

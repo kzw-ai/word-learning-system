@@ -24,7 +24,7 @@ export const moduleLabelMap: Record<string, string> = {
   entrance: 'Self-check',
   character: 'Characters',
   word: 'Word',
-  collocation: 'Collocations',
+  collocation: 'Phrases',
   sentence: 'Sentences',
   exercise: 'Practice',
   dashboard: 'Dashboard'

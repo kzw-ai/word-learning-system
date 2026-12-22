@@ -1,4 +1,4 @@
-"""版面检查：在一台手机上走一遍学习者会看到的页面和主要状态（新手引导、答错、打字和键盘、Recap 展开、
+"""版面检查：在一台手机上走一遍学习者会看到的页面和主要状态（新手引导、答错、打字和键盘、做完一个词的小结、
 第二个词的汉字页、登录注册……），每一步截图，并自动量出常见的版面问题。量不出「好不好看」，截图要人看。
 
   python3 tests/mobile/audit.py ios <模拟器 UDID> <名字>
@@ -21,10 +21,11 @@ OUT = Path(os.environ.get('MOBILE_OUT', ROOT / '.review' / 'layout'))
 
 # 每一步量的东西：横向溢出、文字超出屏幕、字号 < 14px、点按目标 < 36px、被截断的文字、
 # 被别的元素盖住的文字（取文字中心点上最上层的元素）、各滚动区域还藏着多少内容
+# 1 像素见方的是只给读屏器的文字（sr-only），不量
 MEASURE_JS = r"""() => {
   const vw = innerWidth, vh = innerHeight;
   const shown = e => { const cs = getComputedStyle(e), r = e.getBoundingClientRect();
-    return cs.display !== 'none' && cs.visibility !== 'hidden' && +cs.opacity > 0.05 && r.width > 0 && r.height > 0; };
+    return cs.display !== 'none' && cs.visibility !== 'hidden' && +cs.opacity > 0.05 && r.width > 1 && r.height > 1; };
   const onScreen = r => r.bottom > 0 && r.top < vh && r.right > 0 && r.left < vw;
   const label = e => (e.innerText || e.getAttribute('aria-label') || e.getAttribute('placeholder') || e.tagName)
     .replace(/\s+/g, ' ').trim().slice(0, 40);
@@ -57,7 +58,7 @@ MEASURE_JS = r"""() => {
 AESTHETIC_JS = r"""() => {
   const vw = innerWidth, vh = innerHeight;
   const shown = e => { const cs = getComputedStyle(e), r = e.getBoundingClientRect();
-    return cs.display !== 'none' && cs.visibility !== 'hidden' && +cs.opacity > 0.05 && r.width > 0 && r.height > 0; };
+    return cs.display !== 'none' && cs.visibility !== 'hidden' && +cs.opacity > 0.05 && r.width > 1 && r.height > 1; };
   const onScreen = r => r.bottom > 0 && r.top < vh && r.right > 0 && r.left < vw;
   const label = e => (e.innerText || e.getAttribute('aria-label') || e.tagName).replace(/\s+/g, ' ').trim().slice(0, 30);
   const ownText = e => [...e.childNodes].some(n => n.nodeType === 3 && n.textContent.trim());
@@ -167,14 +168,12 @@ class Audit(Walk):
 
     def wrong_option(self, right):
         """页面上还能点的（没被划掉的）选项里，挑一个错的"""
-        return self.d.eval("""(right) => [...document.querySelectorAll('button')].filter(b => !b.disabled)
-          .map(b => b.querySelectorAll('span span'))
-          .filter(s => s.length >= 2 && /^[A-Z]\\.$/.test(s[0].textContent.trim())).map(s => s[1].textContent.trim())
-          .find(t => t !== right)""", right)
+        return self.d.eval("""(right) => [...document.querySelectorAll('button[aria-pressed]')].filter(b => !b.disabled)
+          .map(b => b.getAttribute('aria-label').replace(/^[A-Z]\\. /, '')).find(t => t !== right)""", right)
 
     def answer(self, text):
-        self.tap('text', r'^(\w\. )?' + re.escape(text) + '$', 0.8)
-        self.tap('text', r'^CHECK$', 1.8)
+        self.tap('text', '^' + re.escape(text) + '$', 0.8)
+        self.tap('text', r'^Check$', 1.8)
 
     def first_word(self):
         d = self.d
@@ -186,15 +185,13 @@ class Audit(Walk):
         self.tap('text', r'^I know what it means, but not which words go with it\.$', 0.8)
         self.capture('04-self-check', '自评页，选中一项')
         self.tap('text', r'^I have never seen this word\.$', 0.8)
-        self.tap('text', r'^CONTINUE$', 3)
+        self.tap('text', r'^Continue$', 3)
         self.capture('05-first-step', '自评选「没见过」后的第一步（单字词是词语页）')
         self.swipe('left')
         self.capture('06-collocations', '搭配页')
         while self.path() != '/sentence-learning':
             self.swipe('left')
         self.capture('07-sentences', '例句页')
-        self.tap('text', r'^Recap:', 1.2)
-        self.capture('07b-sentences-recap', '例句页，展开 Recap')
         self.swipe('left')
         time.sleep(1)
 
@@ -207,7 +204,7 @@ class Audit(Walk):
             if q['type'] == 'fill_word':
                 self.capture('10-fill-handwriting', '填字题，手写')
                 self.tap('text', r'^Type instead$', 1)
-                self.tap('css', 'input[placeholder="Type here"]', 1.5)
+                self.tap('css', 'input[data-fill-input]', 1.5)
                 self.capture('11-fill-typing-keyboard', '填字题改打字，点输入框（安卓弹键盘；iOS 模拟器默认接硬件键盘，不弹）')
                 # 只为截「答错」的样子：直接在页面里填值并发出 React 认的 input 事件（打字本身由 e2e 旅程测试覆盖；
                 # 各平台的打字通道在模拟器上不稳：iOS WebDriver 发字不生效，安卓输入法首次会弹手写笔教程）
@@ -216,7 +213,7 @@ class Audit(Walk):
                   el.dispatchEvent(new Event('input', {bubbles: true})); }""", 'x')
                 d.eval(BLUR_JS)
                 time.sleep(0.8)
-                self.tap('text', r'^CHECK$', 1.8)
+                self.tap('text', r'^Check$', 1.8)
                 self.capture('12-fill-wrong', '填字题答错')
             elif i == 0:
                 self.capture('08-question', f'选择题（{q["type"]}）')
@@ -233,7 +230,7 @@ class Audit(Walk):
                 if not shown_right:
                     self.capture('09b-choice-right', '选择题答对')
                     shown_right = True
-            self.tap('text', r'^CONTINUE$', 2.5)
+            self.tap('text', r'^Continue$', 2.5)
         # 第一次答错的题在一轮最后再考一次（Once more）：答对
         fill = next((q['correctAnswer'] for q in questions if q['type'] == 'fill_word'), None)
         for k in range(len(questions)):
@@ -246,14 +243,14 @@ class Audit(Walk):
                   Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value').set.call(el, v);
                   el.dispatchEvent(new Event('input', {bubbles: true})); }""", fill)
                 d.eval(BLUR_JS)
-                self.tap('text', r'^CHECK$', 1.8)
+                self.tap('text', r'^Check$', 1.8)
             else:
                 right = next(q['correctAnswer'] for q in questions if q['type'] != 'fill_word'
                              and q['correctAnswer'] in self.body() and q['question'][:6] in self.body())
                 self.answer(right)
-            self.tap('text', r'^CONTINUE$', 2.5)
+            self.tap('text', r'^Continue$', 2.5)
         time.sleep(1.5)
-        self.capture('13-after-word', '一个词的练习做完之后')
+        self.capture('13-after-word', '做完一个词的小结（有易混淆词时是辨析页）')
 
     def second_word(self):
         d = self.d
@@ -262,15 +259,13 @@ class Audit(Walk):
         self.capture('14-dashboard-after-one', '学完一个词后的看板')
         self.tap('text', r'^Start now$', 2.5)
         self.tap('text', r'^I have never seen this word\.$', 0.8)
-        self.tap('text', r'^CONTINUE$', 3)
+        self.tap('text', r'^Continue$', 3)
         self.capture('15-word2-first-step', '第二个词，自评「没见过」后的第一步（多字词是汉字页）')
-        self.tap('text', r'^Recap:', 1.2) if self.d.eval(
-            "() => [...document.querySelectorAll('summary')].some(s => s.textContent.startsWith('Recap'))") else None
 
     def other_pages(self):
         d = self.d
         for step, path, note in [('16-today-review', '/today-review', '今日复习'), ('17-learning-stats', '/learning-stats', '学习统计'),
-                                 ('18-login', '/login', '登录'), ('19-register', '/register', '注册')]:
+                                 ('18-login', '/login', '登录'), ('19-register', '/register', '注册'), ('20-confusable', '/confusable-words', '辨析')]:
             d.goto(path)
             time.sleep(2.5)
             self.capture(step, note)

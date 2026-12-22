@@ -1,43 +1,52 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { useRouter } from 'next/router';
-import { Button } from "@/components/ui/button";
-import { AlertCircle } from 'lucide-react';
-import { RadioGroup, RadioGroupItem } from "@/components/ui/radio-group";
-import { Label } from "@/components/ui/label";
 import { useComprehensiveTracking } from '@/hooks/useTimeTracking';
 import { fetchWordExercises } from '@/src/lib/apiClient';
-import { authenticatedGet } from '@/src/lib/authClient';
+import { authenticatedFetch, authenticatedGet } from '@/src/lib/authClient';
 import type { ExerciseQuestionPayload } from '@/src/lib/types';
 import { useLearningContext } from '@/src/context/LearningContext';
-import { afterWordRoute, todayReviewKey, useFollowingAway, useLearningSession, useStudyingMark } from '@/src/context/LearningSessionContext';
-import { isSingleCharacter, useLearningNavigation, resolveModuleLabel } from '@/src/hooks/useLearningNavigation';
+import { afterWordRoute, todayReviewKey, useFollowingAway, useLearningSession, useStudyingMark, reviewedToday } from '@/src/context/LearningSessionContext';
 import { useWordData } from '@/hooks/useWordData';
 import AudioPlayer from '@/components/AudioPlayer';
-import StepProgress from '@/components/learning/StepProgress';
+import { Key, KeyHint } from '@/components/app/KeyHint';
+import Screen from '@/components/app/Screen';
+import NavBar, { NavButton, NavNote } from '@/components/app/NavBar';
+import { PrimaryButton, SecondaryButton } from '@/components/app/PillButton';
+import { DoneIcon, FlameIcon, NoticeLine, ResultIcon } from '@/components/app/icons';
+import { Card } from '@/components/app/Section';
 import NoWordNotice from '@/components/learning/NoWordNotice';
 import { useLeaveGuard } from '@/src/hooks/useLeaveGuard';
 import { pinyinLine } from '@/src/lib/pinyinLine';
-import { completeSentence, parseFillHint } from '@/src/lib/fillHint';
+import { formatHiddenReviewTime, formatReviewTime } from '@/src/lib/reviewTime';
+import { completeSentence, parseFillHint, showBlank } from '@/src/lib/fillHint';
+import { definitionLine } from '@/src/lib/definition';
 import { gradeHandwriting, loadCharacterData, type Stroke } from '@/src/lib/handwriting';
 import { activeNow } from '@/src/lib/activeClock';
 import type { ExerciseData } from '@/utils/timeTracker';
+import { useAnswerKeys } from '@/src/hooks/useAnswerKeys';
+import { useClickSettle } from '@/src/hooks/useClickSettle';
 import HandwritingPad, { HandwritingThumb } from '@/components/learning/HandwritingPad';
 import StrokeOrderAnimation from '@/components/learning/StrokeOrderAnimation';
 
+const isDesk = () => window.matchMedia('(min-width: 768px) and (min-height: 500px)').matches;
+const hasMouse = () => window.matchMedia('(hover: hover) and (pointer: fine)').matches;
 
-/** 收尾时作答没存上的提示。放在答对 / 答错的反馈卡里面：白底小框加警示图标，文字用正文色，免得被当成答题反馈的一部分 */
-function SaveErrorNotice({ message, className = '' }: { message: string; className?: string }) {
-  return (
-    <p role="alert" data-save-error="" className={`flex items-start gap-2 rounded-xl bg-white border border-slate-200 px-3 py-2.5 text-sm font-semibold text-slate-800 ${className}`}>
-      <AlertCircle size={18} className="shrink-0 mt-px text-rose-600" aria-hidden="true" />
-      <span>{message}</span>
-    </p>
-  );
-}
+/** 填字题用手写还是打字：学习者选过就按选的（记在本机）。没选过时手机、平板默认手写（论文 3.2 节），电脑上用鼠标不好写，默认打字 */
+const preferredFillMode = (): 'write' | 'type' => {
+  try {
+    const saved = localStorage.getItem('fill-input-mode');
+    if (saved === 'type' || saved === 'write') return saved;
+  } catch {
+    /* 读不了就按设备 */
+  }
+  return isDesk() && hasMouse() ? 'type' : 'write';
+};
 
 const LEAVE_UNSAVED_PROMPT = 'Some of your answers haven’t been saved yet. Leave anyway? They will be lost.';
 // 作答传不上之后多久内的新作答不逐题重试前面没存上的（见 lastRecordFailAtRef，同 App）
 const RECORD_RETRY_GAP_MS = 15_000;
+// 小结里的「下次复习」最多等多久：查得慢就不显示这一行，不让 Continue 一直转圈
+const NEXT_REVIEW_WAIT_MS = 3000;
 
 /** 一次作答的编号：重传沿用同一个，服务器据此认出重复，不多记一条 */
 const newAttemptId = (): string =>
@@ -47,6 +56,10 @@ const newAttemptId = (): string =>
 
 type ExerciseType = ExerciseQuestionPayload['type'];
 type ExerciseQuestion = ExerciseQuestionPayload;
+
+const HAS_HANZI = /[\u3400-\u9fff]/;
+/** 拉丁字母，带声调的也算（sheng、shēng） */
+const HAS_LATIN = /[a-z\u00c0-\u024f]/i;
 
 /**
  * 归一化作答后再比对：去首尾空白、全角转半角、英文统一小写。
@@ -69,6 +82,118 @@ const shuffled = <T,>(items: T[]): T[] => {
   return out;
 };
 
+/** 这一轮里的一道题。originIndex：在原来那几道题里排第几（从 0 起），最后再考的那次沿用，进度条按它找到自己那一段 */
+type RoundQuestion = ExerciseQuestion & { originIndex: number };
+
+/** 做完一个词的小结。owner：哪个人、哪个词的 */
+interface WordSummary {
+  owner: string;
+  firstTry: number;
+  total: number;
+  /** 这个词刚排好的下次复习时间；没查到时不显示 */
+  nextReviewAt: string | null;
+}
+
+/** 手写判错时说清楚差在哪（同 App）：笔画没写全、多写了，还是形状不对 */
+const describeHandwriting = ({ matched, expected, extra }: { matched: number; expected: number; extra: number }): string | null => {
+  if (matched < expected) return extra > 0 ? 'Check the stroke count and shape.' : `Matched ${matched} of ${expected} strokes.`;
+  return extra > 0 ? 'Looks like there are extra strokes.' : null;
+};
+
+/** 答题工具按钮（撤销、清空、换输入方式）：灰底小胶囊，换输入方式的用浅蓝 */
+const ToolButton = ({ tint = false, className = '', ...props }: React.ButtonHTMLAttributes<HTMLButtonElement> & { tint?: boolean }) => (
+  <button
+    type="button"
+    {...props}
+    className={`h-9 desk:h-10 px-4 rounded-full text-[15px] desk:text-base font-semibold whitespace-nowrap transition-colors focus:outline-none focus-visible:ring-2 focus-visible:ring-ios-tint ${tint
+      ? 'bg-ios-tint-bg text-ios-tint hover:text-ios-tint-pressed disabled:opacity-50' : 'bg-ios-fill text-ios-label hover:bg-ios-separator disabled:text-ios-tertiary disabled:hover:bg-ios-fill'} ${className}`}
+  />
+);
+
+/** 做完一个词的小结（同 App）：词、首次正确率、下次复习时间，往下学下一个词（复习时接着复习） */
+const PracticeSummary = ({ summary, word, pinyin, definition, audio, audioRef, primaryRef, reviewing, hiddenToday, exitLabel, onExit, onNextWord, onProgress, onContinueReview, onHome }: {
+  summary: WordSummary;
+  word: string;
+  pinyin?: string;
+  definition: string;
+  audio: React.ReactNode;
+  audioRef: React.RefObject<HTMLDivElement>;
+  primaryRef: React.RefObject<HTMLButtonElement>;
+  reviewing: boolean;
+  /** 记成今天复习过了：今天的复习列表里不再有它 */
+  hiddenToday: boolean;
+  exitLabel: string;
+  onExit: () => void;
+  onNextWord: () => void;
+  onProgress: () => void;
+  onContinueReview: () => void;
+  onHome: () => void;
+}) => {
+  // 换成小结以后 Continue 按钮没了：焦点交给小结，读屏器接着读这里；电脑上滚回顶部
+  const heroRef = useRef<HTMLDivElement>(null);
+  useEffect(() => {
+    heroRef.current?.focus({ preventScroll: true });
+    if (isDesk()) window.scrollTo(0, 0);
+  }, []);
+  const percent = summary.total > 0 ? Math.round((summary.firstTry / summary.total) * 100) : 100;
+  // 复习时答错的词又排在今天，但今天的复习列表不再出现复习过的词：下一次见到它是明天。
+  // 收尾拖过了午夜、没记成今天复习过的照实写（今天的列表里还有它）
+  const nextReview = !summary.nextReviewAt ? null
+    : hiddenToday ? formatHiddenReviewTime(summary.nextReviewAt) : formatReviewTime(summary.nextReviewAt);
+  // 小结换上来的主按钮和刚点的 Continue 在同一个位置
+  const settle = useClickSettle(true);
+  const rows = [
+    ['First-try accuracy', `${summary.firstTry} / ${summary.total} (${percent}%)`],
+    // 单独一行显示：句子里用的「on Dec 24 at 4:00 PM」「tomorrow」去掉 on、改成大写开头
+    ...(nextReview ? [['Next review', nextReview.replace(/^on /, '').replace(/^./, c => c.toUpperCase())]] : [])
+  ];
+
+  return (
+    <Screen
+      nav={<NavBar title="Complete" left={<NavButton direction="back" onClick={onExit} aria-label={exitLabel}>{reviewing ? 'Review' : 'Home'}</NavButton>} />}
+      footer={
+        <>
+          <div className="flex flex-col landscape:flex-row-reverse gap-2 landscape:gap-3">
+            <PrimaryButton ref={primaryRef} {...settle(reviewing ? onContinueReview : onNextWord)}>{reviewing ? 'Continue reviewing' : 'Next word'}</PrimaryButton>
+            <SecondaryButton {...settle(reviewing ? onHome : onProgress)}>{reviewing ? 'Back to home' : 'See my progress'}</SecondaryButton>
+          </div>
+          <KeyHint><Key>Enter</Key> {reviewing ? 'to continue' : 'for the next word'}, <Key>Space</Key> to listen</KeyHint>
+        </>
+      }
+    >
+      <main className="flex flex-col gap-4 short:gap-3" data-summary="">
+        <div
+          ref={heroRef}
+          tabIndex={-1}
+          className="bg-ios-surface rounded-[22px] desk:rounded-3xl px-5 py-6 short:py-4 desk:py-9 laptop:py-6 flex flex-col items-center gap-2 text-center outline-none animate-in fade-in zoom-in-95 duration-300 motion-reduce:animate-none"
+        >
+          {/* 横过来的手机上图标和标题并成一行，下面的正确率才露得出来 */}
+          <div className="flex flex-col short:landscape:flex-row desk:!flex-col items-center gap-2">
+            <DoneIcon size={44} />
+            <h2 className="text-[15px] desk:text-[17px] font-semibold text-ios-secondary">Word complete</h2>
+          </div>
+          <p className="font-hanzi text-5xl desk:text-[64px] leading-tight text-ios-label" lang="zh-CN">{word}</p>
+          <div className="flex items-center gap-2" ref={audioRef}>
+            {pinyin && <span className="text-xl desk:text-2xl font-medium text-ios-pinyin">{pinyin}</span>}
+            {audio}
+          </div>
+          {definition && <p className="text-[15px] desk:text-[17px] leading-snug text-ios-secondary text-balance line-clamp-2">{definition}</p>}
+        </div>
+        <Card>
+          <dl className="pl-4 desk:pl-5 text-base desk:text-lg">
+            {rows.map(([label, value]) => (
+              <div key={label} className="min-h-[52px] desk:min-h-[60px] laptop:min-h-[52px] py-2 pr-4 desk:pr-5 flex items-center justify-between gap-3 border-t border-ios-separator first:border-t-0">
+                <dt className="shrink-0 text-ios-secondary">{label}</dt>
+                <dd className="text-right text-balance font-semibold tabular-nums text-ios-label">{value}</dd>
+              </div>
+            ))}
+          </dl>
+        </Card>
+      </main>
+    </Screen>
+  );
+};
+
 const Exercise = () => {
   const router = useRouter();
   const isReviewMode = router.query.mode === 'review';
@@ -77,29 +202,24 @@ const Exercise = () => {
   const { session: learningSession, hydrated: sessionHydrated, restored: sessionRestored, serverStateLoaded, updateSession: updateLearningSession } = useLearningSession();
   // 学习位置恢复完还是空的：没有要学的词，不取题、不建会话，提示回首页选词（见 NoWordNotice）
   const noWord = sessionHydrated && sessionRestored && !learningSession.wordId;
-  const { previous, next, goTo } = useLearningNavigation('exercise');
-  const [exerciseQuestions, setExerciseQuestions] = useState<ExerciseQuestion[]>([]);
-  const [currentQuestion, setCurrentQuestion] = useState<ExerciseQuestion | null>(null);
+  const [exerciseQuestions, setExerciseQuestions] = useState<RoundQuestion[]>([]);
+  const [currentQuestion, setCurrentQuestion] = useState<RoundQuestion | null>(null);
   // 填字题括号里的拼音提示，单独说明（见 src/lib/fillHint.ts）
   const fillHint = currentQuestion?.type === 'fill_word' ? parseFillHint(currentQuestion.question) : null;
   const [selectedOption, setSelectedOption] = useState('');
   const [fillInAnswer, setFillInAnswer] = useState(''); // 填空题答案
-  // 填字题默认手写（论文 3.2 节）；也可以改用打字（电脑上用鼠标不好写），选择记在本机
   const [fillMode, setFillMode] = useState<'write' | 'type'>('write');
   const [handStrokes, setHandStrokes] = useState<Stroke[]>([]);
-  useEffect(() => {
-    try {
-      if (localStorage.getItem('fill-input-mode') === 'type') setFillMode('type');
-    } catch {
-      /* 读不了就用默认的手写 */
-    }
-  }, []);
-  // 填字题一出来就预先取答案字的笔画数据，点 CHECK 时不用等
+  useEffect(() => setFillMode(preferredFillMode()), []);
+  // 填字题一出来就预先取答案字的笔画数据，点 Check 时不用等
   useEffect(() => {
     if (currentQuestion?.type === 'fill_word') loadCharacterData(currentQuestion.correctAnswer).catch(() => undefined);
   }, [currentQuestion]);
   // 取不到答案字的笔画数据、没法判手写：这一页先改用打字并说明原因（不改记在本机的选择，下次照旧手写）
   const [writeUnavailable, setWriteUnavailable] = useState(false);
+  // 打字作答时没切中文输入法、按了回车（「sheng」）：还没打出字来，不算一次作答，说一声
+  const [needHanzi, setNeedHanzi] = useState(false);
+  useEffect(() => setNeedHanzi(false), [fillInAnswer, fillMode, currentQuestion]);
   const chooseFillMode = (mode: 'write' | 'type') => {
     setWriteUnavailable(false);
     setFillMode(mode);
@@ -111,20 +231,21 @@ const Exercise = () => {
   };
   const [showFeedback, setShowFeedback] = useState(false);
   const [isCorrect, setIsCorrect] = useState(false);
-  // 答完以后反馈区（含 CONTINUE）在小屏手机上可能排到屏幕外：只滚到刚好露出它，放得下就不滚，
-  // 免得把上面的题干推出屏幕（选择题答完只留选中的和正确的选项，填字题收起大手写格，大多不用滚）
+  // 答完以后反馈卡在小屏上可能排到屏幕外：只滚到刚好露出它，放得下就不滚，免得把上面的题干推出屏幕
   const feedbackRef = useRef<HTMLDivElement>(null);
-  // 矮屏（和 Tailwind 的 short 断点一致）：反馈卡里对照用的两个小方格缩小一号
-  const [compactScreen, setCompactScreen] = useState(false);
+  // 反馈卡里对照用的两个小方格：高屏的电脑上大一号（分界和 Tailwind 的 desk、laptop 断点一致）
+  const [compareSize, setCompareSize] = useState(88);
   useEffect(() => {
-    const query = window.matchMedia('(max-height: 700px)');
-    const update = () => setCompactScreen(query.matches);
+    const update = () => setCompareSize(isDesk() && window.innerHeight > 800 ? 112 : 88);
     update();
-    query.addEventListener('change', update);
-    return () => query.removeEventListener('change', update);
+    window.addEventListener('resize', update);
+    return () => window.removeEventListener('resize', update);
   }, []);
   useEffect(() => {
-    if (showFeedback) feedbackRef.current?.scrollIntoView({ block: 'nearest', behavior: 'smooth' });
+    if (!showFeedback) return;
+    feedbackRef.current?.scrollIntoView({ block: 'nearest', behavior: 'smooth' });
+    // 刚点的选项答完就禁用了，焦点留在禁用的按钮上时有的浏览器收不到按键（回车继续、空格听发音都没反应）：交给反馈卡
+    feedbackRef.current?.focus({ preventScroll: true });
   }, [showFeedback]);
   const [questionIndex, setQuestionIndex] = useState(0);
   // 换到下一题：收起这条说明，回到本机记住的方式（下一个字的笔画数据可能取得到）。
@@ -132,13 +253,7 @@ const Exercise = () => {
   useEffect(() => {
     if (!writeUnavailable) return;
     setWriteUnavailable(false);
-    let saved: 'write' | 'type' = 'write';
-    try {
-      if (localStorage.getItem('fill-input-mode') === 'type') saved = 'type';
-    } catch {
-      /* 读不了就用默认的手写 */
-    }
-    setFillMode(saved);
+    setFillMode(preferredFillMode());
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [currentQuestion, questionIndex]);
   // 答错再练：选择题第一次选错先不揭晓，划掉选错的项再选一次（eliminated）；填字题揭晓后可以照着再写一遍
@@ -146,8 +261,23 @@ const Exercise = () => {
   // 同一道题每交一次都记一条作答（attemptCount），复习日程只看第一次（后端 session_first_answers）
   const [baseCount, setBaseCount] = useState(0);
   const [eliminated, setEliminated] = useState<string[]>([]);
+  // 第一次选错的提示在选项下面，小屏上会被底部按钮挡住半行：滚到刚好露出它
+  const tryAgainRef = useRef<HTMLDivElement>(null);
+  useEffect(() => {
+    if (eliminated.length === 0 || showFeedback) return;
+    tryAgainRef.current?.scrollIntoView({ block: 'nearest', behavior: 'smooth' });
+    // 刚点的那一项划掉后就禁用了，焦点留在上面时有的浏览器收不到按键（同下面的反馈卡）
+    tryAgainRef.current?.focus({ preventScroll: true });
+  }, [eliminated, showFeedback]);
   const [copyMode, setCopyMode] = useState(false);
   const attemptsRef = useRef<Record<string, number>>({});
+  // 进度条每一段的结果（按 originIndex 存）：按第一次作答定对错，最后再考答对了改成对
+  const [results, setResults] = useState<(boolean | undefined)[]>([]);
+  // 每道题第一次作答的对错（按 originIndex 存），小结算首次正确率用：results 会被最后再考的结果改掉，不能用它
+  const firstTryRef = useRef<(boolean | undefined)[]>([]);
+  // 连着几道第一次就答对
+  const [streak, setStreak] = useState(0);
+  const [handwritingHint, setHandwritingHint] = useState<string | null>(null);
   // 作答逐条串行上报；没存上的（断网、服务器出错）记下来，做完最后一题时重传。
   // 记上身份和词：身份或词变了，就不能把这些作答发进新的会话
   const pendingRecordRef = useRef<Promise<void>>(Promise.resolve());
@@ -184,6 +314,8 @@ const Exercise = () => {
   const finishedOwnerRef = useRef<string | null>(null);
   // 同上，给界面用：这一轮收尾过了（会话已结束）、跳转却没成时，「再写一次」不能再点（见 handleCopyAgain）
   const [roundFinished, setRoundFinished] = useState(false);
+  // 做完以后的小结（没有带出辨析时）。身份或词变了就不是现在这个人、这个词的，不显示
+  const [summaryState, setSummary] = useState<WordSummary | null>(null);
   // 同理，这一轮的「进入辨析」也只记一次（跳转没成、再点 Continue 会再查一次）。单独记：第一次没查到、第二次查到时照样要记
   const confusableTrackedRef = useRef<string | null>(null);
   // 只看这个人、这个词的：换了词以后，上一个词没存上的作答已经发不出去，不该让新词的离开也弹提醒
@@ -206,23 +338,7 @@ const Exercise = () => {
   const advancingRef = useRef(false);
   const [finishing, setFinishing] = useState(false);
   const [saveError, setSaveError] = useState<string | null>(null);
-  // 收尾没存上：提示插在 Continue 上面，矮屏上会把 Continue 挤出屏幕，而提示正是让人点 Continue 重试。
-  // 往下滚到露出 Continue（连同它的 scroll-mb：停在底部安全区、Home 横条上方，反馈出现时底栏收起，滚动区一直到屏幕最底），
-  // 但最多滚到提示顶端贴住视野上沿：横屏加大字号时两个放不下，先保证看得到提示，Continue 就在它正下方
-  useEffect(() => {
-    if (!saveError) return;
-    const note = document.querySelector<HTMLElement>('[data-save-error]');
-    const cont = document.querySelector<HTMLElement>('[data-feedback-continue]');
-    const area = note?.closest<HTMLElement>('.overflow-y-auto');
-    if (!note || !cont || !area) return;
-    const view = area.getBoundingClientRect();
-    const margin = parseFloat(getComputedStyle(cont).scrollMarginBottom) || 0;
-    const toShowContinue = cont.getBoundingClientRect().bottom + margin - view.bottom;
-    const toKeepNote = note.getBoundingClientRect().top - view.top;
-    const delta = Math.min(Math.max(toShowContinue, 0), toKeepNote);
-    if (delta !== 0) area.scrollBy({ top: delta, behavior: 'smooth' });
-  }, [saveError]);
-  const repeatQueueRef = useRef<ExerciseQuestion[]>([]);
+  const repeatQueueRef = useRef<RoundQuestion[]>([]);
   const isRepeat = questionIndex >= baseCount && baseCount > 0;
   // 这一轮题开始的时刻：页面不卸载、换了词（学习位置换了）时，「做完了」的总用时从新一轮算起
   const roundStartRef = useRef(Date.now());
@@ -239,6 +355,7 @@ const Exercise = () => {
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
   ownerRef.current = { userId, wordId };
+  const summary = summaryState && summaryState.owner === ownerKey({ userId, wordId }) ? summaryState : null;
 
   // Need the full word data to render the detailed feedback (character breakdown, pinyin, etc)
   const { word } = useWordData({ initialWordId: wordId || null });
@@ -251,13 +368,13 @@ const Exercise = () => {
       ?? { sentence, pinyin: '', translation: '' };
   })();
   // 题目显示出来了：登记「正在学」：服务器位置重试才到、又是另一个词时，
-  // 不能把做到一半的练习换掉。切到后台久了也还算的：正在收尾、有作答没存上、这道题已经填了答案还没判（换词都会丢掉）
+  // 不能把做到一半的练习换掉。切到后台久了也还算的：停在小结、正在收尾、有作答没存上、这道题已经填了答案还没判（换词都会丢掉）
   // 正被带去别处（见 useFollowingAway）：CHECK 先不能点
   const followingAway = useFollowingAway(learningSession.wordId, 'exercise');
   const followingAwayRef = useRef(followingAway);
   followingAwayRef.current = followingAway;
   useStudyingMark(questionsReady ? wordId : null, () =>
-    finishingRef.current || hasUnsavedAnswers()
+    Boolean(summary) || finishingRef.current || hasUnsavedAnswers()
     || (!showFeedback && (selectedOption !== '' || fillInAnswer.trim() !== '' || handStrokes.length > 0)));
 
   const {
@@ -310,7 +427,7 @@ const Exercise = () => {
       const data = await fetchWordExercises(targetWordId, { limit: 5, options: 4 });
       // 已经离开练习页：不能再把学习位置写回「练习」
       if (requestId !== loadRequestRef.current || !mountedRef.current) return;
-      const normalizedQuestions: ExerciseQuestion[] = data.questions;
+      const normalizedQuestions: RoundQuestion[] = data.questions.map((question, originIndex) => ({ ...question, originIndex }));
 
       if (!normalizedQuestions.length) {
         throw new Error('No exercises came back for this word');
@@ -323,12 +440,17 @@ const Exercise = () => {
       setWordDefinition(data.definition ?? '');
       finishedOwnerRef.current = null;
       setRoundFinished(false);
+      setSummary(null);
       confusableTrackedRef.current = null;
       roundStartRef.current = Date.now();
       setExerciseQuestions(normalizedQuestions);
       setQuestionsOwner(owner);
       setBaseCount(normalizedQuestions.length);
       attemptsRef.current = {};
+      firstTryRef.current = [];
+      setResults([]);
+      setStreak(0);
+      setHandwritingHint(null);
       repeatQueueRef.current = [];
       advancingRef.current = false;
       lastAnswerDayRef.current = null;
@@ -361,7 +483,7 @@ const Exercise = () => {
       setExerciseQuestions([]);
       setCurrentQuestion(null);
       // 原始报错（状态码、超时）只记进事件，给学习者看的是能照着做的话
-      setError('Couldn’t load the exercises. Check your connection and tap Reload.');
+      setError('Couldn’t load the exercises. Check your connection and try again.');
     } finally {
       if (requestId === loadRequestRef.current) {
         setLoading(false);
@@ -370,11 +492,13 @@ const Exercise = () => {
   }, [trackEvent]);
 
   // 取到题以后记学习位置（练习这一步）。等服务器上的位置取到了再记：提前记会把本地旧位置的时间刷成现在，
-  // 另一台设备上的新进度随后到了会被丢掉。只记学习位置里的那个词
+  // 另一台设备上的新进度随后到了会被丢掉。只记学习位置里的那个词。
+  // 停在小结的不再补记：那时补记的时间是现在，会盖过这期间另一台设备上更新的进度（同 App）
+  const summarised = Boolean(summary);
   useEffect(() => {
-    if (!serverStateLoaded || !learningSession.wordId || learningSession.wordId !== wordId || !questionsReady) return;
+    if (summarised || !serverStateLoaded || !learningSession.wordId || learningSession.wordId !== wordId || !questionsReady) return;
     updateLearningSession({ wordId, word: wordLabel, module: 'exercise' });
-  }, [serverStateLoaded, learningSession.wordId, wordId, wordLabel, questionsReady, updateLearningSession]);
+  }, [summarised, serverStateLoaded, learningSession.wordId, wordId, wordLabel, questionsReady, updateLearningSession]);
 
   const desiredWordId = learningSession.wordId ?? null;
 
@@ -434,6 +558,9 @@ const Exercise = () => {
     setEliminated([]);
     setCopyMode(false);
     startTimer();
+    // 上一题的反馈长、滚下去过的话，新题从头看。电脑上是整页滚动，手机上是中间那一块滚
+    if (isDesk()) window.scrollTo(0, 0);
+    else document.querySelector('[data-screen-scroll]')?.scrollTo(0, 0);
 
     trackEvent('question_display', 'exercise', {
       questionId: nextQuestion.id,
@@ -449,6 +576,30 @@ const Exercise = () => {
   useEffect(() => {
     if (!showFeedback) advancingRef.current = false;
   }, [showFeedback, currentQuestion]);
+
+  // Check 和答完以后的 Continue、Write it again 在底栏同一个位置
+  const settle = useClickSettle(showFeedback);
+
+  // 快捷键（见 useAnswerKeys）：点的就是页面上的按钮，按钮不能点时按键也不起作用
+  const primaryButtonRef = useRef<HTMLButtonElement>(null);
+  const answerAudioRef = useRef<HTMLDivElement>(null);
+  // 正在重新取题时上一套题还在手上，但屏幕上没有：按键不能替它选答案
+  const choosing = !loading && questionsReady && Boolean(currentQuestion) && currentQuestion?.type !== 'fill_word' && !showFeedback;
+  useAnswerKeys({
+    optionCount: choosing ? currentQuestion?.options.length ?? 0 : 0,
+    onChoose: index => {
+      const option = currentQuestion?.options[index];
+      if (option && !eliminated.includes(option)) handleOptionChange(option);
+    },
+    primary: primaryButtonRef,
+    audio: answerAudioRef
+  });
+  // 用鼠标的电脑上打字作答：题目一出来光标就在框里，不用先点一下。触屏设备不这么做，会突然弹出键盘
+  const fillInputRef = useRef<HTMLInputElement>(null);
+  const typing = currentQuestion?.type === 'fill_word' && fillMode === 'type' && !showFeedback;
+  useEffect(() => {
+    if (typing && isDesk() && hasMouse()) fillInputRef.current?.focus({ preventScroll: true });
+  }, [typing, currentQuestion, questionIndex]);
 
   // 发音由 AudioPlayer 负责，这里只记录埋点
   const playAudio = (id: string) => {
@@ -492,6 +643,15 @@ const Exercise = () => {
     // 新词的 CHECK 不能被旧词卡住（旧词的结果回来时 stillHere() 不成立，会被丢掉）
     const key = ownerKey({ userId, wordId });
     if (gradingRef.current === key) return;
+    // 只打了拼音，或者汉字里还夹着拼音（「sheng生」）：不判分。当场全选，接着打的汉字直接换掉它。
+    // 要赶在判分禁用输入框之前：iPhone 上一禁用键盘就收起来，之后再聚焦也弹不出来
+    if (currentQuestion?.type === 'fill_word' && fillMode === 'type' && fillInAnswer.trim()
+      && HAS_HANZI.test(currentQuestion.correctAnswer) && (!HAS_HANZI.test(fillInAnswer) || HAS_LATIN.test(fillInAnswer))) {
+      setNeedHanzi(true);
+      fillInputRef.current?.focus({ preventScroll: true });
+      fillInputRef.current?.select();
+      return;
+    }
     gradingRef.current = key;
     setGradingKey(key);
     let submitted: { saved: Promise<void> } | undefined;
@@ -593,7 +753,10 @@ const Exercise = () => {
 
     const attemptCount = (attemptsRef.current[currentQuestion.id] ?? 0) + 1;
     attemptsRef.current[currentQuestion.id] = attemptCount;
-    if (attemptCount === 1) lastAnswerDayRef.current = answerDay;
+    if (attemptCount === 1) {
+      lastAnswerDayRef.current = answerDay;
+      firstTryRef.current[currentQuestion.originIndex] = correct;
+    }
     // 第一次就答错的题（再练、再选都不算）一轮最后再考一次；再考的题本身不再排队
     if (!correct && attemptCount === 1 && !isRepeat) {
       const repeat = currentQuestion.type === 'fill_word'
@@ -605,12 +768,32 @@ const Exercise = () => {
     const isChoice = currentQuestion.type !== 'fill_word';
     const canChooseAgain = isChoice && !correct && eliminated.length === 0
       && currentQuestion.options.length - 1 >= 2;
+    const segment = currentQuestion.originIndex;
     if (canChooseAgain) {
       setEliminated([selectedOption]);
       setSelectedOption('');
+      setStreak(0);
+      setResults(prev => {
+        if (prev[segment] !== undefined) return prev;
+        const marked = [...prev];
+        marked[segment] = false;
+        return marked;
+      });
       startTimer();
     } else {
       setIsCorrect(correct);
+      setHandwritingHint(handwriting && !correct ? describeHandwriting(handwriting) : null);
+      // 连对只算第一次就答对的：划掉一项后改选对的、再考一次答对的都不加也不清零，和进度条的颜色一致
+      setStreak(prev => (correct ? (attemptCount === 1 ? prev + 1 : prev) : 0));
+      setResults(prev => {
+        const marked = [...prev];
+        if (isRepeat) {
+          if (correct) marked[segment] = true;
+        } else if (marked[segment] === undefined) {
+          marked[segment] = correct;
+        }
+        return marked;
+      });
       setShowFeedback(true);
     }
 
@@ -755,6 +938,23 @@ const Exercise = () => {
     return true;
   };
 
+  /** 这个词刚排好的下次复习时间。查不到、等太久都算没有，不耽误看小结 */
+  const fetchNextReview = async (owner: { userId: string; wordId: number }): Promise<string | null> => {
+    const controller = new AbortController();
+    const timer = setTimeout(() => controller.abort(), NEXT_REVIEW_WAIT_MS);
+    try {
+      const response = await authenticatedFetch(`/api/analytics/user/${owner.userId}/progress`, { cache: 'no-store', signal: controller.signal });
+      const result = await response.json();
+      if (!response.ok || !result?.success || !Array.isArray(result.data)) return null;
+      const row = result.data.find((item: { wordId?: number; nextReview?: string | null }) => item.wordId === owner.wordId);
+      return (row?.nextReview as string | null | undefined) ?? null;
+    } catch {
+      return null;
+    } finally {
+      clearTimeout(timer);
+    }
+  };
+
   /** 收尾。返回是否已经跳转离开本页（没跳成、被取消都是 false，按钮要解开） */
   const finishWord = async (): Promise<boolean> => {
     // 先等在途的作答存完，再把没存上的逐条重传；仍有没存上的就停在这里，
@@ -767,7 +967,7 @@ const Exercise = () => {
     const flushed = await flushFailedRecords(owner);
     if (!alive()) return false;
     if (!flushed) {
-      setSaveError('Couldn’t save your answers. Check your connection and tap Continue to try again.');
+      setSaveError('Couldn’t save your answers. Check your connection and press Continue to try again.');
       return false;
     }
     // 这一轮的「做完了」只记一次：收尾以后跳转没成（被别的跳转取消）、再点 Continue 会再走一遍收尾
@@ -824,22 +1024,25 @@ const Exercise = () => {
       });
     }
 
-    // 等跳转的结果：没跳成（页面代码加载失败、被别的跳转取消）时按钮要解开，不能一直停在 SAVING
     if (confusablePairId) {
+      // 等跳转的结果：没跳成（页面代码加载失败、被别的跳转取消）时按钮要解开，不能一直转圈。
       // 以前做过这一对的辨析题、没全对才再带出：辨析页直接展开讲解
       return router.push(`/confusable-words?pair=${confusablePairId}&from=exercise${confusableAttempted ? '&revisit=1' : ''}`)
         .catch(() => false);
     }
 
-    // 复习模式先回复习列表：练习的 next 恒为 dashboard，不能交给它
-    if (learningSession.reviewMode) {
-      return router.push(afterWordRoute(learningSession)).catch(() => false);
-    }
-    if (next) return goTo(next.key);
-    return router.push(afterWordRoute(learningSession)).catch(() => false);
+    const nextReviewAt = await fetchNextReview(owner);
+    if (!alive()) return false;
+    setSummary({
+      owner: ownerKey(owner),
+      firstTry: firstTryRef.current.slice(0, baseCount).filter(Boolean).length,
+      total: baseCount,
+      nextReviewAt
+    });
+    return false;
   };
 
-  // 有作答没存上时离开（顶栏、步骤条、返回、关页面）：先问一句。留下来点 Continue 还能重传；
+  // 有作答没存上时离开（顶栏、返回、关页面）：先问一句。留下来点 Continue 还能重传；
   // 执意离开，这些作答就丢了，会话也按没做完结束（见下面追踪器配置里的 isComplete）
   useEffect(() => {
     mountedRef.current = true;
@@ -848,6 +1051,7 @@ const Exercise = () => {
     };
   }, []);
 
+  const leavingSummaryRef = useRef(false);
   const confirmLeave = useLeaveGuard({
     hasUnsaved: () => hasUnsavedAnswers(),
     prompt: LEAVE_UNSAVED_PROMPT,
@@ -858,515 +1062,418 @@ const Exercise = () => {
     onStay: reloading => {
       leavingRef.current = false;
       reloadingRef.current = reloading;
+      if (!reloading) leavingSummaryRef.current = false;
     }
   });
 
-  /**
-   * 顶栏、步骤条离开本页。先问再走：等到 routeChangeStart 再拦的话，router.push 会带着取消的错误拒绝，
-   * 收尾、按钮都得另外处理这个拒绝
-   */
-  const leaveTo = (targetKey: string) => {
-    if (confirmLeave()) goTo(targetKey);
+  // 左上角退出（同 App）：复习时回今天的复习列表，平时回首页。已经答过的题都已提交，照常算。
+  // 先问再走：等到 routeChangeStart 再拦的话，router.push 会带着取消的错误拒绝，收尾、按钮都得另外处理这个拒绝
+  const reviewing = Boolean(learningSession.reviewMode);
+  const exitLabel = reviewing ? 'Back to reviews' : 'Back to home';
+  const handleExit = () => {
+    trackButtonClick('leave-button', exitLabel);
+    if (confirmLeave()) router.push(reviewing ? afterWordRoute(learningSession) : '/');
+  };
+
+  // 从小结离开（同 App）：换掉这一条历史，之后按后退不会回到练习页、又从头练刚做完的词。只跳转，不改学习位置
+  // （停在小结期间别的设备可能已经学到别处），复习状态由首页自己收。跳转途中再点、再按回车不算，没跳成再解开。
+  // 目标页的代码没取到时 Next 改成整页跳转、同时告诉这里「没跳成」：页面马上就换，不解开（等太久没换由 onStay 解开）；
+  // 整页跳转会多一条历史，紧接着用 replace 跳同一个地址盖掉它（同自评页）
+  const leaveSummary = (path: string) => {
+    if (leavingSummaryRef.current) return;
+    leavingSummaryRef.current = true;
+    void router.replace(path).catch(() => false).then(ok => {
+      if (ok) return;
+      if (reloadingRef.current) window.location.replace(path);
+      else leavingSummaryRef.current = false;
+    });
   };
 
   const handleRetry = () => {
     // 正被带去别处（学习位置换了词、或被清空正回首页）：不取这一页的题
     if (followingAway || !desiredWordId) return;
-    trackButtonClick('retry-button', 'Reload');
+    trackButtonClick('retry-button', 'Try again');
     // 用会话里的目标词：加载失败时本地 wordId 没有更新，可能还是初始值 1
     loadExercises(desiredWordId, learningSession.word);
   };
 
-  const handleLeave = () => {
-    trackButtonClick('leave-button', 'Back to dashboard');
-    if (confirmLeave()) router.push(afterWordRoute(learningSession));
-  };
-
-  const getQuestionTypeTitle = (type: ExerciseType) => {
-    switch (type) {
+  const isFill = currentQuestion?.type === 'fill_word';
+  const isWriting = isFill && fillMode === 'write';
+  const instruction = (question: ExerciseQuestion) => {
+    switch (question.type) {
       case 'definition':
-        return 'Meaning';
+        return 'Choose the word that matches the meaning.';
       case 'collocation':
-        return 'Collocation';
+        return question.gloss ? 'Choose the word that makes this phrase.' : 'Choose the word that fits the blank.';
       case 'choose_word':
-        return 'Easily confused words';
-      case 'fill_word':
-        return 'Fill in the character';
+        return 'Choose the right word.';
       default:
-        return 'Practice';
+        // 缺的总是正在学（或正在复习）的这个词里的一个字（单字词就是这个词本身，多字词是最后一个字）
+        return `${isWriting ? 'Write' : 'Type'} the missing character of the word ${reviewing ? 'you’re reviewing' : 'you just learned'}.`;
     }
   };
 
   if (noWord) return <NoWordNotice />;
 
+  // 从今日复习进来的走会话里的 reviewMode（地址里不带 mode=review）
+  const title = isTestMode ? 'Test' : isReviewMode || reviewing ? 'Review' : 'Practice';
+  const back = <NavButton direction="back" onClick={handleExit} aria-label={exitLabel}>{reviewing ? 'Review' : 'Home'}</NavButton>;
+
   // 恢复还没完、这个身份还没开始取题（上一个身份的报错、题目还在）、或手上的题不是这个身份这个词的（身份或词刚变、
   // 新题还没回来的那一帧）：都先显示加载中，不让人答别的身份、别的词的题
   if (loading || !sessionRestored || questionsForRef.current !== userId || (exerciseQuestions.length > 0 && !questionsReady)) {
     return (
-      <div className="min-h-[100dvh] flex items-center justify-center bg-gray-50">
-        <div className="w-full max-w-[430px] h-[100dvh] modern-gradient-bg flex items-center justify-center">
-          <p className="text-base text-gray-600">Loading the exercises…</p>
-        </div>
-      </div>
+      <Screen nav={<NavBar title={title} left={back} />}>
+        <p className="mt-6 text-center text-[15px] desk:text-[17px] text-ios-secondary" role="status">Loading the exercises…</p>
+      </Screen>
     );
   }
 
-  if (error) {
+  if (error || !currentQuestion) {
     return (
-      <div className="min-h-[100dvh] flex items-center justify-center bg-gray-50">
-        <div className="w-full max-w-[430px] h-[100dvh] modern-gradient-bg flex flex-col items-center justify-center space-y-4 px-5 pt-[env(safe-area-inset-top)] pb-[env(safe-area-inset-bottom)] text-center">
-        <p className="text-red-600 flex items-start gap-2" role="alert"><AlertCircle size={20} className="shrink-0 mt-0.5" aria-hidden="true" /><span>{error}</span></p>
-        <div className="flex gap-3">
-          <Button onClick={handleRetry}>Reload</Button>
-          <Button variant="outline" onClick={handleLeave}>{learningSession.reviewMode ? 'Back to reviews' : 'Back to dashboard'}</Button>
+      <Screen nav={<NavBar title={title} left={back} />}>
+        <div className="mt-6 flex flex-col items-center gap-4">
+          {error
+            ? <NoticeLine role="alert" className="w-full max-w-xs">{error}</NoticeLine>
+            : <p className="text-[17px] text-ios-secondary">No exercises available</p>}
+          <SecondaryButton className="max-w-xs" onClick={handleRetry}>Try again</SecondaryButton>
         </div>
-        </div>
-      </div>
+      </Screen>
     );
   }
 
-  if (!currentQuestion) {
+  const definitionText = definitionLine(wordDefinition);
+
+  if (summary) {
     return (
-      <div className="min-h-[100dvh] flex items-center justify-center bg-gray-50">
-        <div className="w-full max-w-[430px] h-[100dvh] modern-gradient-bg flex flex-col items-center justify-center space-y-3 px-5 text-center">
-          <p className="text-base text-gray-600">No exercises available</p>
-          <div className="flex gap-3">
-            <Button onClick={handleRetry}>Try again</Button>
-            <Button variant="outline" onClick={handleLeave}>{learningSession.reviewMode ? 'Back to reviews' : 'Back to dashboard'}</Button>
-          </div>
-        </div>
-      </div>
+      <PracticeSummary
+        summary={summary}
+        word={wordLabel}
+        pinyin={word?.pinyin}
+        definition={definitionText}
+        audio={<AudioPlayer text={wordLabel} audioUrl={word?.audio || undefined} language="zh-CN" onPlay={() => trackAudioPlay(wordLabel, 'summary-audio')} />}
+        audioRef={answerAudioRef}
+        primaryRef={primaryButtonRef}
+        reviewing={reviewing}
+        hiddenToday={reviewing && reviewedToday(learningSession).includes(wordId)}
+        exitLabel={exitLabel}
+        onExit={() => {
+          trackButtonClick('leave-button', exitLabel);
+          leaveSummary(reviewing ? afterWordRoute(learningSession) : '/');
+        }}
+        onNextWord={() => leaveSummary('/word-learning-entrance')}
+        onProgress={() => leaveSummary('/learning-dashboard')}
+        onContinueReview={() => leaveSummary('/today-review')}
+        onHome={() => leaveSummary('/')}
+      />
     );
   }
+
+  const retried = (attemptsRef.current[currentQuestion.id] ?? 1) > 1;
+  // 填字题答完给出的整句：正好是这个词的例句就用例句的录音，不是就用浏览器朗读
+  const filledSentence = fillHint ? completeSentence(fillHint.stem, currentQuestion.correctAnswer) : '';
+  const filledAudio = word?.examples?.find(example => example.sentence.replace(/\s+/g, '') === filledSentence.replace(/\s+/g, ''))?.audio;
+  // 填字题答错：先照着再写一遍，也可以直接往下
+  const copyFirst = isFill && showFeedback && !isCorrect;
+  // 回车点哪个：平时先再写一遍。收尾没存上（提示写着点 Continue 重试）、已经收尾只是没跳成（不能再写）时是 Continue
+  const enterContinues = !copyFirst || roundFinished || Boolean(saveError);
+  const canHear = isFill ? Boolean(filledSentence) : /[\u4e00-\u9fa5]/.test(currentQuestion.correctAnswer);
 
   return (
-    <div className="flex items-center justify-center min-h-[100dvh] bg-gray-50">
-      <div className="w-full max-w-[430px] h-[100dvh] overflow-hidden modern-gradient-bg relative">
-        {/* Content */}
-        <div className="h-full pt-[calc(env(safe-area-inset-top)+1rem)] short:pt-[calc(env(safe-area-inset-top)+0.75rem)] flex flex-col relative z-20">
-          <div className="px-5 mb-3 short:mb-1">
-            <div className="flex justify-between items-center">
-              <Button
-                variant="ghost"
-                size="sm"
-                disabled={!previous}
-                className="h-9 px-3 rounded-xl bg-white/80 hover:bg-white border border-slate-200/70 shadow-sm text-indigo-700 text-sm font-semibold"
-                onClick={() => {
-                  if (!previous) return;
-                  trackEvent('nav_previous', 'navigation', { targetModule: previous.key });
-                  leaveTo(previous.key);
-                }}
+    <Screen
+      nav={
+        <>
+          <NavBar
+            title={title}
+            left={back}
+            right={isRepeat ? (
+              // 一轮最后再考的题：不接着原来的题号往上数，单独标出来
+              <span
+                className="mr-2 desk:mr-0 px-2.5 py-1 rounded-full bg-ios-fill text-sm desk:text-base font-semibold text-ios-label tabular-nums whitespace-nowrap"
+                aria-label={`Once more: ${questionIndex - baseCount + 1} of ${exerciseQuestions.length - baseCount}`}
               >
-                ← {previous ? previous.label : 'Back'}
-              </Button>
-              <h1 className="text-xl font-extrabold text-slate-900 tracking-tight pt-1 leading-none">
-                {/* 从今日复习进来的走会话里的 reviewMode（地址里不带 mode=review），和右边的 Reviews 按钮一致 */}
-                {isTestMode ? 'Test' : (isReviewMode || learningSession.reviewMode ? 'Review' : 'Practice')}
-              </h1>
-              <Button
-                variant="ghost"
-                size="sm"
-                disabled={!next && !learningSession.reviewMode}
-                className="h-9 px-3 rounded-xl bg-white/80 hover:bg-white border border-slate-200/70 shadow-sm text-indigo-700 text-sm font-semibold"
-                onClick={() => {
-                  // 复习模式下这个出口回复习列表，否则会绕过剩下的到期词
-                  if (learningSession.reviewMode) {
-                    trackEvent('nav_next', 'navigation', { targetModule: 'today-review' });
-                    if (confirmLeave()) router.push(afterWordRoute(learningSession));
-                    return;
-                  }
-                  if (!next) return;
-                  trackEvent('nav_next', 'navigation', { targetModule: next.key });
-                  leaveTo(next.key);
-                }}
-              >
-                {learningSession.reviewMode ? 'Reviews' : (next ? next.label : 'Finish')} →
-              </Button>
-            </div>
-            <div className="mt-3">
-              <StepProgress
-                current="exercise"
-                entry={learningSession.entryModule}
-                skipCharacter={isSingleCharacter(word)}
-                ready={Boolean(word)}
-                // 练习中点回学习页：这一节练习照常算（做了几道算几道）
-                onSelect={key => {
-                  trackButtonClick('step-progress', key);
-                  trackEvent('module_navigate', 'exercise', { direction: 'step', to: key });
-                  leaveTo(key);
-                }}
-              />
-            </div>
+                Once more · {questionIndex - baseCount + 1}/{exerciseQuestions.length - baseCount}
+              </span>
+            ) : (
+              <NavNote label={`Question ${questionIndex + 1} of ${baseCount}`}>{questionIndex + 1} of {baseCount}</NavNote>
+            )}
+          />
+          {/* 一题一段：答对绿、答错琥珀，正在做的那段是黑的；最后再考时那一段加粗，答对了变绿 */}
+          <div className="flex items-center gap-1 desk:gap-1.5 h-1.5 px-5 my-1 desk:mt-3 laptop:mt-1" aria-hidden="true" data-round-progress="">
+            {Array.from({ length: baseCount }, (_, i) => {
+              const active = i === currentQuestion.originIndex;
+              const color = results[i] === true ? 'bg-ios-green-bar' : results[i] === false ? 'bg-ios-amber-bar' : active ? 'bg-ios-label' : 'bg-ios-fill';
+              return <span key={i} className={`flex-1 rounded-full transition-colors ${isRepeat && active && results[i] === false ? 'h-[5px] desk:h-1.5' : 'h-[3px] desk:h-1'} ${color}`} />;
+            })}
           </div>
-          
-          <div className="flex-1 min-h-0 px-5 overflow-y-auto custom-scrollbar scroll-fade relative z-20">
-                <div className="space-y-3">
-                  
-                {/* 题目卡：上面一行小字是题型说明和题号，题干放大，拼音提示跟在题干下面 */}
-                <div className="glass-panel rounded-2xl p-4 short:p-3">
-                  <div className="flex items-start justify-between gap-3 mb-1.5">
-                    <h2 className="text-sm font-semibold text-indigo-700 leading-snug">
-                      {currentQuestion.type === 'definition' ?
-                        'Choose the word that matches the meaning.' :
-                        currentQuestion.type === 'collocation' ?
-                          (currentQuestion.gloss ? 'Choose the word that makes this phrase.' : 'Choose the word that fits the blank.') :
-                        currentQuestion.type === 'choose_word' ? 'Choose the right word.' :
-                        // 缺的总是刚学的这个词里的一个字（单字词就是这个词本身，多字词是最后一个字）
-                        `${fillMode === 'write' ? 'Write' : 'Type'} the missing character of the word you just learned.`
-                      }
-                    </h2>
-                    {isRepeat ? (
-                      // 一轮最后再考的题：不接着原来的题号往上数，单独标出来
-                      <span className="text-sm font-semibold text-amber-800 bg-amber-50 border border-amber-200 rounded-full px-2 shrink-0 tabular-nums"
-                        aria-label={`Once more: ${questionIndex - baseCount + 1} of ${exerciseQuestions.length - baseCount}`}>
-                        Once more · {questionIndex - baseCount + 1}/{exerciseQuestions.length - baseCount}
-                      </span>
-                    ) : (
-                      <span className="text-sm font-semibold text-slate-500 shrink-0 tabular-nums" aria-label={`Question ${questionIndex + 1} of ${baseCount}`}>
-                        {questionIndex + 1} / {baseCount}
-                      </span>
-                    )}
-                  </div>
-                  <div className="flex gap-2 items-center">
-                    {/* 释义题的题干是英文释义，学习者自己读；不给朗读（以前用浏览器朗读，iPhone 静音时不出声，对学中文也帮助不大） */}
-                    <p className="text-lg short:text-base font-bold text-slate-900 leading-snug">{fillHint ? fillHint.stem : currentQuestion.question}</p>
-                  </div>
-                  {/* 搭配的英文意思：「知道 ( )」后面几乎什么词都能接上，按意思选才只有一个答案 */}
-                  {currentQuestion.type === 'collocation' && currentQuestion.gloss && (
-                    <p className="mt-1 text-sm text-slate-600" lang="en">{currentQuestion.gloss}</p>
-                  )}
-                  {/* 括号里的字母是答案那个字的拼音提示（还能填别的字时才给），单独说明，学习者才看得懂 */}
-                  {fillHint?.hint && (
-                    <p className="mt-1.5 text-sm text-slate-600">
-                      Hint: the pinyin {fillHint.initialOnly ? 'starts with' : 'is'}{' '}
-                      <span className="font-semibold text-indigo-700">“{fillHint.hint}”</span>
-                    </p>
-                  )}
-                  {/* 照着再写：答案字放在这里对照（反馈卡已收起） */}
-                  {copyMode && currentQuestion.type === 'fill_word' && !showFeedback && (
-                    <p className="mt-2 flex items-center gap-3 text-sm font-semibold text-slate-700">
-                      {fillMode === 'write' ? 'Copy this character:' : 'Type this character:'}
-                      <span className="text-4xl font-bold text-slate-900 leading-none" lang="zh-CN">{currentQuestion.correctAnswer}</span>
-                    </p>
-                  )}
-                </div>
-
-                {/* Option / Input Area */}
-                {currentQuestion.type === 'fill_word' && fillMode === 'write' ? (
-                  // 答完以后收起大手写格：写的字缩小放进反馈卡，和标准写法并排
-                  !showFeedback && (
-                  <div className="flex flex-col items-center gap-2">
-                    <HandwritingPad
-                      strokes={handStrokes}
-                      onChange={setHandStrokes}
-                      disabled={showFeedback || grading}
-                      result={showFeedback ? (isCorrect ? 'correct' : 'wrong') : null}
-                    />
-                    {!showFeedback && (
-                      <div className="flex gap-2">
-                        <Button variant="ghost" className="h-9 px-3.5 rounded-xl bg-white border border-slate-200 shadow-sm text-sm font-medium text-slate-700 hover:bg-slate-50 disabled:opacity-40" disabled={grading || handStrokes.length === 0}
-                          onClick={() => setHandStrokes(handStrokes.slice(0, -1))}>
-                          Undo
-                        </Button>
-                        <Button variant="ghost" className="h-9 px-3.5 rounded-xl bg-white border border-slate-200 shadow-sm text-sm font-medium text-slate-700 hover:bg-slate-50 disabled:opacity-40" disabled={grading || handStrokes.length === 0}
-                          onClick={() => setHandStrokes([])}>
-                          Clear
-                        </Button>
-                        <Button variant="ghost" className="h-9 px-3.5 rounded-xl bg-indigo-50 border border-indigo-100 text-sm font-semibold text-indigo-700 hover:bg-indigo-100 disabled:opacity-40" disabled={grading} onClick={() => chooseFillMode('type')}>
-                          Type instead
-                        </Button>
-                      </div>
-                    )}
-                  </div>
-                  )
-                ) : currentQuestion.type === 'fill_word' ? (
-                  // 答完以后收起输入框：打的字放进反馈卡，和标准写法并排（同手写）
-                  !showFeedback && (
-                  <div className="flex flex-col items-center gap-2">
-                    {/* 打字作答：可用系统输入法（拼音或手写输入） */}
-                    <div className="relative w-full max-w-[260px]">
-                      <input
-                        type="text"
-                        value={fillInAnswer}
-                        onChange={(e) => setFillInAnswer(e.target.value)}
-                        onKeyDown={(e) => {
-                          // 拼音输入法用回车确认候选词时不算提交（Safari 上这次回车 isComposing 为真，或 keyCode 是 229）
-                          if (e.nativeEvent.isComposing || e.keyCode === 229) return;
-                          if (e.key === 'Enter' && fillInAnswer.trim() && !showFeedback && !grading) handleSubmit();
-                        }}
-                        disabled={showFeedback || grading}
-                        autoComplete="off"
-                        enterKeyHint="go"
-                        aria-label="Type the missing character"
-                        placeholder="Type here"
-                        data-fill-input
-                        className={`w-full h-16 p-3 text-center text-3xl font-bold rounded-2xl border-2 outline-none transition-colors placeholder:text-base placeholder:font-normal placeholder:text-gray-400 ${
-                          showFeedback
-                            ? isCorrect ? 'border-emerald-600 bg-emerald-50 text-emerald-800' : 'border-red-500 bg-red-50 text-red-800'
-                            : 'border-indigo-200 bg-white/80 text-gray-900 focus:border-indigo-500'
-                        }`}
-                      />
-                      {showFeedback && (
-                        <span className={`absolute top-1/2 -translate-y-1/2 right-4 text-xl font-bold ${isCorrect ? 'text-emerald-700' : 'text-red-700'}`} aria-hidden="true">
-                          {isCorrect ? '✓' : '✗'}
-                        </span>
-                      )}
-                    </div>
-                    {!showFeedback && writeUnavailable && (
-                      <p className="text-sm text-rose-700 text-center" role="alert">Couldn’t check handwriting right now. Type the character instead.</p>
-                    )}
-                    {!showFeedback && (
-                      <Button variant="ghost" className="h-9 px-3.5 rounded-xl bg-indigo-50 border border-indigo-100 text-sm font-semibold text-indigo-700 hover:bg-indigo-100" onClick={() => chooseFillMode('write')}>
-                        Write instead
-                      </Button>
-                    )}
-                  </div>
-                  )
-                ) : (
-                  // Multiple Choice Selection
-                  <div className="space-y-3 short:space-y-2 mt-2 short:mt-0">
-                    {currentQuestion.options.map((option, index) => {
-                      // 答完只留选中的和正确的选项（字母保持原来的位置），题干、答案和反馈小屏上也能同时看到
-                      if (showFeedback && option !== currentQuestion.correctAnswer && option !== selectedOption) return null;
-                      let btnClass = `w-full text-left min-h-[48px] short:min-h-[44px] py-3.5 short:py-2.5 pl-5 pr-14 rounded-2xl transition-colors duration-200 flex items-center justify-between focus:outline-none focus-visible:ring-2 focus-visible:ring-indigo-500 `;
-                      const isSelected = selectedOption === option;
-                      // 第一次选错的那项：划掉，不能再选
-                      const isEliminated = !showFeedback && eliminated.includes(option);
-
-                      if (isEliminated) {
-                        // 删除线只加在选项文字上：加在按钮上会穿透到字母和右边的 ✗（子元素去不掉祖先的删除线）
-                        btnClass += "bg-rose-50/70 border border-rose-200 text-rose-900/70 font-semibold";
-                      } else if (showFeedback) {
-                        if (option === currentQuestion.correctAnswer) {
-                          btnClass += "bg-emerald-700 border border-emerald-700 shadow-sm z-10 text-white font-bold";
-                        } else if (isSelected) {
-                          btnClass += "bg-rose-50 border-rose-300 shadow-sm text-rose-900 border font-bold";
-                        } else {
-                          btnClass += "glass-card text-slate-500 font-semibold";
-                        }
-                      } else {
-                        btnClass += isSelected 
-                          ? "bg-indigo-50 border border-indigo-500 ring-1 ring-indigo-500/20 z-10 text-indigo-950 font-bold" 
-                          : "glass-card hover:border-indigo-200 text-slate-800 font-semibold";
-                      }
-                      
-                      const letter = String.fromCharCode(65 + index);
-                      // Custom rendering if the option is the Chinese Word (like '发生') vs english options
-                      const isHanziOption = /[\u4e00-\u9fa5]/.test(option);
-
-                      const isCorrectOption = option === currentQuestion.correctAnswer;
-
-                      return (
-                        <div key={index} className="relative">
-                          <button
-                            disabled={showFeedback || isEliminated}
-                            onClick={() => handleOptionChange(option)}
-                            className={btnClass}
-                            aria-label={isEliminated ? `${letter}. ${option}: not this one` : undefined}
-                          >
-                            <span className="text-base leading-snug break-words flex items-center">
-                              <span className={`mr-3 ${showFeedback && isCorrectOption ? 'text-white' : 'text-indigo-600'}`}>{letter}.</span>
-                              <span className={isEliminated ? 'line-through decoration-rose-400' : undefined}>{option}</span>
-                            </span>
-                            {isEliminated && (
-                              <span className="text-lg font-bold text-rose-700" aria-hidden="true">✗</span>
-                            )}
-                            {showFeedback && (isCorrectOption || isSelected) && (
-                              <span className="text-lg font-bold" aria-label={isCorrectOption ? 'Correct answer' : 'Your answer'}>
-                                {isCorrectOption ? '✓' : '✗'}
-                              </span>
-                            )}
-                          </button>
-                          {/* 与选项按钮并列而非嵌套：<button> 里不能再放 <button>。
-                              答完才给发音（正确答案和自己选的那项）：答题前能听，释义题就能凭读音选、绕过认字，
-                              第一次作答的正确率偏高，复习次数跟着变少。先凭字形作答，答完再把音和形连起来 */}
-                          {isHanziOption && showFeedback && (isCorrectOption || isSelected) && (
-                            // 正确答案是深绿底，灰色喇叭看不清：垫一块白底
-                            <div className={`absolute right-3 top-1/2 -translate-y-1/2 z-20 ${isCorrectOption ? 'rounded-xl bg-white/90' : ''}`}>
-                              <AudioPlayer
-                                text={option.replace(/（[^）]*）/g, '')}
-                                audioUrl={currentQuestion.optionAudio?.[option]}
-                                language="zh-CN"
-                                buttonSize="sm"
-                                onPlay={() => playAudio(`option-${index}`)}
-                              />
-                            </div>
-                          )}
-                        </div>
-                      );
-                    })}
-                    {eliminated.length > 0 && !showFeedback && (
-                      <p className="text-sm font-semibold text-rose-800" role="status">
-                        Not quite. Think again and choose another one.
-                      </p>
-                    )}
-                  </div>
-                )}
-                
-                {/* 统一的大画幅知识点嵌入式反馈面板 */}
-                {showFeedback && (
-                    <div ref={feedbackRef} className={`mt-4 p-4 short:p-3 rounded-2xl border animate-in fade-in slide-in-from-bottom-2 duration-300 ${isCorrect ? 'bg-emerald-50 border-emerald-200' : 'bg-rose-50 border-rose-200'}`}>
-                       
-                       <div className="flex items-center gap-2 mb-3 short:mb-2">
-                          <div className={`w-7 h-7 rounded-full flex items-center justify-center ${isCorrect ? 'bg-emerald-700' : 'bg-rose-600'}`}>
-                            <span className="text-white text-lg font-bold">{isCorrect ? '✓' : '✗'}</span>
-                          </div>
-                          <span className={`font-extrabold text-lg ${isCorrect ? 'text-emerald-800' : 'text-rose-800'}`}>
-                             {isCorrect ? ((attemptsRef.current[currentQuestion.id] ?? 1) > 1 ? 'That’s it!' : 'Excellent!') : 'Incorrect'}
-                          </span>
-                       </div>
-                       
-                       {!isCorrect && (
-                          <div className="text-rose-800 font-bold text-base mb-3">
-                             Correct answer: {currentQuestion.type === 'fill_word'
-                               ? currentQuestion.correctAnswer
-                               : `${String.fromCharCode(65 + currentQuestion.options.indexOf(currentQuestion.correctAnswer))}. ${currentQuestion.correctAnswer}`}
-                          </div>
-                       )}
-                       {/* 填字题另一种也对的写法（options），对错都告诉学习者 */}
-                       {currentQuestion.type === 'fill_word' && currentQuestion.options.length > 0 && (
-                          <div className="text-slate-700 text-sm mb-3">
-                             Also accepted: {currentQuestion.options.join(', ')}
-                          </div>
-                       )}
-
-                       {/* 内嵌知识点（取当前词的真实例句/搭配） */}
-                       {word && (
-                         <div className="mb-4">
-                           {fillHint ? (
-                              // 填字题：显示刚填完的这一句（不是学习页上那句例句），再给这个词的拼音和释义
-                              <>
-                                 <p className="text-[14px] font-bold text-gray-800 leading-snug mb-1.5">
-                                   {completeSentence(fillHint.stem, currentQuestion.correctAnswer)}
-                                 </p>
-                                 <p className="text-base font-medium text-gray-700 leading-snug mb-3">
-                                   <span className="mr-2 text-indigo-700">{wordLabel}</span>{word.pinyin}
-                                   <span className="text-slate-600"> · {wordDefinition}</span>
-                                 </p>
-                                 {/* 自己写的（或打的）字和标准写法（笔顺动画）并排对照 */}
-                                 <div className="flex items-start gap-4">
-                                   {fillMode === 'write' && handStrokes.length > 0 && (
-                                     <div className="flex flex-col items-center gap-1">
-                                       <HandwritingThumb strokes={handStrokes} size={compactScreen ? 80 : 96} result={isCorrect ? 'correct' : 'wrong'} />
-                                       <span className="h-9 inline-flex items-center text-sm font-medium text-slate-700">Your writing</span>
-                                     </div>
-                                   )}
-                                   {fillMode === 'type' && fillInAnswer.trim() && (
-                                     <div className="flex flex-col items-center gap-1">
-                                       <div
-                                         className={`rounded-xl bg-white border-2 flex items-center justify-center text-5xl font-bold text-slate-900 ${isCorrect ? 'border-emerald-600' : 'border-rose-500'}`}
-                                         style={{ width: compactScreen ? 80 : 96, height: compactScreen ? 80 : 96 }}
-                                       >
-                                         {fillInAnswer.trim()}
-                                       </div>
-                                       <span className="h-9 inline-flex items-center text-sm font-medium text-slate-700">Your answer</span>
-                                     </div>
-                                   )}
-                                   <StrokeOrderAnimation character={currentQuestion.correctAnswer} size={compactScreen ? 80 : 96} />
-                                 </div>
-                              </>
-                           ) : currentQuestion.type === 'choose_word' && answeredSentence ? (
-                              // 这道题的那一句（把答案填回题干），不是这个词的第一条例句
-                              <>
-                                 <p className="text-[14px] font-bold text-gray-800 leading-snug mb-1.5">
-                                   {answeredSentence.sentence}
-                                 </p>
-                                 {answeredSentence.pinyin && (
-                                   <p className="text-base font-medium text-gray-700 leading-snug tracking-wider mb-1.5">
-                                     {pinyinLine(answeredSentence.pinyin)}
-                                   </p>
-                                 )}
-                                 {answeredSentence.translation && (
-                                   <p className="text-base font-normal text-gray-500 leading-snug">
-                                     {answeredSentence.translation}
-                                   </p>
-                                 )}
-                              </>
-                           ) : currentQuestion.type === 'collocation' ? (
-                              // 这道题的那条搭配和它的英文意思，不是这个词的第一条搭配
-                              <p className="text-[14px] font-bold text-gray-800 leading-relaxed tracking-wide">
-                                 {completeSentence(currentQuestion.question, currentQuestion.correctAnswer)}{currentQuestion.gloss ? ` ${currentQuestion.gloss}` : ''}
-                              </p>
-                           ) : (
-                             <p className="text-[14px] font-bold text-gray-800 leading-relaxed tracking-wide">
-                               <span className="mr-2 text-indigo-700">{wordLabel}</span> {word.pinyin}
-                               {/* 释义题的题干就是这句释义，不再重复 */}
-                               {currentQuestion.type !== 'definition' && (
-                                 <><br/><span className="text-base font-medium text-slate-600 mt-1 inline-block">{wordDefinition}</span></>
-                               )}
-                             </p>
-                           )}
-                         </div>
-                       )}
-
-                       {/* 填字题答错：先照着再写一遍（主按钮），也可以直接往下。
-                           收尾没存上的提示紧挨在 Continue 上面（它说的就是点 Continue 重试）：放在两个按钮之间，
-                           矮屏、放大字号时把 Continue 滚进视野，提示也跟着在视野里 */}
-                       {!isCorrect && currentQuestion.type === 'fill_word' ? (
-                         <div className="flex flex-col gap-2">
-                           <Button
-                             onClick={handleCopyAgain}
-                             disabled={finishing || roundFinished}
-                             data-copy-again
-                             className="w-full h-12 short:h-11 rounded-2xl border-none font-bold text-base text-white shadow-md bg-rose-600 hover:bg-rose-700 shadow-rose-600/20 active:scale-[0.99]"
-                           >
-                             {fillMode === 'write' ? 'Write it again' : 'Type it again'}
-                           </Button>
-                           {saveError && <SaveErrorNotice message={saveError} />}
-                           <Button
-                             onClick={handleContinue}
-                             disabled={finishing}
-                             data-feedback-continue
-                             variant="ghost"
-                             className="w-full h-11 rounded-2xl bg-white border border-rose-200 text-rose-800 font-bold tracking-wider text-base hover:bg-rose-50 scroll-mb-[calc(env(safe-area-inset-bottom)+1.5rem)]"
-                           >
-                             {finishing ? 'SAVING…' : 'CONTINUE'}
-                           </Button>
-                         </div>
-                       ) : (
-                         <>
-                         {saveError && <SaveErrorNotice message={saveError} className="mb-3 short:mb-2" />}
-                         <Button
-                           onClick={handleContinue}
-                           disabled={finishing}
-                           data-feedback-continue
-                           className={`w-full h-12 short:h-11 rounded-2xl border-none font-bold tracking-wider text-base transition-all duration-200 text-white shadow-md active:scale-[0.99] scroll-mb-[calc(env(safe-area-inset-bottom)+1.5rem)] ${
-                              isCorrect ? 'bg-emerald-700 hover:bg-emerald-800 shadow-emerald-700/20' : 'bg-rose-600 hover:bg-rose-700 shadow-rose-600/20'
-                           }`}
-                         >
-                           {finishing ? 'SAVING…' : 'CONTINUE'}
-                         </Button>
-                         </>
-                       )}
-                    </div>
-                )}
-              </div>
-              
-              {/* 滚到底时留点空：判题后没有底栏，要让出底部安全区；判题前底栏自己带安全区内边距 */}
-              <div className={`${showFeedback ? 'h-[calc(env(safe-area-inset-bottom)+1rem)]' : 'h-4'} w-full shrink-0`}></div>
-
+        </>
+      }
+      footer={
+        <>
+          {/* 收尾没存上的提示紧挨在 Continue 上面（它说的就是点 Continue 重试） */}
+          {saveError && <NoticeLine role="alert" data-save-error="" className="mb-3 px-1">{saveError}</NoticeLine>}
+          {!showFeedback ? (
+            <PrimaryButton
+              ref={primaryButtonRef}
+              onClick={handleSubmit}
+              loading={grading}
+              disabled={followingAway || (isFill ? (isWriting ? handStrokes.length === 0 : !fillInAnswer.trim()) : !selectedOption)}
+            >
+              Check
+            </PrimaryButton>
+          ) : copyFirst ? (
+            // 竖屏上下排；横过来的手机、电脑上并排，少占高度，主按钮在右
+            <div className="flex flex-col landscape:flex-row-reverse gap-2 landscape:gap-3">
+              <PrimaryButton ref={enterContinues ? undefined : primaryButtonRef} {...settle(handleCopyAgain)} disabled={finishing || roundFinished} data-copy-again="">
+                {isWriting ? 'Write it again' : 'Type it again'}
+              </PrimaryButton>
+              <SecondaryButton ref={enterContinues ? primaryButtonRef : undefined} {...settle(handleContinue)} loading={finishing} data-feedback-continue="">Continue</SecondaryButton>
             </div>
-
-              {/* 未判题时底部只有 CHECK；贴底栏在滚动区外面（同学习页、今日复习页），按钮和卡片左右对齐 */}
-              {!showFeedback && (
-                <div className="shrink-0 relative bg-slate-100/95 backdrop-blur-sm border-t border-slate-200/70 shadow-[0_-8px_16px_-12px_rgba(15,23,42,0.25)] pt-3 z-30 px-5 pb-[calc(env(safe-area-inset-bottom)+1rem)] short:pb-[calc(env(safe-area-inset-bottom)+0.75rem)]">
-                  <Button 
-                    onClick={handleSubmit}
-                    disabled={grading || followingAway || (currentQuestion.type === 'fill_word' ? (fillMode === 'write' ? handStrokes.length === 0 : !fillInAnswer.trim()) : !selectedOption)}
-                    className="w-full h-12 rounded-2xl border-none shadow-md shadow-indigo-500/20 bg-gradient-to-r from-indigo-600 to-violet-600 hover:from-indigo-500 hover:to-violet-500 active:scale-[0.99] disabled:opacity-100 disabled:from-slate-200 disabled:to-slate-200 disabled:text-slate-500 disabled:shadow-none text-white font-bold tracking-wider text-base transition-all duration-200"
-                  >
-                    {grading ? 'CHECKING…' : 'CHECK'}
-                  </Button>
-                </div>
+          ) : (
+            <PrimaryButton ref={primaryButtonRef} {...settle(handleContinue)} loading={finishing} data-feedback-continue="">Continue</PrimaryButton>
+          )}
+          {showFeedback ? (
+            <KeyHint>
+              <Key>Enter</Key> to {enterContinues ? 'continue' : 'try again'}{canHear && <>, <Key>Space</Key> to listen</>}
+            </KeyHint>
+          ) : (choosing || typing) && (
+            <KeyHint>
+              {choosing && (
+                <>
+                  <Key>A</Key> to <Key>{String.fromCharCode(64 + currentQuestion.options.length)}</Key> or{' '}
+                  <Key>1</Key> to <Key>{currentQuestion.options.length}</Key> to choose,{' '}
+                </>
               )}
-
-            {/* Decorative blurs */}
-            <div className="absolute top-1/4 -right-12 w-48 h-48 bg-indigo-300 rounded-full mix-blend-multiply filter blur-3xl opacity-20 pointer-events-none z-10"></div>
-            <div className="absolute bottom-1/4 -left-12 w-48 h-48 bg-purple-300 rounded-full mix-blend-multiply filter blur-3xl opacity-20 pointer-events-none z-10"></div>
-
+              <Key>Enter</Key> to check
+            </KeyHint>
+          )}
+        </>
+      }
+    >
+      <main className="flex flex-col gap-4 short:gap-3 laptop:gap-3">
+        {/* 题目卡：上面一行小字是题型说明，题干放大，拼音提示跟在题干下面 */}
+        <div className="bg-ios-surface rounded-[20px] p-5 short:px-4 short:py-3 desk:p-6 laptop:px-6 laptop:py-4 flex flex-col gap-2 short:gap-1 desk:gap-2.5 laptop:gap-1.5">
+          <h2 className="text-[15px] desk:text-[17px] font-medium leading-snug text-tidy text-ios-secondary">{instruction(currentQuestion)}</h2>
+          {/* 释义题的题干是英文释义，学习者自己读；不给朗读 */}
+          <p className="text-[22px] desk:text-[28px] laptop:text-2xl font-semibold leading-[1.36] text-ios-label text-balance">{currentQuestion.type === 'definition' ? definitionLine(currentQuestion.question) : showBlank(fillHint ? fillHint.stem : currentQuestion.question)}</p>
+          {/* 搭配的英文意思：「知道 ( )」后面几乎什么词都能接上，按意思选才只有一个答案 */}
+          {currentQuestion.type === 'collocation' && currentQuestion.gloss && (
+            <p className="text-[15px] desk:text-[17px] text-ios-secondary" lang="en">{currentQuestion.gloss}</p>
+          )}
+          {/* 括号里的字母是答案那个字的拼音提示（还能填别的字时才给），单独说明，学习者才看得懂 */}
+          {fillHint?.hint && (
+            <p className="text-[15px] desk:text-[17px] text-ios-secondary">
+              Hint: the pinyin {fillHint.initialOnly ? 'starts with' : 'is'}{' '}
+              <span className="font-bold text-ios-label">“{fillHint.hint}”</span>
+            </p>
+          )}
+          {/* 照着再写：答案字放在这里对照（反馈卡已收起） */}
+          {copyMode && isFill && !showFeedback && (
+            <p className="mt-1 pt-2 border-t border-ios-separator flex items-center gap-3 text-[15px] desk:text-[17px] font-semibold text-ios-secondary">
+              {isWriting ? 'Copy this character:' : 'Type this character:'}
+              <span className="font-hanzi font-normal text-[38px] desk:text-5xl leading-tight text-ios-label" lang="zh-CN">{currentQuestion.correctAnswer}</span>
+            </p>
+          )}
         </div>
-      </div>
-    </div>
+
+        {/* 作答区。填字题答完以后收起：写的（打的）字缩小放进反馈卡，和标准写法并排 */}
+        {isFill ? !showFeedback && (
+          isWriting ? (
+            <div className="flex flex-col items-center gap-3">
+              <HandwritingPad strokes={handStrokes} onChange={setHandStrokes} disabled={grading} />
+              <div className="flex gap-2">
+                <ToolButton disabled={grading || handStrokes.length === 0} onClick={() => setHandStrokes(handStrokes.slice(0, -1))}>Undo</ToolButton>
+                <ToolButton disabled={grading || handStrokes.length === 0} onClick={() => setHandStrokes([])}>Clear</ToolButton>
+                <ToolButton tint disabled={grading} onClick={() => chooseFillMode('type')}>Type instead</ToolButton>
+              </div>
+            </div>
+          ) : (
+            <div className="flex flex-col items-center gap-3 desk:gap-4 desk:py-2">
+              {/* 打字作答：可用系统输入法（拼音或手写输入） */}
+              <div className="relative">
+                <input
+                  ref={fillInputRef}
+                  type="text"
+                  value={fillInAnswer}
+                  onChange={(e) => setFillInAnswer(e.target.value)}
+                  onKeyDown={(e) => {
+                    // 拼音输入法用回车确认候选词时不算提交（Safari 上这次回车 isComposing 为真，或 keyCode 是 229）
+                    if (e.nativeEvent.isComposing || e.keyCode === 229 || e.repeat || e.metaKey || e.ctrlKey || e.altKey || e.shiftKey) return;
+                    if (e.key === 'Enter' && fillInAnswer.trim() && !grading) handleSubmit();
+                  }}
+                  disabled={grading}
+                  autoComplete="off"
+                  enterKeyHint="go"
+                  aria-label="Type the missing character"
+                  data-fill-input
+                  className="w-[200px] desk:w-[260px] h-16 desk:h-20 px-3 text-center text-3xl desk:text-4xl font-semibold rounded-2xl border-2 border-ios-separator bg-ios-surface text-ios-label outline-none transition-colors focus:border-ios-tint"
+                />
+                {/* 不用 placeholder：它按输入文字的大字号对齐，小字会偏低 */}
+                {!fillInAnswer && <span className="absolute inset-0 flex items-center justify-center pointer-events-none text-[17px] text-ios-secondary" aria-hidden="true">Type here</span>}
+              </div>
+              {needHanzi && <NoticeLine role="alert" data-need-hanzi="" className="narrow:max-w-[200px]">Type a Chinese character, not pinyin.</NoticeLine>}
+              {writeUnavailable && (
+                <NoticeLine role="alert">Couldn’t check handwriting right now. Type the character instead.</NoticeLine>
+              )}
+              <div className="flex items-center gap-3">
+                {/* 电脑上没装中文输入法的人打不出来，说清楚这里可以改用鼠标写 */}
+                <span className="hidden desk:inline text-base text-ios-secondary">No Chinese keyboard?</span>
+                <ToolButton tint onClick={() => chooseFillMode('write')}>Write instead</ToolButton>
+              </div>
+            </div>
+          )
+        ) : (
+          <div className="flex flex-col gap-3 short:gap-2 laptop:gap-2">
+            {currentQuestion.options.map((option, index) => {
+              const letter = String.fromCharCode(65 + index);
+              const isSelected = selectedOption === option;
+              // 第一次选错的那项：划掉，不能再选
+              const isEliminated = !showFeedback && eliminated.includes(option);
+              const showCorrect = showFeedback && option === currentQuestion.correctAnswer;
+              const showWrong = showFeedback && isSelected && !showCorrect;
+              // 答完以后四个选项都留着，没选的把字调浅
+              const faded = showFeedback && !showCorrect && !showWrong;
+              const isHanziOption = /[\u4e00-\u9fa5]/.test(option);
+              const background = showCorrect ? 'bg-ios-green-bg border-transparent'
+                : showWrong || isEliminated ? 'bg-ios-red-bg border-transparent'
+                  : isSelected ? 'bg-ios-tint-bg border-ios-tint'
+                    : `bg-ios-surface border-transparent ${showFeedback ? '' : 'hover:border-ios-separator'}`;
+              const badge = showCorrect ? 'bg-white text-ios-green'
+                : showWrong || isEliminated ? 'bg-white text-ios-red'
+                  : isSelected ? 'bg-ios-tint text-white'
+                    : `bg-ios-fill ${faded ? 'text-ios-tertiary' : 'text-ios-secondary'}`;
+              // 答完才给发音（正确答案和自己选的那项）：答题前能听，释义题就能凭读音选、绕过认字，
+              // 第一次作答的正确率偏高，复习次数跟着变少。先凭字形作答，答完再把音和形连起来
+              const withAudio = isHanziOption && (showCorrect || showWrong);
+
+              return (
+                <div key={index} className="relative">
+                  <button
+                    type="button"
+                    disabled={showFeedback || isEliminated}
+                    onClick={() => handleOptionChange(option)}
+                    aria-pressed={isSelected}
+                    aria-label={`${letter}. ${option}${showCorrect ? ', correct answer' : showWrong ? ', your answer' : isEliminated ? ': not this one' : ''}`}
+                    className={`w-full min-h-[60px] short:min-h-[52px] desk:min-h-[66px] laptop:min-h-[54px] pl-4 ${withAudio ? 'pr-14' : 'pr-4'} py-2.5 short:py-1.5 laptop:py-1.5 rounded-2xl border-2 flex items-center gap-3 desk:gap-4 text-left transition-colors focus:outline-none focus-visible:ring-2 focus-visible:ring-ios-tint ${background}`}
+                  >
+                    <span className={`w-[30px] h-[30px] desk:w-8 desk:h-8 shrink-0 rounded-full inline-flex items-center justify-center text-[15px] desk:text-base font-bold ${badge}`}>{letter}</span>
+                    <span
+                      className={`flex-1 min-w-0 break-words text-xl desk:text-[22px] font-medium leading-snug ${isEliminated ? 'text-ios-secondary line-through' : faded ? 'text-ios-tertiary' : 'text-ios-label'}`}
+                      lang={isHanziOption ? 'zh-CN' : undefined}
+                    >
+                      {option}
+                    </span>
+                    {(showCorrect || showWrong || isEliminated) && <ResultIcon correct={showCorrect} />}
+                  </button>
+                  {/* 与选项按钮并列而非嵌套：<button> 里不能再放 <button> */}
+                  {withAudio && (
+                    <div ref={showCorrect ? answerAudioRef : undefined} className="absolute right-2.5 top-1/2 -translate-y-1/2">
+                      <AudioPlayer
+                        text={option.replace(/（[^）]*）/g, '')}
+                        audioUrl={currentQuestion.optionAudio?.[option]}
+                        language="zh-CN"
+                        onPlay={() => playAudio(`option-${index}`)}
+                      />
+                    </div>
+                  )}
+                </div>
+              );
+            })}
+            {eliminated.length > 0 && !showFeedback && (
+              <div ref={tryAgainRef} tabIndex={-1} className="outline-none scroll-mb-3 desk:scroll-mb-16">
+                <NoticeLine role="status" className="px-1">Not quite. Think again and choose another one.</NoticeLine>
+              </div>
+            )}
+          </div>
+        )}
+
+        {showFeedback && (
+          <div
+            ref={feedbackRef}
+            tabIndex={-1}
+            data-feedback={isCorrect ? 'correct' : 'wrong'}
+            className="bg-ios-surface rounded-[20px] p-5 short:px-4 short:py-3 desk:p-6 laptop:px-6 laptop:py-4 flex flex-col gap-2 desk:gap-2.5 laptop:gap-1.5 text-base desk:text-lg leading-snug text-ios-label outline-none scroll-mb-3 desk:scroll-mb-16 animate-in fade-in slide-in-from-bottom-2 duration-300 motion-reduce:animate-none"
+          >
+            {/* 颜色只在图标上，标题是黑字；连对两题以上右边一个小火苗 */}
+            <div className="flex items-center gap-2">
+              <ResultIcon correct={isCorrect} className="w-7 h-7 desk:w-8 desk:h-8 animate-in zoom-in-50 duration-300 motion-reduce:animate-none" />
+              <h2 className="text-[22px] desk:text-[26px] font-bold">{isCorrect ? (retried ? 'That’s it!' : 'Excellent!') : 'Incorrect'}</h2>
+              {isCorrect && !retried && streak >= 2 && (
+                <span className="ml-auto inline-flex items-center gap-1 text-sm desk:text-base font-semibold text-ios-secondary tabular-nums whitespace-nowrap">
+                  <FlameIcon size={17} />{streak} in a row
+                </span>
+              )}
+            </div>
+            {/* 选择题答错时，正确的那项已经标成绿色带对勾，不再写一遍；填字题没有选项，要写出来 */}
+            {!isFill && !isCorrect && (
+              <p className="sr-only">Correct answer: {String.fromCharCode(65 + currentQuestion.options.indexOf(currentQuestion.correctAnswer))}. {currentQuestion.correctAnswer}</p>
+            )}
+            {copyFirst && <p className="text-[17px] desk:text-xl font-semibold">Correct answer: {currentQuestion.correctAnswer}</p>}
+            {copyFirst && handwritingHint && <p className="text-[15px] desk:text-[17px] text-ios-secondary">{handwritingHint}</p>}
+            {/* 填字题另一种也对的写法（options），对错都告诉学习者 */}
+            {isFill && currentQuestion.options.length > 0 && (
+              <p className="text-[15px] desk:text-[17px] text-ios-secondary">Also accepted: {currentQuestion.options.join(', ')}</p>
+            )}
+            {/* 这道题的那一句（把答案填回题干）：填字题、例句题是整句，搭配题是那条搭配和它的英文意思 */}
+            {filledSentence && (
+              // 句子折成两行时发音按钮和第一行对齐，右边和学习页的列表一样（按钮四周有 8px 的点按范围）
+              <div className="flex items-start gap-2" ref={answerAudioRef}>
+                <p className="flex-1 min-w-0 text-balance" lang="zh-CN">{filledSentence}</p>
+                <span className="-my-[7px] -mr-2 inline-flex">
+                  <AudioPlayer text={filledSentence} audioUrl={filledAudio} language="zh-CN" onPlay={() => playAudio('answer-sentence')} />
+                </span>
+              </div>
+            )}
+            {answeredSentence && (
+              <div className="flex flex-col gap-1">
+                <p className="text-balance" lang="zh-CN">{answeredSentence.sentence}</p>
+                {answeredSentence.pinyin && <p className="text-[15px] desk:text-[17px] text-tidy text-ios-pinyin">{pinyinLine(answeredSentence.pinyin)}</p>}
+                {answeredSentence.translation && <p className="text-[15px] desk:text-[17px] text-tidy text-ios-secondary">{answeredSentence.translation}</p>}
+              </div>
+            )}
+            {currentQuestion.type === 'collocation' && (
+              <p>
+                <span lang="zh-CN">{completeSentence(currentQuestion.question, currentQuestion.correctAnswer)}</span>
+                {currentQuestion.gloss && <span className="text-ios-secondary"> · {currentQuestion.gloss}</span>}
+              </p>
+            )}
+            {/* 词、拼音、释义。例句题上面已经有整句的拼音和翻译；释义题的题干就是这句释义，不重复；
+                填字题上面的整句里已经有这个词，下面紧接着是笔顺动画，不再印一遍 */}
+            {word && !answeredSentence?.pinyin && (
+              <p>
+                {!isFill && <><span className="font-semibold" lang="zh-CN">{wordLabel}</span>{' '}</>}
+                <span className="text-ios-pinyin">{word.pinyin}</span>
+                {currentQuestion.type !== 'definition' && <span className="text-ios-secondary"> · {definitionText}</span>}
+              </p>
+            )}
+            {/* 自己写的（或打的）字和标准写法（笔顺动画）并排对照 */}
+            {isFill && (
+              <div className="mt-1 flex items-start gap-4 desk:gap-6">
+                {isWriting && handStrokes.length > 0 && (
+                  <div className="flex flex-col items-center">
+                    <HandwritingThumb strokes={handStrokes} size={compareSize} result={isCorrect ? 'correct' : 'wrong'} />
+                    <span className="h-9 inline-flex items-center text-[15px] font-medium text-ios-secondary">Your writing</span>
+                  </div>
+                )}
+                {!isWriting && fillInAnswer.trim() && (
+                  <div className="flex flex-col items-center">
+                    <div
+                      className={`rounded-xl bg-ios-surface border-2 flex items-center justify-center overflow-hidden px-1.5 font-hanzi leading-none ${isCorrect ? 'border-ios-green' : 'border-ios-red'}`}
+                      style={{ width: compareSize, height: compareSize, fontSize: Math.round(compareSize * (Array.from(fillInAnswer.trim()).length > 1 ? 0.3 : 0.62)) }}
+                      lang="zh-CN"
+                    >
+                      {fillInAnswer.trim()}
+                    </div>
+                    <span className="h-9 inline-flex items-center text-[15px] font-medium text-ios-secondary">Your answer</span>
+                  </div>
+                )}
+                <StrokeOrderAnimation character={currentQuestion.correctAnswer} size={compareSize} />
+              </div>
+            )}
+          </div>
+        )}
+      </main>
+    </Screen>
   );
 };
 

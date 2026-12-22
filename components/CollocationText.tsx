@@ -1,52 +1,40 @@
 import React from 'react';
 
-interface CollocationTextProps {
-  /** 数据库里的原始搭配，如「容易（三级）发生」「重视 文化（三级）」 */
-  text: string;
-  /** 要高亮的目标词 */
-  target: string;
-}
+/** 原文里的括号注释：绝大多数是「（三级）」这类等级，个别是「（量词）」「（没有 二级）」，都不显示（同 App） */
+const NOTE = /（[^）]*）/g;
+/** 原文用空格分词（「改变 不（一级） 了」），去掉注释后中文之间的空格也去掉 */
+const CJK_SPACE = /([㐀-鿿])\s+(?=[㐀-鿿])/g;
 
-const LEVEL_MARK = /（([^）]*)）/;
+/** 搭配原文变成显示和朗读用的文字：「改变 不（一级） 了」→「改变不了」 */
+export const cleanCollocation = (text: string) => text.replace(NOTE, '').replace(CJK_SPACE, '$1').trim();
 
-/**
- * 渲染一条搭配：目标词就地高亮，「（三级）」这类等级标注显示为它原本位置上的小标签。
- *
- * 此前三个学习页各自按「前缀（等级）后缀」拆分后再把目标词追加到末尾，
- * 目标词在等级标注之前时（「重视 文化（三级）」）会显示两遍：「重视 文化 (三级) 重视」。
- */
-export default function CollocationText({ text, target }: CollocationTextProps) {
-  // split 带捕获组：偶数位是正文，奇数位是等级
-  const pieces = text.split(LEVEL_MARK);
-  const hasTarget = Boolean(target) && text.includes(target);
-  const nodes: React.ReactNode[] = [];
+/** 目标词用淡灰底标出，像教材里划重点。不用颜色：蓝色留给能点的东西，绿和红只表示对错 */
+const Target = ({ children }: { children: string }) => (
+  <mark className="bg-ios-fill text-inherit rounded-[4px]">{children}</mark>
+);
 
-  pieces.forEach((piece, i) => {
-    if (i % 2 === 1) {
-      nodes.push(
-        <span key={`level-${i}`} className="text-base text-indigo-700 bg-indigo-50 px-1.5 rounded">
-          ({piece})
-        </span>
-      );
-      return;
-    }
-    const chunks = hasTarget ? piece.split(target) : [piece];
-    chunks.forEach((chunk, j) => {
-      if (j > 0) {
-        nodes.push(
-          <span key={`target-${i}-${j}`} className="text-indigo-600 font-bold">{target}</span>
-        );
-      }
-      if (chunk.trim()) {
-        nodes.push(<span key={`text-${i}-${j}`}>{chunk.trim()}</span>);
-      }
-    });
-  });
+/** 一段中文，里面的目标词标出来；没有目标词就原样显示 */
+export const TextWithTarget = ({ text, target }: { text: string; target?: string | null }) => {
+  if (!target || !text.includes(target)) return <>{text}</>;
+  return (
+    <>
+      {text.split(target).map((chunk, i) => (
+        <React.Fragment key={i}>
+          {i > 0 && <Target>{target}</Target>}
+          {chunk}
+        </React.Fragment>
+      ))}
+    </>
+  );
+};
 
-  // 少数搭配的原文里不含目标词，沿用原先的做法补在末尾
-  if (!hasTarget && target) {
-    nodes.push(<span key="target-tail" className="text-indigo-600 font-bold">{target}</span>);
-  }
-
-  return <>{nodes}</>;
+/** 渲染一条搭配。少数搭配的原文里不含目标词，补在末尾 */
+export default function CollocationText({ text, target }: { text: string; target: string }) {
+  const clean = cleanCollocation(text);
+  return (
+    <>
+      <TextWithTarget text={clean} target={target} />
+      {target && !clean.includes(target) && <Target>{target}</Target>}
+    </>
+  );
 }

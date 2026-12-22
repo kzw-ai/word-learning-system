@@ -24,5 +24,12 @@ export const parseFillHint = (question: string): FillHint => {
   };
 };
 
+/**
+ * 题干的显示：空位「( )」中间用不换行空格，免得左右括号拆到两行；空位后面紧跟的标点贴上来，免得一个句号单独占一行。
+ * 只用来显示：存进作答记录、填回答案的还是原来的题干
+ */
+export const showBlank = (stem: string) =>
+  stem.replace(/\(\s*\)(?:\s+(?=[，。！？；：、”’》）」…,.!?;:]))?/g, '(\u00a0\u00a0)');
+
 /** 把答案填回空位，答完后显示完整的句子。题干里空位两边留了空格（「为什么 ( ) 有人」），中文句子里一并去掉 */
 export const completeSentence = (stem: string, answer: string) => stem.replace(/\s*\(\s*\)\s*/, answer);

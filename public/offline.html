@@ -2,190 +2,90 @@
 <html lang="en">
 <head>
   <meta charset="UTF-8">
-  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+  <meta name="theme-color" content="#f2f2f7">
   <title>Offline · Word Learning</title>
+  <!-- 断网时由 Service Worker 直接给出：样式都写在这里，不引用别的文件。颜色、圆角、按钮和页面一致（tailwind.config.js） -->
   <style>
-    * {
-      margin: 0;
-      padding: 0;
-      box-sizing: border-box;
-    }
-
+    * { margin: 0; padding: 0; box-sizing: border-box; }
     body {
-      font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', 'PingFang SC', 'Hiragino Sans GB', 'Microsoft YaHei', sans-serif;
-      background: linear-gradient(135deg, #667eea 0%, #764ba2 100%);
       min-height: 100vh;
+      min-height: 100dvh;
+      padding: max(20px, env(safe-area-inset-top)) 20px max(20px, env(safe-area-inset-bottom));
       display: flex;
-      justify-content: center;
+      flex-direction: column;
       align-items: center;
-      padding: 20px;
+      justify-content: center;
+      gap: 16px;
+      font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, 'Helvetica Neue', Arial, sans-serif;
+      background: #f2f2f7;
+      color: #111114;
+      -webkit-font-smoothing: antialiased;
     }
-
-    .offline-container {
-      background: white;
-      border-radius: 20px;
-      padding: 40px;
-      max-width: 500px;
+    main {
       width: 100%;
+      max-width: 440px;
+      padding: 32px 24px;
+      display: flex;
+      flex-direction: column;
+      align-items: center;
+      gap: 8px;
       text-align: center;
-      box-shadow: 0 20px 60px rgba(0, 0, 0, 0.3);
+      background: #fff;
+      border-radius: 22px;
     }
-
-    .offline-icon {
-      font-size: 80px;
-      margin-bottom: 20px;
-    }
-
-    h1 {
-      color: #333;
-      font-size: 28px;
-      margin-bottom: 16px;
-    }
-
-    p {
-      color: #666;
-      font-size: 16px;
-      line-height: 1.6;
-      margin-bottom: 30px;
-    }
-
-    .tips {
-      background: #f5f5f5;
-      border-radius: 10px;
-      padding: 20px;
-      text-align: left;
-      margin-top: 30px;
-    }
-
-    .tips h3 {
-      color: #333;
-      font-size: 18px;
-      margin-bottom: 12px;
-    }
-
-    .tips ul {
-      list-style: none;
-      padding: 0;
-    }
-
-    .tips li {
-      color: #666;
-      padding: 8px 0;
-      padding-left: 24px;
-      position: relative;
-    }
-
-    .tips li:before {
-      content: "✓";
-      position: absolute;
-      left: 0;
-      color: #667eea;
-      font-weight: bold;
-    }
-
-    .retry-button {
-      background: linear-gradient(135deg, #667eea 0%, #764ba2 100%);
-      color: white;
-      border: none;
-      padding: 14px 32px;
-      font-size: 16px;
-      border-radius: 25px;
-      cursor: pointer;
-      transition: transform 0.2s, box-shadow 0.2s;
+    svg { color: #67676d; margin-bottom: 4px; }
+    h1 { font-size: 22px; line-height: 1.25; }
+    p { font-size: 17px; line-height: 1.4; color: #67676d; text-wrap: balance; }
+    button {
+      width: 100%;
+      max-width: 440px;
+      min-height: 52px;
+      border: 0;
+      border-radius: 999px;
+      background: #2563eb;
+      color: #fff;
+      font: inherit;
+      font-size: 17px;
       font-weight: 600;
+      cursor: pointer;
     }
-
-    .retry-button:hover {
-      transform: translateY(-2px);
-      box-shadow: 0 8px 20px rgba(102, 126, 234, 0.4);
-    }
-
-    .retry-button:active {
-      transform: translateY(0);
-    }
-
-    .connection-status {
-      margin-top: 20px;
-      padding: 10px;
-      border-radius: 8px;
-      font-size: 14px;
-    }
-
-    .connection-status.online {
-      background: #d4edda;
-      color: #155724;
-    }
-
-    .connection-status.offline {
-      background: #f8d7da;
-      color: #721c24;
-    }
+    button:focus-visible { outline: 2px solid #2563eb; outline-offset: 2px; }
   </style>
 </head>
 <body>
-  <div class="offline-container">
-    <div class="offline-icon">📡</div>
+  <main>
+    <svg width="44" height="44" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+      <path d="m2 2 20 20"/><path d="M5.782 5.782A7 7 0 0 0 9 19h8.5a4.5 4.5 0 0 0 1.307-.193"/><path d="M21.532 16.5A4.5 4.5 0 0 0 17.5 10h-1.79A7.008 7.008 0 0 0 10 5.07"/>
+    </svg>
     <h1>You’re offline</h1>
-    <p>We can’t reach the server. Please check your connection — pages you’ve already opened are still available.</p>
-    
-    <button class="retry-button" onclick="location.reload()">
-      🔄 Reconnect
-    </button>
-
-    <div id="connectionStatus" class="connection-status offline">
-      🔴 No connection
-    </div>
-
-    <div class="tips">
-      <h3>💡 While you’re offline</h3>
-      <ul>
-        <li>Pages you’ve already visited can still be opened</li>
-        <li>Your progress syncs when you’re back online</li>
-        <li>Some features need a connection</li>
-        <li>Open your lessons while online to have them offline</li>
-      </ul>
-    </div>
-  </div>
+    <p role="status" id="status">Check your connection. This page reloads when you’re back online.</p>
+  </main>
+  <button type="button" onclick="location.reload()">Try again</button>
 
   <script>
-    // 监听网络状态变化
-    function updateConnectionStatus() {
-      const statusDiv = document.getElementById('connectionStatus');
-      if (navigator.onLine) {
-        statusDiv.className = 'connection-status online';
-        statusDiv.innerHTML = '🟢 Back online';
-        // 3秒后自动刷新
-        setTimeout(() => {
-          location.reload();
-        }, 3000);
-      } else {
-        statusDiv.className = 'connection-status offline';
-        statusDiv.innerHTML = '🔴 No connection';
-      }
-    }
-
-    // 初始检查
-    updateConnectionStatus();
-
-    // 监听网络状态变化
-    window.addEventListener('online', updateConnectionStatus);
-    window.addEventListener('offline', updateConnectionStatus);
-
-    // 定期检查网络连接
+    // 网络恢复：自动重新打开原来那一页
+    let reloading = false;
+    let asking = false;
+    const backOnline = () => {
+      if (reloading) return;
+      reloading = true;
+      document.getElementById('status').textContent = 'You’re back online. Reloading…';
+      setTimeout(() => location.reload(), 1000);
+    };
+    window.addEventListener('online', backOnline);
+    // 连着 Wi-Fi 但上不了网、服务器暂时连不上时没有 online 事件：每 5 秒问一次服务器（HEAD 请求离线缓存不拦）
     setInterval(() => {
-      fetch('/', { method: 'HEAD', cache: 'no-cache' })
-        .then(() => {
-          if (!navigator.onLine) {
-            window.dispatchEvent(new Event('online'));
-          }
-        })
-        .catch(() => {
-          if (navigator.onLine) {
-            window.dispatchEvent(new Event('offline'));
-          }
-        });
+      if (document.hidden || reloading || asking) return;
+      // 连得上路由器、出不了网时请求会一直挂着：4 秒不回就算没通，上一次没完不再发
+      asking = true;
+      const abort = new AbortController();
+      const timer = setTimeout(() => abort.abort(), 4000);
+      fetch('/', { method: 'HEAD', cache: 'no-store', signal: abort.signal })
+        .then((response) => { if (response.ok) backOnline(); })
+        .catch(() => {})
+        .finally(() => { clearTimeout(timer); asking = false; });
     }, 5000);
   </script>
 </body>
 </html>
-
