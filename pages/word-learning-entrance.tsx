@@ -3,8 +3,9 @@ import { RadioGroup, RadioGroupItem } from "@/components/ui/radio-group";
 import { Label } from "@/components/ui/label";
 import { Button } from "@/components/ui/button";
 import { Battery, Signal, Wifi } from 'lucide-react';
-import { useRouter } from 'next/router';
+import Router, { useRouter } from 'next/router';
 import { useComprehensiveTracking } from '@/hooks/useTimeTracking';
+import { TimeTracker } from '@/utils/timeTracker';
 import { authenticatedFetch, sendRecommendationFeedback } from '@/src/lib/authClient';
 import { isIdentityCurrent, useLearningContext } from '@/src/context/LearningContext';
 import { guestDisplayName, isGuestId, safeGetItem } from '@/src/lib/guestIdentity';
@@ -19,6 +20,15 @@ const DEFAULT_WORD_ID = 1;
 // 有到期复习时选了「学新词」：当天不再问（记日期，和今日复习用同一个日期口径）
 const REVIEW_FIRST_SKIPPED_KEY = 'review-first-skipped';
 const DEFAULT_WORD_NAME = '发生';
+// 提交自评后最多等结束会话这么久再进入学习（正常几百毫秒；弱网下结束接着在后台做）
+const END_WAIT_MS = 8_000;
+// 别处发起的跳转最多挡住「继续」这么久（产品上的取舍，不是 Next 的上限）：Next 等页面代码 3.8 秒（从浏览器空闲时
+// 算起）不到就整页跳转，这里的学习页也没有另外取数据，正常的跳转早有了结果。超过这么久还没等到它的结果（Next 的
+// 事件没对上，例如同一轮里连发两次跳转），不再因为它挡住，免得「继续」一直点不了
+const EXTERNAL_NAV_MAX_MS = 20_000;
+/** Next 开始整页跳转以后最多等这么久：用户停止了加载（页面还在这里）就解开按钮，可以再试 */
+const HARD_NAV_WAIT_MS = 15_000;
+const NAVIGATION_FAILED = 'Couldn’t open the next page. Check your connection and try again.';
 
 const moduleRouteMap: Record<string, { path: string; label: string }> = {
   character: { path: '/character-learning', label: 'Characters' },
@@ -62,10 +72,17 @@ export default function Component() {
 
 function EntranceBody() {
   const { session: learningSession, hydrated: sessionHydrated, updateSession: updateLearningSession } = useLearningSession();
+  // 最新的学习位置：提交自评后等结束会话的时候，服务器上的位置可能换了词（见 handleContinue）
+  const sessionRef = useRef(learningSession);
+  sessionRef.current = learningSession;
 
   const [selectedOption, setSelectedOption] = useState('');
   const [pageStartTime] = useState(new Date());
   const [isSubmitting, setIsSubmitting] = useState(false);
+  // 提交以后、进入学习之前选项不能再改（见 handleOptionChange）
+  // 正在离开这一页（顶栏跳转、整页跳转还没完成，见 leaveTo、onRouteError）：给界面用，「继续」和选项都不可点
+  const [navBlocked, setNavBlocked] = useState(false);
+  const choiceLocked = isSubmitting || navBlocked;
   const [recommendationMessage, setRecommendationMessage] = useState<string | null>(null);
   const [recommendationError, setRecommendationError] = useState<string | null>(null);
   // 本次要测评的目标词：由推荐引擎决定（挂载后加载，初始用默认词保证水合一致）
@@ -108,6 +125,37 @@ function EntranceBody() {
     return moduleRouteMap[moduleKey]?.label ?? currentUser?.lastSession?.moduleType;
   }, [currentUser]);
 
+  // Next 正在整页跳转（目标页代码加载失败或超时：它先发 routeChangeError，再 location.href 跳过去，
+  // 同时那次 router.replace/push 返回 false）。不论是「继续」还是顶栏发起的，进行中都不接受「继续」
+  const hardNavigatingRef = useRef(false);
+  const hardNavTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  // 整页跳转结束等待时要做的：「继续」那次没跳成，到点解开按钮并提示
+  const afterHardNavRef = useRef<(() => void) | null>(null);
+  // 取消还在路上的整页加载。window.stop() 也会掐掉整个页面文档在途的请求（这一页和之前离开的页面的结束会话、事件上报、
+  // 档位补写）：让各个追踪器等它们结算后补发。学习位置的保存失败了自己会补传
+  const stopPendingLoad = () => {
+    try {
+      window.stop();
+    } catch {
+      /* 取消不了就算了 */
+    }
+    TimeTracker.recoverAllAfterStop();
+  };
+  // 这个清理要写在追踪 hook 之前：卸载时按书写顺序清理，先取消整页加载、交代补发，追踪器再结束会话、换下。
+  // 反过来的话，追踪器结束时刚发出的请求（建会话、结束会话、事件）会被随后的 window.stop() 掐掉
+  useEffect(() => () => {
+    if (hardNavTimerRef.current) clearTimeout(hardNavTimerRef.current);
+    hardNavTimerRef.current = null;
+    afterHardNavRef.current = null;
+    // 等整页跳转的时候这一页被站内跳转换走了（或者换了身份）：那次整页加载还在路上，到了会把人从新页面带走，取消它
+    if (hardNavigatingRef.current) stopPendingLoad();
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
+
+  // 自评做完的事件记给了哪个词：同一个词只记一次。等结束会话时点了别的跳转、那次跳转迟迟没完成（页面还在）时
+  // 按钮会解开，再点一次 Continue 不能再记一条：结束已确认的会话，关页时会把之后记的事件补发进库（同练习页的「做完了」）。
+  // 也是这一节自评算不算做完：没提交就离开（站内跳走、关页面）的按没做完结束
+  const vksTrackedForRef = useRef<number | null>(null);
   const tracking = useComprehensiveTracking({
     userId,
     // 自评问的是哪个词就记哪个词；推荐没拿到、页面退回去问默认词时记默认词。暂无任务时不问，也不建会话
@@ -115,10 +163,11 @@ function EntranceBody() {
     moduleType: 'entrance',
     sessionType: 'learning',
     // 取到了要问的词才建会话：取推荐失败时不给默认词记一节自评
-    ready: recommendationSettled && !caughtUp && Boolean(targetWord)
+    ready: recommendationSettled && !caughtUp && Boolean(targetWord),
+    isComplete: ({ wordId }) => vksTrackedForRef.current === wordId
   });
 
-  const { pageTracking, interactionTracking, trackEvent, updateConfig, endSession } = tracking;
+  const { pageTracking, interactionTracking, trackEvent, endSession } = tracking;
   const { trackPageEnter, trackPageLeave, trackNavigation } = pageTracking;
   const { trackSelectionChange, trackButtonClick } = interactionTracking;
 
@@ -126,11 +175,27 @@ function EntranceBody() {
   // 推荐的词晚到、换掉了页面上的词时，之前的选择作废，要重新选。词还没取到时没有要问的词（不拿 1 号词占位：
   // 本机旧的学习位置恰好是 1 号词时会带出它的档位；取到词之前的选择也不算数）
   const askedWordId = targetWord?.id ?? null;
-  // 用户已经在这个词上手动选过：学习位置随后变了（服务器上的学习位置晚到）也不动这个选择，换了要问的词才重新预选
+  // 用户已经在这个词上手动选过（或已按这个选择提交）：学习位置随后变了（服务器上的学习位置晚到）也不动这个选择，换了要问的词才重新预选
   const pickedForRef = useRef<number | null>(null);
+  // 上一次问的词（换词时清掉上一个词的提示用）
+  const shownForRef = useRef<number | null>(null);
   useEffect(() => {
     // 手选的是别的词（要问的词换过了）：那个选择对这个词不算
     if (pickedForRef.current !== null && pickedForRef.current !== askedWordId) pickedForRef.current = null;
+    // 提交过的是别的词：换回那个词时是新的一节自评（新会话），不算提交过（完成事件、完成状态、历史替换都按这一节）。
+    // 旧会话在换词时已经按它自己的结束（提交时就定下了完成）
+    if (vksTrackedForRef.current !== null && vksTrackedForRef.current !== askedWordId) {
+      vksTrackedForRef.current = null;
+      setSubmittedFor(null);
+    }
+    // 换了要问的词：上一个词的「从哪一步开始」「打不开下一页」不再适用
+    if (shownForRef.current !== askedWordId) {
+      if (shownForRef.current !== null) {
+        setRecommendationMessage(null);
+        setRecommendationError(null);
+      }
+      shownForRef.current = askedWordId;
+    }
     if (askedWordId !== null && pickedForRef.current === askedWordId) return;
     setSelectedOption(askedWordId !== null && learningSession.wordId === askedWordId ? learningSession.vksLevel ?? '' : '');
   }, [askedWordId, learningSession.wordId, learningSession.vksLevel]);
@@ -240,12 +305,16 @@ function EntranceBody() {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [userId]);
 
-  // 从今日复习进来（复习模式）本来就在复习，不再问
-  const askReviewFirst = !reviewChoiceMade && !learningSession.reviewMode && (dueCount ?? 0) > 0;
+  // 页面上问的这个词已经提交了自评（给界面用；判断用 vksTrackedForRef）
+  const [submittedFor, setSubmittedFor] = useState<number | null>(null);
+  // 从今日复习进来（复习模式）本来就在复习，不再问。这个词已经提交了自评（到期列表晚到）也不再问：
+  // 正等着进入学习时界面突然换成「先复习还是学新词」，让人摸不着头脑
+  const askReviewFirst = !reviewChoiceMade && !learningSession.reviewMode && (dueCount ?? 0) > 0
+    && !(submittedFor !== null && submittedFor === askedWordId);
   const chooseReviewFirst = (choice: 'review' | 'new') => {
     trackEvent('review_first_choice', 'entrance', { choice, dueCount });
     if (choice === 'review') {
-      router.push('/today-review');
+      void leaveTo('/today-review');
       return;
     }
     try {
@@ -255,10 +324,6 @@ function EntranceBody() {
     }
     setReviewChoiceMade(true);
   };
-
-  useEffect(() => {
-    updateConfig({ userId });
-  }, [userId, updateConfig]);
 
   useEffect(() => {
     // 追踪器等推荐结果出来才建（见上），进页和「开始自评」要等它建好再记
@@ -277,6 +342,8 @@ function EntranceBody() {
   }, [trackEvent, trackPageEnter, trackPageLeave, userId, pageStartTime, recommendationSettled, targetWord, caughtUp]);
 
   const handleOptionChange = (value: string) => {
+    // 已经提交、正在进入学习：选择不再改（不然页面上显示的是新选的，实际记下、进入的是提交时的那个）
+    if (choiceLocked) return;
     trackSelectionChange('vks-level', selectedOption, value);
 
     if (selectedOption && selectedOption !== value) {
@@ -305,18 +372,158 @@ function EntranceBody() {
 
   // 每次点「继续」记一个编号；开始别的跳转、离开这一页时编号作废，等完结束会话的旧操作就不再跳
   const submitRef = useRef(0);
+  // 提交进行中（同步）：同一帧里连点两下时 isSubmitting 还没渲染出来，靠它挡住第二下
+  const submittingRef = useRef(false);
+  // 页面上问的这个词：给事件回调读最新值（换了要问的词以后，之前提交的不算这个词提交过）
+  const askedWordRef = useRef<number | null>(null);
+  askedWordRef.current = askedWordId;
+  const submittedHere = () => vksTrackedForRef.current !== null && vksTrackedForRef.current === askedWordRef.current;
+  // 顶栏离开（看板、复习、注册）进行中：哪一次、去哪儿。这期间不接受「继续」：那次跳转在点「继续」之前已经按「没提交」
+  // 选了 push，跳过去以后历史里会留着已提交的自评页（后退又要一条新推荐）。按次记：旧的一次被新的取消时不能清掉新的
+  // started：Next 已经为它发过 routeChangeStart（之后再来一次去同一地址的就是别处发起的了）
+  const leavingRef = useRef<{ id: number; path: string; started: boolean } | null>(null);
+  const leaveSeqRef = useRef(0);
+  // 别处发起、还没有结果的跳转（浏览器后退、页面上别的链接、服务器上的学习位置把这一页带走）：Next 给这次跳转的
+  // routeProps → 去哪儿。一次一条，各自在完成、被取消、转成整页跳转时去掉；还有就不接受「继续」
+  const externalNavsRef = useRef(new Map<object, string>());
+  // 「继续」自己发起的跳转：去哪儿（它开始时不算别处的跳转；started 同上）
+  const ownNavRef = useRef<{ path: string; started: boolean } | null>(null);
+  const mountedRef = useRef(true);
+  useEffect(() => {
+    mountedRef.current = true;
+    return () => {
+      mountedRef.current = false;
+    };
+  }, []);
+  const syncNavBlocked = () => {
+    if (mountedRef.current) {
+      setNavBlocked(leavingRef.current !== null || externalNavsRef.current.size > 0 || hardNavigatingRef.current);
+    }
+  };
+  // 离开这一页：这个词提交过自评就替换掉历史里的自评页（同「继续」），否则后退回到不带参数的自评页又要一条新词推荐。
+  // 没提交过的照旧保留，后退还能回来接着选。已经在去同一页（网慢、又点了一下）：不再发一次
+  const leaveTo = (path: string) => {
+    if (leavingRef.current?.path === path) return Promise.resolve(false);
+    const id = ++leaveSeqRef.current;
+    leavingRef.current = { id, path, started: false };
+    syncNavBlocked();
+    return (submittedHere() ? router.replace(path) : router.push(path))
+      .catch(() => false)
+      .then(moved => {
+        // 这一次没跳成（被取消、出错；整页跳转时 onRouteError 已经接手）：页面还在，不再算离开中
+        if (!moved && leavingRef.current?.id === id) {
+          leavingRef.current = null;
+          syncNavBlocked();
+        }
+        return moved;
+      });
+  };
   useEffect(() => {
     const leave = () => {
       submitRef.current += 1;
     };
-    router.events.on('routeChangeStart', leave);
+    const dropExternal = (matches: (url: string, props: object) => boolean) => {
+      let dropped = false;
+      externalNavsRef.current.forEach((url, props) => {
+        if (matches(url, props)) dropped = externalNavsRef.current.delete(props) || dropped;
+      });
+      if (dropped) syncNavBlocked();
+    };
+    const onRouteStart = (url: string, props?: object) => {
+      leave();
+      // 别处发起的跳转开始了：页面马上要换走，这期间不接受「继续」（顶栏的由 leaveTo 记，「继续」自己的不算；
+      // 各认一次，之后再来一次去同一地址的，例如后退到同一页，算别处的）。
+      // 之前别处的跳转不因为这次开始就算结束：Next 渲染一次跳转时、同一轮里连发两次时，后一次开始不会取消前一次
+      const own = ownNavRef.current;
+      const leaving = leavingRef.current;
+      if (own && !own.started && own.path === url) {
+        own.started = true;
+      } else if (leaving && !leaving.started && leaving.path === url) {
+        leaving.started = true;
+      } else {
+        const key = props ?? {};
+        externalNavsRef.current.set(key, url);
+        syncNavBlocked();
+        setTimeout(() => dropExternal((_url, p) => p === key), EXTERNAL_NAV_MAX_MS);
+      }
+    };
+    const onRouteDone = (_url: string, props?: object) => {
+      // 这次跳完了、这一页还在（只换了地址参数）：它不再算（Next 给同一次跳转的开始、完成事件传的是同一个 routeProps）。
+      // 别的还没结果的照旧算：顶栏离开等它自己的结果（被取消的那次要等页面代码加载完、超时才结算：Next 从浏览器空闲起等 3.8 秒）
+      if (props !== undefined) dropExternal((_url, p) => p === props);
+    };
+    const onRouteError = (err: { cancelled?: boolean } | null, url: string, props?: object) => {
+      // 被别的跳转取消：页面还在（顶栏离开那次被取消时由 leaveTo 自己清掉离开中）。
+      // 目标页代码加载失败、超时时 Next 整页跳到 url（router.js 的 handleRouteInfoError）。跳的就是 Next 当前的路由地址时
+      // 它不整页跳（免得无限刷新）；目标页渲染出错时 Next 已经把路由地址换成了 url（换成错误页），也落在这一种。
+      // Next 还有几处整页跳转不发这个事件（取页面清单失败等，页面刚打开就会出问题，不在这里处理）
+      if (err?.cancelled) {
+        // 别处发起的那次被取消了：页面还在。渲染时被取消的，事件是它自己发的（routeProps 是它的）：按 routeProps 去掉
+        if (props !== undefined && externalNavsRef.current.has(props)) {
+          dropExternal((_target, key) => key === props);
+          return;
+        }
+        // 加载时被取消的，事件是发起取消的那次替它发的，带的是被取消那次的地址（routeProps 是新的）。
+        // Next 一次只取消一个（最近开始加载的那次）：同一地址有几条时只去掉最近加的一条
+        let last: object | null = null;
+        externalNavsRef.current.forEach((target, key) => {
+          if (target === url) last = key;
+        });
+        if (last !== null) dropExternal((_target, key) => key === last);
+        return;
+      }
+      // 和 Next 一样按它当前的路由地址判断（浏览器后退时地址栏已经换了，路由地址还是这一页）
+      let current: string;
+      try {
+        current = Router.asPath;
+      } catch {
+        const { pathname, search, hash } = window.location;
+        current = pathname + search + hash;
+      }
+      if (url === current) {
+        // 跳的就是当前地址：Next 不整页跳（免得无限刷新），页面留着，这次不再算
+        dropExternal(target => target === url);
+        return;
+      }
+      // 整页跳转接手了顶栏离开、别处的跳转（离开中由它代替）
+      leavingRef.current = null;
+      externalNavsRef.current.clear();
+      hardNavigatingRef.current = true;
+      syncNavBlocked();
+      // 整页跳转用的是 location.href，会新增一条历史：从目标页按后退回到不带参数的自评页，又要一条新词推荐（同 B12）。
+      // 紧接着用 replace 跳同一个地址：后发的导航取代还没完成的那次，历史里自评页被替换掉。
+      // 要等 Next 的 location.href 先执行（它在发这个事件之后同步执行），所以放进微任务
+      if (submittedHere()) queueMicrotask(() => window.location.replace(url));
+      // 最多等 HARD_NAV_WAIT_MS：用户停止了加载、或者网太慢一直没到，先取消还在路上的那次加载（不然它之后还会跳过去，
+      // 盖掉用户这期间重新做的选择），再解开页面
+      if (hardNavTimerRef.current) clearTimeout(hardNavTimerRef.current);
+      hardNavTimerRef.current = setTimeout(() => {
+        hardNavTimerRef.current = null;
+        // 取消不了也照样解开。被掐掉的结束会话、事件由追踪器补发（等结束的这段时间里结束请求超时了的，也再结束一次）；
+        // 学习位置的保存失败了自己会补传
+        stopPendingLoad();
+        hardNavigatingRef.current = false;
+        syncNavBlocked();
+        const after = afterHardNavRef.current;
+        afterHardNavRef.current = null;
+        after?.();
+      }, HARD_NAV_WAIT_MS);
+    };
+    router.events.on('routeChangeStart', onRouteStart);
+    router.events.on('routeChangeComplete', onRouteDone);
+    router.events.on('routeChangeError', onRouteError);
     return () => {
-      router.events.off('routeChangeStart', leave);
+      router.events.off('routeChangeStart', onRouteStart);
+      router.events.off('routeChangeComplete', onRouteDone);
+      router.events.off('routeChangeError', onRouteError);
       leave();
     };
   }, [router.events]);
 
   const handleContinue = async () => {
+    // 正在离开这一页（顶栏、别处发起的跳转，整页跳转还没完成）、正在提交：不接受（按钮本来就不可点，这里兜底；也不记这次点击）
+    if (leavingRef.current !== null || externalNavsRef.current.size > 0 || hardNavigatingRef.current
+      || submittingRef.current) return;
     trackButtonClick('continue-button', 'CONTINUE', {
       selectedOption,
       timeToDecision: Date.now() - pageStartTime.getTime()
@@ -339,9 +546,16 @@ function EntranceBody() {
       return;
     }
 
+    submittingRef.current = true;
     setIsSubmitting(true);
     setRecommendationError(null);
+    // 提交的就是这个选择：之后学习位置变了（等结束会话时服务器上的位置到了）也不再自动改选
+    pickedForRef.current = askedWordId;
     const submission = ++submitRef.current;
+    let moved = false;
+    let navigating = false;
+    // 提交前的学习位置（这一次渲染的那份）：等结束会话以后据它判断这次提交有没有被别处盖过（见下面）
+    const sessionBefore = sessionRef.current;
 
     // 学的是页面上问的那个词：进页时推荐引擎给的词，没拿到推荐时是默认词。
     // 入口模块由所选档位决定（与后端的 VKS→模块对照表相同），不再请求第二次推荐：
@@ -357,22 +571,31 @@ function EntranceBody() {
     setRecommendationMessage(`Starting with ${resolvedModule.label} · ${resolvedWord}`);
 
     try {
-      trackEvent('vks_test_complete', 'entrance', {
-        selectedLevel: selectedOption,
-        selectedPath: selectedLearning.path,
-        resolvedPath: resolvedModule.path,
-        resolvedModule: resolvedModule.moduleKey,
-        recommendationId,
-        decisionTime: Date.now() - pageStartTime.getTime(),
-        totalTime: Date.now() - pageStartTime.getTime(),
-        userId
-      });
+      if (vksTrackedForRef.current !== resolvedWordId) {
+        vksTrackedForRef.current = resolvedWordId;
+        setSubmittedFor(resolvedWordId);
+        trackEvent('vks_test_complete', 'entrance', {
+          selectedLevel: selectedOption,
+          selectedPath: selectedLearning.path,
+          resolvedPath: resolvedModule.path,
+          resolvedModule: resolvedModule.moduleKey,
+          recommendationId,
+          decisionTime: Date.now() - pageStartTime.getTime(),
+          totalTime: Date.now() - pageStartTime.getTime(),
+          userId
+        });
+      }
 
-      updateConfig({ wordId: resolvedWordId, moduleType: resolvedModule.moduleKey });
+      // 不改追踪器的模块：这一节是自评，记成 entrance 到结束（下一步由学习位置、导航事件记，目标页自己建会话）。
+      // 以前改成下一步的模块，自评会话第一次没建成、结束时重建，就被记成了字页、词页
 
       // 照推荐的词开始学了
       sendRecommendationFeedback(userId, recommendationId, true, `${resolvedModule.moduleKey}:${resolvedWordId}`);
 
+      // 复习这个词的时候被带回了它的自评（服务器上旧版本记下的「自评」这一步，见 useFollowServerMove）：还是在复习它，
+      // 复习模式留着（学完回复习列表、记今天已复习）。新词、看板选的词照旧清掉
+      const keepReview = Boolean(learningSession.reviewMode) && passedWordId === resolvedWordId
+        && learningSession.wordId === resolvedWordId;
       updateLearningSession({
         wordId: resolvedWordId,
         word: resolvedWord,
@@ -380,18 +603,59 @@ function EntranceBody() {
         entryModule: resolvedModule.moduleKey,
         vksLevel: selectedOption,
         recommendationId,
-        reviewMode: null,
+        reviewMode: keepReview ? learningSession.reviewMode : null,
         // 用户主动确认：即使内容与原来相同也要刷新时间戳，不能被稍后到的服务器旧状态覆盖
         lastUpdated: new Date().toISOString()
       });
 
-      await endSession(true);
+      // 等结束会话，最多等 END_WAIT_MS：弱网下要先等会话建好（第一次没建成还要再建一次）才能结束，可能要几十秒。
+      // 到点就先往下走，结束接着在后台做（页面卸载时追踪器会接着这一次）
+      let waitTimer: ReturnType<typeof setTimeout> | undefined;
+      await Promise.race([
+        endSession(true),
+        new Promise<void>(resolve => { waitTimer = setTimeout(resolve, END_WAIT_MS); })
+      ]);
+      clearTimeout(waitTimer);
       // 等结束会话的这段时间里离开了这一页（点了看板、复习，或者后退）、换了身份：不再把人拉回学习流程
       if (submitRef.current !== submission || !isIdentityCurrent(userId)) return;
+      // 等的时候服务器上更新的学习位置盖过了这次提交（另一台设备上学到了别的词、别的步骤，或者位置被清空）：
+      // 不按这次的词和步骤跳（目标页会读到另一个词，还会把它的步骤记回这一步），回首页。
+      // 学习位置还是提交前那一份（这次的更新还没渲染出来）时不算：渲染出来以后它一定是这次的词和步骤
+      const latest = sessionRef.current;
+      if (latest !== sessionBefore && (latest.wordId !== resolvedWordId || latest.module !== resolvedModule.moduleKey)) {
+        navigating = true;
+        ownNavRef.current = { path: '/', started: false };
+        moved = await router.replace('/').catch(() => false);
+        return;
+      }
+      navigating = true;
       trackNavigation('word-learning-entrance', resolvedModule.path);
-      router.push(resolvedModule.path);
+      // 用 replace：自评做完就不在浏览器的历史里了。按浏览器的后退（手机侧滑返回）回到不带参数的自评页，
+      // 会另要一条新词推荐，复习中、学习中的词被换掉（字页左上角也不再退回自评页）。
+      // 等跳转的结果：跳成了按钮保持「提交中」直到页面换掉（目标页代码还在加载时不能再点）；没跳成（被取消、加载失败）才解开
+      ownNavRef.current = { path: resolvedModule.path, started: false };
+      moved = await router.replace(resolvedModule.path).catch(() => false);
     } finally {
-      setIsSubmitting(false);
+      ownNavRef.current = null;
+      // 跳成了就保持「提交中」直到页面换掉；没跳成才解开（别的跳转开始又被取消时也要解开，不能一直停在 LOADING）。
+      // 跳转没成（被别的跳转取消等）：说一声
+      const unlock = () => {
+        submittingRef.current = false;
+        setIsSubmitting(false);
+        // 是被顶栏、别处的跳转取消的：人正要去那儿，不提示。已经换了要问的词：这次的失败不属于它，也不提示
+        if (navigating && leavingRef.current === null && externalNavsRef.current.size === 0
+          && askedWordRef.current === resolvedWordId) {
+          setRecommendationError(NAVIGATION_FAILED);
+        }
+      };
+      if (!mountedRef.current) {
+        // 等的时候这一页已经卸载了：什么也不用解开
+      } else if (!moved && hardNavigatingRef.current) {
+        // Next 正在整页跳转（见 onRouteError）：页面马上换掉，先不解开、不提示；等待到点（页面还在）时再解开
+        afterHardNavRef.current = unlock;
+      } else if (!moved) {
+        unlock();
+      }
     }
   };
 
@@ -404,7 +668,7 @@ function EntranceBody() {
             <div className="flex items-center justify-between">
               <Button
                 variant="ghost"
-                onClick={() => router.push('/learning-dashboard')}
+                onClick={() => void leaveTo('/learning-dashboard')}
                 className="h-9 px-3 rounded-xl bg-white/80 hover:bg-white border border-slate-200/70 shadow-sm text-indigo-700 text-sm font-semibold"
               >
                 ← Dashboard
@@ -412,7 +676,7 @@ function EntranceBody() {
               <h1 className="text-xl font-extrabold text-slate-900 tracking-tight">Self-check</h1>
               <Button
                 variant="ghost"
-                onClick={() => router.push('/today-review')}
+                onClick={() => void leaveTo('/today-review')}
                 className="h-9 px-3 rounded-xl bg-white/80 hover:bg-white border border-slate-200/70 shadow-sm text-indigo-700 text-sm font-semibold"
               >
                 Review →
@@ -427,7 +691,7 @@ function EntranceBody() {
                     {' · Guest · '}
                     <button
                       type="button"
-                      onClick={() => router.push('/register')}
+                      onClick={() => void leaveTo('/register')}
                       className="inline-block py-2 -my-2 text-indigo-700 font-semibold"
                     >
                       Sign up to save progress
@@ -457,7 +721,7 @@ function EntranceBody() {
                     {dueCount} {dueCount === 1 ? 'word is' : 'words are'} due for review today.
                   </p>
                   <Button
-                    onClick={() => router.push('/today-review')}
+                    onClick={() => void leaveTo('/today-review')}
                     className="w-full h-12 mt-3 rounded-2xl border-none bg-gradient-to-r from-indigo-600 to-violet-600 hover:from-indigo-500 hover:to-violet-500 active:scale-[0.99] text-white text-base font-bold shadow-md shadow-indigo-500/20"
                   >
                     Review {dueCount} {dueCount === 1 ? 'word' : 'words'}
@@ -497,7 +761,7 @@ function EntranceBody() {
                   </p>
                   {/* 不能停在这里没路走：去看板看进度 */}
                   <Button
-                    onClick={() => router.push('/learning-dashboard')}
+                    onClick={() => void leaveTo('/learning-dashboard')}
                     className="w-full h-12 mt-3 rounded-2xl border-none bg-gradient-to-r from-indigo-600 to-violet-600 hover:from-indigo-500 hover:to-violet-500 active:scale-[0.99] text-white text-base font-bold shadow-md shadow-indigo-500/20"
                   >
                     See my progress
@@ -520,17 +784,19 @@ function EntranceBody() {
                     </div>
 
                     {/* 1–5 对应认识程度由浅到深（论文表 4.2 的五个档位） */}
-                    <RadioGroup value={selectedOption} onValueChange={handleOptionChange} className="gap-2 short:gap-1.5">
+                    <RadioGroup value={selectedOption} onValueChange={handleOptionChange} disabled={choiceLocked} className="gap-2 short:gap-1.5">
                       {learningOptions.map((option, index) => {
                         const active = selectedOption === option.value;
                         return (
                           <div
                             key={option.value}
                             onClick={() => handleOptionChange(option.value)}
-                            className={`flex items-center gap-3 px-3.5 py-2.5 short:px-3 short:py-2 rounded-2xl cursor-pointer transition-colors border ${
+                            className={`flex items-center gap-3 px-3.5 py-2.5 short:px-3 short:py-2 rounded-2xl transition-colors border ${
+                              choiceLocked ? 'cursor-default' : 'cursor-pointer'
+                            } ${
                               active
                                 ? 'bg-indigo-50 border-indigo-500 ring-1 ring-indigo-500/20'
-                                : 'bg-white border-slate-200/80 hover:border-indigo-200'
+                                : `bg-white border-slate-200/80 ${choiceLocked ? '' : 'hover:border-indigo-200'}`
                             }`}
                           >
                             <RadioGroupItem value={option.value} id={option.value} className="sr-only" />
@@ -544,7 +810,7 @@ function EntranceBody() {
                             </span>
                             <Label
                               htmlFor={option.value}
-                              className={`text-base short:text-[15px] flex-1 cursor-pointer leading-snug ${
+                              className={`text-base short:text-[15px] flex-1 leading-snug ${choiceLocked ? 'cursor-default' : 'cursor-pointer'} ${
                                 active ? 'text-indigo-950 font-semibold' : 'text-slate-700 font-medium'
                               }`}
                             >
@@ -581,7 +847,7 @@ function EntranceBody() {
 
                   <Button
                     onClick={handleContinue}
-                    disabled={!selectedOption || isSubmitting || !targetWord}
+                    disabled={!selectedOption || isSubmitting || navBlocked || !targetWord}
                     className="w-full h-14 short:h-12 mt-4 short:mt-3 bg-gradient-to-r from-indigo-600 to-violet-600 hover:from-indigo-500 hover:to-violet-500 active:scale-[0.99] disabled:from-slate-200 disabled:to-slate-200 disabled:text-slate-500 disabled:opacity-100 shadow-md shadow-indigo-500/20 disabled:shadow-none text-white text-base font-bold tracking-wider rounded-2xl border-none transition-all duration-200"
                   >
                     {isSubmitting ? 'LOADING…' : 'CONTINUE'}

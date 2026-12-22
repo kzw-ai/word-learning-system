@@ -4,7 +4,7 @@
  */
 
 import { useEffect, useRef, useState, useCallback, useMemo } from 'react';
-import { TimeTracker, TimeTrackingConfig, ExerciseData } from '@/utils/timeTracker';
+import { TimeTracker, TimeTrackingConfig, TrackerConfigUpdate, ExerciseData } from '@/utils/timeTracker';
 import { activeNow } from '@/src/lib/activeClock';
 import { useFollowingAway } from '@/src/context/LearningSessionContext';
 
@@ -16,7 +16,7 @@ export interface UseTimeTrackingReturn {
   trackExercise: (exerciseData: ExerciseData) => Promise<boolean>;
   /** 返回服务器是否确认结束了会话 */
   endSession: (completed?: boolean) => Promise<boolean>;
-  updateConfig: (newConfig: Partial<TimeTrackingConfig>) => void;
+  updateConfig: (newConfig: TrackerConfigUpdate) => void;
 }
 
 /**
@@ -144,7 +144,7 @@ export const useTimeTracking = (config: TimeTrackingConfig): UseTimeTrackingRetu
     return ended;
   }, []);
 
-  const updateConfig = useCallback((newConfig: Partial<TimeTrackingConfig>) => {
+  const updateConfig = useCallback((newConfig: TrackerConfigUpdate) => {
     if (trackerRef.current) {
       trackerRef.current.updateConfig(newConfig);
     }

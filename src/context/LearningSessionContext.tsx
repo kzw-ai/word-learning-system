@@ -1252,7 +1252,8 @@ export const LearningSessionProvider: React.FC<React.PropsWithChildren<{}>> = ({
     hiddenVersionRef.current = null;
     versionNowRef.current = null;
     sendingRef.current = null;
-    setSession(DEFAULT_SESSION);
+    // 新对象：别处按对象是否换过判断学习位置有没有变（见自评页 handleContinue）
+    setSession({ ...DEFAULT_SESSION });
     persistSessionToStorage(userId, DEFAULT_SESSION);
     // Also clear on server
     saveChainRef.current = saveChainRef.current.then(async () => {
@@ -1543,8 +1544,7 @@ export const LearningSessionProvider: React.FC<React.PropsWithChildren<{}>> = ({
   );
 };
 
-const localDateKey = () => {
-  const d = new Date();
+const localDateKey = (d: Date = new Date()) => {
   return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
 };
 
