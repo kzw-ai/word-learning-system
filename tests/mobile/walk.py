@@ -16,11 +16,10 @@ from drivers import AndroidDriver, IOSDriver
 ROOT = Path(__file__).resolve().parents[2]
 HANZI = ROOT / 'public' / 'hanzi-data'
 
-# 找到元素、滚到屏幕中间、记在 window 上。文字按 textContent 比（innerText 会被 text-transform 改成大写），
-# 取最里层匹配的元素；收起的 Recap 里的不算（它的标题行算）
+# 找到元素、滚到屏幕中间、记在 window 上。文字按 textContent 比，取最里层匹配的元素；
+# 只给读屏器的文字（sr-only，1 像素见方）不算
 FIND_JS = """(kind, query) => {
-  const usable = e => { const closed = e.closest('details:not([open])');
-    return (!closed || e.closest('summary')) && e.getBoundingClientRect().width > 0; };
+  const usable = e => e.getBoundingClientRect().width > 1;
   let el;
   if (kind === 'css') {
     el = [...document.querySelectorAll(query)].filter(usable).pop();
@@ -133,7 +132,7 @@ class Walk:
         self.shot('03-self-check')
 
         self.tap('text', r'^I have never seen this word\.$', 0.8)
-        self.tap('text', r'^CONTINUE$', 3)
+        self.tap('text', r'^Continue$', 3)
         steps = ['/word-learning', '/collocation-learning', '/sentence-learning', '/exercise']
         if len(word) > 1:
             steps.insert(0, '/character-learning')
@@ -164,15 +163,15 @@ class Walk:
             if q['type'] == 'fill_word':
                 fill = q
                 break
-            self.tap('text', r'^(\w\. )?' + re.escape(q['correctAnswer']) + '$', 0.8)
-            self.tap('text', r'^CHECK$', 1.5)
+            self.tap('text', '^' + re.escape(q['correctAnswer']) + '$', 0.8)
+            self.tap('text', r'^Check$', 1.5)
             self.check(f"{q['type']} question answered", 'Excellent' in self.body())
             # 答完以后正确答案旁边才有发音（选项是中文词时）；查第一个有发音的选项
             option_audio = 'div.relative > div.absolute button[title="Play audio"]'
             if not option_audio_checked and d.eval('(css) => !!document.querySelector(css)', option_audio):
                 option_audio_checked = True
                 self.check('option audio plays after answering', *self.audio_played(option_audio))
-            self.tap('text', r'^CONTINUE$', 1.5)
+            self.tap('text', r'^Continue$', 1.5)
         # 以前练习页每次重渲染（计时器每秒 10 次）都多记一组离开、进入和练习开始
         counts = [d.eval(TRACKED_JS, t, p) for t, p in (('page_enter', 'exercise'), ('exercise_session_start', None))]
         self.check('practice page logged once', counts == [1, 1], f'page_enter, exercise_session_start = {counts}')
@@ -191,7 +190,7 @@ class Walk:
         self.check('page does not move while writing',
                    self.path() == '/exercise' and d.eval('() => document.scrollingElement.scrollTop') == scroll)
         self.shot('07-written')
-        self.tap('text', r'^CHECK$', 3)
+        self.tap('text', r'^Check$', 3)
         self.check(f'handwritten {char} graded correct', 'Excellent' in self.body())
         self.check('stroke-order animation shown',
                    d.eval('(c) => document.querySelectorAll(`[aria-label="How to write ${c}"] svg`).length', char) == 1)

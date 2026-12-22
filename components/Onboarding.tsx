@@ -1,6 +1,6 @@
 import React, { useCallback, useEffect, useRef, useState } from 'react';
-import { ClipboardCheck, Layers, CalendarClock, X } from 'lucide-react';
-import { Button } from '@/components/ui/button';
+import { ClipboardCheck, Layers, CalendarClock } from 'lucide-react';
+import { PrimaryButton, SecondaryButton } from '@/components/app/PillButton';
 import { safeGetItem, safeSetItem } from '@/src/lib/guestIdentity';
 
 /**
@@ -13,18 +13,18 @@ const SEEN_KEY = 'learningSystem.onboardingSeen';
 const STEPS = [
   {
     icon: ClipboardCheck,
-    title: 'Start with a quick self-check',
+    title: 'Start with a quick self\u2011check',
     body: 'Each new word begins with one question: how well do you know it? Your answer decides where you start, so you never redo what you already know.',
   },
   {
     icon: Layers,
     title: 'Learn it step by step',
-    body: 'Characters → word → collocations → example sentences → practice. You see the parts first, then use the whole word.',
+    body: 'Characters → word → phrases → example sentences → practice. You see the parts first, then use the whole word.',
   },
   {
     icon: CalendarClock,
     title: 'Come back to review',
-    body: 'Each word comes back a few times over the next two weeks, then less often. Open the app and Today’s review shows what is due.',
+    body: 'Each word comes back a few times over the next two weeks, then less often. Today’s review shows what is due.',
   },
 ] as const;
 
@@ -96,8 +96,9 @@ export function Onboarding({ open, onClose }: { open: boolean; onClose: () => vo
   }, [open, close]);
 
   // 打开和翻页时把焦点放到主按钮上，键盘用户可以直接回车往下走
+  // 横屏手机上卡片比屏幕高：不跟着焦点滚到底，从标题开始看
   useEffect(() => {
-    if (open) primaryRef.current?.focus();
+    if (open) primaryRef.current?.focus({ preventScroll: true });
   }, [open, index]);
 
   if (!open) return null;
@@ -107,60 +108,59 @@ export function Onboarding({ open, onClose }: { open: boolean; onClose: () => vo
   const last = index === STEPS.length - 1;
 
   return (
-    <div className="fixed inset-0 z-50 flex items-end sm:items-center justify-center bg-gray-900/40 backdrop-blur-sm">
+    // 能纵向滚动：横过来的手机、放大字号时卡片比屏幕高，也能滚到「Skip」和按钮
+    <div className="fixed inset-0 z-50 flex flex-col items-center overflow-y-auto bg-black/40">
       <div
         ref={dialogRef}
         role="dialog"
         aria-modal="true"
         aria-labelledby="onboarding-title"
-        className="w-full max-w-[430px] bg-white rounded-t-3xl sm:rounded-3xl shadow-2xl px-6 pt-6 pb-[calc(env(safe-area-inset-bottom)+1.5rem)]"
+        className="mt-auto sm:my-auto shrink-0 w-full max-w-[430px] desk:max-w-[480px] bg-ios-surface text-ios-label rounded-t-[22px] sm:rounded-[22px] px-6 desk:px-8 pt-4 desk:pt-6 pb-[calc(env(safe-area-inset-bottom)+1.5rem)] desk:pb-8"
       >
         <div className="flex items-center justify-between mb-5">
-          <span className="text-sm font-semibold text-indigo-700">
-            {index + 1} / {STEPS.length}
+          <span className="text-[15px] font-semibold text-ios-secondary tabular-nums">
+            {index + 1} of {STEPS.length}
           </span>
           <button
             type="button"
             onClick={close}
-            className="h-9 px-3 -mr-3 inline-flex items-center gap-1 text-sm font-medium text-gray-600 hover:text-gray-800"
+            className="min-h-11 px-3 -mr-3 text-[17px] text-ios-label rounded-lg hover:opacity-60 focus:outline-none focus-visible:ring-2 focus-visible:ring-ios-tint"
           >
-            Skip <X size={16} aria-hidden="true" />
+            Skip
           </button>
         </div>
 
-        <div className="w-14 h-14 rounded-2xl bg-indigo-50 text-indigo-600 flex items-center justify-center mb-4">
+        <div className="w-14 h-14 rounded-2xl bg-ios-fill text-ios-secondary [@media(max-height:500px)]:hidden flex items-center justify-center mb-4">
           <Icon size={28} aria-hidden="true" />
         </div>
-        <h2 id="onboarding-title" className="text-2xl font-bold text-gray-900 mb-2">
+        <h2 id="onboarding-title" className="text-2xl font-bold leading-tight text-balance mb-2">
           {step.title}
         </h2>
-        <p className="text-base text-gray-700 leading-relaxed mb-6">{step.body}</p>
+        <p className="text-[17px] text-ios-secondary leading-relaxed text-tidy mb-6">{step.body}</p>
 
         <div className="flex items-center justify-center gap-2 mb-6" aria-hidden="true">
           {STEPS.map((s, i) => (
             <span
               key={s.title}
-              className={`h-2 rounded-full transition-all ${i === index ? 'w-6 bg-indigo-600' : 'w-2 bg-gray-300'}`}
+              className={`h-2 rounded-full transition-all ${i === index ? 'w-6 bg-ios-label' : 'w-2 bg-ios-fill'}`}
             />
           ))}
         </div>
 
         <div className="flex gap-3">
           {index > 0 && (
-            <Button variant="outline" className="h-11 flex-1 text-base rounded-xl border-slate-200 text-slate-700 focus-visible:ring-2 focus-visible:ring-indigo-300 focus-visible:ring-offset-2" onClick={() => setIndex(index - 1)}>
-              Back
-            </Button>
+            <SecondaryButton onCard className="flex-1 narrow:!px-3" onClick={() => setIndex(index - 1)}>Back</SecondaryButton>
           )}
-          <Button
+          <PrimaryButton
             ref={primaryRef}
             // 换号提示层盖着时打开的话，焦点进不来；提示层收起时按这个标记把焦点交给它（见 LearningContext）
             data-autofocus=""
-            // 打开时焦点放在这里（键盘、读屏用户），焦点框用淡色，不显得像一圈黑边
-            className="h-11 flex-1 text-base font-semibold rounded-xl border-none bg-gradient-to-r from-indigo-600 to-violet-600 hover:from-indigo-500 hover:to-violet-500 text-white focus-visible:ring-2 focus-visible:ring-indigo-300 focus-visible:ring-offset-2"
+            // 弹层一打开焦点就在这个按钮上：触屏上不画焦点框，看着像多了一圈边
+            className="flex-1 narrow:!px-3 whitespace-nowrap [@media(hover:none)]:focus-visible:ring-0 [@media(hover:none)]:focus-visible:ring-offset-0"
             onClick={() => (last ? close() : setIndex(index + 1))}
           >
             {last ? 'Get started' : 'Next'}
-          </Button>
+          </PrimaryButton>
         </div>
       </div>
     </div>

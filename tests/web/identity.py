@@ -64,8 +64,8 @@ def new_account():
 
 def sign_up(page, name):
     page.get_by_placeholder('Username').fill(name)
-    page.get_by_placeholder('At least 6 characters').fill('secret123')
-    page.get_by_placeholder('Type the password again').fill('secret123')
+    page.locator('#password').fill('secret123')
+    page.locator('#confirmPassword').fill('secret123')
     with page.expect_response(lambda r: '/api/auth/register' in r.url) as info:
         page.locator('button[type="submit"]').click()
     return info.value.json()
@@ -451,7 +451,7 @@ with sync_playwright() as p:
         page.goto(BASE + '/login', wait_until='networkidle')
         page.get_by_placeholder('Username or email').fill(first)
         page.get_by_placeholder('Password').fill('secret123')
-        page.get_by_text('Keep me signed in for 7 days').click()
+        page.locator('#remember').check()
         page.locator('button[type="submit"]').click()
         page.wait_for_url(BASE + '/', timeout=15000)
         first_id = page.evaluate("() => localStorage.getItem('user_id')")
@@ -536,7 +536,7 @@ with sync_playwright() as p:
         for route in held['code']:
             route.continue_()
         page.unroute(re.compile(r'/_next/static/chunks/pages/register-[^/]*\.js'))
-        page.wait_for_selector('input[placeholder="Type the password again"]', timeout=15000)
+        page.wait_for_selector('#confirmPassword', timeout=15000)
         reg = sign_up(page, 'idchk_' + uuid.uuid4().hex[:8])
         check('W7 the expired sign-in was dropped before the sign-up page showed (precondition)',
               dropped and bool(held['code']) and page.url.endswith('/register'), f'code_held={len(held["code"])} url={page.url}')

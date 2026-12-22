@@ -1,5 +1,6 @@
 import React, { useEffect, useState } from 'react';
-import { AlertTriangle } from 'lucide-react';
+import { AlertCircle } from 'lucide-react';
+import { PrimaryButton } from '@/components/app/PillButton';
 import { useLearningContext } from '@/src/context/LearningContext';
 import { isGuestId, isGuestIdPersisted } from '@/src/lib/guestIdentity';
 
@@ -25,29 +26,17 @@ export default function StorageWarning() {
       <div
         role="alert"
         aria-labelledby="storage-warning-title"
-        className="pointer-events-auto w-full max-w-[398px] rounded-2xl border border-amber-200 bg-white p-4 shadow-xl"
+        className="pointer-events-auto w-full max-w-[400px] p-5 flex flex-col gap-3 rounded-[22px] bg-ios-surface shadow-[0_8px_32px_rgba(0,0,0,0.16)]"
       >
-        <div className="flex items-start gap-3">
-          <AlertTriangle size={20} className="mt-0.5 shrink-0 text-amber-600" aria-hidden="true" />
-          <div className="min-w-0 space-y-1">
-            <h2 id="storage-warning-title" className="text-sm font-bold text-slate-900">
-              Your progress may not be kept
-            </h2>
-            <p className="text-sm text-slate-600">
-              This browser isn’t letting this website save data, so what you study may be lost when you reload or
-              close this page. To keep your progress, allow site data for this website before you start studying.
-            </p>
-          </div>
-        </div>
-        <div className="mt-3 flex justify-end">
-          <button
-            type="button"
-            onClick={() => setDismissed(true)}
-            className="h-9 rounded-xl bg-gradient-to-r from-indigo-600 to-violet-600 px-5 text-sm font-bold text-white hover:from-indigo-500 hover:to-violet-500"
-          >
-            OK
-          </button>
-        </div>
+        <h2 id="storage-warning-title" className="flex items-start gap-2 text-[17px] font-semibold leading-snug text-ios-label">
+          <AlertCircle size={20} strokeWidth={2.4} className="mt-0.5 shrink-0 text-ios-red" aria-hidden="true" />
+          Your progress may not be kept
+        </h2>
+        <p className="text-[15px] leading-snug text-ios-secondary">
+          This browser isn’t letting this website save data, so what you study may be lost when you reload or
+          close this page. To keep your progress, allow site data for this website before you start studying.
+        </p>
+        <PrimaryButton className="mt-1" onClick={() => setDismissed(true)}>OK</PrimaryButton>
       </div>
     </div>
   );

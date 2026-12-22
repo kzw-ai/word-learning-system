@@ -1,11 +1,23 @@
 import React, { useEffect, useRef, useState } from 'react';
 import { useRouter } from 'next/router';
-import { Button } from "@/components/ui/button";
-import { Label } from "@/components/ui/label";
-import { AlertCircle, CheckCircle2, ChevronDown, Eye, EyeOff, UserPlus } from 'lucide-react';
-import { authenticatedFetch } from "@/src/lib/authClient";
+import { FormField, FormLink } from '@/components/app/Form';
+import NavBar, { NavButton } from '@/components/app/NavBar';
+import { PrimaryButton } from '@/components/app/PillButton';
+import Screen from '@/components/app/Screen';
+import { MessageCard } from '@/components/app/Section';
+import { DoneIcon, NoticeLine } from '@/components/app/icons';
+import { authenticatedFetch } from '@/src/lib/authClient';
 import { getLoginItem, isLoginExpiredWithBrowser } from '@/src/lib/loginStore';
 import { wasSignedInWhenSignUpStarted } from '@/src/context/LearningContext';
+
+const LANGUAGES = [
+  { value: 'English', label: 'English' },
+  { value: 'Spanish', label: 'Español' },
+  { value: 'French', label: 'Français' },
+  { value: 'German', label: 'Deutsch' },
+  { value: 'Japanese', label: '日本語' },
+  { value: 'Korean', label: '한국어' },
+];
 
 const Register = () => {
   const router = useRouter();
@@ -16,7 +28,6 @@ const Register = () => {
     email: '',
     native_language: 'English'
   });
-  const [showPassword, setShowPassword] = useState(false);
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [success, setSuccess] = useState(false);
@@ -97,197 +108,64 @@ const Register = () => {
     }
   };
 
-  const inputClass =
-    // 浅灰底加细边框，放在白卡片上也看得出是输入框
-    // 手机上 16px（text-base）：iOS Safari 聚焦小于 16px 的输入框会放大页面，这个类会盖过 mobile.css 的全局 16px
-    'w-full px-4 py-3 text-base md:text-sm bg-slate-50 border border-slate-200 rounded-xl ' +
-    'placeholder:text-slate-500 focus:outline-none focus:bg-white focus:border-indigo-400 focus:ring-2 focus:ring-indigo-200 ' +
-    'transition-all';
+  const set = (field: keyof typeof formData) => (e: React.ChangeEvent<HTMLInputElement>) => setFormData({ ...formData, [field]: e.target.value });
 
   if (success) {
     return (
-      <div className="flex items-center justify-center min-h-[100dvh] bg-gray-50">
-        <div className="w-full max-w-[430px] h-[100dvh] overflow-hidden modern-gradient-bg relative">
-          <div className="h-full flex flex-col items-center justify-center px-8">
-            <div className="glass-panel rounded-3xl p-8 text-center w-full">
-              <div className="w-14 h-14 rounded-full bg-emerald-50 border border-emerald-100 flex items-center justify-center mx-auto mb-4">
-                <CheckCircle2 size={30} className="text-emerald-700" aria-hidden="true" />
-              </div>
-              <h2 className="text-2xl font-bold text-slate-900 mb-2">
-                You’re signed up!
-              </h2>
-              {guestKept ? (
-                <p className="text-sm text-slate-600 mb-6">
-                  Your account is ready, but your progress so far couldn’t be moved into it. It’s still in this browser under your guest profile: sign in to use your new account, and sign out any time to get back to it.
-                </p>
-              ) : (
-                <>
-                  <p className="text-sm text-slate-600 mb-1">Your account is ready</p>
-                  <p className="text-sm text-slate-600 mb-6">Taking you to sign in…</p>
-                </>
-              )}
-              <Button
-                onClick={() => router.push('/login')}
-                className="w-full h-12 rounded-2xl border-none text-white font-bold tracking-wide text-sm bg-gradient-to-r from-indigo-600 to-violet-600 hover:from-indigo-500 hover:to-violet-500 shadow-md shadow-indigo-500/20 transition-all duration-300"
-              >
-                Sign in now
-              </Button>
-            </div>
-          </div>
-        </div>
-      </div>
+      <Screen
+        nav={<NavBar title="Sign up" />}
+        footer={<PrimaryButton onClick={() => router.push('/login')}>Sign in now</PrimaryButton>}
+      >
+        <MessageCard icon={<DoneIcon />} title="You’re signed up!">
+          {guestKept
+            ? 'Your account is ready, but your progress so far couldn’t be moved into it. It’s still in this browser under your guest profile: sign in to use your new account, and sign out any time to get back to it.'
+            : 'Your account is ready. Taking you to sign in…'}
+        </MessageCard>
+      </Screen>
     );
   }
 
   return (
-    <div className="flex items-center justify-center min-h-[100dvh] bg-gray-50">
-      <div className="w-full max-w-[430px] h-[100dvh] overflow-hidden modern-gradient-bg relative">
-        <div className="h-full pt-[calc(env(safe-area-inset-top)+1rem)] pb-[calc(env(safe-area-inset-bottom)+1rem)] px-5 flex flex-col relative z-20 overflow-y-auto">
-          {/* Header */}
-          <div className="mt-6 mb-6">
-            <div className="w-14 h-14 rounded-2xl bg-gradient-to-tr from-indigo-500 to-violet-600 flex items-center justify-center shadow-sm shadow-indigo-200 mb-4">
-              <UserPlus size={26} className="text-white" strokeWidth={2.2} />
-            </div>
-            <h1 className="text-2xl font-bold text-slate-900 tracking-tight">
-              Sign up
-            </h1>
-            <p className="text-sm text-slate-600 mt-1 font-medium">Create an account to keep your progress on any device</p>
+    <Screen nav={<NavBar title="Sign up" left={<NavButton direction="back" onClick={() => router.push('/')}>Home</NavButton>} />}>
+      <main className="w-full desk:max-w-[440px] mx-auto flex flex-col gap-5 pb-[env(safe-area-inset-bottom)] desk:pb-10">
+        <p className="text-[17px] desk:text-lg leading-snug text-balance text-ios-secondary">Create an account to keep your progress on any device.</p>
+
+        <form onSubmit={handleSubmit} className="flex flex-col gap-5">
+          <div className="flex flex-col gap-4">
+            <FormField id="username" label="Username" value={formData.username} onChange={set('username')} placeholder="Username" autoComplete="username" required />
+            <FormField id="email" label="Email (optional)" type="email" value={formData.email} onChange={set('email')} placeholder="Email" autoComplete="email" />
+            <FormField id="password" label="Password" password value={formData.password} onChange={set('password')} hint="At least 6 characters" placeholder="Password" autoComplete="new-password" required />
+            <FormField id="confirmPassword" label="Confirm password" password value={formData.confirmPassword} onChange={set('confirmPassword')} placeholder="Type it again" autoComplete="new-password" required />
+
+            <fieldset className="flex flex-col gap-1.5">
+              <legend className="mb-1.5 px-1 text-[15px] desk:text-base font-semibold text-ios-secondary">Native language</legend>
+              {/* 选中样式同练习选项：蓝色细框加浅蓝底 */}
+              <div className="flex flex-wrap gap-2">
+                {LANGUAGES.map(({ value, label }) => {
+                  const active = formData.native_language === value;
+                  return (
+                    <label
+                      key={value}
+                      className={`relative min-h-10 px-4 inline-flex items-center rounded-full border-2 text-[15px] desk:text-base text-ios-label cursor-pointer transition-colors has-[:focus-visible]:ring-2 has-[:focus-visible]:ring-ios-tint has-[:focus-visible]:ring-offset-2 has-[:focus-visible]:ring-offset-ios-bg ${
+                        active ? 'border-ios-tint bg-ios-tint-bg font-semibold' : 'border-transparent bg-ios-surface font-medium hover:border-ios-separator'
+                      }`}
+                    >
+                      <input type="radio" name="native_language" value={value} checked={active} onChange={set('native_language')} className="sr-only" />
+                      {label}
+                    </label>
+                  );
+                })}
+              </div>
+            </fieldset>
           </div>
+          {/* 紧挨着按钮：放在表单最上面的话，小屏上点完按钮看不到，像是没反应 */}
+          {error && <NoticeLine role="alert">{error}</NoticeLine>}
+          <PrimaryButton type="submit" loading={loading}>Sign up</PrimaryButton>
+        </form>
 
-          {/* Form */}
-          <form onSubmit={handleSubmit} className="space-y-4">
-            {error && (
-              <div className="glass-panel rounded-2xl p-4 border-red-200 bg-red-50/80">
-                <p className="text-sm text-red-600 flex items-start gap-2" role="alert"><AlertCircle size={18} className="shrink-0 mt-px" aria-hidden="true" /><span>{error}</span></p>
-              </div>
-            )}
-
-            <div className="glass-panel rounded-2xl p-5 space-y-4">
-              <div className="space-y-1.5">
-                <Label htmlFor="username" className="text-sm font-medium text-gray-700">
-                  Username <span className="text-rose-600" aria-hidden="true">*</span>
-                </Label>
-                <input
-                  id="username"
-                  type="text"
-                  value={formData.username}
-                  onChange={(e) => setFormData({ ...formData, username: e.target.value })}
-                  className={inputClass}
-                  placeholder="Username"
-                  required
-                />
-              </div>
-
-              <div className="space-y-1.5">
-                <Label htmlFor="email" className="text-sm font-medium text-gray-700">
-                  Email (optional)
-                </Label>
-                <input
-                  id="email"
-                  type="email"
-                  value={formData.email}
-                  onChange={(e) => setFormData({ ...formData, email: e.target.value })}
-                  className={inputClass}
-                  placeholder="Email"
-                />
-              </div>
-
-              <div className="space-y-1.5">
-                <Label htmlFor="password" className="text-sm font-medium text-gray-700">
-                  Password <span className="text-rose-600" aria-hidden="true">*</span>
-                </Label>
-                <div className="relative">
-                  <input
-                    id="password"
-                    type={showPassword ? 'text' : 'password'}
-                    value={formData.password}
-                    onChange={(e) => setFormData({ ...formData, password: e.target.value })}
-                    className={`${inputClass} pr-11`}
-                    placeholder="At least 6 characters"
-                    required
-                  />
-                  <button
-                    type="button"
-                    onClick={() => setShowPassword(!showPassword)}
-                    aria-label={showPassword ? 'Hide password' : 'Show password'}
-                    className="absolute right-1 top-1/2 -translate-y-1/2 p-2.5 text-slate-500 hover:text-slate-700 transition-colors"
-                  >
-                    {showPassword ? <EyeOff size={18} /> : <Eye size={18} />}
-                  </button>
-                </div>
-              </div>
-
-              <div className="space-y-1.5">
-                <Label htmlFor="confirmPassword" className="text-sm font-medium text-gray-700">
-                  Confirm password <span className="text-rose-600" aria-hidden="true">*</span>
-                </Label>
-                <input
-                  id="confirmPassword"
-                  type={showPassword ? 'text' : 'password'}
-                  value={formData.confirmPassword}
-                  onChange={(e) => setFormData({ ...formData, confirmPassword: e.target.value })}
-                  className={inputClass}
-                  placeholder="Type the password again"
-                  required
-                />
-              </div>
-
-              <div className="space-y-1.5">
-                <Label htmlFor="native_language" className="text-sm font-medium text-gray-700">
-                  Native language
-                </Label>
-                {/* 去掉了浏览器自带的下拉样式，自己补一个箭头，看得出是下拉框 */}
-                <div className="relative">
-                <select
-                  id="native_language"
-                  value={formData.native_language}
-                  onChange={(e) => setFormData({ ...formData, native_language: e.target.value })}
-                  className={`${inputClass} appearance-none pr-10`}
-                >
-                  <option value="English">English</option>
-                  <option value="Spanish">Español</option>
-                  <option value="French">Français</option>
-                  <option value="German">Deutsch</option>
-                  <option value="Japanese">日本語</option>
-                  <option value="Korean">한국어</option>
-                </select>
-                <ChevronDown size={18} className="absolute right-3 top-1/2 -translate-y-1/2 text-slate-500 pointer-events-none" aria-hidden="true" />
-                </div>
-              </div>
-            </div>
-
-            <Button
-              type="submit"
-              disabled={loading}
-              className="w-full h-12 rounded-2xl border-none text-white font-bold tracking-wide text-sm bg-gradient-to-r from-indigo-600 to-violet-600 hover:from-indigo-500 hover:to-violet-500 shadow-md shadow-indigo-500/20 disabled:from-gray-300 disabled:to-gray-300 disabled:shadow-none transition-all duration-300"
-            >
-              {loading ? 'Signing up…' : 'Sign up'}
-            </Button>
-
-            <div className="text-center">
-              <button
-                type="button"
-                onClick={() => router.push('/login')}
-                className="inline-block py-2 text-sm text-indigo-700 hover:text-indigo-800 font-semibold transition-colors"
-              >
-                Already have an account? Sign in
-              </button>
-            </div>
-          </form>
-
-          {/* Bottom Action */}
-          <div className="mt-auto pt-6">
-            <Button
-              variant="ghost"
-              onClick={() => router.push('/')}
-              className="w-full h-11 rounded-2xl text-gray-600 bg-white/50 hover:bg-white/80 border border-white/60 transition-all"
-            >
-              Back to home
-            </Button>
-          </div>
-        </div>
-      </div>
-    </div>
+        <FormLink action="Sign in" onClick={() => router.push('/login')}>Already have an account?</FormLink>
+      </main>
+    </Screen>
   );
 };
 

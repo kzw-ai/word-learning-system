@@ -1,4 +1,4 @@
-import React, { useCallback, useEffect, useRef } from 'react';
+import React, { useCallback, useEffect, useRef, useState } from 'react';
 import type { Stroke } from '@/src/lib/handwriting';
 
 interface HandwritingPadProps {
@@ -11,6 +11,9 @@ interface HandwritingPadProps {
 }
 
 const SIZE = 240;
+// 田字格虚线（同笔顺动画、同 App）
+const GRID = '#d8d8e0';
+const INK = '#111114';
 
 /**
  * 填字题的手写格（论文 3.2 节）：田字格里用手指或鼠标写，不限笔顺。只记录笔画坐标，
@@ -34,7 +37,7 @@ export default function HandwritingPad({ strokes, onChange, disabled = false, re
     }
     ctx.setTransform(ratio, 0, 0, ratio, 0, 0);
     ctx.clearRect(0, 0, SIZE, SIZE);
-    ctx.strokeStyle = '#1f2937';
+    ctx.strokeStyle = INK;
     ctx.lineWidth = 9;
     ctx.lineCap = 'round';
     ctx.lineJoin = 'round';
@@ -69,18 +72,27 @@ export default function HandwritingPad({ strokes, onChange, disabled = false, re
   // 正在写的这一笔是哪根手指（哪支笔）的：写的时候另一根手指、手掌碰到格子，它的点不能混进这一笔
   // （混进来会拉出横穿格子的长线，判成写错），也不能把这一笔丢掉另起一笔
   const activePointer = useRef<number | null>(null);
+  // 一落笔就收起「Write here」，不等第一笔写完，免得字和笔迹叠在一起
+  const [inking, setInking] = useState(false);
 
   const onPointerDown = (event: React.PointerEvent<HTMLCanvasElement>) => {
-    if (disabled) return;
+    // 鼠标只认左键：右键点出来的点会算多写一笔
+    if (disabled || (event.pointerType === 'mouse' && event.button !== 0)) return;
     if (current.current && activePointer.current !== null && activePointer.current !== event.pointerId) return;
     event.currentTarget.setPointerCapture(event.pointerId);
     activePointer.current = event.pointerId;
     current.current = [point(event)];
+    setInking(true);
     draw([...strokesRef.current, current.current]);
   };
 
   const onPointerMove = (event: React.PointerEvent<HTMLCanvasElement>) => {
     if (!current.current || disabled || event.pointerId !== activePointer.current) return;
+    // 弹出右键菜单之类的情况下收不到松开的事件：鼠标没按着就收笔，不接着画
+    if (event.pointerType === 'mouse' && event.buttons === 0) {
+      finishStroke(event);
+      return;
+    }
     current.current.push(point(event));
     draw([...strokesRef.current, current.current]);
   };
@@ -88,28 +100,34 @@ export default function HandwritingPad({ strokes, onChange, disabled = false, re
   const finishStroke = (event: React.PointerEvent<HTMLCanvasElement>) => {
     if (event.pointerId !== activePointer.current) return;
     activePointer.current = null;
+    setInking(false);
     if (!current.current || disabled) return;
     const stroke = current.current;
     current.current = null;
     onChange([...strokesRef.current, stroke]);
   };
 
-  const border = result === 'correct' ? 'border-emerald-600' : result === 'wrong' ? 'border-red-500' : 'border-indigo-200';
+  const border = result === 'correct' ? 'border-ios-green' : result === 'wrong' ? 'border-ios-red' : 'border-transparent';
 
   return (
     // 显示尺寸：矮屏（iPhone SE 这类）上小一号，高屏手机上大一号；笔画坐标始终按 SIZE 记录（point() 按实际显示大小换算）
-    <div className={`relative rounded-2xl border-2 bg-white w-[240px] h-[240px] short:w-[196px] short:h-[196px] roomy:w-[280px] roomy:h-[280px] ${border}`}>
+    <div className={`relative rounded-[20px] border-2 bg-ios-surface w-[240px] h-[240px] short:w-[196px] short:h-[196px] roomy:w-[280px] roomy:h-[280px] desk:w-[320px] desk:h-[320px] laptop:w-[240px] laptop:h-[240px] ${border}`}>
       {/* 田字格 */}
       <svg className="absolute inset-0 pointer-events-none w-full h-full" viewBox={`0 0 ${SIZE} ${SIZE}`} aria-hidden="true">
-        <line x1="0" y1={SIZE / 2} x2={SIZE} y2={SIZE / 2} stroke="#e0e7ff" strokeWidth="1.5" strokeDasharray="6 6" />
-        <line x1={SIZE / 2} y1="0" x2={SIZE / 2} y2={SIZE} stroke="#e0e7ff" strokeWidth="1.5" strokeDasharray="6 6" />
+        <line x1="0" y1={SIZE / 2} x2={SIZE} y2={SIZE / 2} stroke={GRID} strokeWidth="1.5" strokeDasharray="6 6" />
+        <line x1={SIZE / 2} y1="0" x2={SIZE / 2} y2={SIZE} stroke={GRID} strokeWidth="1.5" strokeDasharray="6 6" />
       </svg>
+      {strokes.length === 0 && !inking && !disabled && (
+        <span className="absolute inset-0 flex items-center justify-center pointer-events-none select-none text-[15px] desk:text-[17px] text-ios-secondary" aria-hidden="true">
+          <span className="bg-ios-surface px-2">Write here</span>
+        </span>
+      )}
       <canvas
         ref={canvasRef}
         width={SIZE}
         height={SIZE}
         style={{ width: '100%', height: '100%', touchAction: 'none' }}
-        className="relative rounded-2xl"
+        className="relative rounded-[18px]"
         aria-label="Handwriting area: write the missing character here"
         role="img"
         onPointerDown={onPointerDown}
@@ -130,17 +148,17 @@ export function HandwritingThumb({ strokes, size, result }: { strokes: Stroke[];
       width={size}
       height={size}
       viewBox={`0 0 ${SIZE} ${SIZE}`}
-      className={`rounded-xl bg-white border-2 ${result === 'correct' ? 'border-emerald-600' : 'border-rose-500'}`}
+      className={`rounded-xl bg-ios-surface border-2 ${result === 'correct' ? 'border-ios-green' : 'border-ios-red'}`}
       role="img"
       aria-label="Your writing"
     >
-      <line x1="0" y1={SIZE / 2} x2={SIZE} y2={SIZE / 2} stroke="#e0e7ff" strokeWidth="2" strokeDasharray="8 8" />
-      <line x1={SIZE / 2} y1="0" x2={SIZE / 2} y2={SIZE} stroke="#e0e7ff" strokeWidth="2" strokeDasharray="8 8" />
+      <line x1="0" y1={SIZE / 2} x2={SIZE} y2={SIZE / 2} stroke={GRID} strokeWidth="2" strokeDasharray="8 8" />
+      <line x1={SIZE / 2} y1="0" x2={SIZE / 2} y2={SIZE} stroke={GRID} strokeWidth="2" strokeDasharray="8 8" />
       {strokes.map((stroke, i) =>
         stroke.length === 1 ? (
-          <circle key={i} cx={stroke[0][0]} cy={stroke[0][1]} r={4.5} fill="#1f2937" />
+          <circle key={i} cx={stroke[0][0]} cy={stroke[0][1]} r={4.5} fill={INK} />
         ) : (
-          <path key={i} d={path(stroke)} stroke="#1f2937" strokeWidth={9} fill="none" strokeLinecap="round" strokeLinejoin="round" />
+          <path key={i} d={path(stroke)} stroke={INK} strokeWidth={9} fill="none" strokeLinecap="round" strokeLinejoin="round" />
         )
       )}
     </svg>

@@ -1,34 +1,27 @@
 import React, { useEffect, useReducer, useRef, useState } from 'react';
 import { useRouter } from 'next/router';
-import { Button } from "@/components/ui/button";
-import { BookOpen, ArrowRight, BarChart2, Gauge, CalendarClock, Scale, ChevronRight, ChevronDown, Check, CircleUserRound, LogOut, Trash2 } from 'lucide-react';
-import { fetchJson, saveHskLevel } from '@/src/lib/apiClient';
+import { BarChart2, BookText, Calendar, GraduationCap, History, ListChecks, LogOut, Trash2 } from 'lucide-react';
+import Screen from '@/components/app/Screen';
+import WordTile from '@/components/app/WordTile';
+import { NavButton } from '@/components/app/NavBar';
+import { PrimaryButton } from '@/components/app/PillButton';
+import { NoticeLine } from '@/components/app/icons';
+import { Card, ListRow, Section } from '@/components/app/Section';
+import { fetchJson, fetchWord, saveHskLevel } from '@/src/lib/apiClient';
 import { isIdentityCurrent, useLearningContext } from '@/src/context/LearningContext';
-import { isGuestId } from '@/src/lib/guestIdentity';
+import { definitionLine } from '@/src/lib/definition';
+import { isGuestId, isGuestIdPersisted } from '@/src/lib/guestIdentity';
 import { getLoginItem } from '@/src/lib/loginStore';
 import { reviewedToday, todayReviewKey, useLearningSession, useNotStudyingPage } from '@/src/context/LearningSessionContext';
 import { shownDay, useForegroundRefresh, type FetchState, type ShownDay } from '@/src/hooks/useForegroundRefresh';
 import { Onboarding, onboardingSeen } from '@/components/Onboarding';
 
-// 首页分两版：第一次来的人看到「这是什么、好在哪」（示例词卡和三条做法），先选学三级词还是四级词；
-// 学过的人直接看到「今天」：到期几个、所选等级的词学了多少，一个按钮开始。顶栏的等级按钮可以随时换。
+// 首页分两版（界面同 App 的首页）：第一次来的人看到一个示例词和每个词的五步学法，选好等级就开始；
+// 学过的人看到上次学的词、今天到期几个、本级学了多少，一个按钮开始。等级随时可以换。
 // 不在首页取推荐的下一个词：推荐接口每调一次就记一条推荐，首页打开得多，会堆出大量没有反馈的记录
 
-/** 示例词卡：田字格里的字（练字本的格子，学中文的人一眼认得） */
-const GridCell = ({ char, small = false }: { char: string; small?: boolean }) => (
-  <span className={`relative inline-flex items-center justify-center rounded-lg bg-white border border-rose-200 font-bold text-slate-900 leading-none ${
-    small ? 'w-11 h-11 text-[26px]' : 'w-14 h-14 short:w-12 short:h-12 text-[34px] short:text-[30px]'}`} lang="zh-CN">
-    <span className="absolute inset-x-0 top-1/2 border-t border-dashed border-rose-200" aria-hidden="true" />
-    <span className="absolute inset-y-0 left-1/2 border-l border-dashed border-rose-200" aria-hidden="true" />
-    <span className="relative">{char}</span>
-  </span>
-);
-
-const POINTS = [
-  { icon: Gauge, title: 'Starts at your level', text: 'Rate each new word first and skip what you already know.' },
-  { icon: CalendarClock, title: 'Reviews before you forget', text: 'Each word comes back a few days apart, until it sticks.' },
-  { icon: Scale, title: 'Tells confusable words apart', text: 'Pairs like 突然 and 忽然, with sentences to choose between.' },
-];
+/** 每个词的学习步骤，名称同学习页顶部的步骤条 */
+const STEPS = ['Chars', 'Word', 'Phrases', 'Sentences', 'Practice'];
 
 type Level = 3 | 4;
 
@@ -40,10 +33,10 @@ interface HomeStats {
   levels: Record<string, { words: number; studied: number }>;
 }
 
-/** 两个等级：词表的词数（汉办新 HSK）和首页示例词卡（学习页上的真实内容） */
-const LEVELS: { level: Level; words: number; example: { chars: string; pinyin: string; meaning: string; sentence: string } }[] = [
-  { level: 3, words: 300, example: { chars: '礼物', pinyin: 'lǐwù', meaning: 'gift; present', sentence: '那我的礼物呢？' } },
-  { level: 4, words: 600, example: { chars: '师傅', pinyin: 'shīfu', meaning: 'master; qualified worker', sentence: '我师傅教我怎么用这个机器。' } },
+/** 两个等级：词表的词数（汉办新 HSK）和给新访客看的示例词（学习页上的真实内容） */
+const LEVELS: { level: Level; words: number; example: { chars: string; pinyin: string; meaning: string } }[] = [
+  { level: 3, words: 300, example: { chars: '礼物', pinyin: 'lǐwù', meaning: 'gift; present' } },
+  { level: 4, words: 600, example: { chars: '师傅', pinyin: 'shīfu', meaning: 'master; qualified worker' } },
 ];
 
 /**
@@ -228,7 +221,6 @@ const HomeBody = () => {
   // 等级：在存的以点的为准，否则是服务器上存的（没选过按四级）；还没取回时新访客页先按四级显示
   const level: Level = shownLevel(levelSavesHere, stats?.hskLevel);
   const levelInfo = LEVELS.find(l => l.level === level) ?? LEVELS[1];
-  const [levelMenuOpen, setLevelMenuOpen] = useState(false);
   const [levelError, setLevelError] = useState(false);
   // 等级存完（这一页或之前的首页点的）：按存的结果重新显示，没存上就提示
   const [, levelSettled] = useReducer((n: number) => n + 1, 0);
@@ -264,7 +256,6 @@ const HomeBody = () => {
   }, [router.events]);
 
   const chooseLevel = (next: Level) => {
-    setLevelMenuOpen(false);
     if (!userId) return;
     // 点的就是显示着的等级：一般不用存（正在存的更不用）。但这一页还没取到自己的统计时，显示的可能是之前首页留下的
     // （别的设备随后可能改过）；上次没存上（提示还在）时显示的可能也不准：学习者明确点了就照存
@@ -275,6 +266,22 @@ const HomeBody = () => {
     setStats(s => s ?? { levels: {}, hskLevel: next });
     levelSettled();
   };
+  // 上次学的词的拼音和释义（学习位置里只存了词形）；取不到就只显示词
+  const [lastWord, setLastWord] = useState<{ id: number; pinyin?: string; definition?: string } | null>(null);
+  useEffect(() => {
+    const id = session.wordId;
+    if (!id) return;
+    let cancelled = false;
+    fetchWord(id)
+      .then(word => ({ id, pinyin: word.pinyin, definition: definitionLine(word.definition) }))
+      .catch(() => ({ id }))
+      .then(word => {
+        if (!cancelled) setLastWord(word);
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [session.wordId]);
   // 今天已复习过的词不算到期，与复习列表的过滤口径一致
   const reviewed = reviewedToday(session);
   const dueCount = dueIds === null ? null : dueIds.filter(id => !reviewed.includes(id)).length;
@@ -286,7 +293,8 @@ const HomeBody = () => {
   // 也要看学过几个词：在别的设备上把到期的都复习完了、这里又没有学习位置的老用户，到期列表也是空的
   const isNewLearner = serverStateLoaded && dueLoaded && !session.wordId && (dueIds?.length ?? 0) === 0 && stats?.studiedWords === 0;
   useEffect(() => {
-    if (isNewLearner && !onboardingSeen()) {
+    // 网站数据被浏览器禁用时不自动弹：看没看过记不住，每次打开都会弹，还会和「Your progress may not be kept」叠在一起
+    if (isNewLearner && !onboardingSeen() && isGuestIdPersisted()) {
       setShowOnboarding(true);
       setAutoOpened(true);
     }
@@ -395,6 +403,9 @@ const HomeBody = () => {
   const returningRef = useRef(false);
   if (session.wordId || (dueIds?.length ?? 0) > 0 || (stats?.studiedWords ?? 0) > 0) returningRef.current = true;
   const returning = returningRef.current;
+  // 学过的人在统计取回来以前（或取不到时）还不知道是哪一级：两个都不选中，不先显示成四级再跳到三级。
+  // 只是先记下点选的等级时 stats 里没有 studiedWords，不算取到：那次没存上的话，仍然不知道
+  const levelKnown = !returning || stats?.studiedWords !== undefined || Boolean(levelSavesHere && (levelSavesHere.chosen || levelSavesHere.confirmed !== undefined));
   const progress = stats?.levels?.[String(level)];
 
   // 主入口的智能路由：有到期复习先复习（记忆曲线优先），否则直接学新词
@@ -427,344 +438,244 @@ const HomeBody = () => {
 
   const devLinks = process.env.NODE_ENV !== 'production' && (
     // 全站统计和端口探测，面向开发者，不展示给学习者
-    <div className="flex gap-2">
-      <Button variant="ghost" onClick={() => router.push('/learning-stats')} className="flex-1 h-9 rounded-xl text-sm font-semibold text-slate-600 hover:bg-white/60">
-        <BarChart2 size={16} className="mr-1.5" /> System stats
-      </Button>
-      <Button variant="ghost" onClick={() => router.push('/system-status')} className="flex-1 h-9 rounded-xl text-sm font-semibold text-slate-600 hover:bg-white/60">
-        Diagnostics
-      </Button>
+    <div className="flex justify-center gap-4 text-sm text-ios-secondary">
+      <button type="button" className="h-9" onClick={() => router.push('/learning-stats')}>System stats</button>
+      <button type="button" className="h-9" onClick={() => router.push('/system-status')}>Diagnostics</button>
     </div>
   );
 
-  const howItWorks = (
-    <button
-      type="button"
-      onClick={() => setShowOnboarding(true)}
-      className="h-9 px-2 text-sm font-semibold text-indigo-700 hover:text-indigo-900 rounded-lg"
-    >
-      How it works
-    </button>
+  // 学过的人显示上次学的词；第一次来的（或只知道有到期、不知道上次学到哪的）显示所选等级里的一个示例词
+  const showLast = returning && Boolean(session.word);
+  const lastWordInfo = lastWord && lastWord.id === session.wordId ? lastWord : null;
+
+  const account = !userId ? null : !signedIn ? (
+    <NavButton onClick={() => router.push('/login')}>Sign in</NavButton>
+  ) : (
+    <div className="relative">
+      <NavButton
+        ref={accountButtonRef}
+        onClick={() => (accountMenuOpen ? closeAccountMenu(false) : setAccountMenuOpen(true))}
+        aria-haspopup="menu"
+        aria-expanded={accountMenuOpen}
+        aria-label={accountName ? `Account: ${accountName}` : 'Account'}
+      >
+        Account
+      </NavButton>
+      {accountMenuOpen && (
+        <>
+          {/* 点菜单外面收起 */}
+          <button type="button" aria-label="Close" tabIndex={-1} className="fixed inset-0 z-20 cursor-default" onClick={() => closeAccountMenu(false)} />
+          <div
+            role="menu"
+            aria-label="Account"
+            // Esc 收起并把焦点还给账号按钮；Tab 移出菜单也收起，不留一个展开的菜单在背后。
+            // 焦点去向为空时不收：Safari 和 Mac 上的 Firefox 点按钮不给按钮焦点，按下时
+            // 焦点先落到页面上（relatedTarget 为空），这时收起菜单，点击就落空了。
+            // 点菜单外面由上面那层全屏按钮负责收起
+            onKeyDown={e => {
+              if (e.key === 'Escape') {
+                e.preventDefault();
+                closeAccountMenu(true);
+              }
+            }}
+            onBlur={e => {
+              if (e.relatedTarget && !e.currentTarget.contains(e.relatedTarget as Node)) closeAccountMenu(false);
+            }}
+            className="absolute right-0 top-11 z-30 w-64 bg-ios-surface rounded-2xl p-1.5 shadow-[0_8px_30px_rgba(0,0,0,0.12)]"
+          >
+            <div className="px-3 py-2">
+              <span className="block text-sm text-ios-secondary leading-tight">Signed in as</span>
+              <span className="block mt-0.5 text-base font-semibold text-ios-label leading-tight truncate">{accountName || 'your account'}</span>
+            </div>
+            {signOutFailed && (
+              <p role="alert" className="px-3 pb-1 text-sm text-ios-label">
+                Couldn’t sign out. Check your connection and try again.
+              </p>
+            )}
+            <button
+              ref={firstMenuItemRef}
+              type="button"
+              role="menuitem"
+              onClick={handleSignOut}
+              aria-busy={signingOut}
+              className="w-full h-12 px-3 rounded-xl flex items-center gap-2.5 text-left text-base text-ios-label hover:bg-ios-fill focus:outline-none focus-visible:bg-ios-fill"
+            >
+              <LogOut size={18} className="text-ios-secondary shrink-0" aria-hidden="true" />
+              {signingOut ? 'Signing out…' : 'Sign out'}
+            </button>
+            {/* 删除账号在登录页底部（上架要求能在应用里删号）；带上锚点直接打开确认框 */}
+            <button
+              type="button"
+              role="menuitem"
+              onClick={() => router.push('/login#delete-account')}
+              // 退出请求还没回来时不让去删号：退出成功会清掉凭证，删号页拿不到登录状态
+              disabled={signingOut}
+              className="w-full h-12 px-3 rounded-xl flex items-center gap-2.5 text-left text-base text-ios-red hover:bg-ios-red-bg focus:outline-none focus-visible:bg-ios-red-bg disabled:opacity-50"
+            >
+              <Trash2 size={18} className="shrink-0" aria-hidden="true" />
+              Delete account
+            </button>
+          </div>
+        </>
+      )}
+    </div>
+  );
+
+  // 分段控件（同 App）：灰色底槽里白色滑块表示选中
+  const levelSection = (
+    <Section title="Your level" icon={GraduationCap}>
+      <div role="radiogroup" aria-label="Your level" className="grid grid-cols-2 gap-[3px] p-[3px] rounded-xl desk:rounded-2xl bg-ios-fill">
+        {LEVELS.map(({ level: l, words }) => (
+          <button
+            key={l}
+            type="button"
+            role="radio"
+            aria-checked={l === level && levelKnown}
+            onClick={() => chooseLevel(l)}
+            className={`min-h-[52px] desk:min-h-[60px] laptop:min-h-[52px] rounded-[9px] desk:rounded-[13px] flex flex-col items-center justify-center text-ios-label transition-colors focus:outline-none focus-visible:ring-2 focus-visible:ring-ios-tint ${l === level && levelKnown
+              ? 'bg-ios-surface shadow-[0_1px_4px_rgba(0,0,0,0.08)]' : 'hover:bg-white/40'}`}
+          >
+            <span className={`text-base desk:text-lg leading-tight ${l === level && levelKnown ? 'font-bold' : 'font-semibold'}`}>HSK {l}</span>
+            <span className="text-sm desk:text-base leading-tight font-medium text-ios-secondary">{words} words</span>
+          </button>
+        ))}
+      </div>
+    </Section>
   );
 
   return (
-    <div className="flex items-center justify-center min-h-[100dvh] bg-gray-50">
-      <div className="w-full max-w-[430px] h-[100dvh] overflow-hidden modern-gradient-bg relative">
-        {/* 放得下时上下居中，放不下时整页可以滚（小屏上不能把头尾裁掉） */}
-        <div className="h-full overflow-y-auto relative z-10">
-        <div className="min-h-full pt-[calc(env(safe-area-inset-top)+1rem)] pb-[calc(env(safe-area-inset-bottom)+1rem)] px-5 flex flex-col">
-          {/* 顶栏：应用名和级别，右边登录 */}
-          <header className="flex items-center justify-between gap-3">
-            <div className="flex items-center gap-2.5">
-              <div className="w-9 h-9 bg-gradient-to-tr from-indigo-500 to-violet-600 rounded-xl flex items-center justify-center shadow-sm shadow-indigo-200">
-                <BookOpen className="text-white" size={18} />
-              </div>
-              <span className="text-base font-extrabold text-slate-900 tracking-tight">Word Learning</span>
-              {hydrated && returning && stats && (
-                <div className="relative">
-                  <button
-                    type="button"
-                    onClick={() => setLevelMenuOpen(open => !open)}
-                    aria-haspopup="menu"
-                    aria-expanded={levelMenuOpen}
-                    aria-label={`Level: HSK ${level}. Change level`}
-                    className="h-9 pl-2.5 pr-1.5 inline-flex items-center gap-0.5 text-sm font-bold text-indigo-700 bg-indigo-50 border border-indigo-100 rounded-full hover:bg-indigo-100"
-                  >
-                    HSK {level} <ChevronDown size={16} aria-hidden="true" />
-                  </button>
-                  {levelMenuOpen && (
+    <>
+      <Screen
+        nav={
+          <div className="flex items-center justify-between min-h-11 pl-5 pr-4">
+            {/* 网页没有桌面图标，第一次点进来的人先要知道这是什么：顶栏左边放 App 的图标和名字 */}
+            <span className="flex items-center gap-2 text-[17px] font-semibold text-ios-label whitespace-nowrap">
+              {/* eslint-disable-next-line @next/next/no-img-element */}
+              <img src="/app-icon.png" alt="" width={28} height={28} className="rounded-[7px]" />
+              Word Learning
+            </span>
+            <span className="flex items-center gap-4">
+              {hydrated && <NavButton className="hidden desk:inline-flex" onClick={() => setShowOnboarding(true)}>How it works</NavButton>}
+              {account}
+            </span>
+          </div>
+        }
+        footer={hydrated && (
+          <>
+            {/* 等级没存上时点开始会停在首页：原因写在按钮上面，不用往下滚才看得到 */}
+            {levelError && <NoticeLine role="alert" className="mb-3 px-1">Couldn’t save your level. Check your connection and try again.</NoticeLine>}
+            <PrimaryButton onClick={() => handleStartLearning(!returning)}>
+              {!returning
+                ? 'Start my first word'
+                : dueFailed
+                  ? 'Go to today’s review'
+                  : dueCount === null
+                    ? 'Start studying'
+                    : hasDue ? `Review ${dueCount} ${dueCount === 1 ? 'word' : 'words'}` : 'Learn a new word'}
+            </PrimaryButton>
+          </>
+        )}
+      >
+        {hydrated && (
+          <main className="flex flex-col gap-6 short:gap-4 desk:gap-7 laptop:gap-4">
+            <div>
+              <h1 className="text-[34px] short:text-[28px] desk:text-[42px] laptop:text-4xl font-bold leading-tight tracking-[0.01em] text-balance">
+                {returning ? 'Welcome back' : `Learn the ${levelInfo.words} HSK ${level} words`}
+              </h1>
+              <p className="mt-2 short:mt-1 text-[17px] desk:text-xl text-ios-secondary">
+                {!returning ? 'Five steps for each word.'
+                  : dueFailed ? (
                     <>
-                      {/* 点菜单外面收起 */}
-                      <button type="button" aria-label="Close" tabIndex={-1} className="fixed inset-0 z-20 cursor-default" onClick={() => setLevelMenuOpen(false)} />
-                      <div role="menu" aria-label="Level" className="absolute left-1/2 -translate-x-1/2 top-11 z-30 w-56 glass-card rounded-2xl p-1.5 shadow-lg shadow-indigo-900/10">
-                        {LEVELS.map(({ level: l }) => {
-                          const p = stats.levels?.[String(l)];
-                          return (
-                            <button
-                              key={l}
-                              type="button"
-                              role="menuitemradio"
-                              aria-checked={l === level}
-                              onClick={() => chooseLevel(l)}
-                              className={`w-full h-12 px-3 rounded-xl flex items-center justify-between text-left ${l === level ? 'bg-indigo-50' : 'hover:bg-slate-50'}`}
-                            >
-                              <span>
-                                <span className="block text-sm font-bold text-slate-900 leading-tight">HSK {l} words</span>
-                                {p && p.words > 0 && (
-                                  <span className="block text-sm text-slate-600 leading-tight tabular-nums">{p.studied} / {p.words} studied</span>
-                                )}
-                              </span>
-                              {l === level && <Check size={18} className="text-indigo-600 shrink-0" aria-hidden="true" />}
-                            </button>
-                          );
-                        })}
-                      </div>
+                      Couldn’t check reviews. Check your connection.{' '}
+                      <button type="button" onClick={() => setDueReload(n => n + 1)} className="inline-block py-2 -my-2 font-semibold text-ios-tint hover:text-ios-tint-pressed">
+                        Try again
+                      </button>
                     </>
+                  )
+                    : dueCount === null ? 'Checking what’s due…'
+                      : hasDue ? 'Reviews first, then a new word.' : 'Time for a new word.'}
+              </p>
+            </div>
+
+            {/* 第一次来的人先选等级，下面的示例词跟着变：放在后面的话，小屏手机上被底栏挡住，不知道能选 */}
+            {!returning && levelSection}
+
+            <Section title={showLast ? 'Last word' : `A word from HSK ${level}`} icon={BookText}>
+              <Card className="p-4 desk:p-5 laptop:py-3 flex items-center gap-4 desk:gap-5">
+                <WordTile word={showLast ? session.word ?? '' : levelInfo.example.chars} />
+                <div className="min-w-0">
+                  {!showLast || lastWordInfo?.pinyin || lastWordInfo?.definition ? (
+                    <>
+                      <p className="text-xl desk:text-2xl font-medium text-ios-pinyin">{showLast ? lastWordInfo?.pinyin : levelInfo.example.pinyin}</p>
+                      <p className="mt-0.5 text-[15px] desk:text-[17px] leading-snug text-tidy text-ios-secondary line-clamp-2">{showLast ? lastWordInfo?.definition : levelInfo.example.meaning}</p>
+                    </>
+                  ) : lastWordInfo && (
+                    <p className="text-[15px] desk:text-[17px] text-ios-secondary">You studied this word last time.</p>
                   )}
                 </div>
-              )}
-            </div>
-            {!userId ? null : signedIn ? (
-              <div className="relative">
-                <button
-                  ref={accountButtonRef}
-                  type="button"
-                  onClick={() => (accountMenuOpen ? closeAccountMenu(false) : setAccountMenuOpen(true))}
-                  aria-haspopup="menu"
-                  aria-expanded={accountMenuOpen}
-                  aria-label={accountName ? `Account: ${accountName}` : 'Account'}
-                  className="w-9 h-9 inline-flex items-center justify-center rounded-xl text-slate-600 hover:text-slate-800 hover:bg-white/60"
-                >
-                  <CircleUserRound size={22} aria-hidden="true" />
-                </button>
-                {accountMenuOpen && (
-                  <>
-                    {/* 点菜单外面收起 */}
-                    <button type="button" aria-label="Close" tabIndex={-1} className="fixed inset-0 z-20 cursor-default" onClick={() => closeAccountMenu(false)} />
-                    <div
-                      role="menu"
-                      aria-label="Account"
-                      // Esc 收起并把焦点还给账号按钮；Tab 移出菜单也收起，不留一个展开的菜单在背后。
-                      // 焦点去向为空时不收：Safari 和 Mac 上的 Firefox 点按钮不给按钮焦点，按下时
-                      // 焦点先落到页面上（relatedTarget 为空），这时收起菜单，点击就落空了。
-                      // 点菜单外面由下面那层全屏按钮负责收起
-                      onKeyDown={e => {
-                        if (e.key === 'Escape') {
-                          e.preventDefault();
-                          closeAccountMenu(true);
-                        }
-                      }}
-                      onBlur={e => {
-                        if (e.relatedTarget && !e.currentTarget.contains(e.relatedTarget as Node)) closeAccountMenu(false);
-                      }}
-                      className="absolute right-0 top-11 z-30 w-60 glass-card rounded-2xl p-1.5 shadow-lg shadow-indigo-900/10"
-                    >
-                      <div className="px-3 py-2">
-                        <span className="block text-sm text-slate-600 leading-tight">Signed in as</span>
-                        <span className="block text-sm font-bold text-slate-900 leading-tight truncate">{accountName || 'your account'}</span>
-                      </div>
-                      {signOutFailed && (
-                        <p role="alert" className="px-3 pb-1 text-sm text-slate-700">
-                          Couldn’t sign out. Check your connection and try again.
-                        </p>
-                      )}
-                      <button
-                        ref={firstMenuItemRef}
-                        type="button"
-                        role="menuitem"
-                        onClick={handleSignOut}
-                        aria-busy={signingOut}
-                        className="w-full h-12 px-3 rounded-xl flex items-center gap-2 text-left text-sm font-semibold text-slate-700 hover:bg-slate-50"
-                      >
-                        <LogOut size={18} className="text-slate-500 shrink-0" aria-hidden="true" />
-                        {signingOut ? 'Signing out…' : 'Sign out'}
-                      </button>
-                      {/* 删除账号在登录页底部（上架要求能在应用里删号）；带上锚点直接打开确认框 */}
-                      <button
-                        type="button"
-                        role="menuitem"
-                        onClick={() => router.push('/login#delete-account')}
-                        // 退出请求还没回来时不让去删号：退出成功会清掉凭证，删号页拿不到登录状态
-                        disabled={signingOut}
-                        className="w-full h-12 px-3 rounded-xl flex items-center gap-2 text-left text-sm font-semibold text-rose-700 hover:bg-rose-50 disabled:opacity-50"
-                      >
-                        <Trash2 size={18} className="shrink-0" aria-hidden="true" />
-                        Delete account
-                      </button>
-                    </div>
-                  </>
-                )}
-              </div>
+              </Card>
+            </Section>
+
+            {returning ? (
+              // 学过的人：今天要复习几个、本级学了多少，点进去是复习页和看板
+              <Section title="Today" icon={Calendar}>
+                <Card>
+                  <ListRow
+                    icon={History}
+                    label="Today’s review"
+                    detail={dueFailed ? 'Not loaded' : dueCount === null ? undefined : hasDue ? `${dueCount} due` : 'All done'}
+                    onClick={() => router.push('/today-review')}
+                  />
+                  <ListRow
+                    icon={BarChart2}
+                    label={levelKnown ? `HSK ${level} progress` : 'Your progress'}
+                    detail={progress && progress.words > 0 ? `${progress.studied} / ${progress.words}` : undefined}
+                    aria-label={progress && progress.words > 0 ? `HSK ${level} progress: ${progress.studied} of ${progress.words} words studied` : undefined}
+                    onClick={() => router.push('/learning-dashboard')}
+                  />
+                </Card>
+              </Section>
             ) : (
-              <Button
-                variant="ghost"
-                onClick={() => router.push('/login')}
-                className="h-9 px-3 rounded-xl text-sm font-semibold text-slate-600 hover:text-slate-800 hover:bg-white/60"
-              >
-                Sign in
-              </Button>
+              // 第一次来：每个词按这五步学（同学习页顶部的步骤条）
+              <Section title="How you learn a word" icon={ListChecks}>
+                <Card className="px-3 py-4 desk:px-2 desk:py-5 laptop:py-3">
+                  {/* 手机上按字长分宽度：五等分时 Sentences 和两边挤在一起 */}
+                  <ol className="flex justify-between desk:grid desk:grid-cols-5">
+                    {STEPS.map((step, i) => (
+                      <li key={step} className="flex flex-col items-center gap-1 desk:gap-1.5">
+                        <span className="w-7 h-7 desk:w-8 desk:h-8 rounded-full bg-ios-fill text-ios-secondary text-sm desk:text-base font-semibold tabular-nums inline-flex items-center justify-center" aria-hidden="true">{i + 1}</span>
+                        <span className="text-sm narrow:tracking-tighter desk:text-base font-medium">{step}</span>
+                      </li>
+                    ))}
+                  </ol>
+                </Card>
+              </Section>
             )}
-          </header>
 
-          {!hydrated ? null : returning ? (
-            // 学过的人：今天要做什么、学到哪了
-            // 从上往下排：内容不多，居中会在大屏上方空出一大块
-            <main className="flex-1 flex flex-col gap-4 pt-8 short:pt-5 pb-6">
-              <h1 className="text-2xl font-extrabold text-slate-900 tracking-tight px-1">Welcome back</h1>
-              {levelError && (
-                <p className="text-sm text-rose-700 px-1" role="alert">Couldn&apos;t change your level. Check your connection and try again.</p>
-              )}
+            {returning && levelSection}
 
-              <section className="glass-panel rounded-3xl p-5 short:p-4" aria-label="Today">
-                <div className="flex items-start justify-between gap-3">
-                <div>
-                <p className="text-sm font-semibold text-indigo-700">Today</p>
-                <p className="mt-1 text-xl font-bold text-slate-900">
-                  {dueFailed
-                    ? 'Couldn’t check reviews'
-                    : dueCount === null
-                      ? 'Planning today…'
-                      : hasDue
-                        ? `${dueCount} ${dueCount === 1 ? 'word' : 'words'} to review`
-                        : 'All reviews done'}
-                </p>
-                {dueFailed ? (
-                  <p className="text-sm text-slate-600">
-                    Check your connection.{' '}
-                    <button type="button" onClick={() => setDueReload(n => n + 1)} className="inline-block py-2 font-semibold text-indigo-700 underline underline-offset-2">
-                      Try again
-                    </button>
-                  </p>
-                ) : (
-                  <p className="text-sm text-slate-600">
-                    {dueCount === null
-                      ? 'Checking what’s due…'
-                      : hasDue ? 'Reviews first, then a new word.' : 'Time for a new word.'}
-                  </p>
-                )}
-                </div>
-                {/* 上次学的词：两个字以内放在田字格里，更长的词格子太宽、挤窄左边的文字，直接显示 */}
-                {session.word && (
-                  <div className="shrink-0 text-center" aria-label={`Last word: ${session.word}`}>
-                    {Array.from(session.word).length <= 2 ? (
-                      <span className="flex gap-1">
-                        {Array.from(session.word).map((ch, i) => <GridCell key={i} char={ch} small />)}
-                      </span>
-                    ) : (
-                      <span className="block text-2xl font-bold text-slate-900 leading-[44px]" lang="zh-CN">{session.word}</span>
-                    )}
-                    <span className="block mt-1 text-sm text-slate-500">Last word</span>
-                  </div>
-                )}
-                </div>
-                <button
-                  onClick={() => handleStartLearning()}
-                  className="mt-4 w-full h-12 rounded-2xl bg-gradient-to-r from-indigo-600 to-violet-600 text-white text-base font-bold shadow-md shadow-indigo-500/20 active:scale-[0.99] transition-transform flex items-center justify-center gap-2"
-                >
-                  {dueFailed
-                    ? 'Open today’s reviews'
-                    : dueCount === null
-                      ? 'Start studying'
-                      : hasDue ? `Review ${dueCount} ${dueCount === 1 ? 'word' : 'words'}` : 'Learn a new word'}
-                  <ArrowRight size={18} />
-                </button>
-              </section>
+            <div className="flex justify-center desk:hidden">
+              <button
+                type="button"
+                onClick={() => setShowOnboarding(true)}
+                className="h-9 px-3 rounded-full text-[15px] desk:text-base font-semibold text-ios-tint hover:text-ios-tint-pressed focus:outline-none focus-visible:ring-2 focus-visible:ring-ios-tint"
+              >
+                How it works
+              </button>
+            </div>
+            {devLinks}
+          </main>
+        )}
+      </Screen>
 
-              {progress && progress.words > 0 && (
-                <button
-                  onClick={() => router.push('/learning-dashboard')}
-                  className="glass-card rounded-2xl px-4 py-3.5 text-left"
-                  aria-label={`HSK ${level} words: ${progress.studied} of ${progress.words} studied. Open my progress`}
-                >
-                  <span className="flex items-baseline justify-between">
-                    <span className="text-sm font-semibold text-slate-700">HSK {level} words</span>
-                    <span className="text-sm font-bold text-slate-900 tabular-nums">
-                      {progress.studied}<span className="font-medium text-slate-500"> / {progress.words}</span>
-                    </span>
-                  </span>
-                  <span className="mt-2 block h-2 rounded-full bg-slate-200 overflow-hidden">
-                    <span
-                      className="block h-full rounded-full bg-gradient-to-r from-indigo-500 to-violet-500"
-                      style={{ width: `${progress.studied > 0 ? Math.max(2, Math.round((progress.studied / progress.words) * 100)) : 0}%` }}
-                    />
-                  </span>
-                  <span className="mt-2 flex items-center justify-end text-sm font-semibold text-indigo-700">
-                    My progress <ChevronRight size={16} />
-                  </span>
-                </button>
-              )}
-
-              <div className="flex justify-center">{howItWorks}</div>
-              {devLinks}
-            </main>
-          ) : (
-            // 第一次来：是什么、怎么学，一个按钮开始
-            <main className="flex-1 flex flex-col justify-center gap-5 short:gap-3.5 py-6 short:py-4">
-              <div className="px-1">
-                <h1 className="text-[28px] short:text-2xl font-extrabold text-slate-900 leading-tight tracking-tight" style={{ textWrap: 'balance' }}>
-                  Learn the {levelInfo.words} HSK {level} words
-                </h1>
-                <p className="mt-1.5 text-base short:text-sm text-slate-600">
-                  Characters, the word, its phrases and sentences, then practice.
-                </p>
-              </div>
-
-              {/* 示例词卡：学习页上的真实内容（三级「礼物」、四级「师傅」） */}
-              <section className="glass-panel rounded-3xl p-4 flex items-center gap-4" aria-label="Example word">
-                <span className="flex gap-1 shrink-0">
-                  {Array.from(levelInfo.example.chars).map((ch, i) => <GridCell key={i} char={ch} />)}
-                </span>
-                <span className="min-w-0">
-                  <span className="block text-lg font-bold text-indigo-700 leading-tight">{levelInfo.example.pinyin}</span>
-                  <span className="block text-sm text-slate-600">{levelInfo.example.meaning}</span>
-                  <span className="block mt-1 text-sm text-slate-800 truncate" lang="zh-CN">{levelInfo.example.sentence}</span>
-                </span>
-              </section>
-
-              <ul className="space-y-3 short:space-y-1.5">
-                {POINTS.map(({ icon: Icon, title, text }) => (
-                  // 矮屏上不显示说明，只剩标题一行：图标和标题垂直居中
-                  <li key={title} className="flex items-start short:items-center gap-3 px-1">
-                    <span className="w-9 h-9 shrink-0 rounded-xl bg-indigo-50 border border-indigo-100 text-indigo-600 flex items-center justify-center">
-                      <Icon size={18} />
-                    </span>
-                    <span>
-                      <span className="block text-base short:text-sm font-semibold text-slate-900 leading-snug">{title}</span>
-                      <span className="block text-sm text-slate-600 leading-snug short:hidden">{text}</span>
-                    </span>
-                  </li>
-                ))}
-              </ul>
-
-              <div className="space-y-2 short:space-y-1.5">
-                {/* 选等级：有人要学三级，有人要学四级。之后在顶栏随时可以换 */}
-                <div role="radiogroup" aria-label="Your level" className="grid grid-cols-2 gap-2">
-                  {LEVELS.map(({ level: l, words }) => (
-                    <button
-                      key={l}
-                      type="button"
-                      role="radio"
-                      aria-checked={l === level}
-                      onClick={() => chooseLevel(l)}
-                      className={`h-12 short:h-11 rounded-2xl border text-center transition-colors ${l === level
-                        ? 'bg-indigo-50 border-indigo-500 ring-1 ring-indigo-500/20 text-indigo-800'
-                        : 'bg-white border-slate-200 text-slate-700 hover:border-indigo-300'}`}
-                    >
-                      <span className="text-base font-bold">HSK {l}</span>
-                      <span className="text-sm font-medium"> · {words} words</span>
-                    </button>
-                  ))}
-                </div>
-                {levelError && (
-                  <p className="text-sm text-rose-700 text-center" role="alert">Couldn&apos;t save your level. Check your connection and try again.</p>
-                )}
-                <button
-                  onClick={() => handleStartLearning(true)}
-                  className="w-full h-12 rounded-2xl bg-gradient-to-r from-indigo-600 to-violet-600 text-white text-base font-bold shadow-md shadow-indigo-500/20 active:scale-[0.99] transition-transform flex items-center justify-center gap-2"
-                >
-                  Start my first word <ArrowRight size={18} />
-                </button>
-                <div className="flex justify-center">{howItWorks}</div>
-              </div>
-              {devLinks}
-            </main>
-          )}
-        </div>
-        </div>
-
-        <Onboarding
-          open={showOnboarding}
-          onClose={() => {
-            setShowOnboarding(false);
-            setAutoOpened(false);
-          }}
-        />
-
-        {/* Decorative floating blur circles */}
-        <div className="absolute -top-20 -right-20 w-48 h-48 bg-purple-300 rounded-full mix-blend-multiply filter blur-3xl opacity-30 pointer-events-none"></div>
-        <div className="absolute top-40 -left-20 w-48 h-48 bg-indigo-300 rounded-full mix-blend-multiply filter blur-3xl opacity-30 pointer-events-none"></div>
-      </div>
-    </div>
+      <Onboarding
+        open={showOnboarding}
+        onClose={() => {
+          setShowOnboarding(false);
+          setAutoOpened(false);
+        }}
+      />
+    </>
   );
 };
 

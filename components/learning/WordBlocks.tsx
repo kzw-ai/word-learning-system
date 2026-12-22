@@ -1,147 +1,170 @@
-import React from 'react';
-import { ChevronDown } from 'lucide-react';
+import React, { useEffect, useState, type RefObject } from 'react';
+import { BookOpen, LayoutGrid } from 'lucide-react';
 import AudioPlayer from '@/components/AudioPlayer';
-import CollocationText from '@/components/CollocationText';
+import CollocationText, { cleanCollocation, TextWithTarget } from '@/components/CollocationText';
+import { Card, Section } from '@/components/app/Section';
+import StrokeOrderAnimation from '@/components/learning/StrokeOrderAnimation';
 import type { WordData } from '@/hooks/useWordData';
-import { pinyinLine } from '@/src/lib/pinyinLine';
+import { definitionLine, definitionParts } from '@/src/lib/definition';
+import { pinyinLine, toneMarks } from '@/src/lib/pinyinLine';
 
 /**
- * 四个学习页（字 / 词 / 搭配 / 例句）共用的内容区块。
- *
- * 每页先突出「本步」的区块，前面步骤讲过的内容收进可展开的 RecapSection。
- * 此前四页各自复制同一套卡片，字学习页一次把拆字、词义、全部搭配、全部例句都
- * 摆出来，后面三页又各自重复其中一部分，学习者走五步看到的几乎是同一批内容。
+ * 四个学习页的内容（同 App 对应的页面）。每页只放这一步的内容，前面学过的点步骤条回去看；
+ * 汉字、拼音、释义都是黑灰，蓝色只给能点的东西
  */
 
-const SECTION_CARD = 'glass-card p-5 short:p-4 rounded-2xl';
+const EmptyNote = ({ children }: { children: React.ReactNode }) => (
+  <p className="mt-6 desk:mb-6 laptop:mb-7 text-center text-[15px] desk:text-[17px] text-ios-secondary">{children}</p>
+);
 
-export function WordHero({ word }: { word: WordData }) {
+/** 白底列表里的一行：行间的细线从文字左边开始，不贯穿整行 */
+const ROW = 'flex gap-3 pr-3 desk:pr-4 border-t border-ios-separator first:border-t-0';
+const LIST = 'pl-4 desk:pl-5';
+
+/** 词页开头：楷体大字居中，拼音和发音紧跟在下面。电脑上拼音和发音并成一行，省出高度，整页不用滚动 */
+export function WordHero({ word, audio }: { word: WordData; audio?: RefObject<HTMLSpanElement> }) {
   return (
-    <div className="flex flex-col items-center mb-2">
-      <h2 className="text-5xl short:text-4xl font-extrabold text-slate-900 leading-none mb-2 mt-2">{word.hanzi}</h2>
-      <div className="flex items-center gap-2 bg-indigo-50 border border-indigo-100 px-4 py-1.5 rounded-full">
-        <span className="text-sm font-medium text-indigo-700 tracking-widest">{word.pinyin}</span>
-        <AudioPlayer text={word.hanzi} audioUrl={word.audio || undefined} language="zh-CN" buttonSize="sm" />
+    <div className="bg-ios-surface rounded-[22px] desk:rounded-3xl px-5 py-8 short:py-5 desk:py-6 laptop:py-4 flex flex-col items-center gap-2 laptop:gap-1">
+      <h2
+        className="font-hanzi text-ios-label leading-[1.2] whitespace-nowrap [--col:min(100vw,430px)] desk:[--col:640px] [--hero:80px] short:[--hero:68px] desk:[--hero:92px] laptop:[--hero:76px]"
+        // 四字以上的词在手机上按屏幕宽度缩小，不折行
+        style={{ fontSize: `min(var(--hero), calc((var(--col) - 5.5rem) / ${Math.max(1, Array.from(word.hanzi).length)}))` }}
+        lang="zh-CN"
+      >
+        {word.hanzi}
+      </h2>
+      <div className="flex flex-col desk:flex-row items-center gap-4">
+        <p className="text-2xl desk:text-[28px] laptop:text-2xl font-medium text-ios-pinyin">{word.pinyin}</p>
+        <span ref={audio} className="inline-flex">
+          <AudioPlayer text={word.hanzi} audioUrl={word.audio || undefined} language="zh-CN" variant="circle" />
+        </span>
       </div>
     </div>
   );
 }
 
-function SectionTitle({ en }: { en: string }) {
+/**
+ * 释义：素材里多个词性用「 | 」隔开（「n. science | adj. scientific」），拆成几段；
+ * 每段开头的词性缩写（v.、n.、aux.，兼类的「v./adj./n.」）做成灰底小标签，后面是释义
+ */
+export function DefinitionBlock({ word }: { word: WordData }) {
+  const parts = definitionParts(word.definition);
   return (
-    <h3 className="text-sm font-bold text-indigo-700 tracking-wide mb-3">
-      <span className="font-semibold text-indigo-700/80">{en}</span>
-    </h3>
+    <Section title="Meaning" icon={BookOpen}>
+      <Card className="p-4 desk:px-5 desk:py-6 laptop:py-4 flex flex-col gap-4">
+        {parts.length === 0 && <p className="text-[17px] text-ios-secondary">No definition yet.</p>}
+        {parts.map((part, i) => {
+          const match = /^([a-z]{1,6}\.(?:\s*[/;]\s*[a-z]{1,6}\.)*)\s+([\s\S]+)$/.exec(part);
+          return (
+            <div key={i} className="flex flex-col items-start gap-2 desk:gap-2.5">
+              {match && <span className="px-2 py-0.5 rounded-md bg-ios-fill text-sm desk:text-[15px] font-semibold text-ios-secondary">{match[1]}</span>}
+              <p className="text-[17px] desk:text-xl leading-snug text-tidy text-ios-label">{match ? match[2] : part}</p>
+            </div>
+          );
+        })}
+      </Card>
+    </Section>
   );
 }
 
+/** 词页下面的逐字拆解。单字词拆不出字，不显示 */
 export function CharacterBreakdown({ word }: { word: WordData }) {
   const characters = word.characters ?? [];
+  if (characters.length === 0) return null;
   return (
-    <section>
-      <SectionTitle en="Characters" />
-      {characters.length === 0 ? (
-        <p className="text-sm text-gray-600">No character breakdown yet.</p>
-      ) : (
-        <div className="space-y-3">
-          {characters.map((item, index) => (
-            <div key={`${item.character}-${index}`} className={`flex items-center ${SECTION_CARD} !p-3`}>
-              <span className="font-extrabold text-lg text-gray-800 shrink-0 w-8">{item.character}</span>
-              <span className="text-sm font-semibold text-indigo-600 shrink-0 w-14 text-left">{item.pinyin}</span>
-              <p className="text-sm text-gray-700 font-medium px-2 flex-1 leading-relaxed break-words">{item.definition}</p>
-              <AudioPlayer text={item.character} audioUrl={item.audio || undefined} language="zh-CN" buttonSize="sm" />
+    <Section title="Characters" icon={LayoutGrid}>
+      <Card className={LIST}>
+        {characters.map((item, i) => (
+          <div key={`${item.character}-${i}`} className="group flex items-center gap-3 desk:gap-4">
+            <span className="my-3 w-[52px] h-[52px] desk:w-14 desk:h-14 laptop:w-[52px] laptop:h-[52px] rounded-xl bg-ios-bg flex items-center justify-center shrink-0 font-hanzi text-[30px] desk:text-[32px] laptop:text-[30px] leading-none text-ios-label" lang="zh-CN">
+              {item.character}
+            </span>
+            {/* 分隔线从字块右边开始 */}
+            <div className="flex-1 min-w-0 self-stretch py-3 pr-3 desk:pr-4 flex items-center gap-3 border-t border-ios-separator group-first:border-t-0">
+              <div className="flex-1 min-w-0 flex flex-col gap-0.5">
+                <span className="text-[17px] desk:text-lg font-semibold text-ios-pinyin">{toneMarks(item.pinyin)}</span>
+                <span className="text-[15px] desk:text-[17px] leading-snug text-ios-secondary break-words">{definitionLine(item.definition)}</span>
+              </div>
+              <AudioPlayer text={item.character} audioUrl={item.audio || undefined} language="zh-CN" />
             </div>
-          ))}
-        </div>
-      )}
-    </section>
+          </div>
+        ))}
+      </Card>
+    </Section>
   );
 }
 
-export function DefinitionBlock({ word }: { word: WordData }) {
+/**
+ * 字页：每个字一张卡，笔顺动画是主角，下面是拼音、发音和释义。
+ * 几个字的动画依次播放，播完一个再播下一个。电脑上按字数并排，省得上下滚动
+ */
+export function CharacterCards({ word }: { word: WordData }) {
+  const characters = word.characters ?? [];
+  const [playUpTo, setPlayUpTo] = useState(0);
+  useEffect(() => setPlayUpTo(0), [word.id]);
+  if (characters.length === 0) return <EmptyNote>No character breakdown for this word.</EmptyNote>;
+  const columns = characters.length === 3 || characters.length > 4 ? 'desk:grid-cols-3' : characters.length > 1 ? 'desk:grid-cols-2' : '';
   return (
-    <section>
-      <SectionTitle en="Meaning" />
-      <div className={SECTION_CARD}>
-        <p className="text-lg text-gray-800 font-medium leading-relaxed">{word.definition || 'No definition yet.'}</p>
-      </div>
-    </section>
+    <div className={`grid gap-4 ${columns}`}>
+      {characters.map((item, i) => (
+        <div key={`${word.id}-${i}`} className="min-w-0 bg-ios-surface rounded-[22px] p-5 desk:px-4 desk:py-6 laptop:py-5 flex flex-col items-center gap-2">
+          <StrokeOrderAnimation
+            character={item.character}
+            size={156}
+            autoPlay={i <= playUpTo}
+            onComplete={() => setPlayUpTo(prev => Math.max(prev, i + 1))}
+          />
+          <div className="flex items-center gap-3">
+            <p className="text-[22px] desk:text-2xl font-medium text-ios-pinyin"><span className="sr-only" lang="zh-CN">{item.character}, </span>{toneMarks(item.pinyin)}</p>
+            <AudioPlayer text={item.character} audioUrl={item.audio || undefined} language="zh-CN" />
+          </div>
+          <p className="max-w-full text-base desk:text-[17px] leading-snug text-center text-balance text-ios-secondary break-words">{definitionLine(item.definition)}</p>
+        </div>
+      ))}
+    </div>
   );
 }
 
 export function CollocationList({ word }: { word: WordData }) {
   const collocations = word.collocations ?? [];
+  if (collocations.length === 0) return <EmptyNote>No phrases for this word.</EmptyNote>;
   return (
-    <section>
-      <SectionTitle en="Collocations" />
-      {collocations.length === 0 ? (
-        <p className="text-sm text-gray-600">No collocations for this word yet.</p>
-      ) : (
-        <div className={`${SECTION_CARD} space-y-4`}>
-          {collocations.map((col, index) => (
-            <div key={index} className="flex justify-between items-center">
-              <div className="flex-1 pr-4">
-                <div className="flex items-center gap-1.5 text-lg font-semibold text-gray-800 mb-1 flex-wrap">
-                  <CollocationText text={col.collocation} target={word.hanzi || word.pinyin} />
-                </div>
-                <p className="text-base text-gray-600">{col.translation}</p>
-              </div>
-              <AudioPlayer
-                text={col.collocation.replace(/（[^）]*）/g, '')}
-                audioUrl={col.audio}
-                language="zh-CN"
-                buttonSize="sm"
-              />
-            </div>
-          ))}
+    <Card className={LIST}>
+      {collocations.map((item, i) => (
+        <div key={i} className={`${ROW} items-center py-3.5 desk:py-4`}>
+          <div className="flex-1 min-w-0 flex flex-col gap-1">
+            <p className="text-xl desk:text-2xl laptop:text-[22px] font-medium leading-7 desk:leading-8 text-ios-label" lang="zh-CN">
+              <CollocationText text={item.collocation} target={word.hanzi || word.pinyin} />
+            </p>
+            {item.translation && <p className="text-[15px] desk:text-[17px] leading-snug text-tidy text-ios-secondary">{item.translation}</p>}
+          </div>
+          <AudioPlayer text={cleanCollocation(item.collocation)} audioUrl={item.audio} language="zh-CN" />
         </div>
-      )}
-    </section>
+      ))}
+    </Card>
   );
 }
 
-export function ExampleList({ word, limit }: { word: WordData; limit?: number }) {
-  const examples = (word.examples ?? []).slice(0, limit);
+export function ExampleList({ word }: { word: WordData }) {
+  const examples = word.examples ?? [];
+  if (examples.length === 0) return <EmptyNote>No example sentences for this word.</EmptyNote>;
   return (
-    <section>
-      <SectionTitle en="Examples" />
-      {examples.length === 0 ? (
-        <p className="text-sm text-gray-600">No example sentences for this word yet — you can continue.</p>
-      ) : (
-        <div className={`${SECTION_CARD} space-y-6`}>
-          {examples.map((ex, index) => (
-            <div key={index} className="flex flex-col relative">
-              <p className="text-lg short:text-base font-semibold text-slate-900 leading-relaxed pr-10">{ex.sentence}</p>
-              <div className="absolute top-0 right-0">
-                <AudioPlayer text={ex.sentence} audioUrl={ex.audio} language="zh-CN" buttonSize="sm" />
-              </div>
-              {ex.pinyin && (
-                <p className="text-sm text-slate-600 mt-1.5 leading-relaxed">{pinyinLine(ex.pinyin)}</p>
-              )}
-              <p className="text-base short:text-sm text-slate-700 mt-2 pt-2 border-t border-slate-100 leading-relaxed">{ex.translation}</p>
-            </div>
-          ))}
+    <Card className={LIST}>
+      {examples.map((item, i) => (
+        // 句子可能折几行：发音按钮和第一行对齐
+        <div key={i} className={`${ROW} items-start py-4 desk:py-5 laptop:py-4`}>
+          <div className="flex-1 min-w-0 flex flex-col gap-1.5">
+            <p className="text-[19px] desk:text-[22px] leading-[30px] desk:leading-[34px] text-balance text-ios-label" lang="zh-CN">
+              <TextWithTarget text={item.sentence} target={word.hanzi} />
+            </p>
+            {item.pinyin && <p className="text-[15px] desk:text-[17px] leading-snug text-tidy text-ios-pinyin">{pinyinLine(item.pinyin)}</p>}
+            {item.translation && <p className="text-[15px] desk:text-[17px] leading-snug text-tidy text-ios-secondary">{item.translation}</p>}
+          </div>
+          <span className="-mt-[3px] inline-flex">
+            <AudioPlayer text={item.sentence} audioUrl={item.audio} language="zh-CN" />
+          </span>
         </div>
-      )}
-    </section>
-  );
-}
-
-/**
- * 前面步骤里读这一页时用得上的内容，默认折叠，留在本页顺手查。用原生 details/summary，键盘和读屏都可用。
- * 整页回看前面的步骤用上面的步骤条；两种方式各用多少看 recap_open 和 module_navigate(step) 埋点。
- */
-export function RecapSection({ labels, children, onOpen }: { labels: string[]; children: React.ReactNode; onOpen?: () => void }) {
-  return (
-    <details
-      className="group glass-card rounded-2xl border border-white/40"
-      onToggle={e => { if (e.currentTarget.open) onOpen?.(); }}
-    >
-      <summary className="flex items-center justify-between cursor-pointer list-none px-5 h-12 text-sm font-semibold text-gray-700 select-none [&::-webkit-details-marker]:hidden">
-        <span>Recap: {labels.join(' · ')}</span>
-        <ChevronDown size={18} className="transition-transform group-open:rotate-180" aria-hidden="true" />
-      </summary>
-      <div className="px-4 pb-5 space-y-5">{children}</div>
-    </details>
+      ))}
+    </Card>
   );
 }

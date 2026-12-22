@@ -42,6 +42,13 @@ button {
   appearance: none;
 }
 
+/* 按钮按久一点仍然是点按钮：iPhone 上长按会选中按钮文字，连带整页一起选中，这一下就不算点击 */
+button {
+  -webkit-user-select: none;
+  user-select: none;
+  -webkit-touch-callout: none;
+}
+
 /* 禁用iOS文本大小调整 */
 body {
   -webkit-text-size-adjust: 100%;
@@ -136,12 +143,17 @@ body {
   -webkit-perspective: 1000px;
 }
 
-/* 图片优化 */
+/* 电脑上底栏停在窗口底部（见 components/app/Screen.tsx）：用 Tab 移动焦点时把控件滚到底栏上面，不藏在它后面 */
+@media (min-width: 768px) and (min-height: 500px) {
+  html {
+    scroll-padding-bottom: 7rem;
+  }
+}
+
+/* 图片不超出容器。不写 image-rendering: crisp-edges：缩小显示的图标会缺笔画、发毛 */
 img {
   max-width: 100%;
   height: auto;
-  image-rendering: -webkit-optimize-contrast;
-  image-rendering: crisp-edges;
 }
 
 /* ==================== 横屏适配 ==================== */
@@ -168,15 +180,6 @@ input:where(:not([type="checkbox"]):not([type="radio"])),
 textarea,
 select {
   font-size: 16px;
-}
-
-/* 聚焦时的样式 */
-input:focus,
-textarea:focus,
-select:focus {
-  outline: none;
-  border-color: #667eea;
-  box-shadow: 0 0 0 3px rgba(102, 126, 234, 0.1);
 }
 
 /* 按钮优化
@@ -240,9 +243,18 @@ button:active {
 }
 
 /* 焦点可见性 */
-:focus-visible {
-  outline: 2px solid #667eea;
+/* :where() 不占优先级：组件自己画了焦点框（focus-visible:ring-*）或写了 outline-none 的，以组件为准，不画两层 */
+:where(:focus-visible) {
+  outline: 2px solid #2563eb;
   outline-offset: 2px;
+}
+
+/* 开关、单选的原生控件是藏起来的，焦点框画在外层 label 上（has-[:focus-visible]）。不认 :has() 的旧浏览器退回这一条 */
+@supports not selector(:has(a)) {
+  label:focus-within {
+    outline: 2px solid #2563eb;
+    outline-offset: 2px;
+  }
 }
 
 /* ==================== 网络状态适配 ==================== */

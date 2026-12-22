@@ -13,7 +13,7 @@
 
 ## 📚 学什么
 
-- **四级词 600 个**（论文的目标词）和**三级词 300 个**。第一次进来先选学三级还是四级，之后在顶栏随时可以换。
+- **四级词 600 个**（论文的目标词）和**三级词 300 个**。在首页选学三级还是四级，随时可以换。
 - 每个词配有字的讲解、搭配、例句和练习题。易混淆词（如近义词）成对收录，单独做辨析练习。
 - 词、字、搭配、例句都能听发音。发音是预先合成的普通话录音，取不到录音时用浏览器朗读。
 - 词表、搭配、例句和练习题的干扰项按论文 5.3 节的流程批量制作，作者逐批审核后上线，流程见 [学习资料制作](./学习资料制作/README.md)。
@@ -29,7 +29,7 @@
    | D | 知道搭配，还不会用在句子里 | 例句 |
    | E | 会用在句子里 | 直接练习 |
 2. **五步学习**：字 → 词 → 搭配 → 例句 → 练习。单字词跳过「字」这一步；左右滑动或点进度条可以切换步骤。
-3. **练习**：释义题、搭配题、填词题三种。填词题默认手写，按笔画判分；电脑上用鼠标不好写，可以改成打字。
+3. **练习**：释义题、搭配题、填词题三种。填词题在手机上默认手写，按笔画判分；电脑上默认打字，也可以改成用鼠标写。
 4. **易混淆词辨析**：目标词和它的易混淆词先分开学，两个词都学到一定程度，才开放辨析题。四级词要学完学习期；一至三级的易混淆词学过、复习过一次就算。
 5. **今日复习和学习看板**：到期的词列在今日复习里；看板显示学习进度和推荐的下一步。推荐的顺序是先复习到期的词，再学新词，新词在高、中、低频之间均衡安排。
 
@@ -61,40 +61,40 @@
     <td align="center"><b>学习看板</b></td>
   </tr>
   <tr>
-    <td><img src="docs/screenshots/01-homepage.png?v=5" width="400" alt="首页"></td>
-    <td><img src="docs/screenshots/05-dashboard.png?v=5" width="400" alt="学习看板"></td>
+    <td><img src="docs/screenshots/01-homepage.png?v=6" width="400" alt="首页"></td>
+    <td><img src="docs/screenshots/05-dashboard.png?v=6" width="400" alt="学习看板"></td>
   </tr>
   <tr>
     <td align="center"><b>VKS 自评</b></td>
     <td align="center"><b>字</b></td>
   </tr>
   <tr>
-    <td><img src="docs/screenshots/02-vks-entrance.png?v=5" width="400" alt="VKS 自评"></td>
-    <td><img src="docs/screenshots/03-character-learning.png?v=5" width="400" alt="字的学习"></td>
+    <td><img src="docs/screenshots/02-vks-entrance.png?v=6" width="400" alt="VKS 自评"></td>
+    <td><img src="docs/screenshots/03-character-learning.png?v=6" width="400" alt="字的学习"></td>
   </tr>
   <tr>
     <td align="center"><b>词</b></td>
     <td align="center"><b>搭配</b></td>
   </tr>
   <tr>
-    <td><img src="docs/screenshots/04-word-learning.png?v=5" width="400" alt="词的学习"></td>
-    <td><img src="docs/screenshots/04b-collocation-learning.png?v=5" width="400" alt="搭配学习"></td>
+    <td><img src="docs/screenshots/04-word-learning.png?v=6" width="400" alt="词的学习"></td>
+    <td><img src="docs/screenshots/04b-collocation-learning.png?v=6" width="400" alt="搭配学习"></td>
   </tr>
   <tr>
     <td align="center"><b>例句</b></td>
     <td align="center"><b>练习</b></td>
   </tr>
   <tr>
-    <td><img src="docs/screenshots/04c-sentence-learning.png?v=5" width="400" alt="例句学习"></td>
-    <td><img src="docs/screenshots/07-exercise.png?v=5" width="400" alt="练习"></td>
+    <td><img src="docs/screenshots/04c-sentence-learning.png?v=6" width="400" alt="例句学习"></td>
+    <td><img src="docs/screenshots/07-exercise.png?v=6" width="400" alt="练习"></td>
   </tr>
   <tr>
     <td align="center"><b>今日复习</b></td>
     <td align="center"><b>易混淆词辨析</b></td>
   </tr>
   <tr>
-    <td><img src="docs/screenshots/06-today-review.png?v=5" width="400" alt="今日复习"></td>
-    <td><img src="docs/screenshots/08-confusable.png?v=5" width="400" alt="易混淆词辨析"></td>
+    <td><img src="docs/screenshots/06-today-review.png?v=6" width="400" alt="今日复习"></td>
+    <td><img src="docs/screenshots/08-confusable.png?v=6" width="400" alt="易混淆词辨析"></td>
   </tr>
 </table>
 

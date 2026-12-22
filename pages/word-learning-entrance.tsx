@@ -1,20 +1,23 @@
-import React, { useState, useEffect, useMemo, useRef } from 'react';
-import { RadioGroup, RadioGroupItem } from "@/components/ui/radio-group";
-import { Label } from "@/components/ui/label";
-import { Button } from "@/components/ui/button";
-import { Battery, Signal, Wifi } from 'lucide-react';
+import React, { useState, useEffect, useRef } from 'react';
+import { Loader2 } from 'lucide-react';
 import Router, { useRouter } from 'next/router';
+import { Key, KeyHint } from '@/components/app/KeyHint';
+import NavBar, { NavButton } from '@/components/app/NavBar';
+import { PrimaryButton, SecondaryButton } from '@/components/app/PillButton';
+import Screen from '@/components/app/Screen';
+import { MessageCard } from '@/components/app/Section';
+import { DoneIcon, NoticeLine } from '@/components/app/icons';
 import { useComprehensiveTracking } from '@/hooks/useTimeTracking';
 import { stopPendingLoad } from '@/src/lib/stopPendingLoad';
 import { authenticatedFetch, sendRecommendationFeedback } from '@/src/lib/authClient';
 import { isIdentityCurrent, useLearningContext } from '@/src/context/LearningContext';
-import { guestDisplayName, isGuestId, safeGetItem } from '@/src/lib/guestIdentity';
-import { getLoginItem } from '@/src/lib/loginStore';
+import { safeGetItem } from '@/src/lib/guestIdentity';
 import { reviewedToday, todayReviewKey, useLearningSession } from '@/src/context/LearningSessionContext';
 import { formatReviewTime } from '@/src/lib/reviewTime';
 import { fetchWord } from '@/src/lib/apiClient';
 import type { WordResponse } from '@/src/lib/types';
 import { isRealWordForm } from '@/src/lib/wordForm';
+import { useAnswerKeys } from '@/src/hooks/useAnswerKeys';
 
 const DEFAULT_WORD_ID = 1;
 // 有到期复习时选了「学新词」：当天不再问（记日期，和今日复习用同一个日期口径）
@@ -34,8 +37,8 @@ const moduleRouteMap: Record<string, { path: string; label: string }> = {
   character: { path: '/character-learning', label: 'Characters' },
   word: { path: '/word-learning', label: 'Word' },
   word_learning: { path: '/word-learning', label: 'Word' },
-  collocation: { path: '/collocation-learning', label: 'Collocations' },
-  collocation_learning: { path: '/collocation-learning', label: 'Collocations' },
+  collocation: { path: '/collocation-learning', label: 'Phrases' },
+  collocation_learning: { path: '/collocation-learning', label: 'Phrases' },
   sentence: { path: '/sentence-learning', label: 'Sentences' },
   sentence_learning: { path: '/sentence-learning', label: 'Sentences' },
   exercise: { path: '/exercise', label: 'Practice' },
@@ -84,7 +87,6 @@ function EntranceBody() {
   // 正在离开这一页（顶栏跳转、整页跳转还没完成，见 leaveTo、onRouteError）：给界面用，「继续」和选项都不可点
   const [navBlocked, setNavBlocked] = useState(false);
   const choiceLocked = isSubmitting || navBlocked;
-  const [recommendationMessage, setRecommendationMessage] = useState<string | null>(null);
   const [recommendationError, setRecommendationError] = useState<string | null>(null);
   // 本次要测评的目标词：由推荐引擎决定（挂载后加载，初始用默认词保证水合一致）
   const [targetWord, setTargetWord] = useState<{ id: number; word: string; recommendationId?: number } | null>(null);
@@ -95,36 +97,20 @@ function EntranceBody() {
   // 取不到推荐（断网、超时、服务出错）：不再拿默认词「发生」顶上让人自评，给出重试
   const [recommendationFailed, setRecommendationFailed] = useState(false);
   const [recommendationRetry, setRecommendationRetry] = useState(0);
-  // 学过的词数（有学习进度的词）；看板接口给的，取不到时不显示
-  const [wordsStudied, setWordsStudied] = useState<number | null>(null);
-  // 今天到期要复习的词数（今天已复习过的不算）；null = 还没取到
-  const [dueCount, setDueCount] = useState<number | null>(null);
+  // 今天到期的词；null = 还没取到。存词号、显示时再去掉今天复习过的（同首页）：取到时本机的学习位置可能还没恢复出来，
+  // 当时就去掉的话，刷新这一页会把今天复习过的词又算成到期
+  const [dueIds, setDueIds] = useState<number[] | null>(null);
+  const reviewedIds = reviewedToday(learningSession);
+  const dueCount = dueIds === null ? null : dueIds.filter(id => !reviewedIds.includes(id)).length;
+  // 到期数没取到：新词都学完时不能说「全部完成」，请人自己去今日复习看
+  const [dueFailed, setDueFailed] = useState(false);
   // 有到期复习时，先让学习者选「先复习」还是「学新词」；选过学新词的当天不再问
   const [reviewChoiceMade, setReviewChoiceMade] = useState(false);
   useEffect(() => {
     if (safeGetItem(REVIEW_FIRST_SKIPPED_KEY) === todayReviewKey()) setReviewChoiceMade(true);
   }, []);
   const router = useRouter();
-  const { userId, availableUsers } = useLearningContext();
-
-  const currentUser = useMemo(() => availableUsers.find(user => user.userId === userId), [availableUsers, userId]);
-  const isGuest = isGuestId(userId);
-  // 登录用户显示用户名；访客显示由 ID 推出的固定名字
-  const displayName = useMemo(() => {
-    // 身份确定前（服务端渲染与客户端首帧）一律不显示，两边才一致，不会水合报错
-    if (!userId) return null;
-    if (currentUser?.username) return currentUser.username;
-    if (isGuest) return guestDisplayName(userId);
-    return getLoginItem('username');
-  }, [currentUser, isGuest, userId]);
-
-  const lastModuleLabel = useMemo(() => {
-    const moduleKey = currentUser?.lastSession?.moduleType?.toLowerCase();
-    if (!moduleKey) {
-      return null;
-    }
-    return moduleRouteMap[moduleKey]?.label ?? currentUser?.lastSession?.moduleType;
-  }, [currentUser]);
+  const { userId } = useLearningContext();
 
   // Next 正在整页跳转（目标页代码加载失败或超时：它先发 routeChangeError，再 location.href 跳过去，
   // 同时那次 router.replace/push 返回 false）。不论是「继续」还是顶栏发起的，进行中都不接受「继续」
@@ -179,10 +165,9 @@ function EntranceBody() {
       vksTrackedForRef.current = null;
       setSubmittedFor(null);
     }
-    // 换了要问的词：上一个词的「从哪一步开始」「打不开下一页」不再适用
+    // 换了要问的词：上一个词的「打不开下一页」不再适用
     if (shownForRef.current !== askedWordId) {
       if (shownForRef.current !== null) {
-        setRecommendationMessage(null);
         setRecommendationError(null);
       }
       shownForRef.current = askedWordId;
@@ -268,46 +253,32 @@ function EntranceBody() {
   useEffect(() => {
     if (!userId) return;
     let cancelled = false;
-    authenticatedFetch(`/api/analytics/user/${userId}/dashboard`, { cache: 'no-cache' })
-      .then(resp => resp.json())
-      .then(result => {
-        const studied = result?.data?.overallProgress?.studiedWords;
-        if (!cancelled && result.success && typeof studied === 'number') setWordsStudied(studied);
-      })
-      .catch(() => {
-        /* 取不到就不显示 */
-      });
-    return () => {
-      cancelled = true;
-    };
-  }, [userId]);
-
-  useEffect(() => {
-    if (!userId) return;
-    let cancelled = false;
     authenticatedFetch(`/api/review/user/${userId}/due?limit=200`, { cache: 'no-cache' })
       .then(resp => resp.json())
       .then(result => {
-        if (cancelled || !result.success || !Array.isArray(result.data)) return;
-        const done = reviewedToday(learningSession);
-        setDueCount(result.data.filter((r: { word_id: number }) => !done.includes(r.word_id)).length);
+        if (cancelled) return;
+        if (!result.success || !Array.isArray(result.data)) {
+          setDueFailed(true);
+          return;
+        }
+        setDueIds(result.data.map((r: { word_id: number }) => r.word_id));
       })
       .catch(() => {
-        /* 取不到就不问，直接自评 */
+        // 取不到就不问先复习还是学新词，直接自评
+        if (!cancelled) setDueFailed(true);
       });
     return () => {
       cancelled = true;
     };
-    // 进页时取一次
-    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [userId]);
 
   // 页面上问的这个词已经提交了自评（给界面用；判断用 vksTrackedForRef）
   const [submittedFor, setSubmittedFor] = useState<number | null>(null);
-  // 从今日复习进来（复习模式）本来就在复习，不再问。这个词已经提交了自评（到期列表晚到）也不再问：
-  // 正等着进入学习时界面突然换成「先复习还是学新词」，让人摸不着头脑
+  // 从今日复习进来（复习模式）本来就在复习，不再问。这个词已经选了档位、提交了自评（到期列表晚到）也不再问：
+  // 选好了正要点继续，界面突然换成「先复习还是学新词」，接着按的回车就成了去复习
   const askReviewFirst = !reviewChoiceMade && !learningSession.reviewMode && (dueCount ?? 0) > 0
-    && !(submittedFor !== null && submittedFor === askedWordId);
+    && !(submittedFor !== null && submittedFor === askedWordId)
+    && !(selectedOption !== '' && askedWordId !== null && pickedForRef.current === askedWordId);
   const chooseReviewFirst = (choice: 'review' | 'new') => {
     trackEvent('review_first_choice', 'entrance', { choice, dueCount });
     if (choice === 'review') {
@@ -366,15 +337,14 @@ function EntranceBody() {
     // 会话里还是上一个词，档位就先记到了上一个词上
     pickedForRef.current = askedWordId;
     setSelectedOption(value);
-    setRecommendationMessage(null);
     setRecommendationError(null);
   };
 
   const learningOptions = [
     { value: 'A', module: 'character', text: 'I have never seen this word.', path: '/character-learning', label: 'Characters' },
-    { value: 'B', module: 'word', text: "I don't know what it means.", path: '/word-learning', label: 'Word' },
-    { value: 'C', module: 'collocation', text: "I know what it means, but not which words go with it.", path: '/collocation-learning', label: 'Collocations' },
-    { value: 'D', module: 'sentence', text: "I know which words go with it, but I can't use it in a sentence yet.", path: '/sentence-learning', label: 'Sentences' },
+    { value: 'B', module: 'word', text: 'I don’t know what it means.', path: '/word-learning', label: 'Word' },
+    { value: 'C', module: 'collocation', text: "I know what it means, but not which words go with it.", path: '/collocation-learning', label: 'Phrases' },
+    { value: 'D', module: 'sentence', text: 'I know which words go with it, but I can’t use it in a sentence yet.', path: '/sentence-learning', label: 'Sentences' },
     { value: 'E', module: 'exercise', text: 'I can use it in a sentence.', path: '/exercise', label: 'Practice' }
   ];
 
@@ -576,7 +546,6 @@ function EntranceBody() {
       ? resolveModuleRoute('word', '/word-learning', 'Word')
       : resolveModuleRoute(selectedLearning.module, selectedLearning.path, selectedLearning.label);
     const recommendationId = targetWord?.recommendationId ?? null;
-    setRecommendationMessage(`Starting with ${resolvedModule.label} · ${resolvedWord}`);
 
     try {
       if (vksTrackedForRef.current !== resolvedWordId) {
@@ -667,211 +636,159 @@ function EntranceBody() {
     }
   };
 
+  const continueButton = useRef<HTMLButtonElement>(null);
+  const noAudio = useRef<HTMLElement>(null);
+  const canChoose = Boolean(targetWord) && !choiceLocked;
+  const asking = !caughtUp && !askReviewFirst;
+  useAnswerKeys({
+    optionCount: asking && canChoose ? learningOptions.length : 0,
+    onChoose: index => handleOptionChange(learningOptions[index].value),
+    primary: continueButton,
+    audio: noAudio
+  });
+
+  const nav = (
+    <NavBar
+      title="Self-check"
+      // 最窄的手机上放不下「Dashboard」和标题，只留箭头
+      left={<NavButton direction="back" onClick={() => void leaveTo('/learning-dashboard')} aria-label="Dashboard"><span className="narrow:hidden">Dashboard</span></NavButton>}
+      right={<NavButton direction="forward" onClick={() => void leaveTo('/today-review')}>Review</NavButton>}
+    />
+  );
+  const dueWords = `${dueCount} ${dueCount === 1 ? 'word' : 'words'}`;
+
+  if (caughtUp) {
+    const due = dueCount ?? 0;
+    // 到期数还没回来：先不说「全部完成」
+    const checking = dueCount === null && !dueFailed;
+    // 服务器排在现在、这里又没有到期的：是今天复习过的词，今天不再出现，下一次是明天
+    const nextReviewTime = caughtUp.nextReviewAt ? formatReviewTime(caughtUp.nextReviewAt) : null;
+    const nextReview = nextReviewTime === 'now' ? 'tomorrow' : nextReviewTime;
+    return (
+      <Screen
+        nav={nav}
+        footer={checking ? undefined : due > 0 || dueFailed ? (
+          <PrimaryButton ref={continueButton} onClick={() => void leaveTo('/today-review')}>{due > 0 ? `Review ${dueWords}` : 'Go to today’s review'}</PrimaryButton>
+        ) : (
+          // 不能停在这里没路走：去看板看进度
+          <PrimaryButton ref={continueButton} onClick={() => void leaveTo('/learning-dashboard')}>See my progress</PrimaryButton>
+        )}
+      >
+        {checking ? (
+          <p className="py-10 flex justify-center" role="status" aria-label="Loading"><Loader2 size={28} className="animate-spin text-ios-secondary" aria-hidden="true" /></p>
+        ) : due > 0 || dueFailed ? (
+          // 新词都学完了，但还有到期复习（或者没查到）：不能说「全部完成」
+          <MessageCard title="No new words left">
+            {due > 0
+              ? `${dueWords} ${dueCount === 1 ? 'is' : 'are'} due for review today.`
+              : 'You’ve learned all the new words at this level. Check today’s review for words that are due.'}
+          </MessageCard>
+        ) : (
+          <MessageCard icon={<DoneIcon />} title="You’re all caught up">
+            {caughtUp.nextReviewAt
+              ? `Your next review is ${nextReview}.`
+              : 'There are no new words to learn right now.'}
+          </MessageCard>
+        )}
+      </Screen>
+    );
+  }
+
+  // 开始新词前，有到期复习：让学习者选。建议先复习（快忘的时候复习效果最好），但不强制
+  if (askReviewFirst) {
+    return (
+      <Screen
+        nav={nav}
+        footer={
+          <div className="flex flex-col gap-3">
+            <PrimaryButton ref={continueButton} onClick={() => chooseReviewFirst('review')}>Review first</PrimaryButton>
+            <SecondaryButton onClick={() => chooseReviewFirst('new')}>Learn a new word</SecondaryButton>
+          </div>
+        }
+      >
+        <MessageCard data-review-first title={`${dueWords} ${dueCount === 1 ? 'is' : 'are'} due for review`}>
+          {dueCount === 1 ? 'You’re about to forget it. Reviewing it now helps it stick.' : 'You’re about to forget them. Reviewing them now helps them stick.'}
+        </MessageCard>
+      </Screen>
+    );
+  }
+
   return (
-    <div className="flex items-center justify-center min-h-[100dvh] bg-gray-50">
-      <div className="w-full max-w-[430px] h-[100dvh] overflow-hidden modern-gradient-bg relative">
-        <div className="h-full pt-[calc(env(safe-area-inset-top)+0.75rem)] flex flex-col relative z-20">
-          {/* 顶栏和学习页一样：左回看板，中间标题，右去复习 */}
-          <div className="px-5 mb-3 short:mb-2 shrink-0">
-            <div className="flex items-center justify-between">
-              <Button
-                variant="ghost"
-                onClick={() => void leaveTo('/learning-dashboard')}
-                className="h-9 px-3 rounded-xl bg-white/80 hover:bg-white border border-slate-200/70 shadow-sm text-indigo-700 text-sm font-semibold"
-              >
-                ← Dashboard
-              </Button>
-              <h1 className="text-xl font-extrabold text-slate-900 tracking-tight">Self-check</h1>
-              <Button
-                variant="ghost"
-                onClick={() => void leaveTo('/today-review')}
-                className="h-9 px-3 rounded-xl bg-white/80 hover:bg-white border border-slate-200/70 shadow-sm text-indigo-700 text-sm font-semibold"
-              >
-                Review →
-              </Button>
-            </div>
-            {/* 显示用户名或访客名；内部 user_id 对学习者没有意义 */}
-            {displayName && (
-              <p className="text-sm text-slate-600 mt-2 short:mt-1.5 text-center">
-                {displayName}
-                {isGuest && (
-                  <>
-                    {' · Guest · '}
-                    <button
-                      type="button"
-                      onClick={() => void leaveTo('/register')}
-                      className="inline-block py-2 -my-2 text-indigo-700 font-semibold"
-                    >
-                      Sign up to save progress
-                    </button>
-                  </>
-                )}
-              </p>
-            )}
-            {/* 只在高屏上显示这一栏：手机上（包括大屏手机）放了它，自评的五个选项就要滚动才看得全 */}
-            {(wordsStudied !== null || recommendationMessage) && (
-              <div className="text-sm text-slate-600 mt-3 glass-card rounded-xl px-3 py-2 hidden tall:flex justify-between gap-3">
-                {wordsStudied !== null && <span>Words studied: {wordsStudied}</span>}
-                {recommendationMessage && <span className="text-emerald-700 font-semibold">{recommendationMessage}</span>}
-              </div>
+    <Screen
+      nav={nav}
+      footer={
+        <>
+          {recommendationError && <NoticeLine role="alert" className="mb-3 justify-center">{recommendationError}</NoticeLine>}
+          {recommendationFailed && !targetWord ? (
+            <PrimaryButton
+              ref={continueButton}
+              onClick={() => {
+                setRecommendationFailed(false);
+                setRecommendationSettled(false);
+                setRecommendationRetry(n => n + 1);
+              }}
+            >
+              Try again
+            </PrimaryButton>
+          ) : (
+            <>
+              <PrimaryButton ref={continueButton} onClick={handleContinue} loading={isSubmitting} disabled={!selectedOption || navBlocked || !targetWord}>Continue</PrimaryButton>
+              <KeyHint><Key>1</Key> to <Key>{learningOptions.length}</Key> to choose, <Key>Enter</Key> to continue</KeyHint>
+            </>
+          )}
+        </>
+      }
+    >
+      {recommendationFailed && !targetWord ? (
+        // 没取到词：不留着问题和点不了的选项，只说原因，下面是 Try again
+        <NoticeLine role="alert" className="mt-4 mx-auto max-w-[17.5rem] desk:max-w-none desk:justify-center">Couldn’t load a new word. Check your connection and try again.</NoticeLine>
+      ) : (
+      <main className="flex flex-col gap-4 short:gap-3 desk:gap-5 laptop:gap-3">
+        {/* 要自评的词是主角：楷体大字放在白卡中间 */}
+        <div className="bg-ios-surface rounded-[22px] desk:rounded-3xl px-5 py-6 short:py-4 desk:py-8 laptop:py-4 flex flex-col items-center gap-2 short:gap-1 laptop:gap-1 text-center">
+          <p className="text-[15px] desk:text-[17px] font-semibold text-ios-secondary">New word</p>
+          <div className="min-h-[68px] short:min-h-[54px] desk:min-h-[88px] laptop:min-h-[64px] flex items-center justify-center">
+            {targetWord ? (
+              <span data-target-word className="font-hanzi text-[56px] short:text-[44px] desk:text-[72px] laptop:text-[52px] leading-[1.2] text-ios-label" lang="zh-CN">{targetWord.word}</span>
+            ) : (
+              // 推荐的词还没到：占住大字的高度转圈，不先画一个默认词再跳成别的
+              <span role="status" aria-label="Loading"><Loader2 size={28} className="animate-spin text-ios-secondary" aria-hidden="true" /></span>
             )}
           </div>
-
-          {/* 题目卡和按钮是一组，在剩下的高度里上下居中；放不下时这一块滚动 */}
-          <div className="flex-1 min-h-0 px-5 overflow-y-auto custom-scrollbar scroll-fade flex flex-col">
-            {/* 全部学完、先复习还是学新词时卡片靠上（只有一张卡，居中会悬在半空）；平时题目组居中 */}
-            <div className={`${caughtUp || askReviewFirst ? 'mt-2' : 'my-auto'} pb-[calc(env(safe-area-inset-bottom)+1rem)] short:pb-[calc(env(safe-area-inset-bottom)+0.75rem)]`}>
-              {caughtUp && (dueCount ?? 0) > 0 ? (
-                // 新词都学完了，但还有到期复习：不能说「全部完成」
-                <div className="glass-panel p-5 rounded-3xl space-y-2">
-                  <p className="text-lg font-bold text-slate-900 leading-snug">No new words left</p>
-                  <p className="text-base text-slate-600 font-medium">
-                    {dueCount} {dueCount === 1 ? 'word is' : 'words are'} due for review today.
-                  </p>
-                  <Button
-                    onClick={() => void leaveTo('/today-review')}
-                    className="w-full h-12 mt-3 rounded-2xl border-none bg-gradient-to-r from-indigo-600 to-violet-600 hover:from-indigo-500 hover:to-violet-500 active:scale-[0.99] text-white text-base font-bold shadow-md shadow-indigo-500/20"
-                  >
-                    Review {dueCount} {dueCount === 1 ? 'word' : 'words'}
-                  </Button>
-                </div>
-              ) : askReviewFirst && !caughtUp ? (
-                // 开始新词前，有到期复习：让学习者选。建议先复习（快忘的时候复习效果最好），但不强制
-                <div className="glass-panel p-5 rounded-3xl" data-review-first>
-                  <p className="text-sm font-semibold text-indigo-700">Before a new word</p>
-                  <p className="mt-1 text-xl font-bold text-slate-900 leading-snug">
-                    {dueCount} {dueCount === 1 ? 'word is' : 'words are'} due for review
-                  </p>
-                  <p className="mt-1 text-base text-slate-600">
-                    They are about to slip. Reviewing them now helps them stick.
-                  </p>
-                  <Button
-                    onClick={() => chooseReviewFirst('review')}
-                    className="w-full h-12 mt-4 rounded-2xl border-none bg-gradient-to-r from-indigo-600 to-violet-600 hover:from-indigo-500 hover:to-violet-500 active:scale-[0.99] text-white text-base font-bold shadow-md shadow-indigo-500/20"
-                  >
-                    Review first
-                  </Button>
-                  <Button
-                    variant="ghost"
-                    onClick={() => chooseReviewFirst('new')}
-                    className="w-full h-11 mt-2 rounded-2xl bg-white border border-slate-200 text-slate-700 text-base font-semibold hover:bg-slate-50"
-                  >
-                    Learn a new word
-                  </Button>
-                </div>
-              ) : caughtUp ? (
-                <div className="glass-panel p-5 rounded-3xl space-y-2">
-                  <p className="text-lg font-bold text-slate-900 leading-snug">You’re all caught up</p>
-                  <p className="text-base text-slate-600 font-medium">
-                    {caughtUp.nextReviewAt
-                      ? `Your next review is ${formatReviewTime(caughtUp.nextReviewAt)}.`
-                      : 'There are no new words to learn right now.'}
-                  </p>
-                  {/* 不能停在这里没路走：去看板看进度 */}
-                  <Button
-                    onClick={() => void leaveTo('/learning-dashboard')}
-                    className="w-full h-12 mt-3 rounded-2xl border-none bg-gradient-to-r from-indigo-600 to-violet-600 hover:from-indigo-500 hover:to-violet-500 active:scale-[0.99] text-white text-base font-bold shadow-md shadow-indigo-500/20"
-                  >
-                    See my progress
-                  </Button>
-                </div>
-              ) : (
-                <>
-                  <div className="glass-panel p-5 short:p-3.5 rounded-3xl">
-                    {/* 要自评的词单独放大，是这一页的主角 */}
-                    <div className="flex items-center justify-between gap-3 pb-3.5 short:pb-2.5 mb-3.5 short:mb-2.5 border-b border-slate-100">
-                      <div>
-                        <p className="text-sm font-semibold text-indigo-700">New word</p>
-                        <h2 className="text-base font-semibold text-slate-700 mt-0.5 leading-snug">How well do you know this word?</h2>
-                      </div>
-                      <div className="px-4 py-2 short:px-3 short:py-1.5 rounded-2xl bg-indigo-50 border border-indigo-100 shrink-0">
-                        <span data-target-word className="text-3xl short:text-2xl font-extrabold text-slate-900 leading-none">
-                          {targetWord?.word ?? (recommendationFailed ? '—' : '…')}
-                        </span>
-                      </div>
-                    </div>
-
-                    {/* 1–5 对应认识程度由浅到深（论文表 4.2 的五个档位） */}
-                    <RadioGroup value={selectedOption} onValueChange={handleOptionChange} disabled={choiceLocked} className="gap-2 short:gap-1.5">
-                      {learningOptions.map((option, index) => {
-                        const active = selectedOption === option.value;
-                        return (
-                          <div
-                            key={option.value}
-                            onClick={() => handleOptionChange(option.value)}
-                            className={`flex items-center gap-3 px-3.5 py-2.5 short:px-3 short:py-2 rounded-2xl transition-colors border ${
-                              choiceLocked ? 'cursor-default' : 'cursor-pointer'
-                            } ${
-                              active
-                                ? 'bg-indigo-50 border-indigo-500 ring-1 ring-indigo-500/20'
-                                : `bg-white border-slate-200/80 ${choiceLocked ? '' : 'hover:border-indigo-200'}`
-                            }`}
-                          >
-                            <RadioGroupItem value={option.value} id={option.value} className="sr-only" />
-                            <span
-                              aria-hidden="true"
-                              className={`w-7 h-7 rounded-full text-sm font-bold flex items-center justify-center shrink-0 transition-colors ${
-                                active ? 'bg-indigo-600 text-white' : 'bg-slate-100 text-slate-600'
-                              }`}
-                            >
-                              {index + 1}
-                            </span>
-                            <Label
-                              htmlFor={option.value}
-                              className={`text-base short:text-[15px] flex-1 leading-snug ${choiceLocked ? 'cursor-default' : 'cursor-pointer'} ${
-                                active ? 'text-indigo-950 font-semibold' : 'text-slate-700 font-medium'
-                              }`}
-                            >
-                              {option.text}
-                            </Label>
-                          </div>
-                        );
-                      })}
-                    </RadioGroup>
-
-                    {recommendationFailed && !targetWord && (
-                      <p role="alert" className="mt-3 text-sm text-slate-700">
-                        Couldn’t load your next word. Check your connection.{' '}
-                        <button
-                          type="button"
-                          onClick={() => {
-                            setRecommendationFailed(false);
-                            setRecommendationSettled(false);
-                            setRecommendationRetry(n => n + 1);
-                          }}
-                          className="inline-block py-2 font-semibold text-indigo-700 underline underline-offset-2"
-                        >
-                          Try again
-                        </button>
-                      </p>
-                    )}
-
-                    {recommendationError && (
-                      <div className="mt-3 p-3 text-sm text-rose-700 bg-rose-50 rounded-xl border border-rose-100">
-                        {recommendationError}
-                      </div>
-                    )}
-                  </div>
-
-                  <Button
-                    onClick={handleContinue}
-                    disabled={!selectedOption || isSubmitting || navBlocked || !targetWord}
-                    className="w-full h-14 short:h-12 mt-4 short:mt-3 bg-gradient-to-r from-indigo-600 to-violet-600 hover:from-indigo-500 hover:to-violet-500 active:scale-[0.99] disabled:from-slate-200 disabled:to-slate-200 disabled:text-slate-500 disabled:opacity-100 shadow-md shadow-indigo-500/20 disabled:shadow-none text-white text-base font-bold tracking-wider rounded-2xl border-none transition-all duration-200"
-                  >
-                    {isSubmitting ? 'LOADING…' : 'CONTINUE'}
-                  </Button>
-                </>
-              )}
-            </div>
-          </div>
-
-            {/* Decorative blurs */}
-            <div className="absolute top-20 -right-10 w-40 h-40 bg-violet-200 rounded-full mix-blend-multiply filter blur-3xl opacity-40 pointer-events-none z-10"></div>
-            <div className="absolute bottom-20 -left-10 w-40 h-40 bg-blue-200 rounded-full mix-blend-multiply filter blur-3xl opacity-40 pointer-events-none z-10"></div>
-
-          </div>
+          <h2 id="vks-question" className="text-[17px] desk:text-xl font-semibold text-balance text-ios-label">How well do you know this word?</h2>
         </div>
-      </div>
+
+        {/* 1 到 5 对应认识程度由浅到深（论文表 4.2 的五个档位）；样子和练习题的选项一样 */}
+        <div role="radiogroup" aria-labelledby="vks-question" className="flex flex-col gap-2 short:gap-1.5 desk:gap-3 laptop:gap-1.5">
+          {learningOptions.map((option, index) => {
+            const active = selectedOption === option.value;
+            return (
+              <label
+                key={option.value}
+                className={`relative min-h-14 short:min-h-12 desk:min-h-[64px] laptop:min-h-12 px-4 desk:px-5 py-2.5 short:py-1.5 laptop:py-1.5 flex items-center gap-3 desk:gap-4 rounded-2xl border-2 transition-colors has-[:focus-visible]:ring-2 has-[:focus-visible]:ring-ios-tint has-[:focus-visible]:ring-offset-2 has-[:focus-visible]:ring-offset-ios-bg ${
+                  active ? 'border-ios-tint bg-ios-tint-bg' : `border-transparent bg-ios-surface ${canChoose ? 'hover:border-ios-separator' : ''}`
+                } ${canChoose ? 'cursor-pointer' : 'cursor-default'}`}
+              >
+                <input
+                  type="radio"
+                  name="vks-level"
+                  value={option.value}
+                  checked={active}
+                  // 词还没显示出来不能选：没看到词就选的，不是对它的自评
+                  disabled={!canChoose}
+                  onChange={() => handleOptionChange(option.value)}
+                  className="sr-only"
+                />
+                <span aria-hidden="true" className={`w-7 h-7 desk:w-8 desk:h-8 rounded-full text-[15px] font-bold tabular-nums flex items-center justify-center shrink-0 ${active ? 'bg-ios-tint text-white' : 'bg-ios-fill text-ios-secondary'}`}>
+                  {index + 1}
+                </span>
+                <span className="flex-1 text-base desk:text-lg laptop:text-[17px] font-medium leading-snug text-balance text-ios-label">{option.text}</span>
+              </label>
+            );
+          })}
+        </div>
+      </main>
+      )}
+    </Screen>
   );
 }
-

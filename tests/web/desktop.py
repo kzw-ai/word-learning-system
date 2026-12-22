@@ -1,0 +1,770 @@
+"""界面的浏览器回归：快捷键（练习页选答案、提交、继续、听发音，自评页选档位，学习页往下走）、没选过输入方式时
+电脑默认打字、鼠标点过的按钮不抢回车、进度条和连对、做完一个词的小结、首页的等级选择和列表、注册页的母语、断网提示、
+每页的标题、地址不存在的页面、小屏上的提示不被挡住、各种屏幕尺寸不横向滚动。用法、前置准备见 tests/README.md「网页浏览器回归」。
+
+  python3 tests/web/desktop.py               # 全部，最后一行应为 N/N passed，退出码 0
+  python3 tests/web/desktop.py --list        # 列出场景
+  python3 tests/web/desktop.py keys          # 只跑名字里含 keys 的场景
+
+题目、发音由脚本给出（题号是假的，后端照样答成功、但不入库）。
+"""
+import json
+import os
+import re
+import sys
+
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+
+import pages as P  # noqa: E402
+from helpers import BASE, current_identity, local, ok, seed, skip_intro, wait_until  # noqa: E402
+
+DESKTOP = dict(viewport={'width': 1280, 'height': 800})
+OPTION = 'button[aria-pressed]'
+ROUTES = ('/', '/word-learning-entrance', '/character-learning', '/word-learning', '/collocation-learning', '/sentence-learning',
+          '/exercise', '/today-review', '/learning-dashboard', '/confusable-words', '/login', '/register', '/privacy')
+
+
+def question(kind, number, answer='发生', options=('嘴', '发生', '第一', '哪儿'), **extra):
+    return {'id': f'test-{number}', 'type': kind, 'question': extra.pop('question', 'happen; occur'), 'correctAnswer': answer,
+            'options': list(options), 'optionAudio': {o: '/api/audio/test0.mp3' for o in options}, 'feedback': '', **extra}
+
+
+FILL = dict(kind='fill_word', answer='生', options=(), question='不愿意发 ( ) 的事情终于出现了。')
+
+
+def practice(browser, questions, context=None):
+    """学过词的访客打开练习页，题目由脚本给出"""
+    ctx = browser.new_context(**(context or DESKTOP))
+    page = ctx.new_page()
+    page.set_default_timeout(10000)
+    page.goto(BASE + '/')
+    skip_intro(page)
+    seed(page, current_identity(page), 1, '发生', 'exercise')
+    P.serve_word(page, [])
+    page.route('**/api/learning/word/1/exercises*', lambda route: route.fulfill(**P.OK, body=json.dumps(
+        {'success': True, 'data': {'wordId': 1, 'word': '发生', 'definition': 'happen; occur', 'questions': questions}})))
+    page.goto(BASE + '/exercise')
+    page.get_by_role('button', name='Check', exact=True).wait_for()
+    page.wait_for_timeout(300)
+    return ctx, page
+
+
+def pressed(page):
+    """选中的选项（读屏器读到的名字），没选时为 None"""
+    return page.evaluate("document.querySelector('button[aria-pressed=\"true\"]')?.getAttribute('aria-label') ?? null")
+
+
+def feedback(page):
+    """反馈卡：correct、wrong，没显示时为 None。一步读完：先数再读的话，两步之间卡片可能正好收起"""
+    return page.evaluate("document.querySelector('[data-feedback]')?.dataset.feedback ?? null")
+
+
+def enter_next(page):
+    """反馈出来以后按回车。刚换上的主按钮头四分之一秒不收回车（防连按两下），脚本按得比人快，等一下"""
+    page.wait_for_timeout(300)
+    page.keyboard.press('Enter')
+
+
+def segments(page):
+    """进度条每一段：green 答对、amber 答错、current 正在做、todo 没做"""
+    names = {'bg-ios-green-bar': 'green', 'bg-ios-amber-bar': 'amber', 'bg-ios-label': 'current', 'bg-ios-fill': 'todo'}
+    classes = page.locator('[data-round-progress] > span').evaluate_all('(els) => els.map(e => e.className)')
+    return [next(v for k, v in names.items() if k in c.split()) for c in classes]
+
+
+def t_keys_choice(browser):
+    ctx, page = practice(browser, [question('definition', 1), question('definition', 2)])
+    page.keyboard.press('Enter')
+    page.wait_for_timeout(300)
+    ok('keys: Enter does nothing before an option is chosen', feedback(page) is None and page.locator(OPTION).count() == 4)
+    page.keyboard.press('3')
+    ok('keys: 3 chooses the third option', pressed(page) == 'C. 第一')
+    page.keyboard.press('b')
+    ok('keys: the letter B chooses the second option', pressed(page) == 'B. 发生')
+    page.keyboard.press('9')
+    ok('keys: a number past the last option is ignored', pressed(page) == 'B. 发生')
+    page.keyboard.press('Control+a')
+    ok('keys: shortcuts with Ctrl are left to the browser', pressed(page) == 'B. 发生')
+    page.keyboard.press('Enter')
+    ok('keys: Enter checks the answer', wait_until(page, lambda: feedback(page) == 'correct', 5000))
+    page.keyboard.press('1')
+    ok('keys: options can’t be changed after checking', feedback(page) == 'correct' and page.locator(f'{OPTION}:not([disabled])').count() == 0)
+    page.keyboard.press('Space')
+    ok('keys: Space plays the answer', wait_until(page, lambda: page.locator('button[title="Stop"]').count() == 1, 5000))
+    enter_next(page)
+    ok('keys: Enter goes on to the next question', wait_until(page, lambda: P.text(page, '2 of 2') and feedback(page) is None, 5000))
+    ctx.close()
+
+
+def t_keys_wrong_option(browser):
+    ctx, page = practice(browser, [question('definition', 1), question('definition', 2)])
+    page.keyboard.press('1')
+    page.keyboard.press('Enter')
+    ok('wrong: the first wrong answer isn’t revealed', wait_until(page, lambda: P.text(page, 'Not quite'), 5000) and feedback(page) is None)
+    page.keyboard.press('1')
+    ok('wrong: the crossed-out option can’t be chosen again', pressed(page) is None)
+    page.keyboard.press('2')
+    page.keyboard.press('Enter')
+    ok('wrong: the right answer on the second try', wait_until(page, lambda: P.text(page, 'That’s it!'), 5000))
+    ok('wrong: the segment stays amber', segments(page) == ['amber', 'todo'])
+    enter_next(page)
+    wait_until(page, lambda: P.text(page, '2 of 2') and feedback(page) is None, 5000)
+    page.keyboard.press('2')
+    page.keyboard.press('Enter')
+    wait_until(page, lambda: feedback(page) == 'correct', 5000)
+    enter_next(page)
+    ok('wrong: the question comes back once more', wait_until(page, lambda: P.text(page, 'Once more · 1/1') and feedback(page) is None, 5000))
+    answer = next(i for i, label in enumerate(page.locator(OPTION).evaluate_all('(els) => els.map(e => e.getAttribute("aria-label"))'), 1) if '发生' in label)
+    page.keyboard.press(str(answer))
+    page.keyboard.press('Enter')
+    ok('wrong: right the second time round turns the segment green',
+       wait_until(page, lambda: feedback(page) == 'correct' and segments(page) == ['green', 'green'], 5000))
+    ctx.close()
+
+
+def t_keys_after_mouse(browser):
+    """鼠标和键盘混着用：按键选了答案，回车就是提交，不是再点一次鼠标点过的、Tab 停着的按钮"""
+    ctx, page = practice(browser, [question('definition', 1), question('definition', 2)])
+    page.locator(OPTION).first.click()
+    page.keyboard.press('2')
+    page.keyboard.press('Enter')
+    ok('mixed: mouse on A, then 2 and Enter submits B', wait_until(page, lambda: feedback(page) == 'correct', 5000))
+    enter_next(page)
+    wait_until(page, lambda: P.text(page, '2 of 2') and feedback(page) is None, 5000)
+    page.get_by_role('button', name='Back to home').focus()
+    page.keyboard.press('2')
+    page.keyboard.press('Enter')
+    ok('mixed: focus on Home, then 2 and Enter submits too', wait_until(page, lambda: feedback(page) == 'correct', 5000) and page.url.endswith('/exercise'))
+    page.keyboard.press('Shift+Space')
+    page.wait_for_timeout(300)
+    ok('mixed: Shift+Space is left to the browser', page.locator('button[title="Stop"]').count() == 0)
+    ctx.close()
+
+
+def t_compare_twice(browser):
+    """辨析页：展开讲解以后同一个位置变成「做完了」，连点两下不能直接离开"""
+    ctx = browser.new_context(**DESKTOP)
+    page = ctx.new_page()
+    page.set_default_timeout(10000)
+    page.goto(BASE + '/')
+    skip_intro(page)
+    P.pairs(page)
+    page.goto(BASE + '/confusable-words?from=exercise')
+    page.get_by_role('button', name='See the full comparison').dblclick()
+    page.wait_for_timeout(500)
+    ok('compare: a double click opens the comparison and stays', '/confusable-words' in page.url and P.text(page, 'The difference'))
+    ok('compare: the focus moves to the explanation', page.evaluate("document.activeElement.innerText || ''").strip().startswith('The difference'))
+    page.wait_for_timeout(300)
+    page.get_by_role('button', name=re.compile('^Done')).click()
+    ok('compare: Done leaves', wait_until(page, lambda: page.url.endswith('/learning-dashboard'), 8000))
+    ctx.close()
+
+
+def t_check_twice(browser):
+    """Check 和 Continue 在同一个位置：连点两下 Check、连按两次回车，都要停在反馈上"""
+    phone = dict(viewport={'width': 390, 'height': 844}, is_mobile=True, has_touch=True)
+    ctx, page = practice(browser, [question('definition', 1), question('definition', 2)], phone)
+    page.locator(OPTION).nth(1).click()
+    box = page.get_by_role('button', name='Check', exact=True).bounding_box()
+    x, y = box['x'] + box['width'] / 2, box['y'] + box['height'] / 2
+    page.touchscreen.tap(x, y)
+    page.wait_for_timeout(200)
+    page.touchscreen.tap(x, y)
+    page.wait_for_timeout(500)
+    ok('check twice: a double tap stays on the feedback', feedback(page) == 'correct' and P.text(page, '1 of 2'))
+    page.touchscreen.tap(x, y)
+    ok('check twice: the next tap goes on', wait_until(page, lambda: P.text(page, '2 of 2') and feedback(page) is None, 5000))
+    ctx.close()
+    ctx, page = practice(browser, [question('definition', 1), question('definition', 2)])
+    page.keyboard.press('2')
+    page.keyboard.press('Enter')
+    page.wait_for_timeout(120)
+    page.keyboard.press('Enter')
+    page.wait_for_timeout(500)
+    ok('check twice: Enter twice in a row stays on the feedback too', feedback(page) == 'correct' and P.text(page, '1 of 2'))
+    ctx.close()
+
+
+def t_other_layouts(browser):
+    """泰文键盘：数字键打出来的不是数字，按键的位置认"""
+    ctx, page = practice(browser, [question('definition', 1)])
+
+    def press(key, code):
+        page.evaluate("([key, code]) => document.body.dispatchEvent(new KeyboardEvent('keydown', { key, code, bubbles: true, cancelable: true }))", [key, code])
+    press('/', 'Digit2')
+    ok('layouts: the key in the place of 2 chooses the second option', pressed(page) == 'B. 发生')
+    press('ฟ', 'KeyA')
+    ok('layouts: the key in the place of A chooses the first option', pressed(page) == 'A. 嘴')
+    ctx.close()
+
+
+def t_pinyin_typed(browser):
+    """没切中文输入法就按了回车：不算答错，提示要打汉字"""
+    ctx, page = practice(browser, [question(number=1, **FILL)])
+    sent = []
+    page.on('request', lambda r: sent.append(r.url) if '/exercise/record' in r.url else None)
+    box = page.locator('[data-fill-input]')
+    note = page.locator('[data-need-hanzi]')
+    box.fill('sheng')
+    page.keyboard.press('Shift+Enter')
+    page.wait_for_timeout(300)
+    ok('pinyin: Shift+Enter does nothing', feedback(page) is None and note.count() == 0)
+    page.evaluate("window.__off = 0; new MutationObserver(() => { window.__off += 1; }).observe(document.querySelector('[data-fill-input]'), {attributeFilter: ['disabled']})")
+    page.keyboard.press('Enter')
+    ok('pinyin: asks for a character instead of marking it wrong', wait_until(page, lambda: note.count() == 1, 3000) and feedback(page) is None and not sent)
+    # 像真人一样接着打：旧的拼音已经选中，直接被换掉
+    page.wait_for_timeout(200)
+    # iPhone 上输入框一禁用键盘就收起来，脚本再聚焦也弹不出来
+    ok('pinyin: the box is never disabled, so the iPhone keyboard stays up', page.evaluate('window.__off') == 0)
+    # 提示出来以后又点了一下输入框：选中没了，汉字插进拼音中间
+    page.keyboard.press('End')
+    page.keyboard.type('生')
+    page.keyboard.press('Enter')
+    page.wait_for_timeout(300)
+    ok('pinyin: a character mixed with pinyin is not marked wrong either', box.input_value() == 'sheng生' and note.count() == 1 and feedback(page) is None and not sent)
+    page.keyboard.type('生')
+    page.keyboard.press('Enter')
+    ok('pinyin: the character is then checked as the first try', wait_until(page, lambda: feedback(page) == 'correct', 5000) and note.count() == 0)
+    ctx.close()
+
+
+def t_enter_after_failed_save(browser):
+    """最后一题填字答错、作答没存上：提示写着点 Continue 重试，回车也得是 Continue"""
+    ctx, page = practice(browser, [question(number=1, **FILL)])
+    down = {'now': True}
+    page.route('**/api/learning/exercise/record', lambda r: r.abort() if down['now'] else r.fallback())
+    page.route('**/api/confusable/for-word/*', lambda r: r.fulfill(**P.OK, body='{"success": true, "pair_id": null}'))
+    for again in (True, False):
+        page.locator('[data-fill-input]').fill('错')
+        page.keyboard.press('Enter')
+        wait_until(page, lambda: feedback(page) == 'wrong', 5000)
+        page.locator('[data-feedback-continue]').click()
+        if again:
+            wait_until(page, lambda: P.text(page, 'Once more') and feedback(page) is None, 5000)
+    ok('unsaved: says the answers weren’t saved', wait_until(page, lambda: page.locator('[data-save-error]').count() == 1, 15000))
+    ok('unsaved: the key hint says Enter continues', 'to continue' in page.locator('kbd').first.locator('xpath=..').inner_text())
+    down['now'] = False
+    enter_next(page)
+    ok('unsaved: Enter tries again and finishes', wait_until(page, lambda: page.locator('[data-summary]').count() == 1, 15000))
+    ctx.close()
+
+
+def t_speaker_keeps_focus(browser):
+    """发音还在加载时按钮留着焦点：接着按回车是停下，不是跳到下一题"""
+    ctx, page = practice(browser, [question('definition', 1), question('definition', 2)])
+    page.evaluate("""() => {
+        const play = HTMLMediaElement.prototype.play;
+        HTMLMediaElement.prototype.play = function () { return new Promise(r => setTimeout(r, 600)).then(() => play.call(this)); };
+    }""")
+    page.keyboard.press('2')
+    page.keyboard.press('Enter')
+    wait_until(page, lambda: feedback(page) == 'correct', 5000)
+    page.wait_for_timeout(600)
+    page.locator('button[title="Play audio"]').first.focus()
+    page.keyboard.press('Enter')
+    page.wait_for_timeout(200)
+    page.keyboard.press('Enter')
+    page.wait_for_timeout(300)
+    ok('speaker: Enter again while it loads stays on this question', feedback(page) == 'correct' and P.text(page, '1 of 2'))
+    ctx.close()
+
+
+def t_first_visit(browser):
+    """第一次来：引导弹层的按钮看得出来、横屏上够得着；小屏上不用滚就看得到能选等级"""
+    phone = dict(is_mobile=True, has_touch=True)
+    ctx = browser.new_context(viewport={'width': 568, 'height': 320}, **phone)
+    page = ctx.new_page()
+    page.set_default_timeout(10000)
+    page.goto(BASE + '/')
+    dialog = page.get_by_role('dialog')
+    dialog.wait_for()
+    page.wait_for_timeout(300)
+    ok('first visit: the guide starts from its top on a short screen', dialog.get_by_role('button', name='Skip').bounding_box()['y'] >= 0)
+    dialog.get_by_role('button', name='Next').tap()
+    back = dialog.get_by_role('button', name='Back')
+    back.scroll_into_view_if_needed()
+    ok('first visit: the guide scrolls to its buttons', back.bounding_box()['y'] + back.bounding_box()['height'] <= 320)
+    color = 'e => getComputedStyle(e).backgroundColor'
+    ok('first visit: Back stands out from the card', back.evaluate(color) != dialog.evaluate(color))
+    ctx.close()
+    ctx = browser.new_context(viewport={'width': 375, 'height': 549}, **phone)
+    page = ctx.new_page()
+    page.set_default_timeout(10000)
+    page.goto(BASE + '/')
+    skip_intro(page)
+    level, start = page.get_by_role('radio', name='HSK 3').bounding_box(), page.get_by_role('button', name='Start my first word').bounding_box()
+    ok('first visit: the level choice shows without scrolling', level['y'] + level['height'] <= start['y'])
+    ctx.close()
+
+
+def t_level_unknown(browser):
+    """学过的人，统计还没回来（或取不到）：不知道是哪一级，不先显示成四级"""
+    ctx, page, guest = P.ready(browser, clock=False)
+    P.due(page, [])
+    answer = P.stats(page, studied=37)
+    answer['now'] = 503
+    page.goto(BASE + '/')
+
+    def checked():
+        return [n for n in (3, 4) if page.get_by_role('radio', name=f'HSK {n}').get_attribute('aria-checked') == 'true']
+    page.get_by_role('radio', name='HSK 3').wait_for()
+    page.wait_for_timeout(800)
+    ok('level: none shown as chosen while it isn’t known', checked() == [] and P.text(page, 'Your progress'))
+    page.route('**/api/users/*/hsk-level', lambda route: route.abort())
+    page.get_by_role('radio', name='HSK 3').click()
+    page.get_by_text('Couldn’t save your level').wait_for()
+    page.wait_for_timeout(500)
+    ok('level: still not known after a choice that couldn’t be saved', checked() == [] and P.text(page, 'Your progress'))
+    page.unroute('**/api/users/*/hsk-level')
+    answer['now'] = P.stats_body(37)
+    page.reload()
+    ok('level: shown once it is known', wait_until(page, lambda: P.text(page, 'HSK 4 progress') and checked() == [4], 8000))
+    ctx.close()
+
+
+def t_compare_next_pair(browser):
+    """辨析页看完一对换下一对：从头看起"""
+    ctx = browser.new_context(viewport={'width': 844, 'height': 390}, is_mobile=True, has_touch=True)
+    page = ctx.new_page()
+    page.set_default_timeout(10000)
+    page.goto(BASE + '/')
+    skip_intro(page)
+    P.pairs(page)
+    page.goto(BASE + '/confusable-words')
+    page.get_by_role('button', name='See the full comparison').click()
+    page.wait_for_timeout(800)
+    scroll = "document.querySelector('[data-screen-scroll]')"
+    page.evaluate(scroll + '.scrollTo(0, 9999)')
+    page.wait_for_timeout(200)
+    before = page.evaluate(scroll + '.scrollTop')
+    page.get_by_role('button', name='Next pair').click()
+    page.wait_for_timeout(300)
+    ok('compare: the next pair starts from the top', before > 0 and page.evaluate(scroll + '.scrollTop') == 0)
+    ctx.close()
+
+
+def t_keys_held_down(browser):
+    ctx, page = practice(browser, [question('definition', 1), question('definition', 2)])
+    page.keyboard.press('2')
+    page.keyboard.down('Enter')
+    wait_until(page, lambda: feedback(page) == 'correct', 5000)
+    # 按住的时间要超过「换上来的按钮头四分之一秒不收回车」，不然查不出按住不放算不算
+    for _ in range(14):
+        page.keyboard.down('Enter')
+        page.wait_for_timeout(60)
+    page.keyboard.up('Enter')
+    page.wait_for_timeout(400)
+    ok('held: holding Enter doesn’t skip the feedback', feedback(page) == 'correct' and P.text(page, '1 of 2'))
+    ctx.close()
+
+
+def t_mouse_then_enter(browser):
+    ctx, page = practice(browser, [question('definition', 1), question(number=2, **FILL)])
+    page.locator(OPTION).nth(1).click()
+    page.keyboard.press('Enter')
+    ok('mouse: Enter checks after an option was clicked', wait_until(page, lambda: feedback(page) == 'correct', 5000))
+    page.locator('button[title="Play audio"]').first.click()
+    wait_until(page, lambda: page.locator('button[title="Stop"]').count() == 1, 5000)
+    enter_next(page)
+    ok('mouse: Enter still continues after the speaker was clicked', wait_until(page, lambda: P.text(page, '2 of 2'), 5000))
+    # 用 Tab 移过去的按钮，回车归它
+    page.get_by_role('button', name='Write instead').focus()
+    page.keyboard.press('Enter')
+    ok('tab: Enter activates the focused button', wait_until(page, lambda: page.get_by_role('button', name='Type instead').count() == 1, 5000))
+    ctx.close()
+
+
+def t_type_by_default(browser):
+    ctx, page = practice(browser, [question(number=1, **FILL)])
+    box = page.locator('[data-fill-input]')
+    ok('type: typing is the default with a mouse', box.count() == 1)
+    ok('type: the cursor is already in the box', page.evaluate("document.activeElement?.hasAttribute('data-fill-input')"))
+    page.keyboard.type('1')
+    ok('type: number keys type into the box', box.input_value() == '1')
+    box.fill('错')
+    page.keyboard.press('Enter')
+    ok('type: Enter checks', wait_until(page, lambda: feedback(page) == 'wrong', 5000))
+    enter_next(page)
+    ok('type: Enter starts copying the character', wait_until(page, lambda: P.text(page, 'Type this character:'), 5000))
+    ok('type: the cursor is back in the box', page.evaluate("document.activeElement?.hasAttribute('data-fill-input')"))
+    box.fill('生')
+    page.keyboard.press('Enter')
+    ok('type: right after copying', wait_until(page, lambda: P.text(page, 'That’s it!'), 5000))
+    page.reload()
+    page.get_by_role('button', name='Write instead').click()
+    page.reload()
+    ok('type: choosing to write is remembered', wait_until(page, lambda: page.get_by_role('button', name='Type instead').count() == 1, 5000))
+    ctx.close()
+
+
+def t_write_by_default_on_phones(browser):
+    phone = dict(viewport={'width': 390, 'height': 844}, is_mobile=True, has_touch=True)
+    ctx, page = practice(browser, [question(number=1, **FILL)], phone)
+    ok('phone: handwriting is the default', page.get_by_role('button', name='Type instead').count() == 1)
+    ok('phone: no keyboard hints', not page.locator('kbd').first.is_visible() if page.locator('kbd').count() else True)
+    ctx.close()
+
+
+def t_streak(browser):
+    ctx, page = practice(browser, [question('definition', 1), question('definition', 2), question('definition', 3)])
+    seen = []
+    for n in range(1, 4):
+        wait_until(page, lambda: P.text(page, f'{n} of 3') and feedback(page) is None, 5000)
+        page.keyboard.press('2')
+        page.keyboard.press('Enter')
+        wait_until(page, lambda: feedback(page) == 'correct', 5000)
+        found = re.search(r'(\d) in a row', page.locator('[data-feedback]').inner_text())
+        seen.append(found.group(1) if found else None)
+        if n < 3:
+            enter_next(page)
+    ok('streak: shown from the second right answer in a row', seen == [None, '2', '3'])
+    ok('streak: every segment is green', segments(page) == ['green'] * 3)
+    ctx.close()
+
+
+def t_home_level(browser):
+    ctx = browser.new_context(**DESKTOP)
+    page = ctx.new_page()
+    page.set_default_timeout(10000)
+    page.goto(BASE + '/')
+    skip_intro(page)
+    level = lambda n: page.get_by_role('radio', name=f'HSK {n}')
+    ok('home: HSK 4 is chosen at first', level(4).get_attribute('aria-checked') == 'true')
+    level(3).click()
+    ok('home: HSK 3 changes the title and the example word',
+       wait_until(page, lambda: P.text(page, 'Learn the 300 HSK 3 words') and P.text(page, 'A word from HSK 3'), 5000))
+    page.wait_for_timeout(800)
+    page.reload()
+    ok('home: the level is remembered', wait_until(page, lambda: P.text(page, 'Learn the 300 HSK 3 words'), 5000))
+    ok('home: no sideways scrolling', page.evaluate('document.documentElement.scrollWidth <= innerWidth'))
+    ctx.close()
+
+
+def t_home_list(browser):
+    ctx, page, guest = P.ready(browser, clock=False)
+    seed(page, guest, 1, '发生', 'word')
+    P.serve_word(page, [])
+    due = P.due(page, [P.review(2, '变化')])
+    P.stats(page, studied=37)
+    page.goto(BASE + '/')
+    ok('home: the last word with its pinyin', wait_until(page, lambda: P.text(page, 'Last word') and P.text(page, 'fāshēng'), 5000))
+    ok('home: how many are due and how far along', wait_until(page, lambda: P.text(page, '1 due') and P.text(page, '37 / 600'), 5000))
+    ok('home: the main button reviews first', page.get_by_role('button', name='Review 1 word', exact=True).count() == 1)
+    due['now'] = 503
+    page.reload()
+    ok('home: says so when the reviews can’t be checked', wait_until(page, lambda: P.text(page, 'Couldn’t check reviews'), 15000))
+    due['now'] = {'success': True, 'data': []}
+    page.get_by_role('button', name='Try again').click()
+    ok('home: Try again checks once more', wait_until(page, lambda: P.text(page, 'All done') and P.text(page, 'Time for a new word.'), 5000))
+    ctx.close()
+
+
+# ---------- 做完一个词的小结 ----------
+
+def finish_word(browser, review=False, pair=None, next_review='2030-01-01 08:00:00', context=None):
+    """两道题：第一题先选错再选对，第二题一次选对，最后再考一次第一题；停在收尾之后"""
+    ctx, page = practice(browser, [question('definition', 1), question('definition', 2)], context)
+    guest = current_identity(page)
+    page.route('**/api/confusable/for-word/*', lambda r: r.fulfill(**P.OK, body=json.dumps({'success': True, 'pair_id': pair, 'attempted': False})))
+    page.route('**/api/analytics/user/*/progress*', lambda r: r.fulfill(
+        **P.OK, body=json.dumps({'success': True, 'data': [{'wordId': 1, 'nextReview': next_review}]})) if next_review else r.abort())
+    if review:
+        page.goto(BASE + '/privacy')
+        seed(page, guest, 1, '发生', 'exercise', when='2031-01-01T00:00:00.000Z', extra={'reviewMode': True})
+        page.goto(BASE + '/exercise')
+        page.get_by_role('button', name='Check', exact=True).wait_for()
+        page.wait_for_timeout(300)
+    first = True
+    for _ in range(3):
+        if first:
+            page.locator(OPTION).first.click()
+            page.get_by_role('button', name='Check', exact=True).click()
+            wait_until(page, lambda: P.text(page, 'Not quite'), 5000)
+            first = False
+        page.locator(OPTION).filter(has_text='发生').click()
+        page.get_by_role('button', name='Check', exact=True).click()
+        wait_until(page, lambda: feedback(page) == 'correct', 5000)
+        page.locator('[data-feedback-continue]').click()
+        wait_until(page, lambda: feedback(page) is None, 8000)
+        page.wait_for_timeout(200)
+    return ctx, page, guest
+
+
+def t_summary(browser):
+    ctx, page, guest = finish_word(browser)
+    summary = page.locator('[data-summary]')
+    ok('summary: shows after the last question', wait_until(page, lambda: summary.count() == 1, 8000) and page.url.endswith('/exercise'))
+    shown = summary.inner_text()
+    ok('summary: counts first answers only (not the second try or Once more)', '1 / 2 (50%)' in shown)
+    ok('summary: the next review', 'Next review' in shown and 'Jan 1' in shown)
+    page.keyboard.press('Space')
+    ok('summary: Space plays the word', wait_until(page, lambda: page.locator('button[title="Stop"]').count() == 1, 5000))
+    before = local(page, guest)
+    page.get_by_role('button', name='See my progress').click()
+    page.wait_for_url('**/learning-dashboard')
+    page.wait_for_timeout(1000)
+    ok('summary: See my progress opens the dashboard; the learning position isn’t written again (another device may be ahead)',
+       (local(page, guest) or {}).get('lastUpdated') == before.get('lastUpdated'))
+    page.go_back()
+    page.wait_for_timeout(800)
+    ok('summary: Back doesn’t start the finished word again', not page.url.endswith('/exercise'))
+    ctx.close()
+
+
+def t_summary_next_word(browser):
+    ctx, page, _ = finish_word(browser, next_review=None)
+    wait_until(page, lambda: page.locator('[data-summary]').count() == 1, 8000)
+    ok('summary: without a next review it just leaves that line out', not P.text(page, 'Next review') and P.text(page, 'First-try accuracy'))
+    page.keyboard.press('Enter')
+    page.wait_for_url('**/word-learning-entrance')
+    ok('summary: Enter goes on to the next word', True)
+    ctx.close()
+
+
+def t_summary_review(browser):
+    ctx, page, guest = finish_word(browser, review=True)
+    wait_until(page, lambda: page.locator('[data-summary]').count() == 1, 8000)
+    ok('summary: a finished review is marked as done today', 1 in (local(page, guest) or {}).get('reviewedWordIds', []))
+    page.get_by_role('button', name='Back to home').click()
+    page.wait_for_url(BASE + '/')
+    ok('summary: Back to home ends the review', wait_until(page, lambda: not (local(page, guest) or {}).get('reviewMode'), 5000))
+    ctx.close()
+
+
+def t_summary_review_on(browser):
+    ctx, page, _ = finish_word(browser, review=True, next_review='2020-01-01 08:00:00')
+    wait_until(page, lambda: page.locator('[data-summary]').count() == 1, 8000)
+    ok('summary: a review due again shows as tomorrow (today’s list leaves it out)', 'Tomorrow' in page.locator('[data-summary]').inner_text())
+    P.due(page, [P.review(1, '发生'), P.review(2, '突然')])
+    page.keyboard.press('Enter')
+    page.wait_for_url('**/today-review')
+    ok('summary: Continue reviewing goes back to the list, without the word just done', wait_until(page, lambda: P.text(page, 'Continue review (1 left)'), 5000))
+    ctx.close()
+
+
+def t_summary_pair_first(browser):
+    ctx, page, _ = finish_word(browser, pair=1)
+    page.wait_for_url('**/confusable-words?pair=1&from=exercise')
+    ok('summary: a word with an easily confused pair goes there instead', page.locator('[data-summary]').count() == 0)
+    ctx.close()
+
+
+def t_summary_reload(browser):
+    """小结页刷新：回到这个词的练习，不停在空白页"""
+    ctx, page, _ = finish_word(browser)
+    wait_until(page, lambda: page.locator('[data-summary]').count() == 1, 8000)
+    page.reload()
+    ok('summary: reloading brings back the practice', wait_until(page, lambda: P.text(page, '1 of 2') and page.locator(OPTION).count() == 4, 10000))
+    ctx.close()
+
+
+# ---------- 自评页、学习页的键盘操作 ----------
+
+def t_keys_self_check(browser):
+    ctx, page, guest = P.ready(browser, clock=False)
+    page.set_viewport_size(DESKTOP['viewport'])
+    P.due(page, [])
+    P.serve(page, '**/api/adaptive/recommendation/*', {'now': P.recommendation(1, '发生')})
+    page.goto(BASE + '/word-learning-entrance')
+    page.locator('[data-target-word]').wait_for()
+    page.wait_for_timeout(300)
+    page.keyboard.press('Enter')
+    page.wait_for_timeout(300)
+    ok('self-check: Enter does nothing before a choice', page.url.endswith('/word-learning-entrance'))
+    page.keyboard.press('3')
+    ok('self-check: 3 chooses the third answer', page.locator('input[name="vks-level"]').nth(2).is_checked())
+    page.locator('input[name="vks-level"]').nth(2).focus()
+    page.keyboard.press('ArrowUp')
+    ok('self-check: arrow keys move the choice', page.locator('input[name="vks-level"]').nth(1).is_checked())
+    page.keyboard.press('Enter')
+    page.wait_for_url('**/word-learning', timeout=15000)
+    ok('self-check: Enter goes on to the matching step', True)
+    ctx.close()
+
+
+def t_keys_study_pages(browser):
+    ctx, page, guest = P.ready(browser, clock=False)
+    page.set_viewport_size(DESKTOP['viewport'])
+    P.serve_word(page, [])
+    page.goto(BASE + '/privacy')
+    seed(page, guest, 1, '发生', 'character', when='2031-01-01T00:00:00.000Z')
+    page.goto(BASE + '/character-learning')
+    page.get_by_role('button', name='Continue', exact=True).wait_for()
+    page.wait_for_timeout(500)
+    page.keyboard.press('Space')
+    ok('study: Space plays the word', wait_until(page, lambda: page.locator('button[title="Stop"]').count() == 1, 5000))
+    seen = []
+    for route in ('word-learning', 'collocation-learning', 'sentence-learning', 'exercise'):
+        page.keyboard.press('Enter')
+        page.wait_for_url(f'**/{route}', timeout=10000)
+        page.get_by_role('button', name='Continue' if route != 'exercise' else 'Check', exact=True).wait_for()
+        page.wait_for_timeout(500)
+        seen.append(route)
+    ok('study: Enter goes through the steps to practice', len(seen) == 4)
+    ctx.close()
+
+
+# ---------- 其他 ----------
+
+def t_signup_language(browser):
+    ctx = browser.new_context(**DESKTOP)
+    page = ctx.new_page()
+    page.set_default_timeout(10000)
+    sent = []
+    page.route('**/api/auth/register', lambda r: (sent.append(r.request.post_data_json), r.fulfill(
+        status=400, content_type='application/json', body='{"success": false, "error": "That username is taken"}')))
+    page.goto(BASE + '/register')
+    page.fill('#username', 'someone')
+    page.fill('#password', 'Passw0rd!x')
+    page.fill('#confirmPassword', 'Passw0rd!x')
+    ok('sign up: English is chosen at first', page.get_by_role('radio', name='English').is_checked())
+    page.get_by_text('日本語').click()
+    page.locator('button[type="submit"]').click()
+    ok('sign up: the chosen native language is sent', wait_until(page, lambda: bool(sent), 5000) and sent[0].get('native_language') == 'Japanese')
+    ok('sign up: a refused sign-up says why', wait_until(page, lambda: P.text(page, 'That username is taken'), 5000))
+    ctx.close()
+
+
+def t_offline_note(browser):
+    ctx, page, _ = P.ready(browser, clock=False)
+    page.goto(BASE + '/')
+    page.wait_for_timeout(800)
+    ctx.set_offline(True)
+    ok('offline: says so', wait_until(page, lambda: P.text(page, 'You’re offline'), 5000))
+    ctx.set_offline(False)
+    ok('offline: says when it is back', wait_until(page, lambda: P.text(page, 'Back online'), 5000))
+    ok('offline: the note goes away by itself', wait_until(page, lambda: not P.text(page, 'Back online'), 6000))
+    ctx.close()
+
+
+def t_small_phone_note(browser):
+    """iPhone SE 的 Safari：第一次选错的提示在选项下面，不能被底部按钮挡住"""
+    ctx, page = practice(browser, [question('definition', 1, question='to have to; must; ought to; to need to')],
+                         dict(viewport={'width': 375, 'height': 549}, is_mobile=True, has_touch=True))
+    # iPhone 上长按按钮会选中整页文字，这一下就不算点击（2026-12-22 模拟器实测：按 0.7 秒点不动）
+    ok('small phone: button text cannot be selected, so a slow press is still a tap', page.evaluate(
+        "[...document.querySelectorAll('button')].every(b => getComputedStyle(b).userSelect === 'none')"))
+    page.locator(OPTION).first.tap()
+    page.get_by_role('button', name='Check', exact=True).tap()
+    note = page.get_by_role('status').filter(has_text='Not quite')
+    note.wait_for()
+
+    def clear():
+        a, b = note.bounding_box(), page.get_by_role('button', name='Check', exact=True).bounding_box()
+        return a['y'] + a['height'] <= b['y']
+    ok('small phone: the “not quite” note is above the button', wait_until(page, clear, 3000))
+    page.locator(OPTION).nth(2).tap()
+    page.get_by_role('button', name='Check', exact=True).tap()
+    wait_until(page, lambda: feedback(page) == 'wrong', 5000)
+    page.wait_for_timeout(600)
+    scrolled = page.evaluate("document.querySelector('[data-screen-scroll]').scrollTop")
+    ok('small phone: the right answer is read out with the feedback', 'Correct answer: B. 发生' in page.locator('[data-feedback]').text_content())
+    page.locator('[data-feedback-continue]').tap()
+    wait_until(page, lambda: feedback(page) is None, 5000)
+    ok('small phone: the next question starts at the top',
+       scrolled > 0 and wait_until(page, lambda: page.evaluate("document.querySelector('[data-screen-scroll]').scrollTop") == 0, 2000))
+    ctx.close()
+
+
+def t_swipe_hint(browser):
+    """左滑提示只出现一次：单词没取到时翻不了页，不能把这一次用掉"""
+    ctx = browser.new_context(viewport={'width': 390, 'height': 844}, is_mobile=True, has_touch=True)
+    page = ctx.new_page()
+    page.set_default_timeout(10000)
+    page.goto(BASE + '/')
+    skip_intro(page)
+    seed(page, current_identity(page), 1, '发生', 'word')
+    page.route('**/word/1', lambda route: route.fulfill(status=404, body='{}'))
+    page.goto(BASE + '/word-learning')
+    page.get_by_role('button', name='Try again').wait_for(timeout=40000)
+    ok('swipe hint: not shown when the word didn’t load', not P.text(page, 'Swipe left'))
+    page.unroute('**/word/1')
+    page.get_by_role('button', name='Try again').tap()
+    ok('swipe hint: shown once the word is there', wait_until(page, lambda: P.text(page, 'Swipe left'), 8000))
+    ctx.close()
+
+
+def t_titles(browser):
+    ctx = browser.new_context(**DESKTOP)
+    page = ctx.new_page()
+    titles = []
+    for route in ROUTES:
+        page.goto(BASE + route)
+        titles.append(page.title())
+    ok('titles: every page has its own name', all('Word Learning' in t for t in titles) and len(set(titles)) == len(ROUTES))
+    status = page.goto(BASE + '/no-such-page').status
+    ok('not found: says so', status == 404 and P.text(page, 'Page not found'))
+    page.get_by_role('button', name='Back to home').click()
+    ok('not found: the button goes home', wait_until(page, lambda: page.url.rstrip('/') == BASE, 8000))
+    ctx.close()
+
+
+def t_no_sideways_scroll(browser):
+    """手机、平板、电脑：每一页的内容都不比屏幕宽，手机上整页不滚动（只有中间的内容区滚）"""
+    ctx, page, guest = P.ready(browser, clock=False)
+    P.due(page, [P.review(796, '电子邮件')])
+    P.stats(page, studied=37)
+    P.serve(page, '**/api/adaptive/recommendation/*', {'now': P.recommendation(796, '电子邮件')})
+    wide, tall = [], []
+    seed(page, guest, 796, '电子邮件', 'character')
+    for route in ROUTES:
+        page.goto(BASE + route)
+        page.wait_for_timeout(700)
+        for width, height in ((320, 568), (390, 844), (820, 1180), (1366, 625), (1920, 1080)):
+            page.set_viewport_size({'width': width, 'height': height})
+            page.wait_for_timeout(120)
+            m = page.evaluate("""() => { const c = document.querySelector('main')?.parentElement, d = document.documentElement;
+                return [d.scrollWidth > innerWidth || (c && c.scrollWidth > c.clientWidth), d.scrollHeight > innerHeight]; }""")
+            if m[0]:
+                wide.append(f'{route}@{width}')
+            if m[1] and width < 768:
+                tall.append(f'{route}@{width}')
+    ok(f'layout: nothing wider than the screen {wide or ""}'.rstrip(), not wide)
+    ok(f'layout: on phones only the middle scrolls {tall or ""}'.rstrip(), not tall)
+    ctx.close()
+
+
+def t_text_wrapping(browser):
+    """题干的空位不会拆成两行、后面的标点贴着它；释义里的词典记号（量词、繁简并列）不显示出来"""
+    stem = '我觉得每天坚持写日记是提高写作水平的一种好方 ( ) 。'
+    ctx, page = practice(browser, [question(number=1, **{**FILL, 'answer': '法', 'question': stem}), question('definition', 2, question='sofa (CL:條|条,張|张)')])
+    shown = page.locator('main p').first.evaluate('(p) => p.textContent')
+    ok('wrapping: the blank stays in one piece with the full stop after it', shown.endswith('好方 (\u00a0\u00a0)。'))
+    page.keyboard.type('法')
+    page.keyboard.press('Enter')
+    wait_until(page, lambda: feedback(page) == 'correct', 5000)
+    ok('wrapping: the whole sentence is unchanged in the feedback', P.text(page, '我觉得每天坚持写日记是提高写作水平的一种好方法。'))
+    enter_next(page)
+    ok('meaning: dictionary marks are left out', wait_until(page, lambda: P.text(page, 'sofa'), 5000) and not P.text(page, 'CL:'))
+    ctx.close()
+
+
+def t_way_back_while_loading(browser):
+    """练习、复习还在加载或没取到时，左上角也有返回；自评取不到词时不留着点不了的选项"""
+    ctx, page, _ = P.ready(browser, clock=False)
+    held = []
+    page.route('**/api/learning/word/1/exercises*', lambda route: held.append(route))
+    page.goto(BASE + '/exercise')
+    back = page.get_by_role('button', name='Back to home')
+    ok('loading: practice can be left while it loads', wait_until(page, lambda: bool(held)) and back.is_visible())
+    held[0].fulfill(status=500, content_type='application/json', body='{}')
+    page.get_by_role('button', name='Try again').wait_for()
+    back.click()
+    ok('loading: and when it couldn’t load', wait_until(page, lambda: page.url == BASE + '/', 5000))
+    page.route('**/api/review/user/*/due*', lambda route: None)
+    page.goto(BASE + '/today-review')
+    page.get_by_text('Loading reviews').wait_for()
+    page.get_by_role('button', name='Home').click()
+    ok('loading: so can the review list', wait_until(page, lambda: page.url == BASE + '/', 5000))
+    P.serve(page, '**/api/adaptive/recommendation/*', {'now': 503})
+    page.goto(BASE + '/word-learning-entrance')
+    page.get_by_role('button', name='Try again').wait_for(timeout=20000)
+    ok('self-check: without a word there is no question to answer', page.get_by_role('radio').count() == 0 and not P.text(page, 'How well do you know this word?'))
+    ctx.close()
+
+
+SCENARIOS = {name[2:]: fn for name, fn in list(globals().items()) if name.startswith('t_') and callable(fn)}
+
+if __name__ == '__main__':
+    P.SCENARIOS = SCENARIOS
+    sys.exit(P.main())

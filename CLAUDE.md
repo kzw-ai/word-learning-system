@@ -105,7 +105,9 @@ word learning system/
 │   ├── hooks/                      # 自定义 hooks (useLearningNavigation)
 │   └── lib/                        # 工具库 (apiClient.ts)
 ├── hooks/                          # 追踪 hooks (useTimeTracking)
-├── components/                     # UI 组件 (AudioPlayer, ReviewReminder 等)
+├── components/                     # UI 组件 (AudioPlayer, Onboarding 等)
+│   ├── app/                        # 全站公用的界面组件：页面外壳、顶栏、按钮、卡片、表单、图标
+│   └── learning/                   # 学习页用的：步骤条、笔顺动画、手写板等
 ├── app_phase.py                   # Flask 后端主入口
 ├── package.json                    # Node.js 依赖
 └── CLAUDE.md                       # 本文件
@@ -129,11 +131,13 @@ word learning system/
 - **生产环境的 PM2 进程绝不能设置 `ALLOW_USER_ID_PARAM`**——设了就等于任何人在请求里填别人的 `user_id` 即可读写对方数据
 
 ### UI/UX 设计约定
-- 所有学习页面使用**响应式全屏布局**：手机全屏 (`h-[100dvh]`)，桌面居中限宽 (`max-w-[430px]`)
+- 网页和 App 用**同一套界面**（2026-12-22 起）：颜色、字体、按钮、顶栏、卡片照 App 的规范，见 `docs/core/界面检查记录.md`「设计规范」。先用 `components/app/` 里现成的组件（`Screen`、`NavBar`、`PillButton`、`Section`、`Form`、`icons`），颜色用 `ios-*`，不要再写渐变、毛玻璃、阴影卡片
+- 所有页面用 `Screen` 做外壳：手机全屏 (`h-[100dvh]`)，电脑和平板同样的单栏加宽到 600px、字大一号，可用键盘答题
+- 大字汉字用楷体 `font-hanzi`，不加粗；句子、选项、小字用系统黑体
 - 使用 `env(safe-area-inset-top)` 适配手机刘海/灵动岛
 - 使用 `env(safe-area-inset-bottom)` 适配底部安全区
 - 正文字体不低于 `text-sm` (14px)，标题使用 `text-xl` 或 `text-2xl`
-- 按钮最小触控高度 `h-9` (36px)
+- 按钮最小触控高度 `h-9` (36px)，主按钮高 52px，文字句首大写（Continue，不写 CONTINUE）
 - **不要**创建模拟手机框（device mockup），页面本身就是全屏的
 
 ### 不要做的事情

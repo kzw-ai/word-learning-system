@@ -49,6 +49,8 @@ if "$ADB" get-state >/dev/null 2>&1; then
   # 和线上 https 一样算安全来源（10.0.2.2 不算，装不成主屏应用）
   "$ADB" shell am set-debug-app --persistent com.android.chrome >/dev/null
   "$ADB" shell 'echo "_ --disable-fre --no-default-browser-check --no-first-run" > /data/local/tmp/chrome-command-line'
+  # 先给通知权限：不给的话 Chrome 会弹自己的「Chrome notifications make things easier」，盖住网页，后面的步骤全走不了
+  "$ADB" shell pm grant com.android.chrome android.permission.POST_NOTIFICATIONS 2>/dev/null
   "$ADB" shell am force-stop com.android.chrome
   "$ADB" reverse tcp:${BASE_URL##*:} tcp:${BASE_URL##*:} >/dev/null
   # 只冷启动 Chrome、不开网页：测试脚本自己开标签页、跑完关掉（开网页的话每跑一次多一个标签页）

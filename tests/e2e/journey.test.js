@@ -32,23 +32,20 @@ const BASE = (process.env.BASE_URL || 'http://localhost:3000').replace(/\/$/, ''
   const question = await page.evaluate(() => document.querySelector('[data-target-word]')?.innerText);
   console.log('1. 自评的词:', question);
 
-  // 2. 选择 A（没见过）→ CONTINUE → 应进入字学习
+  // 2. 选择第一项（没见过）→ Continue → 应进入字学习
   await page.evaluate(() => {
     const labels = [...document.querySelectorAll('label')];
     labels.find((l) => l.innerText.includes('never seen'))?.click();
   });
   await new Promise((r) => setTimeout(r, 600));
   await page.evaluate(() => {
-    [...document.querySelectorAll('button')].find((b) => b.innerText.trim() === 'CONTINUE')?.click();
+    [...document.querySelectorAll('button')].find((b) => b.innerText.trim() === 'Continue')?.click();
   });
   await new Promise((r) => setTimeout(r, 3000));
-  console.log('2. CONTINUE 后落在:', new URL(page.url()).pathname);
+  console.log('2. Continue 后落在:', new URL(page.url()).pathname);
 
   // 3. 字学习页应显示推荐词（读大标题汉字）
-  const bigWord = await page.evaluate(() => {
-    const el = document.querySelector('h1, .text-6xl, [class*="text-5xl"], [class*="text-4xl"]');
-    return document.body.innerText.slice(0, 80).replace(/\n/g, ' ');
-  });
+  const bigWord = await page.evaluate(() => document.body.innerText.slice(0, 80).replace(/\n/g, ' '));
   console.log('3. 字学习页内容片段:', bigWord);
 
   // 4. 直接去练习页（模拟走完链路），完成一题后看完成路由
@@ -72,13 +69,24 @@ const BASE = (process.env.BASE_URL || 'http://localhost:3000').replace(/\/$/, ''
   // 逐题作答直到完成（最多 10 轮）
   for (let i = 0; i < 24; i++) {
     if (new URL(page.url()).pathname !== '/exercise') break;
+    // 这个词没有要辨析的：停在小结，去看板
+    const summary = await page.evaluate(() => {
+      if (!document.querySelector('[data-summary]')) return false;
+      [...document.querySelectorAll('button')].find((b) => b.innerText.trim() === 'See my progress')?.click();
+      return true;
+    });
+    if (summary) {
+      console.log('   小结页 → See my progress');
+      await new Promise((r) => setTimeout(r, 1500));
+      break;
+    }
     // 若在答题态：作答并提交
     const state = await page.evaluate(() => {
       const feedbackBtn = [...document.querySelectorAll('button')]
         .find((b) => b.hasAttribute('data-feedback-continue'));
       if (feedbackBtn) { feedbackBtn.click(); return 'feedback-continue'; }
       const optionBtn = [...document.querySelectorAll('button')]
-        .find((b) => /^[A-D]\.\s/.test(b.innerText.trim()) && !b.disabled);
+        .find((b) => b.hasAttribute('aria-pressed') && !b.disabled);
       if (optionBtn) { optionBtn.click(); return 'answered'; }
       if (document.querySelector('[data-fill-input]')) return 'fill';
       // 填字题默认手写：这个测试改用打字作答（手写判分另有测试）
@@ -93,10 +101,10 @@ const BASE = (process.env.BASE_URL || 'http://localhost:3000').replace(/\/$/, ''
     }
     await new Promise((r) => setTimeout(r, 500));
     if (state === 'answered') {
-      // 作答前的提交按钮叫 CHECK
+      // 作答前的提交按钮叫 Check
       await page.evaluate(() => {
         [...document.querySelectorAll('button')]
-          .find((b) => /^(CHECK|CONTINUE)$/.test(b.innerText.trim()) && !b.disabled)?.click();
+          .find((b) => /^(Check|Continue)$/.test(b.innerText.trim()) && !b.disabled)?.click();
       });
     }
     await new Promise((r) => setTimeout(r, 1500));
@@ -109,6 +117,10 @@ const BASE = (process.env.BASE_URL || 'http://localhost:3000').replace(/\/$/, ''
     await new Promise((r) => setTimeout(r, 1500));
     const pairText = await page.evaluate(() => document.body.innerText.slice(0, 120).replace(/\n/g, ' '));
     console.log('6. 辨析页内容:', pairText);
+    await page.evaluate(() => {
+      [...document.querySelectorAll('button')].find((b) => b.innerText.trim() === 'See the full comparison')?.click();
+    });
+    await new Promise((r) => setTimeout(r, 800));
     await page.evaluate(() => {
       [...document.querySelectorAll('button')].find((b) => b.innerText.includes('Done ·'))?.click();
     });

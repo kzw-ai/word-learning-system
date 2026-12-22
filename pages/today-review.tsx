@@ -1,12 +1,15 @@
 import React, { useState, useEffect, useRef } from 'react';
 import { useRouter } from 'next/router';
-import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
-import { Button } from "@/components/ui/button";
-import { authenticatedFetch } from "@/src/lib/authClient";
+import { ChevronRight, Loader2 } from 'lucide-react';
+import NavBar, { NavButton, NavNote } from '@/components/app/NavBar';
+import { PrimaryButton, SecondaryButton } from '@/components/app/PillButton';
+import Screen from '@/components/app/Screen';
+import { MessageCard } from '@/components/app/Section';
+import { DoneIcon, NoticeLine } from '@/components/app/icons';
+import { authenticatedFetch } from '@/src/lib/authClient';
 import { useLearningContext } from '@/src/context/LearningContext';
 import { reviewedToday, todayReviewKey, useLearningSession, useNotStudyingPage } from '@/src/context/LearningSessionContext';
 import { shownDay, useForegroundRefresh, type FetchState } from '@/src/hooks/useForegroundRefresh';
-import { Clock, BookOpen, CheckCircle2 } from 'lucide-react';
 
 interface ReviewItem {
   word_id: number;
@@ -25,7 +28,7 @@ interface ReviewItem {
 
 const REVIEW_TYPE_LABELS: Record<string, string> = {
   definition: 'meaning',
-  collocation: 'collocations',
+  collocation: 'phrases',
   // 不断行连字符：窄屏时不在 fill- / in 之间折行
   fill_word: 'fill\u2011in'
 };
@@ -52,7 +55,7 @@ const TodayReview = () => {
   // 列表是哪天（本机日期）发的请求取到的；还没取到、重新加载中是 null
   const loadedDayRef = useRef<string | null>(null);
   const fetchStateRef = useRef<FetchState>('pending');
-  // 请求序号：重取（回到页面、点 Reload）时旧请求晚到的结果不覆盖新的
+  // 请求序号：重取（回到页面、点 Try again）时旧请求晚到的结果不覆盖新的
   const requestSeqRef = useRef(0);
   // 正在静默重取：显示的还是上次的。上次是空的（「复习完了」）时，新词按钮等它回来再放开
   const [refreshing, setRefreshing] = useState(false);
@@ -165,35 +168,16 @@ const TodayReview = () => {
     router.push(route);
   };
 
-  const getMasteryColor = (level: number) => {
-    // 都取同色系深一档，白底上对比度够 4.5
-    if (level >= 0.8) return 'text-emerald-700';
-    if (level >= 0.6) return 'text-blue-700';
-    if (level >= 0.4) return 'text-amber-700';
-    return 'text-rose-700';
-  };
-
   const getModuleLabel = (module: string) => {
     const labels: Record<string, string> = {
       character: 'Characters',
       word: 'Word',
-      collocation: 'Collocations',
+      collocation: 'Phrases',
       sentence: 'Sentences',
       exercise: 'Practice'
     };
     return labels[module] || labels.word;
   };
-
-  if (loading) {
-    return (
-      <div className="flex items-center justify-center min-h-[100dvh] bg-gray-50">
-        <div className="w-full max-w-[430px] h-[100dvh] overflow-hidden modern-gradient-bg relative flex flex-col items-center justify-center">
-          <div className="animate-spin rounded-full h-12 w-12 border-b-2 border-indigo-600 mb-4"></div>
-          <p className="text-base text-gray-600">Loading reviews...</p>
-        </div>
-      </div>
-    );
-  }
 
   // 主动离开即结束本轮复习，下次进来重新开始
   const leaveReview = () => {
@@ -201,161 +185,103 @@ const TodayReview = () => {
     router.push('/');
   };
 
+  if (loading) {
+    return (
+      <Screen nav={<NavBar title="Review" left={<NavButton direction="back" onClick={leaveReview}>Home</NavButton>} />} center>
+        <Loader2 size={28} className="animate-spin text-ios-secondary" aria-hidden="true" />
+        <p className="text-[15px] desk:text-[17px] text-ios-secondary" role="status">Loading reviews…</p>
+      </Screen>
+    );
+  }
+
   return (
-    <div className="flex items-center justify-center min-h-[100dvh] bg-gray-50">
-      <div className="w-full max-w-[430px] h-[100dvh] overflow-hidden modern-gradient-bg relative">
-        <div className="h-full pt-[calc(env(safe-area-inset-top)+0.75rem)] flex flex-col relative z-20">
-          {/* 顶栏和其他页一样：左回首页（离开即结束本轮复习），中间标题，右边到期个数 */}
-          <div className="px-5 pb-2 flex items-center justify-between">
-            <Button variant="ghost" onClick={leaveReview} className="h-9 px-3 rounded-xl bg-white/80 hover:bg-white border border-slate-200/70 shadow-sm text-indigo-700 text-sm font-semibold">
-              ← Home
-            </Button>
-            <h1 className="text-xl font-extrabold text-slate-900 tracking-tight">Review</h1>
-            <span className="h-9 px-3 inline-flex items-center rounded-xl bg-indigo-50 border border-indigo-100 text-sm font-semibold text-indigo-700 tabular-nums">
-              {reviews.length} due
-            </span>
+    <Screen
+      nav={
+        <NavBar
+          title="Review"
+          left={<NavButton direction="back" onClick={leaveReview}>Home</NavButton>}
+          right={reviews.length > 0 && <NavNote>{reviews.length} due</NavNote>}
+        />
+      }
+      footer={reviews.length > 0 ? (
+        // 底部只留一个主按钮：从第一个到期词开始
+        <PrimaryButton onClick={() => startReview(reviews[0])}>
+          {session.reviewMode ? `Continue review (${reviews.length} left)` : 'Start first review'}
+        </PrimaryButton>
+      ) : !error ? (
+        <PrimaryButton
+          loading={refreshing}
+          onClick={() => {
+            if (!reloadIfOutdated()) router.push('/word-learning-entrance');
+          }}
+        >
+          Learn a new word
+        </PrimaryButton>
+      ) : undefined}
+    >
+      <main className="flex flex-col gap-3 desk:gap-4">
+        {error && (
+          <div className="mt-2 flex flex-col items-center gap-4">
+            <NoticeLine role="alert">{error}</NoticeLine>
+            <SecondaryButton className="max-w-xs" onClick={() => void fetchDueReviews()}>Try again</SecondaryButton>
           </div>
+        )}
 
-          {/* Content */}
-          <div className="flex-1 overflow-y-auto px-5 py-3 space-y-3 custom-scrollbar scroll-fade">
-            {error && (
-              <div className="glass-card p-5 rounded-2xl border border-red-200 bg-red-50/50 text-center">
-                <p className="text-base text-rose-700 mb-4">{error}</p>
-                <Button 
-                  size="sm" 
-                  onClick={() => void fetchDueReviews()}
-                  className="w-full bg-red-500 hover:bg-red-600 text-white rounded-xl h-11 text-base"
-                >
-                  Reload
-                </Button>
-              </div>
-            )}
+        {/* 复习清空是成就：暖橙色图标 */}
+        {!error && reviews.length === 0 && (
+          <MessageCard icon={<DoneIcon />} title="All reviews done">You’ve completed all your reviews for today.</MessageCard>
+        )}
 
-            {!error && reviews.length === 0 && (
-              <div className="glass-panel p-8 short:p-6 rounded-3xl text-center mt-2">
-                <div className="w-14 h-14 rounded-full bg-emerald-50 border border-emerald-100 flex items-center justify-center mx-auto mb-4">
-                  <CheckCircle2 size={30} className="text-emerald-700" aria-hidden="true" />
-                </div>
-                <p className="text-2xl font-bold text-slate-900 mb-2">All reviews done</p>
-                <p className="text-base text-slate-600 mb-6 leading-relaxed">You've completed all your reviews for today.</p>
-                <Button 
-                  onClick={() => {
-                    if (!reloadIfOutdated()) router.push('/word-learning-entrance');
-                  }}
-                  disabled={refreshing}
-                  className="w-full h-12 rounded-2xl border-none bg-gradient-to-r from-indigo-600 to-violet-600 hover:from-indigo-500 hover:to-violet-500 active:scale-[0.99] text-white text-base font-bold shadow-md shadow-indigo-500/20"
-                >
-                  Learn a new word
-                </Button>
-              </div>
-            )}
+        {/* 列表已按「最该复习」排好（掌握度低、拖得久、最近连错的在前）。不给每个词贴高中低标签：
+            到期的词都要复习，标签改变不了要做的事，又和掌握度、逾期天数重复；
+            复习计划已完成的词还会出现「Mastered」旁挂着「High priority」。只说一句为什么这样排 */}
+        {!error && reviews.length > 1 && (
+          <p className="px-1 text-[15px] desk:text-[17px] leading-snug text-ios-secondary text-balance">
+            Start at the top — these are the words you’re most likely to forget.
+          </p>
+        )}
 
-            {/* 列表已按「最该复习」排好（掌握度低、拖得久、最近连错的在前）。不给每个词贴高中低标签：
-                到期的词都要复习，标签改变不了要做的事，又和掌握度、逾期天数重复；
-                复习计划已完成的词还会出现「Mastered」旁挂着「High priority」。只说一句为什么这样排 */}
-            {!error && reviews.length > 1 && (
-              <p className="text-sm text-slate-600 text-balance">
-                {"Start at the top — these are the words you're most likely to forget."}
-              </p>
-            )}
-
-            {reviews.map((review, index) => (
-              <div 
-                key={`${review.word_id}-${index}`}
-                className="glass-card p-4 rounded-2xl hover:border-indigo-200 cursor-pointer"
-                onClick={() => startReview(review)}
-              >
-                <div className="flex items-start justify-between gap-3 mb-3">
-                  <div className="flex-1">
-                    <h3 className="font-bold text-xl text-slate-900">
-                      {review.word}
-                      {review.pinyin && review.pinyin !== review.word && (
-                        <span className="ml-2 text-sm font-normal text-slate-600">{review.pinyin}</span>
-                      )}
-                    </h3>
-                    <p className="text-sm text-slate-600 mt-1">
-                      Reviewed {review.review_count ?? 0} {(review.review_count ?? 0) === 1 ? 'time' : 'times'}
-                    </p>
-                    {review.reviews_remaining !== undefined && (
-                      <p className="text-sm text-indigo-700 mt-0.5">
-                        {review.reviews_remaining > 0
-                          ? `${review.reviews_remaining} more ${review.reviews_remaining === 1 ? 'review' : 'reviews'} · ${(review.review_types ?? []).map((t) => REVIEW_TYPE_LABELS[t] ?? t).join(', ')}`
-                          : 'Mastered · keeping it fresh'}
-                      </p>
-                    )}
-                  </div>
-                </div>
-                
-                <div className="space-y-2 mb-4">
-                  <div className="flex items-center justify-between text-sm">
-                    <span className="text-gray-500">Mastery</span>
-                    <span className={`font-semibold ${getMasteryColor(review.mastery_level)}`}>
-                      {(review.mastery_level * 100).toFixed(0)}%
-                    </span>
-                  </div>
-                  
-                  <div className="w-full bg-indigo-100/50 rounded-full h-2 overflow-hidden">
-                    <div 
-                      className={`h-2 rounded-full ${
-                        review.mastery_level >= 0.8 ? 'bg-emerald-400' :
-                        review.mastery_level >= 0.6 ? 'bg-blue-400' :
-                        review.mastery_level >= 0.4 ? 'bg-amber-400' :
-                        'bg-rose-400'
-                      }`}
-                      style={{ width: `${review.mastery_level * 100}%` }}
-                    ></div>
-                  </div>
-                  
-                  {review.days_overdue > 0 && (
-                    <p className="text-sm text-rose-700 font-medium mt-1 flex items-center gap-1.5">
-                      <Clock size={14} aria-hidden="true" />
-                      {review.days_overdue} {review.days_overdue === 1 ? 'day' : 'days'} overdue
-                    </p>
-                  )}
-                </div>
-                
-                <div className="flex items-center justify-between pt-3 border-t border-slate-100">
-                  <span className="text-sm text-slate-600 flex items-center font-medium">
-                    <BookOpen size={14} className="mr-1.5" />
-                    {getModuleLabel(review.recommended_module)}
-                  </span>
-                  <Button 
-                    size="sm"
-                    onClick={(e) => {
-                      e.stopPropagation();
-                      startReview(review);
-                    }}
-                    className="h-9 px-4 rounded-xl bg-indigo-50 hover:bg-indigo-100 border border-indigo-100 text-indigo-700 text-sm font-semibold shadow-none"
-                  >
-                    Review
-                  </Button>
-                </div>
-              </div>
-            ))}
-          </div>
-
-          {/* 底栏只留一个主按钮：从第一个到期词开始 */}
-          {reviews.length > 0 && (
-          <div className="px-5 pb-[calc(env(safe-area-inset-bottom)+1rem)] short:pb-[calc(env(safe-area-inset-bottom)+0.75rem)] shrink-0 pt-3 bg-slate-100/95 border-t border-slate-200/70 shadow-[0_-8px_16px_-12px_rgba(15,23,42,0.25)]">
-              <Button
-                onClick={() => {
-                  if (reviews[0]) {
-                    startReview(reviews[0]);
-                  }
-                }}
-                className="w-full h-12 rounded-2xl border-none bg-gradient-to-r from-indigo-600 to-violet-600 hover:from-indigo-500 hover:to-violet-500 active:scale-[0.99] text-white text-base font-bold shadow-md shadow-indigo-500/20"
-              >
-                {session.reviewMode ? `Continue review (${reviews.length} left)` : 'Start first review'}
-              </Button>
-          </div>
-          )}
-        </div>
-
-        {/* Decorative blurs */}
-        <div className="absolute top-1/3 -right-12 w-48 h-48 bg-indigo-300 rounded-full mix-blend-multiply filter blur-3xl opacity-20 pointer-events-none z-10"></div>
-        <div className="absolute bottom-1/3 -left-12 w-48 h-48 bg-purple-300 rounded-full mix-blend-multiply filter blur-3xl opacity-20 pointer-events-none z-10"></div>
-      </div>
-    </div>
+        {/* 每个到期的词一张卡，整张可点：词和拼音、复习进度、掌握度、从哪一步开始 */}
+        {reviews.map((review, index) => {
+          const remaining = review.reviews_remaining;
+          const types = (review.review_types ?? []).map(t => REVIEW_TYPE_LABELS[t] ?? t).join(', ');
+          const mastery = `${(review.mastery_level * 100).toFixed(0)}%`;
+          return (
+            <button
+              key={`${review.word_id}-${index}`}
+              type="button"
+              onClick={() => startReview(review)}
+              data-review-word={review.word}
+              className="p-4 desk:p-5 flex flex-col gap-1 text-left rounded-2xl desk:rounded-[20px] bg-ios-surface text-[15px] desk:text-[17px] leading-snug text-ios-secondary transition-colors hover:bg-ios-fill/60 active:bg-ios-fill focus:outline-none focus-visible:ring-2 focus-visible:ring-ios-tint"
+            >
+              <span className="w-full mb-0.5 flex items-center gap-3">
+                <span className="flex-1 min-w-0 flex flex-wrap items-baseline gap-x-3">
+                  <span className="font-hanzi text-[26px] desk:text-[32px] leading-tight text-ios-label" lang="zh-CN">{review.word}</span>
+                  {review.pinyin && review.pinyin !== review.word && <span className="text-[17px] desk:text-xl font-medium text-ios-pinyin">{review.pinyin}</span>}
+                </span>
+                <ChevronRight size={18} strokeWidth={2.4} className="text-ios-tertiary shrink-0" aria-hidden="true" />
+              </span>
+              <span>
+                Reviewed {review.review_count ?? 0} {(review.review_count ?? 0) === 1 ? 'time' : 'times'}
+                {review.days_overdue > 0 && ` · ${review.days_overdue} ${review.days_overdue === 1 ? 'day' : 'days'} overdue`}
+              </span>
+              {remaining !== undefined && (
+                <span>{remaining > 0 ? `${remaining} more ${remaining === 1 ? 'review' : 'reviews'}${types ? ` · ${types}` : ''}` : 'Mastered · keeping it fresh'}</span>
+              )}
+              {/* 掌握度：深色进度条，不用红绿分档（红绿只表示对错） */}
+              <span className="w-full mt-2 flex items-center gap-3">
+                <span>Mastery</span>
+                <span className="flex-1 h-1.5 rounded-full bg-ios-fill overflow-hidden" aria-hidden="true">
+                  <span className="block h-full rounded-full bg-ios-label" style={{ width: `${Math.min(100, review.mastery_level * 100)}%` }} />
+                </span>
+                <span className="min-w-12 text-right font-semibold tabular-nums text-ios-label">{mastery}</span>
+              </span>
+              <span className="mt-1">Starts at {getModuleLabel(review.recommended_module)}</span>
+            </button>
+          );
+        })}
+      </main>
+    </Screen>
   );
 };
 

@@ -1,7 +1,9 @@
 import React, { useEffect } from 'react';
 import '../styles/globals.css';
 import '../styles/mobile.css';
+import '../styles/hanzi-font.css';
 import { AppProps } from 'next/app';
+import Head from 'next/head';
 import UserSwitcher from '@/components/UserSwitcher';
 import NetworkStatus from '@/components/NetworkStatus';
 import StorageWarning from '@/components/StorageWarning';
@@ -12,7 +14,26 @@ import { registerServiceWorker } from '@/src/lib/serviceWorker';
 import { useViewportHeight } from '@/src/hooks/useMobileOptimization';
 import { startInAppHistory } from '@/src/lib/inAppHistory';
 
-function MyApp({ Component, pageProps }: AppProps) {
+// 浏览器标签页、收藏、历史记录里显示的名字；换页时读屏器也念它。不写的话标签页上只有网址
+const PAGE_TITLES: Record<string, string> = {
+  '/word-learning-entrance': 'Self-check',
+  '/character-learning': 'Characters',
+  '/word-learning': 'Word',
+  '/collocation-learning': 'Phrases',
+  '/sentence-learning': 'Sentences',
+  '/exercise': 'Practice',
+  '/learning-dashboard': 'Dashboard',
+  '/today-review': 'Review',
+  '/confusable-words': 'Easily confused',
+  '/login': 'Sign in',
+  '/register': 'Sign up',
+  '/privacy': 'Privacy policy',
+  '/404': 'Page not found',
+};
+const APP_TITLE = 'Word Learning';
+
+function MyApp({ Component, pageProps, router }: AppProps) {
+  const pageTitle = PAGE_TITLES[router.pathname];
   // 修复移动端视口高度问题
   useViewportHeight();
 
@@ -35,6 +56,7 @@ function MyApp({ Component, pageProps }: AppProps) {
 
   return (
     <LearningProvider>
+      <Head><title>{pageTitle ? `${pageTitle} · ${APP_TITLE}` : `${APP_TITLE}: HSK 3 and HSK 4 vocabulary`}</title></Head>
       <LearningSessionProvider>
         <Component {...pageProps} />
         <FollowServerMove />

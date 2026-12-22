@@ -14,7 +14,7 @@ A vocabulary learning website for intermediate learners of Chinese (HSK levels 3
 
 ## 📚 What you learn
 
-- **600 HSK 4 words** (the thesis's target words) and **300 HSK 3 words**. On the first visit you choose HSK 3 or HSK 4; you can switch at any time from the top bar.
+- **600 HSK 4 words** (the thesis's target words) and **300 HSK 3 words**. You choose HSK 3 or HSK 4 on the home page and can switch at any time.
 - Each word comes with a character breakdown, collocations, example sentences and practice questions. Confusable words (near-synonyms and the like) are paired and get their own contrast exercises.
 - Words, characters, collocations and example sentences all have audio: pre-generated Mandarin recordings, with the browser's speech synthesis as a fallback.
 - The word lists, collocations, example sentences and the wrong options in multiple-choice questions were produced in batches following section 5.3 of the thesis, and each batch was reviewed by the author before going live. See [学习资料制作](./学习资料制作/README.md) (in Chinese).
@@ -30,7 +30,7 @@ A vocabulary learning website for intermediate learners of Chinese (HSK levels 3
    | D | I know the collocations, but can't use it in a sentence yet | Sentences |
    | E | I can use it in a sentence | Practice |
 2. **Five steps**: character → word → collocation → sentence → practice. Single-character words skip the character step. Swipe or tap the progress bar to move between steps.
-3. **Practice**: three question types, definition, collocation and fill-in. Fill-in questions are handwritten by default and graded stroke by stroke; on a computer, where writing with a mouse is awkward, learners can switch to typing.
+3. **Practice**: three question types, definition, collocation and fill-in. Fill-in questions are handwritten by default on phones and graded stroke by stroke; on a computer they default to typing, and learners can still switch to writing with the mouse.
 4. **Confusable-word contrast**: a target word and its confusable partner are first learned separately; contrast questions open once both are learned well enough. An HSK 4 word must have finished its learning phase; an HSK 1 to 3 partner must have been learned and reviewed once.
 5. **Today's review and the dashboard**: words due for review are listed under Today's Review; the dashboard shows progress and the recommended next step. Due reviews come first, then new words, balanced across high-, mid- and low-frequency words.
 
@@ -65,40 +65,40 @@ A vocabulary learning website for intermediate learners of Chinese (HSK levels 3
     <td align="center"><b>VKS self-rating</b></td>
   </tr>
   <tr>
-    <td><img src="docs/screenshots/01-homepage.png?v=5" width="400" alt="Home page"></td>
-    <td><img src="docs/screenshots/02-vks-entrance.png?v=5" width="400" alt="VKS self-rating"></td>
+    <td><img src="docs/screenshots/01-homepage.png?v=6" width="400" alt="Home page"></td>
+    <td><img src="docs/screenshots/02-vks-entrance.png?v=6" width="400" alt="VKS self-rating"></td>
   </tr>
   <tr>
     <td align="center"><b>Characters</b></td>
     <td align="center"><b>Word</b></td>
   </tr>
   <tr>
-    <td><img src="docs/screenshots/03-character-learning.png?v=5" width="400" alt="Character step"></td>
-    <td><img src="docs/screenshots/04-word-learning.png?v=5" width="400" alt="Word step"></td>
+    <td><img src="docs/screenshots/03-character-learning.png?v=6" width="400" alt="Character step"></td>
+    <td><img src="docs/screenshots/04-word-learning.png?v=6" width="400" alt="Word step"></td>
   </tr>
   <tr>
     <td align="center"><b>Collocations</b></td>
     <td align="center"><b>Sentences</b></td>
   </tr>
   <tr>
-    <td><img src="docs/screenshots/04b-collocation-learning.png?v=5" width="400" alt="Collocation step"></td>
-    <td><img src="docs/screenshots/04c-sentence-learning.png?v=5" width="400" alt="Sentence step"></td>
+    <td><img src="docs/screenshots/04b-collocation-learning.png?v=6" width="400" alt="Collocation step"></td>
+    <td><img src="docs/screenshots/04c-sentence-learning.png?v=6" width="400" alt="Sentence step"></td>
   </tr>
   <tr>
     <td align="center"><b>Practice</b></td>
     <td align="center"><b>Dashboard</b></td>
   </tr>
   <tr>
-    <td><img src="docs/screenshots/07-exercise.png?v=5" width="400" alt="Practice"></td>
-    <td><img src="docs/screenshots/05-dashboard.png?v=5" width="400" alt="Learning dashboard"></td>
+    <td><img src="docs/screenshots/07-exercise.png?v=6" width="400" alt="Practice"></td>
+    <td><img src="docs/screenshots/05-dashboard.png?v=6" width="400" alt="Learning dashboard"></td>
   </tr>
   <tr>
     <td align="center"><b>Today's Review</b></td>
     <td align="center"><b>Confusable Words</b></td>
   </tr>
   <tr>
-    <td><img src="docs/screenshots/06-today-review.png?v=5" width="400" alt="Today's review"></td>
-    <td><img src="docs/screenshots/08-confusable.png?v=5" width="400" alt="Confusable-word contrast"></td>
+    <td><img src="docs/screenshots/06-today-review.png?v=6" width="400" alt="Today's review"></td>
+    <td><img src="docs/screenshots/08-confusable.png?v=6" width="400" alt="Confusable-word contrast"></td>
   </tr>
 </table>
 

@@ -1,13 +1,11 @@
 import React, { useEffect } from "react";
 import { useRouter } from "next/router";
-import { WordHero, CharacterBreakdown } from "@/components/learning/WordBlocks";
-import StepProgress from "@/components/learning/StepProgress";
-import { Button } from "@/components/ui/button";
+import LearningScreen from '@/components/app/LearningScreen';
+import { CharacterCards } from '@/components/learning/WordBlocks';
 import { useWordData } from "@/hooks/useWordData";
 import { useFollowingAway, useLearningSession, useStudyingMark } from "@/src/context/LearningSessionContext";
 import { isSingleCharacter, useLearningNavigation } from "@/src/hooks/useLearningNavigation";
-import { useSlideIn, useSwipeNavigation } from "@/src/hooks/useSwipeNavigation";
-import SwipeHint from "@/components/learning/SwipeHint";
+import { useSwipeNavigation } from "@/src/hooks/useSwipeNavigation";
 import NoWordNotice from "@/components/learning/NoWordNotice";
 import { useLearningContext } from "@/src/context/LearningContext";
 import { useComprehensiveTracking } from "@/hooks/useTimeTracking";
@@ -86,7 +84,7 @@ export default function Component() {
     goTo(target.key);
   };
 
-  // 没有上一步（这是第一步）：左上角离开学习步骤，见 useLearningNavigation 的 exit
+  // 顶栏左边离开学习步骤，见 useLearningNavigation 的 exit
   const handleExit = () => {
     interactionTracking.trackButtonClick('navigate-exit', exit.label);
     trackEvent('module_navigate', 'character', { direction: 'exit', to: exit.path });
@@ -102,104 +100,30 @@ export default function Component() {
 
   // 左滑 / → 下一步，右滑 / ← 上一步；词加载出来以后才能翻
   useSwipeNavigation(handleNavigate, Boolean(word));
-  const slideIn = useSlideIn();
-
-  const renderBody = () => {
-    // 单字词马上会转到词页：不先闪一下字页的内容
-    if (!learningSession.wordId || loading || singleChar) {
-      return (
-        <div className="flex-1 p-3 flex flex-col justify-center items-center text-gray-500 text-sm">
-          Loading characters…
-        </div>
-      );
-    }
-
-    if (error || !word) {
-      return (
-        <div className="flex-1 p-3 flex flex-col justify-center items-center text-sm text-center gap-3">
-          <p className="text-red-600" role="alert">Couldn't load the characters. Check your connection and try again.</p>
-          <button
-            type="button"
-            onClick={reloadWord}
-            className="h-9 px-4 rounded-xl bg-white border border-slate-200 shadow-sm text-indigo-700 text-sm font-semibold hover:bg-indigo-50"
-          >
-            Try again
-          </button>
-        </div>
-      );
-    }
-
-    return (
-      <>
-      <div className={`flex-1 min-h-0 px-5 overflow-y-auto custom-scrollbar scroll-fade relative z-20 ${slideIn}`}>
-        <div className="space-y-4 pb-6">
-          <div className="glass-panel p-6 short:p-4 rounded-3xl shadow-lg border border-white/60 relative overflow-hidden">
-            <div className="absolute top-0 right-0 w-32 h-32 bg-indigo-100 rounded-full mix-blend-multiply filter blur-2xl opacity-50 pointer-events-none -mr-10 -mt-10"></div>
-            <div className="relative z-10 space-y-6 short:space-y-4">
-              <WordHero word={word} />
-              <CharacterBreakdown word={word} />
-            </div>
-          </div>
-        </div>
-      </div>
-
-        {/* 底部 CONTINUE 按钮，与全站主色（indigo-purple 渐变）统一 */}
-        {/* 贴底栏在滚动区外面（同今日复习页）：全宽贴住屏幕底边，按钮和上面的卡片左右对齐，内容在它上面滚动 */}
-        <div className="shrink-0 relative bg-slate-100/95 backdrop-blur-sm border-t border-slate-200/70 shadow-[0_-8px_16px_-12px_rgba(15,23,42,0.25)] pt-3 z-30 px-5 pb-[calc(env(safe-area-inset-bottom)+1rem)] short:pb-[calc(env(safe-area-inset-bottom)+0.75rem)]">
-          <SwipeHint />
-          <Button
-              className="w-full h-12 rounded-2xl border-none shadow-md shadow-indigo-500/20 bg-gradient-to-r from-indigo-600 to-violet-600 hover:from-indigo-500 hover:to-violet-500 active:scale-[0.99] text-white font-bold tracking-wider text-base transition-all duration-200"
-              onClick={() => handleNavigate("next")}
-            >
-              CONTINUE
-          </Button>
-        </div>
-      </>
-    );
-  };
 
   // 学习位置恢复完还是空的：没有要学的词，回首页选，不拿 1 号词顶上（同 App）
   if (sessionHydrated && sessionRestored && !learningSession.wordId) return <NoWordNotice />;
 
+  // 单字词马上会转到词页：先显示加载中，不闪一下字页的内容
+  const status = !learningSession.wordId || loading || singleChar ? 'loading' : error || !word ? 'error' : 'ready';
+
   return (
-    <div className="flex items-center justify-center min-h-[100dvh] bg-gray-50">
-      <div className="w-full max-w-[430px] h-[100dvh] overflow-hidden modern-gradient-bg relative">
-        <div className="h-full pt-[calc(env(safe-area-inset-top)+1rem)] flex flex-col relative z-20">
-          <div className="px-5 mb-3">
-            <div className="flex justify-between items-center">
-              <Button
-                variant="ghost"
-                size="sm"
-                className="h-9 px-3 rounded-xl bg-white/80 hover:bg-white border border-slate-200/70 shadow-sm text-indigo-700 text-sm font-semibold"
-                onClick={() => (previous ? handleNavigate("previous") : handleExit())}
-              >
-                ← {previous ? previous.label : exit.label}
-              </Button>
-              <h1 className="text-xl font-extrabold text-slate-900 tracking-tight leading-none pt-1">
-                Characters
-              </h1>
-              <Button
-                variant="ghost"
-                size="sm"
-                disabled={!next}
-                className="h-9 px-3 rounded-xl bg-white/80 hover:bg-white border border-slate-200/70 shadow-sm text-indigo-700 text-sm font-semibold"
-                onClick={() => handleNavigate("next")}
-              >
-                {next ? next.label : "Finish"} →
-              </Button>
-            </div>
-            <div className="mt-3">
-              <StepProgress current="character" entry={learningSession.entryModule} skipCharacter={singleChar} ready={Boolean(word)} onSelect={handleStepSelect} />
-            </div>
-          </div>
-
-          {renderBody()}
-
-          {/* Decorative blurs */}
-          <div className="absolute top-1/3 -right-12 w-48 h-48 bg-indigo-300 rounded-full mix-blend-multiply filter blur-3xl opacity-20 pointer-events-none z-10"></div>
-          <div className="absolute bottom-1/3 -left-12 w-48 h-48 bg-purple-300 rounded-full mix-blend-multiply filter blur-3xl opacity-20 pointer-events-none z-10"></div>
-        </div>
-      </div>
-    </div>
+    <LearningScreen
+      title="Characters"
+      word={word}
+      module="character"
+      entry={learningSession.entryModule}
+      skipCharacter={singleChar}
+      exitLabel={exit.label}
+      onExit={handleExit}
+      onStepSelect={handleStepSelect}
+      onContinue={() => handleNavigate('next')}
+      status={status}
+      loadingText="Loading characters…"
+      errorText="Couldn’t load the characters. Check your connection and try again."
+      onRetry={reloadWord}
+    >
+      {word && <CharacterCards word={word} />}
+    </LearningScreen>
   );
 }

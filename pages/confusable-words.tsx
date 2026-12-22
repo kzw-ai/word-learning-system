@@ -1,14 +1,21 @@
 import React, { useCallback, useEffect, useRef, useState } from 'react';
 import { useRouter } from 'next/router';
-import { Button } from '@/components/ui/button';
-import { ArrowLeft, ArrowRight, BookOpen, Lightbulb, ListChecks, PenLine, Search, Star } from 'lucide-react';
+import { ArrowLeftRight, HelpCircle, Lightbulb, ListChecks, Loader2, Quote } from 'lucide-react';
 import AudioPlayer from '@/components/AudioPlayer';
+import NavBar, { NavButton, NavNote } from '@/components/app/NavBar';
+import { PrimaryButton, SecondaryButton } from '@/components/app/PillButton';
+import Screen from '@/components/app/Screen';
+import { Card, Section } from '@/components/app/Section';
+import { DoneIcon, NoticeLine, ResultIcon } from '@/components/app/icons';
 import { authenticatedFetch, authenticatedPost } from '@/src/lib/authClient';
 import { afterWordRoute, useLearningSession } from '@/src/context/LearningSessionContext';
 import { isIdentityCurrent, useLearningContext } from '@/src/context/LearningContext';
 import useTimeTracking from '@/hooks/useTimeTracking';
+import { definitionLine } from '@/src/lib/definition';
+import { showBlank } from '@/src/lib/fillHint';
 import { canGoBackInApp } from '@/src/lib/inAppHistory';
 import { activeNow } from '@/src/lib/activeClock';
+import { useClickSettle } from '@/src/hooks/useClickSettle';
 import { useLeaveGuard } from '@/src/hooks/useLeaveGuard';
 
 // 辨析页的英文讲解比学习页长（150–250 个词），两次操作之间最多算 180 秒有效时长（见 utils/activeTime.ts）
@@ -58,17 +65,69 @@ const newAttemptId = () =>
 
 /** 这道题没存上（或题目改过）的说明，右边一个按钮就能处理：添加到主屏幕打开时没有浏览器的刷新按钮 */
 const QuizNotice = ({ text, action, onAction, disabled }: { text: string; action: string; onAction: () => void; disabled?: boolean }) => (
-  <div className="flex items-center justify-between gap-3 mt-1.5" role="alert">
-    <p className="text-sm text-amber-700">{text}</p>
+  <div className="flex items-center justify-between gap-3" role="alert">
+    <p className="text-[15px] desk:text-base leading-snug text-ios-secondary">{text}</p>
     <button
       type="button"
       onClick={onAction}
       disabled={disabled}
-      className="h-9 px-3 shrink-0 rounded-lg text-sm font-semibold text-indigo-700 bg-indigo-50 hover:bg-indigo-100"
+      className="min-h-9 px-4 shrink-0 rounded-full text-[15px] font-semibold text-ios-tint bg-ios-tint-bg hover:bg-ios-fill active:bg-ios-fill disabled:opacity-40 focus:outline-none focus-visible:ring-2 focus-visible:ring-ios-tint"
     >
       {action}
     </button>
   </div>
+);
+
+/** 讲解里跟在词后面的 ✓、✗ 换成练习页的对错图标。图标和前一个字、后面的标点连着，不单独折到下一行（像在标后面的内容） */
+const withMarks = (text: string) => text.split(/([^\s✓✔✗✘]?\s*[✓✔✗✘][，。；、,.;:)）]*)/).map((piece, i) => {
+  const [, before, mark, after] = (i % 2 === 1 && /^([^\s✓✔✗✘]?\s*)([✓✔✗✘])(.*)$/.exec(piece)) || [];
+  if (!mark) return piece;
+  const right = /[✓✔]/.test(mark);
+  return (
+    <span key={i} className="whitespace-nowrap">
+      {before}<ResultIcon correct={right} className="inline-block w-4 h-4 align-[-2px]" label={right ? 'right' : 'wrong'} />{after}
+    </span>
+  );
+});
+
+/** 讲解的正文：素材里一行一段；「·」「1.」开头的是列表，换行后和上一行的字对齐；「Collocations:」这类单独一行的是小标题 */
+const BodyText = ({ children }: { children: string | null }) => (
+  <div className="flex flex-col gap-2 desk:gap-2.5 text-base desk:text-lg leading-normal text-ios-label">
+    {(children ?? '').split('\n').map(line => line.trim()).filter(Boolean).map((line, i) => {
+      const item = /^(·|\d+\.(?!\d))\s*(.+)$/.exec(line);
+      if (item) {
+        return (
+          <div key={i} className="flex gap-2">
+            {item[1] === '·'
+              ? <span className="shrink-0 text-ios-secondary" aria-hidden="true">•</span>
+              : <span className="shrink-0 tabular-nums">{item[1]}</span>}
+            <p className="flex-1 min-w-0 text-tidy">{withMarks(item[2])}</p>
+          </div>
+        );
+      }
+      const heading = line.length <= 30 && /[:：]$/.test(line);
+      // 有 13 对的讲解是中文
+      return <p key={i} className={heading ? 'mt-1 font-semibold' : /[a-z]/i.test(line) ? 'text-tidy' : 'text-balance'}>{withMarks(line)}</p>;
+    })}
+  </div>
+);
+
+/** 例句：素材里一行一句，开头的 ✓、✗ 换成练习页的对错图标 */
+const Examples = ({ text }: { text: string }) => (
+  <>
+    {text.split('\n').map(line => line.trim()).filter(Boolean).map((line, i) => {
+      const right = /^[✓✔]\s*(.+)$/.exec(line);
+      const wrong = /^[✗✘×✕Xx]\s+(.+)$/.exec(line);
+      const match = right ?? wrong;
+      if (!match) return <p key={i} className="text-[17px] desk:text-xl leading-7 desk:leading-8 text-ios-label">{line}</p>;
+      return (
+        <div key={i} className="flex items-start gap-2.5 pt-3 border-t border-ios-separator first:pt-0 first:border-t-0">
+          <ResultIcon correct={Boolean(right)} className="w-[18px] h-[18px] mt-[5px] desk:mt-[7px]" label={right ? 'Right' : 'Wrong'} />
+          <p className="flex-1 min-w-0 text-[17px] desk:text-xl leading-7 desk:leading-8 text-ios-label">{match[1]}</p>
+        </div>
+      );
+    })}
+  </>
 );
 
 const LEAVE_UNSAVED_PROMPT = 'Some answers are still saving or haven’t been saved yet. Leave anyway? They may be lost.';
@@ -90,6 +149,8 @@ function ContrastQuiz({ pair, locked, onReload, onUnsavedChange }: {
   // 这组题属于哪个身份（外层按身份和词对给了 key，身份一换就重建）
   const { userId: ownerUserId } = useLearningContext();
   const [picked, setPicked] = useState<Record<number, string>>({});
+  // 刚答的是第几题（念给读屏器用）
+  const [last, setLast] = useState<number | null>(null);
   const [saved, setSaved] = useState<Record<number, SaveState>>({});
   // 后端判分结果（对错与正确答案），以它为准；没返回之前先按本地答案显示
   const [judged, setJudged] = useState<Record<number, { ok: boolean; answer: string }>>({});
@@ -161,6 +222,7 @@ function ContrastQuiz({ pair, locked, onReload, onUnsavedChange }: {
   const choose = (index: number, option: string) => {
     if (picked[index] || locked) return;
     setPicked(prev => ({ ...prev, [index]: option }));
+    setLast(index);
     // 不会是负数（前台时钟单调），仍钳一下：后端拒收负用时，拒了重试也是同一个数
     elapsed.current[index] = Math.max(0, (activeNow() - shownAt.current) / 1000);
     attempts.current[index] = newAttemptId();
@@ -175,45 +237,48 @@ function ContrastQuiz({ pair, locked, onReload, onUnsavedChange }: {
   const correct = questions.filter((_, i) => isRight(i)).length;
 
   return (
-    <div className="glass-panel rounded-2xl p-4">
-      <h4 className="text-sm font-semibold text-slate-800 mb-1 flex items-center gap-1.5"><ListChecks size={15} aria-hidden="true" /> Check yourself</h4>
-      <p className="text-sm text-slate-600 mb-3">Choose the word that fits each sentence.</p>
-      <div className="space-y-4">
+    <Section title="Check yourself" icon={ListChecks}>
+      <Card className="p-4 desk:px-5 desk:py-6 flex flex-col gap-4 text-[15px] desk:text-base leading-snug text-ios-secondary">
+        <p>Choose the word that fits each sentence.</p>
         {questions.map((q, i) => {
           const choice = picked[i];
+          const answered = Boolean(choice) && saved[i] !== 'stale';
           return (
-            <div key={i}>
-              <p className="text-base text-gray-800 leading-relaxed mb-2">{q.stem}</p>
-              <div className="grid grid-cols-2 gap-2">
+            <div key={i} data-quiz-question={i} className={`flex flex-col gap-2.5 ${i > 0 ? 'pt-4 border-t border-ios-separator' : ''}`}>
+              <p className="text-[17px] desk:text-xl leading-relaxed text-balance text-ios-label" lang="zh-CN">{showBlank(q.stem)}</p>
+              <div className="grid grid-cols-2 gap-2 desk:gap-3">
                 {q.options.map(option => {
-                  const state = !choice || saved[i] === 'stale' ? 'idle'
-                    : option === answerOf(i) ? 'right'
-                    : option === choice ? 'wrong' : 'idle';
+                  // 同练习页：对的浅绿底、错的浅红底，字仍是黑色
+                  const state = !answered ? 'idle' : option === answerOf(i) ? 'right' : option === choice ? 'wrong' : 'other';
                   return (
                     <button
                       key={option}
                       type="button"
-                      disabled={!!choice || locked}
+                      disabled={Boolean(choice) || locked}
                       onClick={() => choose(i, option)}
-                      className={`h-11 rounded-xl border-2 text-lg font-bold transition-colors ${
-                        state === 'right' ? 'border-emerald-500 bg-emerald-50 text-emerald-800'
-                        : state === 'wrong' ? 'border-red-400 bg-red-50 text-red-700'
-                        : 'border-indigo-100 bg-white/80 text-gray-800 hover:border-indigo-300'
+                      data-state={state}
+                      aria-label={state === 'right' ? `${option}, correct answer` : state === 'wrong' ? `${option}, your answer, wrong` : undefined}
+                      className={`min-h-12 desk:min-h-14 px-3 inline-flex items-center justify-center gap-1.5 rounded-[14px] text-[19px] desk:text-[22px] font-medium transition-colors focus:outline-none focus-visible:ring-2 focus-visible:ring-ios-tint ${
+                        state === 'right' ? 'bg-ios-green-bg text-ios-label'
+                        : state === 'wrong' ? 'bg-ios-red-bg text-ios-label'
+                        : state === 'other' ? 'bg-ios-bg text-ios-tertiary'
+                        : 'bg-ios-bg text-ios-label enabled:hover:bg-ios-fill'
                       }`}
+                      lang="zh-CN"
                     >
                       {option}
+                      {(state === 'right' || state === 'wrong') && <ResultIcon correct={state === 'right'} className="w-[18px] h-[18px]" />}
                     </button>
                   );
                 })}
               </div>
-              {choice && saved[i] !== 'stale' && (
-                <p className={`text-sm mt-1.5 ${isRight(i) ? 'text-emerald-700' : 'text-red-600'}`}>
+              {answered && (
+                <p className="flex items-center gap-1.5 font-semibold text-ios-label">
+                  <ResultIcon correct={isRight(i)} className="w-[18px] h-[18px]" />
                   {isRight(i) ? 'Correct.' : `Not quite: the answer is ${answerOf(i)}.`}
                 </p>
               )}
-              {choice && saved[i] !== 'stale' && q.explanation && (
-                <p className="text-sm mt-1 text-gray-600 leading-relaxed whitespace-pre-line">{q.explanation}</p>
-              )}
+              {answered && q.explanation && <p className="whitespace-pre-line leading-relaxed text-tidy">{q.explanation}</p>}
               {saved[i] === 'stale' && (
                 <QuizNotice text="This question was updated." action="Reload" onAction={onReload} disabled={locked} />
               )}
@@ -237,19 +302,23 @@ function ContrastQuiz({ pair, locked, onReload, onUnsavedChange }: {
             </div>
           );
         })}
-      </div>
-      {allSaved && (
-        <p className="text-sm font-semibold text-gray-700 mt-4">
-          {correct} / {questions.length} correct
-          {correct < questions.length ? '. This pair will come back next time you practise these words.' : '. Well done!'}
+        {allSaved && (
+          <p className="pt-4 border-t border-ios-separator flex items-start gap-1.5 font-semibold text-ios-label">
+            {correct === questions.length && <DoneIcon size={20} />}
+            <span>
+              {correct} / {questions.length} correct
+              {correct < questions.length ? '. This pair will come back next time you practise these words.' : '. Well done!'}
+            </span>
+          </p>
+        )}
+        {/* 选完以后两个选项都禁用，焦点掉了：把对错念给读屏器 */}
+        <p className="sr-only" role="status">
+          {last !== null && saved[last] !== 'stale' && (isRight(last) ? 'Correct.' : `Not quite: the answer is ${answerOf(last)}.`)}
+          {allSaved && ` ${correct} of ${questions.length} correct.`}
         </p>
-      )}
-      {anyLocked && (
-        <p className="text-sm text-slate-600 mt-4">
-          These answers don&apos;t count yet. This check opens after you finish reviewing both words.
-        </p>
-      )}
-    </div>
+        {anyLocked && <p>This was just for practice. Your answers start to count after you finish reviewing both words.</p>}
+      </Card>
+    </Section>
   );
 }
 
@@ -282,7 +351,7 @@ export default function ConfusableWordsPage() {
   /** keepPairId：题目更新后重新加载，留在正在看的这一对（不回到第一对），讲解照旧展开 */
   const keepPairRef = useRef<number | undefined>(undefined);
   const loadConfusablePairs = async (keepPairId?: number) => {
-    // 没加载成、点 Retry 时照样回到这一对
+    // 没加载成、点 Try again 时照样回到这一对
     keepPairRef.current = keepPairId;
     const seq = ++loadSeq.current;
     const stale = () => seq !== loadSeq.current;
@@ -302,7 +371,7 @@ export default function ConfusableWordsPage() {
           if (stale()) return;
           if (!resp.ok || !single?.success) {
             // 要学的是这一对：加载不到就报错，不能拿列表里别的词对顶替
-            setError('Could not load this pair of words.');
+            setError('Couldn’t load this pair of words. Check your connection and try again.');
             return;
           }
           list = [single.pair, ...list];
@@ -314,11 +383,11 @@ export default function ConfusableWordsPage() {
         setCurrentIndex(Math.max(idx, 0));
         setShowAnswer(idx >= 0 && (revisit || keepPairId !== undefined));
       } else {
-        setError(data.error || 'Failed to load');
+        setError('Couldn’t load the word pairs. Check your connection and try again.');
       }
     } catch (err) {
       if (stale()) return;
-      setError('Network error. Please try again later.');
+      setError('Couldn’t load the word pairs. Check your connection and try again.');
       console.error('加载易混淆词失败:', err);
     } finally {
       if (!stale()) setLoading(false);
@@ -358,7 +427,19 @@ export default function ConfusableWordsPage() {
     onStay: reloading => setLeaving(reloading)
   });
 
+  // 展开以后，同一个位置的主按钮从「看对比」变成「做完了」：焦点交给刚展开的讲解，连点两下也不会直接离开
+  const differenceRef = useRef<HTMLDivElement>(null);
+  const settle = useClickSettle(showAnswer);
+  const [justExpanded, setJustExpanded] = useState(false);
+  useEffect(() => {
+    if (!justExpanded) return;
+    setJustExpanded(false);
+    differenceRef.current?.focus({ preventScroll: true });
+    differenceRef.current?.scrollIntoView({ block: 'nearest', behavior: 'smooth' });
+  }, [justExpanded]);
+
   const showComparison = () => {
+    setJustExpanded(true);
     setShowAnswer(true);
     if (currentPair) trackEvent('contrast_expand', String(currentPair.id));
   };
@@ -366,8 +447,14 @@ export default function ConfusableWordsPage() {
   // 换一对不离开页面：只问，不记「已确认离开」（之后真离开时还要再问）
   const confirmSwitch = () => !quizUnsavedRef.current || window.confirm(LEAVE_UNSAVED_PROMPT);
 
+  // 换一对从头看起：做完上一对的小测时页面停在底下，新的两个词在屏幕外面
+  const scrollToTop = () => {
+    document.querySelector('[data-screen-scroll]')?.scrollTo(0, 0);
+    window.scrollTo(0, 0);
+  };
   const handleNext = () => {
     if (currentIndex < pairs.length - 1 && confirmSwitch()) {
+      scrollToTop();
       setCurrentIndex(currentIndex + 1);
       setShowAnswer(false);
     }
@@ -375,133 +462,118 @@ export default function ConfusableWordsPage() {
 
   const handlePrevious = () => {
     if (currentIndex > 0 && confirmSwitch()) {
+      scrollToTop();
       setCurrentIndex(currentIndex - 1);
       setShowAnswer(false);
     }
   };
 
-  const renderBody = () => {
-    if (loading) {
-      return (
-        <div className="flex-1 flex items-center justify-center text-gray-500 text-sm">
-          Loading easily confused words…
-        </div>
-      );
-    }
+  const goBack = () => {
+    // 直接打开这一页（书签、新标签页）时站内没有上一页：回首页，不退出本站
+    // 站内后退走 beforePopState，由 useLeaveGuard 问；这里先问，确认过的不再问第二遍
+    if (confirmLeave()) (canGoBackInApp() ? router.back() : router.push('/'));
+  };
+  const goOn = () => {
+    if (confirmLeave()) router.push(afterWordRoute(session));
+  };
+  // 从练习进来只看这一对，不显示上一对、下一对，免得把人带离主线（同 App）
+  const browsing = !fromExercise && pairs.length > 1;
 
-    if (error) {
-      return (
-        <div className="flex-1 flex flex-col items-center justify-center text-center px-6">
-          <p className="text-sm text-red-600 mb-4" role="alert">{error}</p>
-          <Button
-            onClick={() => void loadConfusablePairs(keepPairRef.current)}
-            className="h-11 px-8 rounded-2xl border-none text-white font-bold text-sm bg-gradient-to-r from-indigo-600 to-violet-600 hover:from-indigo-500 hover:to-violet-500 shadow-md shadow-indigo-500/20 transition-all duration-300"
-          >
-            Retry
-          </Button>
-        </div>
-      );
-    }
+  const nav = (
+    <NavBar
+      title="Easily confused"
+      left={<NavButton direction="back" onClick={goBack}>Back</NavButton>}
+      right={!loading && !error && browsing && <NavNote label={`Pair ${currentIndex + 1} of ${pairs.length}`}>{currentIndex + 1} of {pairs.length}</NavNote>}
+    />
+  );
 
-    if (!currentPair) {
-      return (
-        <div className="flex-1 flex items-center justify-center text-gray-500 text-sm">
-          No easily confused words yet
-        </div>
-      );
-    }
-
+  if (loading || error || !currentPair) {
     return (
-      <div className="flex-1 overflow-y-auto custom-scrollbar scroll-fade px-5 space-y-4 pb-4">
-        {/* 词对比较 */}
-        <div className="grid grid-cols-2 gap-3">
-          {/* 词1 */}
-          <div className="glass-panel rounded-2xl p-4 border-l-4 border-l-indigo-400">
-            <div className="flex items-center justify-between mb-2">
-              <div>
-                <h3 className="text-xl font-bold text-indigo-700">
-                  {currentPair.word1.hanzi ?? currentPair.word1.pinyin}
-                </h3>
-                {currentPair.word1.hanzi && (
-                  <p className="text-sm text-gray-500">{currentPair.word1.pinyin}</p>
-                )}
-              </div>
-              <AudioPlayer
-                text={currentPair.word1.hanzi ?? currentPair.word1.pinyin}
-                audioUrl={currentPair.word1.audio || undefined}
-                language="zh-CN"
-                buttonSize="sm"
-              />
-            </div>
-            <p className="text-sm text-gray-600 leading-relaxed">
-              {currentPair.word1.definition}
-            </p>
-          </div>
-
-          {/* 词2 */}
-          <div className="glass-panel rounded-2xl p-4 border-l-4 border-l-emerald-400">
-            <div className="flex items-center justify-between mb-2">
-              <div>
-                <h3 className="text-xl font-bold text-emerald-700">
-                  {currentPair.word2.hanzi ?? currentPair.word2.pinyin}
-                </h3>
-                {currentPair.word2.hanzi && (
-                  <p className="text-sm text-gray-500">{currentPair.word2.pinyin}</p>
-                )}
-              </div>
-              <AudioPlayer
-                text={currentPair.word2.hanzi ?? currentPair.word2.pinyin}
-                audioUrl={currentPair.word2.audio || undefined}
-                language="zh-CN"
-                buttonSize="sm"
-              />
-            </div>
-            <p className="text-sm text-gray-600 leading-relaxed">
-              {currentPair.word2.definition}
-            </p>
-          </div>
-        </div>
-
-        {/* 混淆原因 */}
-        <div className="glass-panel rounded-2xl p-4 bg-amber-50/70">
-          <h4 className="text-sm font-semibold text-amber-800 mb-1.5 flex items-center gap-1.5"><Lightbulb size={15} aria-hidden="true" /> Why they get mixed up</h4>
-          <p className="text-sm text-gray-700 leading-relaxed whitespace-pre-line">{currentPair.reason}</p>
-        </div>
-
-        {/* 显示答案按钮 */}
-        {!showAnswer && (
-          <Button
-            onClick={showComparison}
-            className="w-full h-12 rounded-2xl border-none text-white font-bold text-base bg-gradient-to-r from-indigo-600 to-violet-600 hover:from-indigo-500 hover:to-violet-500 active:scale-[0.99] shadow-md shadow-indigo-500/20 transition-all duration-200"
-          >
-            <Search size={16} className="mr-2" /> See the full comparison
-          </Button>
+      <Screen nav={nav} center>
+        {loading ? (
+          <>
+            <Loader2 size={28} className="animate-spin text-ios-secondary" aria-hidden="true" />
+            <p className="text-[15px] desk:text-[17px] text-ios-secondary" role="status">Loading easily confused words…</p>
+          </>
+        ) : (
+          <>
+            {error
+              ? <NoticeLine role="alert" className="w-full max-w-xs text-left">{error}</NoticeLine>
+              : <p className="text-[17px] text-ios-secondary">No easily confused words yet</p>}
+            {error && <SecondaryButton className="mt-2 max-w-xs" onClick={() => void loadConfusablePairs(keepPairRef.current)}>Try again</SecondaryButton>}
+          </>
         )}
+      </Screen>
+    );
+  }
 
-        {/* 详细辨析 */}
+  return (
+    <Screen
+      nav={nav}
+      footer={(!showAnswer || fromExercise || browsing) && (
+        // 一个主按钮：没展开时是看完整对比，展开以后、从练习进来的是接着学
+        <div className="flex flex-col gap-1">
+          {!showAnswer ? (
+            <PrimaryButton key="expand" onClick={showComparison}>See the full comparison</PrimaryButton>
+          ) : fromExercise && (
+            <PrimaryButton key="done" {...settle(goOn)}>{session.reviewMode ? 'Done · continue reviewing' : 'Done · see my progress'}</PrimaryButton>
+          )}
+          {fromExercise && !showAnswer && (
+            <NavButton className="mx-auto px-6" onClick={goOn} aria-label={session.reviewMode ? 'Skip and continue reviewing' : 'Skip and see my progress'}>Skip</NavButton>
+          )}
+          {browsing && (
+            <div className="flex justify-between">
+              <NavButton direction="back" onClick={handlePrevious} disabled={currentIndex === 0 || leaving} aria-label="Previous pair">Previous</NavButton>
+              <NavButton direction="forward" onClick={handleNext} disabled={currentIndex === pairs.length - 1 || leaving} aria-label="Next pair">Next</NavButton>
+            </div>
+          )}
+        </div>
+      )}
+    >
+      <main className="flex flex-col gap-5 desk:gap-7 laptop:gap-5">
+        {/* 两个词并排，同样的白卡、同样的黑字（不用两种颜色区分，免得颜色带上对错的意思） */}
+        <div className="grid grid-cols-2 gap-3 desk:gap-4">
+          {[currentPair.word1, currentPair.word2].map((word, i) => (
+            <Card key={`${currentPair.id}-${i}`} className="min-w-0 p-4 narrow:p-3 desk:p-5 flex flex-col gap-1">
+              <div className="flex items-center justify-between gap-1">
+                <h2
+                  className={`leading-tight text-ios-label ${word.hanzi ? 'font-hanzi whitespace-nowrap' : 'font-semibold'} [--half:min(50vw,215px)] desk:[--half:320px] [--pair:30px] desk:[--pair:38px]`}
+                  // 三四个字的词在手机上按卡片宽度缩小，不折行
+                  style={{ fontSize: word.hanzi ? `min(var(--pair), calc((var(--half) - 6.5rem) / ${Math.max(1, Array.from(word.hanzi).length)}))` : '1.25rem' }}
+                  lang="zh-CN"
+                >
+                  {word.hanzi ?? word.pinyin}
+                </h2>
+                <AudioPlayer text={word.hanzi ?? word.pinyin} audioUrl={word.audio || undefined} language="zh-CN" />
+              </div>
+              {word.hanzi && <p className="text-[17px] desk:text-xl font-medium text-ios-pinyin">{word.pinyin}</p>}
+              <p className="mt-0.5 text-[15px] desk:text-[17px] leading-snug text-ios-secondary">{definitionLine(word.definition)}</p>
+            </Card>
+          ))}
+        </div>
+
+        <Section title="Why they get mixed up" icon={HelpCircle}>
+          <Card className="p-4 desk:px-5 desk:py-6"><BodyText>{currentPair.reason}</BodyText></Card>
+        </Section>
+
         {showAnswer && (
           <>
-            <div className="glass-panel rounded-2xl p-4">
-              <h4 className="text-sm font-semibold text-slate-800 mb-1.5 flex items-center gap-1.5"><BookOpen size={15} aria-hidden="true" /> The difference</h4>
-              <pre className="text-sm text-gray-700 whitespace-pre-wrap font-sans leading-relaxed">
-                {currentPair.difference}
-              </pre>
+            <div ref={differenceRef} tabIndex={-1} className="outline-none desk:scroll-mt-6 scroll-mb-3 desk:scroll-mb-16">
+              <Section title="The difference" icon={ArrowLeftRight}>
+                <Card className="p-4 desk:px-5 desk:py-6"><BodyText>{currentPair.difference}</BodyText></Card>
+              </Section>
             </div>
 
             {currentPair.examples && (
-              <div className="glass-panel rounded-2xl p-4 bg-emerald-50/70">
-                <h4 className="text-sm font-semibold text-emerald-800 mb-1.5 flex items-center gap-1.5"><PenLine size={15} aria-hidden="true" /> Example sentences</h4>
-                <pre className="text-sm text-gray-700 whitespace-pre-wrap font-sans leading-relaxed">
-                  {currentPair.examples}
-                </pre>
-              </div>
+              <Section title="Example sentences" icon={Quote}>
+                <Card className="p-4 desk:px-5 desk:py-6 flex flex-col gap-3"><Examples text={currentPair.examples} /></Card>
+              </Section>
             )}
 
             {currentPair.tips && (
-              <div className="glass-panel rounded-2xl p-4 bg-indigo-50/70">
-                <h4 className="text-sm font-semibold text-indigo-800 mb-1.5 flex items-center gap-1.5"><Lightbulb size={15} aria-hidden="true" /> Memory tip</h4>
-                <p className="text-sm text-gray-700 leading-relaxed">{currentPair.tips}</p>
-              </div>
+              <Section title="Memory tip" icon={Lightbulb}>
+                <Card className="p-4 desk:px-5 desk:py-6"><BodyText>{currentPair.tips}</BodyText></Card>
+              </Section>
             )}
 
             <ContrastQuiz
@@ -517,86 +589,10 @@ export default function ConfusableWordsPage() {
           </>
         )}
 
-        {/* 难度标识 */}
-        <div className="flex items-center justify-center gap-1 text-sm text-slate-600" aria-label={`Difficulty ${currentPair.difficulty_level}`}>
-          Difficulty
-          {Array.from({ length: currentPair.difficulty_level }, (_, i) => (
-            <Star key={i} size={14} className="text-amber-500 fill-amber-400" aria-hidden="true" />
-          ))}
-        </div>
-      </div>
-    );
-  };
-
-  return (
-    <div className="flex items-center justify-center min-h-[100dvh] bg-gray-50">
-      <div className="w-full max-w-[430px] h-[100dvh] overflow-hidden modern-gradient-bg relative">
-        <div className="h-full pt-[calc(env(safe-area-inset-top)+0.75rem)] flex flex-col relative z-20">
-          {/* 顶栏和其他页一样 */}
-          <div className="px-5 mb-3">
-            <div className="flex items-center justify-between">
-              <Button
-                variant="ghost"
-                // 直接打开这一页（书签、新标签页）时站内没有上一页：回首页，不退出本站
-                // 站内后退走 beforePopState，由 useLeaveGuard 问；这里先问，确认过的不再问第二遍
-                onClick={() => {
-                  if (confirmLeave()) (canGoBackInApp() ? router.back() : router.push('/'));
-                }}
-                className="h-9 px-3 rounded-xl bg-white/80 hover:bg-white border border-slate-200/70 shadow-sm text-indigo-700 text-sm font-semibold"
-              >
-                <ArrowLeft size={16} className="mr-1" /> Back
-              </Button>
-              <h1 className="text-xl font-extrabold text-slate-900 tracking-tight">
-                Easily confused
-              </h1>
-              <div className="w-[76px]" />
-            </div>
-            {!loading && !error && pairs.length > 0 && (
-              <p className="text-sm text-center text-slate-600 font-medium mt-2 tabular-nums">
-                Pair {currentIndex + 1} of {pairs.length}
-              </p>
-            )}
-          </div>
-
-          {/* Body */}
-          {renderBody()}
-
-          {/* Navigation */}
-          {!loading && !error && pairs.length > 0 && (
-            <div className="px-5 pt-3 pb-[calc(env(safe-area-inset-bottom)+1rem)] short:pb-[calc(env(safe-area-inset-bottom)+0.75rem)] space-y-2.5 bg-slate-100/95 border-t border-slate-200/70 shadow-[0_-8px_16px_-12px_rgba(15,23,42,0.25)]">
-              {fromExercise && (
-                // 展开对比之前「See the full comparison」是主按钮，这里是次要的；展开以后它才是主按钮
-                <Button
-                  onClick={() => {
-                    if (confirmLeave()) router.push(afterWordRoute(session));
-                  }}
-                  className={showAnswer ? 'w-full h-12 rounded-2xl border-none text-white font-bold text-base bg-gradient-to-r from-indigo-600 to-violet-600 hover:from-indigo-500 hover:to-violet-500 active:scale-[0.99] shadow-md shadow-indigo-500/20 transition-all duration-200' : 'w-full h-12 rounded-2xl bg-white/80 hover:bg-white border border-slate-200 text-indigo-700 font-semibold text-base shadow-none'}
-                >
-                  {session.reviewMode ? 'Done · continue reviewing' : 'Done · see my progress'} <ArrowRight size={16} className="ml-1.5" />
-                </Button>
-              )}
-              <div className="flex gap-3">
-                <Button
-                  variant="ghost"
-                  className="flex-1 h-11 rounded-2xl text-slate-700 bg-white/80 hover:bg-white border border-slate-200/70 disabled:opacity-40 transition-all"
-                  onClick={handlePrevious}
-                  disabled={currentIndex === 0 || leaving}
-                >
-                  <ArrowLeft size={16} className="mr-1.5" /> Previous pair
-                </Button>
-                <Button
-                  variant="ghost"
-                  className="flex-1 h-11 rounded-2xl text-slate-700 bg-white/80 hover:bg-white border border-slate-200/70 disabled:opacity-40 transition-all"
-                  onClick={handleNext}
-                  disabled={currentIndex === pairs.length - 1 || leaving}
-                >
-                  Next pair <ArrowRight size={16} className="ml-1.5" />
-                </Button>
-              </div>
-            </div>
-          )}
-        </div>
-      </div>
-    </div>
+        <p className="text-center text-[15px] desk:text-base text-ios-secondary" aria-label={`Difficulty ${currentPair.difficulty_level}`}>
+          Difficulty {'★'.repeat(currentPair.difficulty_level)}
+        </p>
+      </main>
+    </Screen>
   );
 }

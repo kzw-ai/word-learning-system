@@ -1,6 +1,6 @@
 import React, { useState, useRef, useEffect, useCallback } from 'react';
-import { Volume2, VolumeX, Loader2 } from 'lucide-react';
-import { Button } from '@/components/ui/button';
+import { AlertCircle, Loader2, Square } from 'lucide-react';
+import { SpeakerIcon } from '@/components/app/icons';
 
 interface AudioPlayerProps {
   text: string;
@@ -8,7 +8,8 @@ interface AudioPlayerProps {
   language?: string;
   autoPlay?: boolean;
   showButton?: boolean;
-  buttonSize?: 'sm' | 'md' | 'lg';
+  /** plain：行尾的小喇叭，36px 点按区；circle：单词大字旁边的浅蓝圆钮，48px */
+  variant?: 'plain' | 'circle';
   onPlay?: () => void;
   onEnd?: () => void;
   onError?: (error: Error) => void;
@@ -30,7 +31,7 @@ export default function AudioPlayer({
   language = 'zh-CN',
   autoPlay = false,
   showButton = true,
-  buttonSize = 'md',
+  variant = 'plain',
   onPlay,
   onEnd,
   onError,
@@ -237,6 +238,7 @@ export default function AudioPlayer({
   };
 
   const handlePlay = async () => {
+    if (isLoading) return;
     if (isPlaying) {
       stopSelf();
       return;
@@ -268,31 +270,31 @@ export default function AudioPlayer({
     return null;
   }
 
-  const iconSize = buttonSize === 'sm' ? 16 : buttonSize === 'lg' ? 24 : 20;
+  const circle = variant === 'circle';
+  const label = isPlaying ? 'Stop' : 'Play audio';
 
   return (
-    <Button
-      variant="ghost"
-      size={buttonSize === 'sm' ? 'sm' : 'default'}
+    <button
+      type="button"
       onClick={handlePlay}
-      disabled={isLoading}
-      // 小号也保证 36px 高，手指点得准
-      className={`
-        ${buttonSize === 'sm' ? 'h-9 min-w-9 px-2' : ''}
-        ${isPlaying ? 'text-blue-500' : hasError ? 'text-red-500' : 'text-gray-500'}
-        hover:text-blue-600
-        ${isLoading ? 'opacity-50' : ''}
-      `}
-      title={isPlaying ? 'Stop' : 'Play audio'}
+      // 加载时不用 disabled：按钮一禁用焦点就掉了，接着按回车（想停下）会变成点页面的主按钮、跳到下一题
+      aria-disabled={isLoading || undefined}
+      aria-busy={isLoading || undefined}
+      className={`shrink-0 inline-flex items-center justify-center rounded-full transition-colors focus:outline-none focus-visible:ring-2 focus-visible:ring-ios-tint ${circle
+        ? 'w-12 h-12 bg-ios-tint-bg hover:bg-ios-fill' : 'w-9 h-9 desk:w-10 desk:h-10 hover:bg-ios-tint-bg'} ${hasError ? 'text-ios-red' : 'text-ios-tint'}`}
+      title={label}
+      aria-label={label}
     >
       {isLoading ? (
-        <Loader2 size={iconSize} className="animate-spin" />
+        <Loader2 size={circle ? 22 : 20} className="animate-spin" aria-hidden="true" />
+      ) : isPlaying ? (
+        <Square size={circle ? 18 : 16} fill="currentColor" aria-hidden="true" />
       ) : hasError ? (
-        <VolumeX size={iconSize} />
+        <AlertCircle size={circle ? 22 : 20} aria-hidden="true" />
       ) : (
-        <Volume2 size={iconSize} />
+        <SpeakerIcon size={circle ? 26 : 22} />
       )}
-    </Button>
+    </button>
   );
 }
 
@@ -300,7 +302,7 @@ export default function AudioPlayer({
  * 简化版音频播放按钮
  */
 export function QuickAudioButton({ text, audioUrl }: { text: string; audioUrl?: string }) {
-  return <AudioPlayer text={text} audioUrl={audioUrl} buttonSize="sm" />;
+  return <AudioPlayer text={text} audioUrl={audioUrl} />;
 }
 
 /**

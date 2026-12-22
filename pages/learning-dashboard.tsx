@@ -1,17 +1,30 @@
 import React, { useState, useEffect, useRef } from 'react';
 import { useRouter } from 'next/router';
-import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
-import { Button } from "@/components/ui/button";
-import { Progress } from "@/components/ui/progress";
-import { authenticatedFetch, sendRecommendationFeedback } from "@/src/lib/authClient";
+import { BarChart2, BookText, Calendar, History, Loader2 } from 'lucide-react';
+import NavBar, { NavButton } from '@/components/app/NavBar';
+import { PrimaryButton, SecondaryButton } from '@/components/app/PillButton';
+import Screen from '@/components/app/Screen';
+import WordTile from '@/components/app/WordTile';
+import { Card, ListRow, MessageCard, Section } from '@/components/app/Section';
+import { DoneIcon, NoticeLine } from '@/components/app/icons';
+import { authenticatedFetch, sendRecommendationFeedback } from '@/src/lib/authClient';
 import { useLearningContext } from '@/src/context/LearningContext';
 import { todayReviewKey, useLearningSession, useNotStudyingPage } from '@/src/context/LearningSessionContext';
 import { shownDay, useForegroundRefresh, type FetchState } from '@/src/hooks/useForegroundRefresh';
 import { formatReviewTime } from '@/src/lib/reviewTime';
-import { 
-  TrendingUp, BookOpen, 
-  Clock, Target, Award, ChevronRight 
-} from 'lucide-react';
+
+/** 总进度的一行：名字、数字、深色进度条（颜色只表示对错和成就）。有一点进度就至少露出一小段：1 / 600 按比例不到 1px，看着像没学过 */
+const ProgressRow = ({ label, value, ratio }: { label: string; value: React.ReactNode; ratio: number }) => (
+  <div className="flex flex-col gap-2">
+    <div className="flex justify-between items-baseline gap-3">
+      <span className="text-base desk:text-lg text-ios-label">{label}</span>
+      <span className="text-[17px] desk:text-lg font-semibold tabular-nums text-ios-label whitespace-nowrap">{value}</span>
+    </div>
+    <div className="h-1.5 desk:h-2 rounded-full bg-ios-fill overflow-hidden" aria-hidden="true">
+      <div className="h-full rounded-full bg-ios-label" style={{ width: `${Math.min(100, ratio * 100)}%`, minWidth: ratio > 0 ? 6 : 0 }} />
+    </div>
+  </div>
+);
 
 interface Recommendation {
   type: string;
@@ -218,7 +231,7 @@ const LearningDashboardBody = () => {
     const labels: Record<string, string> = {
       character: 'Characters',
       word: 'Word',
-      collocation: 'Collocations',
+      collocation: 'Phrases',
       sentence: 'Sentences',
       exercise: 'Practice',
       urgent_review: 'Urgent review',
@@ -239,245 +252,129 @@ const LearningDashboardBody = () => {
     return labels[type] || type;
   };
 
-  const formatTime = (seconds: number) => {
-    const minutes = Math.floor(seconds / 60);
-    return `about ${minutes} min`;
-  };
-
   const overall = dashboardData?.overallProgress;
   const hskLevel = overall?.hskLevel ?? 4;
   const levelProgress = overall?.levels?.[String(hskLevel)];
   const levelWords = levelProgress?.words ?? overall?.totalWords ?? 0;
   const levelStudied = levelProgress?.studied ?? overall?.studiedWords ?? 0;
 
+  const mastery = overall?.averageMastery ?? 0;
+  const due = dashboardData?.dueReviews ?? 0;
+  const today = dashboardData?.todayStats;
+  const nextReview = recommendation?.next_review_at ? formatReviewTime(recommendation.next_review_at) : null;
+
   return (
-    <div className="flex items-center justify-center min-h-[100dvh] bg-gray-50">
-      <div className="w-full max-w-[430px] h-[100dvh] overflow-hidden modern-gradient-bg relative">
-        <div className="h-full pt-[calc(env(safe-area-inset-top)+1rem)] pb-4 flex flex-col relative z-20">
-          {/* Header */}
-          <div className="px-5 mb-4 shrink-0">
-            <h1 className="text-2xl font-extrabold text-slate-900 tracking-tight flex items-center">
-              <TrendingUp className="mr-2 text-indigo-500" size={24} />
-              Dashboard
-            </h1>
-          </div>
+    <Screen nav={<NavBar title="Dashboard" left={<NavButton direction="back" onClick={() => router.push('/')}>Home</NavButton>} />}>
+      <main className="flex flex-col gap-6 desk:gap-8 laptop:gap-6 pb-[env(safe-area-inset-bottom)] desk:pb-10">
+        {loading && !recommendation && (
+          <Card className="py-10 flex flex-col items-center gap-3">
+            <Loader2 size={28} className="animate-spin text-ios-secondary" aria-hidden="true" />
+            <p className="text-[15px] desk:text-[17px] text-ios-secondary" role="status">Loading your progress…</p>
+          </Card>
+        )}
 
-          {/* Main Content */}
-          <div className="flex-1 overflow-y-auto px-5 pb-4 space-y-4 custom-scrollbar scroll-fade">
-            {loading && !recommendation && (
-              <div className="glass-card mb-4 rounded-3xl p-8 text-center shadow-lg border border-white/40">
-                <div className="animate-spin rounded-full h-10 w-10 border-b-2 border-indigo-600 mx-auto mb-3"></div>
-                <p className="text-base text-gray-500 font-medium tracking-wide">Loading your progress…</p>
-              </div>
-            )}
+        {error && !recommendation && (
+          <Card className="p-5 desk:p-6 flex flex-col items-center gap-4">
+            <NoticeLine role="alert">{error}</NoticeLine>
+            <SecondaryButton onCard className="max-w-xs" onClick={reloadAll}>Try again</SecondaryButton>
+          </Card>
+        )}
 
-            {error && !recommendation && (
-              <div className="glass-card mb-4 rounded-3xl p-5 bg-rose-50/50 border border-rose-200/60 shadow-lg">
-                <p className="text-base text-rose-700 font-medium text-center" role="alert">{error}</p>
-                <button
-                  type="button"
-                  onClick={reloadAll}
-                  className="mt-4 w-full h-11 rounded-xl bg-white border border-slate-200 shadow-sm text-indigo-700 text-base font-semibold hover:bg-indigo-50"
-                >
-                  Reload
-                </button>
-              </div>
-            )}
+        {/* 暂时没有任务：不显示开始按钮。学完是成就，暖橙色图标 */}
+        {recommendation && !recommendation.word_id && (nextReview === 'now' ? (
+          // 新词学完了，但有词已经到期：不能说「全部完成」（同自评页）
+          <MessageCard title="No new words left">Check today’s review for words that are due.</MessageCard>
+        ) : (
+          <MessageCard icon={<DoneIcon />} title="You’re all caught up">
+            {nextReview ? `Your next review is ${nextReview}.` : 'There are no new words to learn right now.'}
+          </MessageCard>
+        ))}
 
-            {/* 暂时没有任务：不显示开始按钮 */}
-            {recommendation && !recommendation.word_id && (
-              <div className="glass-card mb-4 rounded-[28px] p-5 shadow-xl border border-white/60 space-y-2">
-                <h2 className="text-lg font-bold text-gray-800">You’re all caught up</h2>
-                <p className="text-base text-gray-600 font-medium">
-                  {recommendation.next_review_at
-                    ? `Your next review is ${formatReviewTime(recommendation.next_review_at)}.`
-                    : 'There are no new words to learn right now.'}
-                </p>
-              </div>
-            )}
-
-            {/* 智能推荐卡片 */}
-            {recommendation?.word_id && (
-              <div className="glass-panel rounded-3xl p-5 short:p-4">
-                {/* 一张卡说清三件事：学什么（右边的词）、为什么（左边的类型和理由）、从哪开始要多久（下面一行） */}
-                <div className="flex items-start justify-between gap-4 mb-3">
-                  <div className="min-w-0">
-                    <span className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full text-sm font-semibold bg-indigo-50 text-indigo-700 mb-2">
-                      <Target size={14} aria-hidden="true" />
-                      {getTypeLabel(recommendation.type)}
-                    </span>
-                    <p className="text-sm text-slate-600 font-medium leading-snug">{recommendation.reason}</p>
-                  </div>
-                  <div className="px-4 py-2.5 rounded-2xl bg-indigo-50 border border-indigo-100 shrink-0">
-                    <span className="text-3xl font-extrabold text-slate-900 leading-none">{recommendation.word}</span>
-                  </div>
-                </div>
-
-                <div className="flex items-center gap-3 py-2.5 px-3.5 rounded-xl bg-slate-50 border border-slate-200/60 text-sm text-slate-700 mb-4 short:mb-3">
-                  <span className="flex items-center font-semibold">
-                    <BookOpen size={15} className="mr-1.5 text-indigo-600" aria-hidden="true" />
+        {/* 推荐的下一个词：学什么、为什么、从哪开始要多久，和这一屏唯一的主按钮 */}
+        {recommendation?.word_id && (
+          <Section title="Up next" icon={BookText}>
+            <Card className="p-4 desk:px-5 desk:py-6 laptop:py-5 flex flex-col gap-4 desk:gap-5">
+              <div className="flex items-center gap-4 desk:gap-5">
+                <WordTile word={recommendation.word ?? ''} data-recommended-word="" />
+                <div className="flex-1 min-w-0 flex flex-col gap-0.5 text-[15px] desk:text-[17px] leading-snug text-ios-secondary">
+                  <p className="text-[17px] desk:text-xl font-semibold text-ios-label">{getTypeLabel(recommendation.type)}</p>
+                  {recommendation.reason && <p>{recommendation.reason}</p>}
+                  <p>
                     {/* 新词先做 VKS 自评，从哪一步学由自评决定 */}
                     {recommendation.type === 'new_learning'
-                      ? 'Self-check'
-                      : getModuleLabel(recommendation.recommended_module || recommendation.type)}
-                  </span>
-                  <span className="text-slate-300" aria-hidden="true">|</span>
-                  <span className="flex items-center font-medium">
-                    <Clock size={15} className="mr-1.5 text-indigo-600" aria-hidden="true" />
-                    {formatTime(recommendation.estimated_time)}
-                  </span>
-                </div>
-
-                <Button
-                  onClick={startRecommendedLearning}
-                  className="w-full h-12 rounded-2xl bg-gradient-to-r from-indigo-600 to-violet-600 hover:from-indigo-500 hover:to-violet-500 active:scale-[0.99] text-white text-base font-bold tracking-wide shadow-md shadow-indigo-500/20 border-none transition-all duration-200"
-                >
-                  Start now
-                  <ChevronRight size={18} className="ml-1" aria-hidden="true" />
-                </Button>
-              </div>
-            )}
-
-            {/* 推荐取到了、只有统计没取到：说一声，能重试（两样都没取到时上面已经有 Reload） */}
-            {statsFailed && !dashboardData && !error && !loading && (
-              <div className="glass-panel rounded-3xl p-5 short:p-4 flex items-center justify-between gap-3">
-                <p className="text-sm text-slate-600">Couldn’t load your progress.</p>
-                <button
-                  type="button"
-                  onClick={() => void fetchDashboardData()}
-                  className="h-9 px-4 shrink-0 rounded-xl bg-indigo-50 border border-indigo-100 text-indigo-700 text-sm font-semibold hover:bg-indigo-100"
-                >
-                  Try again
-                </button>
-              </div>
-            )}
-
-            {/* 今日统计 */}
-            {dashboardData && (
-              <div className="glass-panel rounded-3xl p-5 short:p-4">
-                <div className="flex items-center mb-4">
-                  <Award className="mr-2 text-indigo-500" size={20} />
-                  <h3 className="text-lg font-bold text-slate-900">Today</h3>
-                </div>
-                <div className="grid grid-cols-2 gap-3">
-                  <div className="text-center p-3 bg-slate-50 rounded-2xl border border-slate-200/60">
-                    <div className="text-2xl short:text-xl font-extrabold text-slate-900 tabular-nums">
-                      {dashboardData.todayStats.wordsReviewed}
-                    </div>
-                    <div className="text-sm text-slate-600 mt-0.5 font-medium">Words studied</div>
-                  </div>
-                  <div className="text-center p-3 bg-slate-50 rounded-2xl border border-slate-200/60">
-                    <div className="text-2xl short:text-xl font-extrabold text-slate-900 tabular-nums">
-                      {dashboardData.todayStats.exercisesCompleted}
-                    </div>
-                    <div className="text-sm text-slate-600 mt-0.5 font-medium">Exercises</div>
-                  </div>
-                  <div className="text-center p-3 bg-slate-50 rounded-2xl border border-slate-200/60">
-                    <div className="text-2xl short:text-xl font-extrabold text-slate-900 tabular-nums">
-                      {dashboardData.todayStats.studyTimeMinutes}
-                    </div>
-                    <div className="text-sm text-slate-600 mt-0.5 font-medium">Minutes</div>
-                  </div>
-                  <div className="text-center p-3 bg-slate-50 rounded-2xl border border-slate-200/60">
-                    <div className="text-2xl short:text-xl font-extrabold text-slate-900 tabular-nums">
-                      {(dashboardData.todayStats.averageAccuracy * 100).toFixed(0)}%
-                    </div>
-                    <div className="text-sm text-slate-600 mt-0.5 font-medium">Accuracy</div>
-                  </div>
+                      ? 'Starts with a self\u2011check'
+                      : `Starts at ${getModuleLabel(recommendation.recommended_module || recommendation.type)}`}
+                    {`, about\u00a0${Math.max(1, Math.floor(recommendation.estimated_time / 60))}\u00a0min`}
+                  </p>
                 </div>
               </div>
-            )}
+              <PrimaryButton onClick={startRecommendedLearning}>Start now</PrimaryButton>
+            </Card>
+          </Section>
+        )}
 
-            {/* 整体进度 */}
-            {dashboardData && (
-              <div className="glass-panel rounded-3xl p-5 short:p-4">
-                <div className="flex items-center mb-4">
-                  <TrendingUp className="mr-2 text-indigo-500" size={20} />
-                  <h3 className="text-lg font-bold text-slate-900">Overall</h3>
-                </div>
-                <div className="space-y-4">
-                  <div>
-                    {/* 按所选等级（三级或四级）的词算，和首页一致；旧接口没有这些字段时退回全部词 */}
-                    <div className="flex justify-between items-end mb-2">
-                      <span className="text-base text-slate-600 font-medium">HSK {hskLevel} words learned</span>
-                      <span className="text-lg font-bold text-gray-800">
-                        {levelStudied} <span className="text-sm text-slate-500 font-normal">/ {levelWords}</span>
-                      </span>
-                    </div>
-                    <Progress 
-                      value={levelWords ? (levelStudied / levelWords) * 100 : 0} 
-                      className="h-2 bg-slate-200 [&>div]:bg-gradient-to-r [&>div]:from-blue-400 [&>div]:to-indigo-500"
-                    />
-                  </div>
-                  
-                  <div>
-                    <div className="flex justify-between items-end mb-2">
-                      <span className="text-base text-slate-600 font-medium">Average mastery</span>
-                      <span className="text-lg font-bold text-emerald-700">
-                        {(dashboardData.overallProgress.averageMastery * 100).toFixed(1)}%
-                      </span>
-                    </div>
-                    <Progress 
-                      value={dashboardData.overallProgress.averageMastery * 100} 
-                      className="h-2 bg-slate-200 [&>div]:bg-gradient-to-r [&>div]:from-emerald-400 [&>div]:to-teal-500"
-                    />
-                  </div>
-                </div>
-              </div>
-            )}
+        {/* 推荐取到了、只有统计没取到：说一声，能重试（两样都没取到时上面已经有 Try again） */}
+        {statsFailed && !dashboardData && !error && !loading && (
+          <Card className="p-5 desk:p-6 flex flex-col items-center gap-4">
+            <NoticeLine role="alert">Couldn’t load your progress.</NoticeLine>
+            <SecondaryButton onCard className="max-w-xs" onClick={() => void fetchDashboardData()}>Try again</SecondaryButton>
+          </Card>
+        )}
 
-            {/* 快捷操作 */}
-            <div className="grid grid-cols-2 gap-4 mb-4">
-              <button
-                onClick={() => {
-                  // 推荐显示着却去了别处：记为没有采纳
-                  sendRecommendationFeedback(userId, recommendation?.recommendationId, false, 'today-review');
-                  router.push('/today-review');
-                }}
-                className="glass-card flex flex-col items-center justify-center p-4 rounded-3xl text-slate-800 hover:text-indigo-700 relative overflow-hidden transition-all duration-300"
-              >
-                <div className="bg-indigo-50 text-indigo-500 p-3 rounded-2xl mb-3">
-                  <Clock size={24} />
+        {today && (
+          <Section title="Today" icon={Calendar}>
+            <Card className="p-4 desk:px-5 desk:py-6 laptop:py-5 grid grid-cols-2 desk:grid-cols-4 gap-y-4">
+              {[
+                { value: String(today.wordsReviewed), label: 'Words studied' },
+                { value: String(today.exercisesCompleted), label: 'Exercises' },
+                { value: String(today.studyTimeMinutes), label: 'Minutes' },
+                { value: `${(today.averageAccuracy * 100).toFixed(0)}%`, label: 'Accuracy' },
+              ].map(stat => (
+                <div key={stat.label} className="flex flex-col gap-0.5" data-stat={stat.label}>
+                  <span className="text-[28px] desk:text-[32px] leading-tight font-bold tabular-nums text-ios-label">{stat.value}</span>
+                  <span className="text-[15px] desk:text-base text-ios-secondary">{stat.label}</span>
                 </div>
-                <span className="text-base font-bold">Today’s review</span>
-                {dashboardData && dashboardData.dueReviews > 0 && (
-                  <span className="absolute top-2.5 right-2.5 flex h-6 min-w-6 px-1.5 shrink-0 items-center justify-center rounded-full bg-rose-600 text-sm font-bold text-white shadow-sm ring-2 ring-white tabular-nums">
-                    {dashboardData.dueReviews > 99 ? '99+' : dashboardData.dueReviews}
-                  </span>
-                )}
-              </button>
-              <button
-                onClick={() => {
-                  sendRecommendationFeedback(userId, recommendation?.recommendationId, false, 'word-learning-entrance');
-                  router.push('/word-learning-entrance');
-                }}
-                className="glass-card flex flex-col items-center justify-center p-4 rounded-3xl text-slate-800 hover:text-indigo-700 transition-all duration-300"
-              >
-                <div className="bg-purple-50 text-purple-500 p-3 rounded-2xl mb-3">
-                  <BookOpen size={24} />
-                </div>
-                <span className="text-base font-bold">Start learning</span>
-              </button>
-            </div>
-          </div>
+              ))}
+            </Card>
+          </Section>
+        )}
 
-          {/* Bottom Actions */}
-          <div className="px-5 pb-[calc(env(safe-area-inset-bottom)+0.5rem)] shrink-0 pt-3">
-            <Button
-              variant="ghost"
-              onClick={() => router.push('/')}
-              className="w-full h-11 rounded-xl text-slate-600 hover:text-indigo-700 hover:bg-white/60 text-sm font-semibold transition-colors"
-            >
-              Back to home
-            </Button>
-          </div>
-        </div>
+        {/* 按所选等级（三级或四级）的词算，和首页一致；旧接口没有这些字段时退回全部词 */}
+        {overall && (
+          <Section title="Overall" icon={BarChart2}>
+            <Card className="p-4 desk:px-5 desk:py-6 laptop:py-5 flex flex-col gap-4 desk:gap-5">
+              <ProgressRow
+                label={`HSK ${hskLevel} words learned`}
+                value={<>{levelStudied}<span className="text-[15px] desk:text-base font-normal text-ios-secondary"> / {levelWords}</span></>}
+                ratio={levelWords ? levelStudied / levelWords : 0}
+              />
+              <ProgressRow label="Average mastery" value={`${(mastery * 100).toFixed(1)}%`} ratio={mastery} />
+            </Card>
+          </Section>
+        )}
 
-        {/* Decorative blurs */}
-        <div className="absolute top-1/3 -right-12 w-48 h-48 bg-indigo-300 rounded-full mix-blend-multiply filter blur-3xl opacity-20 pointer-events-none z-10"></div>
-        <div className="absolute bottom-1/3 -left-12 w-48 h-48 bg-purple-300 rounded-full mix-blend-multiply filter blur-3xl opacity-20 pointer-events-none z-10"></div>
-      </div>
-    </div>
+        <Card>
+          <ListRow
+            icon={History}
+            label="Today’s review"
+            detail={due > 0 ? `${due > 99 ? '99+' : due} due` : undefined}
+            onClick={() => {
+              // 推荐显示着却去了别处：记为没有采纳
+              sendRecommendationFeedback(userId, recommendation?.recommendationId, false, 'today-review');
+              router.push('/today-review');
+            }}
+          />
+          <ListRow
+            icon={BookText}
+            label="Learn a new word"
+            onClick={() => {
+              sendRecommendationFeedback(userId, recommendation?.recommendationId, false, 'word-learning-entrance');
+              router.push('/word-learning-entrance');
+            }}
+          />
+        </Card>
+      </main>
+    </Screen>
   );
 };
 

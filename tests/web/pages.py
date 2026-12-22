@@ -100,12 +100,12 @@ def t_home_next_day(browser):
     answers = due(page, [])
     stats(page)
     page.goto(BASE + '/')
-    ok('home: nothing due today', wait_until(page, lambda: text(page, 'All reviews done')))
+    ok('home: nothing due today', wait_until(page, lambda: text(page, 'All done')))
     answers['now'] = {'success': True, 'data': [review(1, '发生'), review(6, '发现')]}
     before = answers['count']
     page.clock.fast_forward(DAY)
     ok('home: left open overnight, the due list is fetched again by itself',
-       wait_until(page, lambda: text(page, '2 words to review')) and answers['count'] == before + 1)
+       wait_until(page, lambda: text(page, '2 due')) and answers['count'] == before + 1)
     ctx.close()
 
 
@@ -114,7 +114,7 @@ def t_home_start_after_midnight(browser):
     answers = due(page, [])
     stats(page)
     page.goto(BASE + '/')
-    wait_until(page, lambda: text(page, 'All reviews done'))
+    wait_until(page, lambda: text(page, 'All done'))
     tomorrow = page.evaluate('Date.now()') + 24 * 3600 * 1000
     answers['now'] = {'success': True, 'data': [review(6, '发现')]}
     page.clock.set_system_time(tomorrow)
@@ -130,7 +130,7 @@ def t_home_away(browser):
     answers = due(page, [])
     stats(page)
     page.goto(BASE + '/')
-    wait_until(page, lambda: text(page, 'All reviews done'))
+    wait_until(page, lambda: text(page, 'All done'))
     before = answers['count']
     page.evaluate(HIDE)
     page.clock.fast_forward(20 * 1000)
@@ -142,7 +142,7 @@ def t_home_away(browser):
     page.clock.fast_forward(5 * 60 * 1000)
     page.evaluate(SHOW)
     ok('home: back after five minutes, the due list is fetched again',
-       wait_until(page, lambda: text(page, '1 word to review')) and answers['count'] == before + 1)
+       wait_until(page, lambda: text(page, '1 due')) and answers['count'] == before + 1)
     # 重取失败：下次回来（哪怕只离开一会儿）接着取
     answers['now'] = 503
     page.evaluate(HIDE)
@@ -153,7 +153,7 @@ def t_home_away(browser):
     page.evaluate(HIDE)
     page.clock.fast_forward(5 * 1000)
     page.evaluate(SHOW)
-    ok('home: coming back tries again', wait_until(page, lambda: text(page, 'All reviews done')))
+    ok('home: coming back tries again', wait_until(page, lambda: text(page, 'All done')))
     ctx.close()
 
 
@@ -165,7 +165,7 @@ def t_home_reload_is_not_a_new_learner(browser):
     answers = due(page, [review(1, '发生')])
     stats(page)['now'] = 503
     page.goto(BASE + '/')
-    wait_until(page, lambda: text(page, '1 word to review'))
+    wait_until(page, lambda: text(page, '1 due'))
     held = []
     page.unroute('**/api/review/user/*/due*')
     page.route('**/api/review/user/*/due*', lambda route: held.append(route))
@@ -173,10 +173,10 @@ def t_home_reload_is_not_a_new_learner(browser):
     wait_until(page, lambda: bool(held))
     page.wait_for_timeout(500)
     ok('home: no intro pops up while the due list is fetched again',
-       bool(held) and page.get_by_role('button', name='Skip').count() == 0 and not text(page, 'All reviews done')
+       bool(held) and page.get_by_role('button', name='Skip').count() == 0 and not text(page, 'All done')
        and text(page, 'Welcome back'))
     held[0].fulfill(**OK, body=json.dumps(answers['now']))
-    ok('home: the due list comes back', wait_until(page, lambda: text(page, '1 word to review')))
+    ok('home: the due list comes back', wait_until(page, lambda: text(page, '1 due')))
     ctx.close()
 
 
@@ -190,9 +190,9 @@ def t_home_answer_from_yesterday(browser):
     wait_until(page, lambda: len(held) == 1)
     page.clock.set_system_time(page.evaluate('Date.now()') + 24 * 3600 * 1000)
     held[0].fulfill(**OK, body=json.dumps({'success': True, 'data': []}))
-    ok('home: an answer asked for before midnight is not used; asked again', wait_until(page, lambda: len(held) == 2) and not text(page, 'All reviews done'))
+    ok('home: an answer asked for before midnight is not used; asked again', wait_until(page, lambda: len(held) == 2) and not text(page, 'All done'))
     held[1].fulfill(**OK, body=json.dumps({'success': True, 'data': [review(6, '发现')]}))
-    ok('home: then today\'s list shows', wait_until(page, lambda: text(page, '1 word to review')))
+    ok('home: then today\'s list shows', wait_until(page, lambda: text(page, '1 due')))
     ctx.close()
 
 
@@ -201,7 +201,7 @@ def t_home_progress_overnight(browser):
     due(page, [])
     numbers = stats(page, studied=3)
     page.goto(BASE + '/')
-    wait_until(page, lambda: text(page, 'HSK 4 words'))
+    wait_until(page, lambda: text(page, '3 / 600'))
     before = numbers['count']
     numbers['now'] = 503
     page.clock.fast_forward(DAY)
@@ -210,7 +210,7 @@ def t_home_progress_overnight(browser):
         page.clock.fast_forward(2 * 60 * 1000)
         page.wait_for_timeout(200)
     ok('home: progress that cannot be refreshed overnight stays, without trying every minute',
-       numbers['count'] == before + 1 and text(page, 'HSK 4 words'))
+       numbers['count'] == before + 1 and text(page, '3 / 600'))
     numbers['now'] = stats_body(studied=4)
     page.evaluate(HIDE)
     page.clock.fast_forward(5000)
@@ -281,12 +281,12 @@ def t_review_quiet(browser):
     ok('review: fetched again quietly; the new-word button waits for it', bool(held) and button.is_visible() and button.is_disabled())
     held[0].fulfill(status=503, content_type='application/json', body='{"success": false, "error": "The service is unavailable"}')
     ok('review: an empty list that could not be refreshed is not called "all done"',
-       wait_until(page, lambda: page.get_by_role('button', name='Reload').count() > 0) and not text(page, 'All reviews done'))
+       wait_until(page, lambda: page.get_by_role('button', name='Try again').count() > 0) and not text(page, 'All reviews done'))
     page.unroute('**/api/review/user/*/due*')
     answers['now'] = {'success': True, 'data': [review(6, '发现')]}
     due(page, [review(6, '发现')])
-    page.get_by_role('button', name='Reload').click()
-    ok('review: Reload shows the list', wait_until(page, lambda: text(page, '发现')))
+    page.get_by_role('button', name='Try again').click()
+    ok('review: Try again shows the list', wait_until(page, lambda: text(page, '发现')))
     ctx.close()
 
 
@@ -335,22 +335,22 @@ def t_dashboard_overnight(browser):
     numbers = stats(page, reviewed=5)
     rec = serve(page, '**/api/adaptive/recommendation/*', {'now': recommendation(1, '发生')})
     page.goto(BASE + '/learning-dashboard')
-    words = page.locator('div.text-center', has_text='Words studied').last
+    words = page.locator('[data-stat="Words studied"]')
     ok('dashboard: today\'s numbers', wait_until(page, lambda: words.count() > 0 and '5' in words.inner_text()))
     before = (numbers['count'], rec['count'])
     numbers['now'] = 503
     rec['now'] = 503
     page.clock.fast_forward(DAY)
     ok('dashboard: overnight, yesterday\'s numbers and suggestion are gone when today\'s cannot be loaded',
-       wait_until(page, lambda: page.get_by_role('button', name='Reload').count() > 0)
+       wait_until(page, lambda: page.get_by_role('button', name='Try again').count() > 0)
        and not text(page, 'Words studied') and not text(page, 'Start now'))
     page.clock.fast_forward(10 * 60 * 1000)
     page.wait_for_timeout(500)
     ok('dashboard: a failure is not retried over and over', (numbers['count'], rec['count']) == (before[0] + 1, before[1] + 1))
     numbers['now'] = stats_body(reviewed=0)
     rec['now'] = recommendation(6, '发现')
-    page.get_by_role('button', name='Reload').click()
-    ok('dashboard: Reload loads both', wait_until(page, lambda: text(page, '发现') and text(page, 'Words studied')))
+    page.get_by_role('button', name='Try again').click()
+    ok('dashboard: Try again loads both', wait_until(page, lambda: text(page, '发现') and text(page, 'Words studied')))
     ctx.close()
 
 
@@ -427,7 +427,7 @@ def quiz(browser):
     ctx, page, _ = ready(browser, clock=False)
     page.lists = pairs(page)
     page.goto(BASE + '/confusable-words')
-    page.get_by_text(re.compile(r'Pair 1 of \d+')).wait_for(timeout=15000)
+    page.get_by_text('1 of 3').wait_for(timeout=15000)
     page.get_by_role('button', name='Next pair').click()
     page.get_by_role('button', name='See the full comparison').click()
     page.get_by_text('Check yourself').wait_for()
@@ -435,7 +435,7 @@ def quiz(browser):
 
 
 def pick(page, index=0):
-    page.locator('.glass-panel', has_text='Check yourself').locator('.grid.grid-cols-2').nth(index).locator('button').first.click()
+    page.locator('[data-quiz-question]').nth(index).locator('button').first.click()
 
 
 class Dialogs:
@@ -461,7 +461,7 @@ def t_quiz_unsaved_leave(browser):
     page.get_by_role('button', name='Next pair').click()
     page.wait_for_timeout(300)
     ok('quiz: switching pairs while an answer is being saved asks first; staying keeps the pair',
-       len(dialogs.seen) == 1 and text(page, 'Pair 2 of') and text(page, 'Check yourself'))
+       len(dialogs.seen) == 1 and text(page, '2 of 3') and text(page, 'Check yourself'))
     page.get_by_role('button', name='Back', exact=True).click()
     page.wait_for_timeout(500)
     ok('quiz: so does Back; staying keeps the page', len(dialogs.seen) == 2 and page.url.endswith('/confusable-words'))
@@ -508,7 +508,7 @@ def t_quiz_updated_question(browser):
     page.get_by_text('This question was updated.').wait_for()
     page.get_by_role('button', name='Reload').click()
     ok('quiz: Reload fetches the questions again and stays on this pair, comparison open',
-       wait_until(page, lambda: page.lists['count'] == before + 1 and text(page, 'Pair 2 of') and text(page, 'Check yourself'))
+       wait_until(page, lambda: page.lists['count'] == before + 1 and text(page, '2 of 3') and text(page, 'Check yourself'))
        and not text(page, 'This question was updated.'))
     ctx.close()
 
@@ -520,10 +520,10 @@ def t_quiz_reload_fails(browser):
     page.get_by_text('This question was updated.').wait_for()
     good, page.lists['now'] = page.lists['now'], 503
     page.get_by_role('button', name='Reload').click()
-    page.get_by_role('button', name='Retry').wait_for()
+    page.get_by_role('button', name='Try again').wait_for()
     page.lists['now'] = good
-    page.get_by_role('button', name='Retry').click()
-    ok('quiz: when Reload fails, Retry comes back to the same pair', wait_until(page, lambda: text(page, 'Pair 2 of') and text(page, 'Check yourself')))
+    page.get_by_role('button', name='Try again').click()
+    ok('quiz: when Reload fails, Try again comes back to the same pair', wait_until(page, lambda: text(page, '2 of 3') and text(page, 'Check yourself')))
     ctx.close()
 
 
@@ -539,9 +539,10 @@ def t_quiz_locked_while_leaving(browser):
     page.goto(BASE + '/confusable-words?from=exercise')
     page.get_by_role('button', name='See the full comparison').click()
     page.get_by_text('Check yourself').wait_for()
+    page.wait_for_timeout(700)  # 展开后 600 毫秒内不收「离开」，防止连点
     page.get_by_role('button', name=re.compile('see my progress')).click()
     wait_until(page, lambda: bool(held))
-    option = page.locator('.glass-panel', has_text='Check yourself').locator('.grid.grid-cols-2 button').first
+    option = page.locator('[data-quiz-question] button').first
     locked = option.is_disabled()
     option.click(force=True)
     page.wait_for_timeout(300)
@@ -567,13 +568,14 @@ def t_quiz_locked_during_full_page_load(browser):
     page.get_by_text('Check yourself').wait_for()
     # 整页加载挂着时读不了页面：让页面自己把按钮的状态写到控制台
     page.evaluate("""() => window.next.router.events.on('routeChangeError', () => setTimeout(() => {
-        const quiz = [...document.querySelectorAll('.glass-panel')].find(e => e.textContent.includes('Check yourself'));
-        console.log('LOCK ' + quiz.querySelector('.grid button').disabled);
+        const quiz = document.querySelector('[data-quiz-question]');
+        console.log('LOCK ' + quiz.querySelector('button').disabled);
     }, 300))""")
+    page.wait_for_timeout(700)  # 同上：展开后 600 毫秒内不收「离开」
     page.get_by_role('button', name=re.compile('see my progress')).click()
     ok('quiz: still locked while a full page load is on its way', wait_until(page, lambda: bool(lines) and bool(docs)) and lines == ['LOCK true'])
     page.wait_for_timeout(16000)
-    option = page.locator('.glass-panel', has_text='Check yourself').locator('.grid.grid-cols-2 button').first
+    option = page.locator('[data-quiz-question] button').first
     ok('quiz: after 15 s the page is usable again', option.is_enabled() and page.url.endswith('from=exercise'))
     try:
         docs[0].continue_()
@@ -647,6 +649,45 @@ def t_no_word(browser):
 
 # ---------- 自评页 ----------
 
+def t_selfcheck_late_due(browser):
+    """到期列表在选好档位以后才回来：不再换成「先复习」，接着按的回车是继续"""
+    ctx, page, _ = ready(browser, clock=False)
+    held = []
+    page.route('**/api/review/user/*/due*', lambda route: held.append(route))
+    serve(page, '**/api/adaptive/recommendation/*', {'now': recommendation(1, '发生')})
+    page.goto(BASE + '/word-learning-entrance')
+    page.locator('[data-target-word]').wait_for()
+    page.wait_for_timeout(300)
+    page.keyboard.press('3')
+    wait_until(page, lambda: bool(held))
+    for route in held:
+        route.fulfill(**OK, body=json.dumps({'success': True, 'data': [review(2, '变化')]}))
+    page.wait_for_timeout(500)
+    ok('self-check: reviews arriving after a choice don’t replace the question', page.locator('[data-review-first]').count() == 0)
+    page.keyboard.press('Enter')
+    page.wait_for_url('**/collocation-learning', timeout=15000)
+    ok('self-check: Enter goes on with the choice', True)
+    ctx.close()
+
+
+def t_selfcheck_reload_after_review(browser):
+    """今天复习过的词服务器还算到期：直接打开（刷新）自评页也不再算进去"""
+    ctx, page, guest = ready(browser, clock=False)
+    due(page, [review(1, '发生')])
+    serve(page, '**/api/adaptive/recommendation/*', {'now': recommendation(6, '发现')})
+    today = page.evaluate("new Date().toLocaleDateString('sv')")
+    page.goto(BASE + '/privacy')
+    # 在现有的记录上加（它带着服务器的版本号）：整条换掉的话，页面会当成没同步过，拿服务器那份盖过去
+    wait_until(page, lambda: (local(page, guest) or {}).get('version') is not None)
+    page.evaluate("([key, extra]) => localStorage.setItem(key, JSON.stringify({ ...JSON.parse(localStorage.getItem(key)), ...extra }))",
+                  ['learningSession:' + guest, {'reviewedWordIds': [1], 'reviewDate': today}])
+    page.goto(BASE + '/word-learning-entrance')
+    page.locator('[data-target-word]').wait_for()
+    page.wait_for_timeout(600)
+    ok('self-check: words reviewed today aren’t due again after a reload', page.locator('[data-review-first]').count() == 0)
+    ctx.close()
+
+
 def t_selfcheck_new_address(browser):
     """同一个自评页换了地址里的词号：新的推荐没取到时，不能还拿旧词提交"""
     ctx, page, _ = ready(browser, clock=False)
@@ -654,7 +695,7 @@ def t_selfcheck_new_address(browser):
     due(page, [])
     page.goto(BASE + '/word-learning-entrance?wordId=1')
     page.get_by_text('I can use it in a sentence.').click()
-    go_on = page.get_by_role('button', name='CONTINUE')
+    go_on = page.get_by_role('button', name='Continue')
     ok('self-check: the word in the address is asked', wait_until(page, lambda: go_on.is_enabled()) and text(page, '发生') and rec['count'] == 0)
     page.evaluate("() => { window.next.router.push('/word-learning-entrance'); }")
     ok('self-check: the new suggestion failed: Try again, and the old word cannot be submitted',
@@ -681,7 +722,7 @@ def t_selfcheck_time_without_waiting(browser):
     retry.click()
     page.get_by_text('I can use it in a sentence.').click()
     page.wait_for_timeout(1000)
-    page.get_by_role('button', name='CONTINUE').click()
+    page.get_by_role('button', name='Continue').click()
     done = lambda: [e for e in events if e['type'] == 'vks_test_complete']
     wait_until(page, lambda: bool(done()))
     ok('self-check: the time spent waiting for a word is not counted', bool(done()) and done()[0]['data']['decisionTime'] < 60 * 1000)
@@ -705,7 +746,7 @@ def t_selfcheck_time_after_review_card(browser):
     new_word.click()
     page.get_by_text('I can use it in a sentence.').click()
     page.wait_for_timeout(500)
-    page.get_by_role('button', name='CONTINUE').click()
+    page.get_by_role('button', name='Continue').click()
     of = lambda kind: [e for e in events if e['type'] == kind]
     wait_until(page, lambda: bool(of('vks_test_complete')))
     ok('self-check: time counted from when the question shows',
@@ -723,7 +764,7 @@ def t_selfcheck_events_after_end(browser):
     page.goto(BASE + '/word-learning-entrance?wordId=1')
     page.get_by_text('I can use it in a sentence.').click()
     page.wait_for_timeout(1500)
-    page.get_by_role('button', name='CONTINUE').click()
+    page.get_by_role('button', name='Continue').click()
     page.wait_for_url('**/exercise', timeout=15000)
 
     def kinds():
