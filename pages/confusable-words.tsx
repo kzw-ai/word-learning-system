@@ -1,4 +1,4 @@
-import React, { useEffect, useRef, useState } from 'react';
+import React, { useCallback, useEffect, useRef, useState } from 'react';
 import { useRouter } from 'next/router';
 import { Button } from '@/components/ui/button';
 import { ArrowLeft, ArrowRight, BookOpen, Lightbulb, ListChecks, PenLine, Search, Star } from 'lucide-react';
@@ -9,6 +9,7 @@ import { isIdentityCurrent, useLearningContext } from '@/src/context/LearningCon
 import useTimeTracking from '@/hooks/useTimeTracking';
 import { canGoBackInApp } from '@/src/lib/inAppHistory';
 import { activeNow } from '@/src/lib/activeClock';
+import { useLeaveGuard } from '@/src/hooks/useLeaveGuard';
 
 // 辨析页的英文讲解比学习页长（150–250 个词），两次操作之间最多算 180 秒有效时长（见 utils/activeTime.ts）
 const CONTRAST_IDLE_CAP_SECONDS = 180;
@@ -55,11 +56,36 @@ const newAttemptId = () =>
     ? crypto.randomUUID()
     : `${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 12)}`;
 
+/** 这道题没存上（或题目改过）的说明，右边一个按钮就能处理：添加到主屏幕打开时没有浏览器的刷新按钮 */
+const QuizNotice = ({ text, action, onAction, disabled }: { text: string; action: string; onAction: () => void; disabled?: boolean }) => (
+  <div className="flex items-center justify-between gap-3 mt-1.5" role="alert">
+    <p className="text-sm text-amber-700">{text}</p>
+    <button
+      type="button"
+      onClick={onAction}
+      disabled={disabled}
+      className="h-9 px-3 shrink-0 rounded-lg text-sm font-semibold text-indigo-700 bg-indigo-50 hover:bg-indigo-100"
+    >
+      {action}
+    </button>
+  </div>
+);
+
+const LEAVE_UNSAVED_PROMPT = 'Some answers are still saving or haven’t been saved yet. Leave anyway? They may be lost.';
+
 /**
  * 辨析题：每题选一次，选完即把题号和所选答案交给后端判分记录（不计入论文表 4.2 的复习次数）。
  * 后端按每道题最近一次作答是否都对决定之后还要不要带出这一对；保存失败的题可以重试。
  */
-function ContrastQuiz({ pair }: { pair: ConfusablePair }) {
+function ContrastQuiz({ pair, locked, onReload, onUnsavedChange }: {
+  pair: ConfusablePair;
+  /** 正在离开这一页：不再接受作答、重试（离开的提醒已经问过了，这时新答的没有机会再提醒） */
+  locked: boolean;
+  /** 题目已经更新：重新加载这一对 */
+  onReload: () => void;
+  /** 有作答正在保存或没存上：外层离开、换一对之前据此先问一句（同练习页） */
+  onUnsavedChange: (unsaved: boolean) => void;
+}) {
   const questions = pair.questions ?? [];
   // 这组题属于哪个身份（外层按身份和词对给了 key，身份一换就重建）
   const { userId: ownerUserId } = useLearningContext();
@@ -71,15 +97,24 @@ function ContrastQuiz({ pair }: { pair: ConfusablePair }) {
   const shownAt = useRef(activeNow());
   const elapsed = useRef<Record<number, number>>({});
   const attempts = useRef<Record<number, string>>({});
-
+  // 各题保存状态的同步副本：改状态时当场告诉外层（等渲染以后再告诉的话，刚选完马上离开会漏掉提醒）
+  const savedRef = useRef<Record<number, SaveState>>({});
+  const mountedRef = useRef(true);
+  const setSaveState = (index: number, state: SaveState) => {
+    // 这组题已经卸载（换了一对、离开了）：迟到的保存结果不再报给外层，免得外层以为现在这一对有没存上的
+    if (!mountedRef.current) return;
+    savedRef.current = { ...savedRef.current, [index]: state };
+    onUnsavedChange(Object.values(savedRef.current).some(s => s === 'saving' || s === 'failed'));
+    setSaved(savedRef.current);
+  };
+  // 外层按身份和词对给了 key：换一对、换身份、重新加载都是重建这个组件，状态从头开始
   useEffect(() => {
-    setPicked({});
-    setSaved({});
-    setJudged({});
-    elapsed.current = {};
-    attempts.current = {};
-    shownAt.current = activeNow();
-  }, [pair.id]);
+    mountedRef.current = true;
+    return () => {
+      mountedRef.current = false;
+      onUnsavedChange(false);
+    };
+  }, [onUnsavedChange]);
 
   if (questions.length === 0) return null;
 
@@ -88,10 +123,10 @@ function ContrastQuiz({ pair }: { pair: ConfusablePair }) {
     // storage 事件送达才跟上（提示层盖住前还能点）；读不出登录凭证时请求头会退成访客。
     // 当场读共用存储核对，对不上就不发，请刷新
     if (!isIdentityCurrent(ownerUserId)) {
-      setSaved(prev => ({ ...prev, [index]: 'switched' }));
+      setSaveState(index, 'switched');
       return;
     }
-    setSaved(prev => ({ ...prev, [index]: 'saving' }));
+    setSaveState(index, 'saving');
     try {
       const resp = await authenticatedPost('/api/confusable/exercise/record', {
         pair_id: pair.id,
@@ -103,28 +138,28 @@ function ContrastQuiz({ pair }: { pair: ConfusablePair }) {
       });
       const result = await resp.json().catch(() => null);
       if (resp.status === 409) {
-        setSaved(prev => ({ ...prev, [index]: 'stale' }));
+        setSaveState(index, 'stale');
         return;
       }
       // 登录凭证在页面开着时失效了（过期、在别的设备上退出）：重试也一样，要刷新重新登录
       if (resp.status === 401 && result?.code === 'SESSION_EXPIRED') {
-        setSaved(prev => ({ ...prev, [index]: 'expired' }));
+        setSaveState(index, 'expired');
         return;
       }
       const locked = resp.status === 403 && result?.code === 'CONTRAST_LOCKED';
       const ok = resp.ok && result?.success;
-      setSaved(prev => ({ ...prev, [index]: locked ? 'locked' : ok ? 'saved' : 'failed' }));
+      setSaveState(index, locked ? 'locked' : ok ? 'saved' : 'failed');
       if ((ok || locked) && typeof result.is_correct === 'boolean') {
         const answer = typeof result.correct_answer === 'string' ? result.correct_answer : questions[index].correct_answer;
         setJudged(prev => ({ ...prev, [index]: { ok: result.is_correct, answer } }));
       }
     } catch {
-      setSaved(prev => ({ ...prev, [index]: 'failed' }));
+      setSaveState(index, 'failed');
     }
   };
 
   const choose = (index: number, option: string) => {
-    if (picked[index]) return;
+    if (picked[index] || locked) return;
     setPicked(prev => ({ ...prev, [index]: option }));
     // 不会是负数（前台时钟单调），仍钳一下：后端拒收负用时，拒了重试也是同一个数
     elapsed.current[index] = Math.max(0, (activeNow() - shownAt.current) / 1000);
@@ -136,7 +171,6 @@ function ContrastQuiz({ pair }: { pair: ConfusablePair }) {
   const answerOf = (i: number) => judged[i]?.answer ?? questions[i].correct_answer;
   const isRight = (i: number) => judged[i]?.ok ?? picked[i] === answerOf(i);
   const allSaved = questions.every((_, i) => saved[i] === 'saved');
-  const anyStale = questions.some((_, i) => saved[i] === 'stale');
   const anyLocked = questions.some((_, i) => saved[i] === 'locked');
   const correct = questions.filter((_, i) => isRight(i)).length;
 
@@ -159,7 +193,7 @@ function ContrastQuiz({ pair }: { pair: ConfusablePair }) {
                     <button
                       key={option}
                       type="button"
-                      disabled={!!choice}
+                      disabled={!!choice || locked}
                       onClick={() => choose(i, option)}
                       className={`h-11 rounded-xl border-2 text-lg font-bold transition-colors ${
                         state === 'right' ? 'border-emerald-500 bg-emerald-50 text-emerald-800'
@@ -181,29 +215,24 @@ function ContrastQuiz({ pair }: { pair: ConfusablePair }) {
                 <p className="text-sm mt-1 text-gray-600 leading-relaxed whitespace-pre-line">{q.explanation}</p>
               )}
               {saved[i] === 'stale' && (
-                <p className="text-sm mt-1.5 text-amber-700">This question has been updated. Please reload the page.</p>
+                <QuizNotice text="This question was updated." action="Reload" onAction={onReload} disabled={locked} />
               )}
               {saved[i] === 'switched' && (
-                <p className="text-sm mt-1.5 text-amber-700">
-                  You signed in or out in another tab, so this answer wasn&apos;t saved. Reload the page and try again.
-                </p>
+                <QuizNotice
+                  text="You signed in or out in another tab, so this answer wasn’t saved."
+                  action="Reload"
+                  onAction={() => window.location.reload()}
+                />
               )}
               {saved[i] === 'expired' && (
-                <p className="text-sm mt-1.5 text-amber-700">
-                  Your sign-in has expired, so this answer wasn&apos;t saved. Reload the page, sign in, and try again.
-                </p>
+                <QuizNotice
+                  text="Your sign-in has expired, so this answer wasn’t saved."
+                  action="Reload"
+                  onAction={() => window.location.reload()}
+                />
               )}
               {saved[i] === 'failed' && (
-                <div className="flex items-center gap-2 mt-1.5">
-                  <p className="text-sm text-amber-700">Your answer wasn&apos;t saved.</p>
-                  <button
-                    type="button"
-                    onClick={() => save(i, choice)}
-                    className="h-9 px-3 rounded-lg text-sm font-semibold text-indigo-700 bg-indigo-50 hover:bg-indigo-100"
-                  >
-                    Retry
-                  </button>
-                </div>
+                <QuizNotice text="Your answer wasn’t saved." action="Retry" onAction={() => save(i, choice)} disabled={locked} />
               )}
             </div>
           );
@@ -213,11 +242,6 @@ function ContrastQuiz({ pair }: { pair: ConfusablePair }) {
         <p className="text-sm font-semibold text-gray-700 mt-4">
           {correct} / {questions.length} correct
           {correct < questions.length ? '. This pair will come back next time you practise these words.' : '. Well done!'}
-        </p>
-      )}
-      {anyStale && (
-        <p className="text-sm font-semibold text-amber-700 mt-4">
-          Some questions have been updated. Please reload the page to try them again.
         </p>
       )}
       {anyLocked && (
@@ -255,7 +279,11 @@ export default function ConfusableWordsPage() {
   // 只让最新一次加载更新页面：地址里的词对变了时，先发出的请求后返回也不能覆盖
   const loadSeq = useRef(0);
 
-  const loadConfusablePairs = async () => {
+  /** keepPairId：题目更新后重新加载，留在正在看的这一对（不回到第一对），讲解照旧展开 */
+  const keepPairRef = useRef<number | undefined>(undefined);
+  const loadConfusablePairs = async (keepPairId?: number) => {
+    // 没加载成、点 Retry 时照样回到这一对
+    keepPairRef.current = keepPairId;
     const seq = ++loadSeq.current;
     const stale = () => seq !== loadSeq.current;
     try {
@@ -266,7 +294,7 @@ export default function ConfusableWordsPage() {
 
       if (data.success) {
         // 从练习带入的那一对不一定在列表的前 20 对里：单独取来放在最前面
-        const pairId = Number(router.query.pair);
+        const pairId = keepPairId ?? Number(router.query.pair);
         let list: ConfusablePair[] = data.pairs;
         if (pairId && !list.some(p => p.id === pairId)) {
           const resp = await authenticatedFetch(`/api/confusable/pair/${pairId}`);
@@ -284,7 +312,7 @@ export default function ConfusableWordsPage() {
         const idx = pairId ? list.findIndex(p => p.id === pairId) : -1;
         setPairs(list);
         setCurrentIndex(Math.max(idx, 0));
-        setShowAnswer(idx >= 0 && revisit);
+        setShowAnswer(idx >= 0 && (revisit || keepPairId !== undefined));
       } else {
         setError(data.error || 'Failed to load');
       }
@@ -316,20 +344,37 @@ export default function ConfusableWordsPage() {
     if (currentPair) trackEvent('contrast_pair', String(currentPair.id), { revisit });
   }, [currentPair, trackEvent, revisit]);
 
+  // 辨析题有作答正在保存或没存上：离开这一页、换一对之前先问一句
+  const quizUnsavedRef = useRef(false);
+  const noteQuizUnsaved = useCallback((unsaved: boolean) => {
+    quizUnsavedRef.current = unsaved;
+  }, []);
+  const [leaving, setLeaving] = useState(false);
+  const confirmLeave = useLeaveGuard({
+    hasUnsaved: () => quizUnsavedRef.current,
+    prompt: LEAVE_UNSAVED_PROMPT,
+    onLeaving: () => setLeaving(true),
+    // 改用整页跳转时页面马上换掉：还算正在离开
+    onStay: reloading => setLeaving(reloading)
+  });
+
   const showComparison = () => {
     setShowAnswer(true);
     if (currentPair) trackEvent('contrast_expand', String(currentPair.id));
   };
 
+  // 换一对不离开页面：只问，不记「已确认离开」（之后真离开时还要再问）
+  const confirmSwitch = () => !quizUnsavedRef.current || window.confirm(LEAVE_UNSAVED_PROMPT);
+
   const handleNext = () => {
-    if (currentIndex < pairs.length - 1) {
+    if (currentIndex < pairs.length - 1 && confirmSwitch()) {
       setCurrentIndex(currentIndex + 1);
       setShowAnswer(false);
     }
   };
 
   const handlePrevious = () => {
-    if (currentIndex > 0) {
+    if (currentIndex > 0 && confirmSwitch()) {
       setCurrentIndex(currentIndex - 1);
       setShowAnswer(false);
     }
@@ -349,7 +394,7 @@ export default function ConfusableWordsPage() {
         <div className="flex-1 flex flex-col items-center justify-center text-center px-6">
           <p className="text-sm text-red-600 mb-4" role="alert">{error}</p>
           <Button
-            onClick={loadConfusablePairs}
+            onClick={() => void loadConfusablePairs(keepPairRef.current)}
             className="h-11 px-8 rounded-2xl border-none text-white font-bold text-sm bg-gradient-to-r from-indigo-600 to-violet-600 hover:from-indigo-500 hover:to-violet-500 shadow-md shadow-indigo-500/20 transition-all duration-300"
           >
             Retry
@@ -459,7 +504,16 @@ export default function ConfusableWordsPage() {
               </div>
             )}
 
-            <ContrastQuiz key={`${userId}-${currentPair.id}`} pair={currentPair} />
+            <ContrastQuiz
+              key={`${userId}-${currentPair.id}`}
+              pair={currentPair}
+              locked={leaving}
+              onReload={() => {
+                // 重新加载会收起这组题：别的题有没存上的先问一句
+                if (confirmSwitch()) void loadConfusablePairs(currentPair.id);
+              }}
+              onUnsavedChange={noteQuizUnsaved}
+            />
           </>
         )}
 
@@ -484,7 +538,10 @@ export default function ConfusableWordsPage() {
               <Button
                 variant="ghost"
                 // 直接打开这一页（书签、新标签页）时站内没有上一页：回首页，不退出本站
-                onClick={() => (canGoBackInApp() ? router.back() : router.push('/'))}
+                // 站内后退走 beforePopState，由 useLeaveGuard 问；这里先问，确认过的不再问第二遍
+                onClick={() => {
+                  if (confirmLeave()) (canGoBackInApp() ? router.back() : router.push('/'));
+                }}
                 className="h-9 px-3 rounded-xl bg-white/80 hover:bg-white border border-slate-200/70 shadow-sm text-indigo-700 text-sm font-semibold"
               >
                 <ArrowLeft size={16} className="mr-1" /> Back
@@ -510,7 +567,9 @@ export default function ConfusableWordsPage() {
               {fromExercise && (
                 // 展开对比之前「See the full comparison」是主按钮，这里是次要的；展开以后它才是主按钮
                 <Button
-                  onClick={() => router.push(afterWordRoute(session))}
+                  onClick={() => {
+                    if (confirmLeave()) router.push(afterWordRoute(session));
+                  }}
                   className={showAnswer ? 'w-full h-12 rounded-2xl border-none text-white font-bold text-base bg-gradient-to-r from-indigo-600 to-violet-600 hover:from-indigo-500 hover:to-violet-500 active:scale-[0.99] shadow-md shadow-indigo-500/20 transition-all duration-200' : 'w-full h-12 rounded-2xl bg-white/80 hover:bg-white border border-slate-200 text-indigo-700 font-semibold text-base shadow-none'}
                 >
                   {session.reviewMode ? 'Done · continue reviewing' : 'Done · see my progress'} <ArrowRight size={16} className="ml-1.5" />
@@ -521,7 +580,7 @@ export default function ConfusableWordsPage() {
                   variant="ghost"
                   className="flex-1 h-11 rounded-2xl text-slate-700 bg-white/80 hover:bg-white border border-slate-200/70 disabled:opacity-40 transition-all"
                   onClick={handlePrevious}
-                  disabled={currentIndex === 0}
+                  disabled={currentIndex === 0 || leaving}
                 >
                   <ArrowLeft size={16} className="mr-1.5" /> Previous pair
                 </Button>
@@ -529,7 +588,7 @@ export default function ConfusableWordsPage() {
                   variant="ghost"
                   className="flex-1 h-11 rounded-2xl text-slate-700 bg-white/80 hover:bg-white border border-slate-200/70 disabled:opacity-40 transition-all"
                   onClick={handleNext}
-                  disabled={currentIndex === pairs.length - 1}
+                  disabled={currentIndex === pairs.length - 1 || leaving}
                 >
                   Next pair <ArrowRight size={16} className="ml-1.5" />
                 </Button>

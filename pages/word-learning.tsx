@@ -7,6 +7,7 @@ import { useLearningSession, useStudyingMark } from '@/src/context/LearningSessi
 import { isSingleCharacter, useLearningNavigation } from '@/src/hooks/useLearningNavigation';
 import { useSlideIn, useSwipeNavigation } from '@/src/hooks/useSwipeNavigation';
 import SwipeHint from '@/components/learning/SwipeHint';
+import NoWordNotice from '@/components/learning/NoWordNotice';
 import { useLearningContext } from '@/src/context/LearningContext';
 import { useComprehensiveTracking } from '@/hooks/useTimeTracking';
 import { isRealWordForm } from '@/src/lib/wordForm';
@@ -16,18 +17,18 @@ export default function Component() {
   const { userId } = useLearningContext();
   const { word, loading, error, refresh: reloadWord } = useWordData({ initialWordId: learningSession.wordId ?? undefined });
   // 词显示出来了、就是学习位置里的那个：登记「正在学」（服务器位置重试才到、又是另一个词时不打断）
-  // 没有学习位置时页面显示默认的 1 号词，也算在学它（同练习页）
-  useStudyingMark(word && word.id === (learningSession.wordId ?? 1) ? word.id : null);
+  useStudyingMark(word && word.id === learningSession.wordId ? word.id : null);
   // 单字词跳过字页（字页和词页内容一样）。词还没取到、取不到（或还是上一个词）时先按学习位置里的词形判断：
   // 不然单字词左上角先闪一下「← Characters」，取不到词时点它会去字页
-  const singleChar = word && word.id === (learningSession.wordId ?? 1)
+  const singleChar = word && word.id === learningSession.wordId
     ? isSingleCharacter(word)
     : Array.from(learningSession.word ?? '').length === 1;
   const { previous, next, exit, leave, goTo } = useLearningNavigation('word', { skipCharacter: singleChar });
 
   const tracking = useComprehensiveTracking({
     userId,
-    wordId: learningSession.wordId ?? 1,
+    // 没有学习词时不建会话（ready 要等词取到），这个 0 不会发出去
+    wordId: learningSession.wordId ?? 0,
     moduleType: 'word',
     // 从今日复习进来再学一遍记为复习（辨析页同此），和第一次学习分开
     sessionType: learningSession.reviewMode ? 'review' : 'learning',
@@ -93,7 +94,7 @@ export default function Component() {
   const slideIn = useSlideIn();
 
   const renderBody = () => {
-    if (loading) {
+    if (!learningSession.wordId || loading) {
       return (
         <div className="flex-1 p-3 flex flex-col justify-center items-center text-gray-500 text-sm">
           Loading the word…
@@ -152,6 +153,9 @@ export default function Component() {
       </>
     );
   };
+
+  // 学习位置恢复完还是空的：没有要学的词，回首页选，不拿 1 号词顶上（同 App）
+  if (sessionHydrated && sessionRestored && !learningSession.wordId) return <NoWordNotice />;
 
   return (
     <div className="flex items-center justify-center min-h-[100dvh] bg-gray-50">

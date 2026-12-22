@@ -1959,6 +1959,43 @@ class TestSessionBoundWrites:
             'sessionId': 's-guest-owned', 'events': [{'type': 'click'}]}, headers=guest_headers())
         assert ok.get_json()['success'] is True
 
+    def test_resent_events_are_recorded_once(self, app, anon_client):
+        """响应丢了、请求被掐断时客户端原样再发一批：已经存好的不再记，没存过的照记"""
+        import app_phase as mod
+        sid = 's-guest-resend'
+        anon_client.post('/api/learning/session/start', json={
+            'sessionId': sid, 'userId': GUEST, 'wordId': 1, 'sessionType': 'learning', 'moduleType': 'word',
+            'startTime': '2026-01-01T10:00:00',
+        }, headers=guest_headers())
+
+        def event(kind, ms, **extra):
+            return {'type': kind, 'target': 't', 'pageUrl': '/word-learning', 'data': {'a': 1},
+                    'timestamp': f'2026-01-01T10:00:01.{ms:03d}Z', **extra}
+
+        def send(events):
+            r = anon_client.post('/api/learning/events/batch', json={'sessionId': sid, 'events': events}, headers=guest_headers())
+            assert r.status_code == 200, r.get_json()
+            return r.get_json()['count'], r.get_json()['duplicates']
+
+        # 同一毫秒里本来就有两条一样的：都是真的，第一次都记
+        first = [event('selection_change', 5), event('selection_change', 5), event('page_enter', 1)]
+        assert send(first) == (3, 0)
+        # 重传时队列里又多了一条新的
+        assert send(first + [event('session_end', 9)]) == (1, 3)
+        assert send(first) == (0, 3)
+        # 时刻、内容、对象有一样不同就是另一条；时区写法不同但是同一刻的算同一条
+        assert send([event('page_enter', 2), event('page_enter', 1, data={'a': 2}), event('page_enter', 1, target='u'),
+                     event('page_enter', 1, timestamp='2026-01-01T18:00:01.001+08:00')]) == (3, 1)
+        # 内容是 0、false、空对象、没有内容：各是各的
+        falsy = [event('tick', 7, data=0), event('tick', 7, data=False), event('tick', 7, data={}), event('tick', 7, data=None)]
+        assert [send([e]) for e in falsy] == [(1, 0)] * 4
+        assert send(falsy) == (0, 4)
+        # 没带时刻的认不出重复，照记
+        assert send([{'type': 'click'}]) == (1, 0)
+        assert send([{'type': 'click'}]) == (1, 0)
+        with app.app_context():
+            assert mod.LearningEvent.query.filter_by(session_id=sid).count() == 13
+
     def test_exercise_into_unknown_session_rejected(self, anon_client):
         resp = anon_client.post('/api/learning/exercise/record', json={
             'sessionId': 's-does-not-exist', 'questionId': 'q1', 'questionType': 'definition',

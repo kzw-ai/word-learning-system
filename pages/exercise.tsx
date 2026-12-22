@@ -14,6 +14,9 @@ import { isSingleCharacter, useLearningNavigation, resolveModuleLabel } from '@/
 import { useWordData } from '@/hooks/useWordData';
 import AudioPlayer from '@/components/AudioPlayer';
 import StepProgress from '@/components/learning/StepProgress';
+import NoWordNotice from '@/components/learning/NoWordNotice';
+import { useLeaveGuard } from '@/src/hooks/useLeaveGuard';
+import { pinyinLine } from '@/src/lib/pinyinLine';
 import { completeSentence, parseFillHint } from '@/src/lib/fillHint';
 import { gradeHandwriting, loadCharacterData, type Stroke } from '@/src/lib/handwriting';
 import { activeNow } from '@/src/lib/activeClock';
@@ -21,8 +24,6 @@ import type { ExerciseData } from '@/utils/timeTracker';
 import HandwritingPad, { HandwritingThumb } from '@/components/learning/HandwritingPad';
 import StrokeOrderAnimation from '@/components/learning/StrokeOrderAnimation';
 
-const DEFAULT_WORD_ID = 1;
-const DEFAULT_WORD_NAME = '发生';
 
 /** 收尾时作答没存上的提示。放在答对 / 答错的反馈卡里面：白底小框加警示图标，文字用正文色，免得被当成答题反馈的一部分 */
 function SaveErrorNotice({ message, className = '' }: { message: string; className?: string }) {
@@ -74,8 +75,8 @@ const Exercise = () => {
   const isTestMode = router.query.mode === 'test';
   const { userId } = useLearningContext();
   const { session: learningSession, hydrated: sessionHydrated, restored: sessionRestored, serverStateLoaded, updateSession: updateLearningSession } = useLearningSession();
-  const initialWordId = learningSession.wordId ?? DEFAULT_WORD_ID;
-  const initialWordLabel = learningSession.word ?? DEFAULT_WORD_NAME;
+  // 学习位置恢复完还是空的：没有要学的词，不取题、不建会话，提示回首页选词（见 NoWordNotice）
+  const noWord = sessionHydrated && sessionRestored && !learningSession.wordId;
   const { previous, next, goTo } = useLearningNavigation('exercise');
   const [exerciseQuestions, setExerciseQuestions] = useState<ExerciseQuestion[]>([]);
   const [currentQuestion, setCurrentQuestion] = useState<ExerciseQuestion | null>(null);
@@ -195,8 +196,8 @@ const Exercise = () => {
   // 已经开始离开本页（用户点了别处、确认了离开，跳转正在进行）：旧的收尾不能再结束会话、再跳一次。
   // 跳转失败或被取消（routeChangeError）时复位
   const leavingRef = useRef(false);
-  // 用户已经在顶栏、步骤条上确认离开：跳转时不再问第二遍
-  const leaveConfirmedRef = useRef(false);
+  // 目标页的代码没加载到、Next 正在整页跳转（见 useLeaveGuard 的 onStay）
+  const reloadingRef = useRef(false);
   // 每加载一次题目加一：手写判分等异步结果回来时题目已经换了，就不再用它
   const roundRef = useRef(0);
   const finishingRef = useRef(false);
@@ -225,21 +226,22 @@ const Exercise = () => {
   const isRepeat = questionIndex >= baseCount && baseCount > 0;
   // 这一轮题开始的时刻：页面不卸载、换了词（学习位置换了）时，「做完了」的总用时从新一轮算起
   const roundStartRef = useRef(Date.now());
-  const [wordId, setWordId] = useState(initialWordId);
+  // 手上这套题的词；0：还没取到题
+  const [wordId, setWordId] = useState(learningSession.wordId ?? 0);
   const grading = gradingKey !== null && gradingKey === ownerKey({ userId, wordId });
-  const [wordLabel, setWordLabel] = useState(initialWordLabel);
+  const [wordLabel, setWordLabel] = useState(learningSession.word ?? '');
   // 手上这套题是替哪个身份取到的。身份变了（登录失效退回访客）、新题还没取到时，旧题还在 exerciseQuestions 里：
-  // 不能拿它给新身份开练习会话、记学习位置（这时的词形还是取题前的占位，可能是兜底的「发生」）
+  // 不能拿它给新身份开练习会话、记学习位置（这时的词形还是取题前的占位）
   const [questionsOwner, setQuestionsOwner] = useState<string | null>(null);
   // 也要是现在要练的那个词的：学习位置刚换了词、新词的题还没回来时，手上是上一个词的题
-  const questionsReady = exerciseQuestions.length > 0 && questionsOwner === userId && wordId === (learningSession.wordId ?? DEFAULT_WORD_ID);
+  const questionsReady = exerciseQuestions.length > 0 && questionsOwner === userId && wordId === learningSession.wordId;
   const [wordDefinition, setWordDefinition] = useState('');
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
   ownerRef.current = { userId, wordId };
 
   // Need the full word data to render the detailed feedback (character breakdown, pinyin, etc)
-  const { word } = useWordData({ initialWordId: wordId });
+  const { word } = useWordData({ initialWordId: wordId || null });
   // 例句题答完显示这道题的那一句（答案填回题干），在这个词的例句里找到同一句就带上拼音和翻译
   const answeredSentence = (() => {
     if (currentQuestion?.type !== 'choose_word') return null;
@@ -248,7 +250,7 @@ const Exercise = () => {
     return word?.examples?.find(example => plain(example.sentence) === plain(sentence))
       ?? { sentence, pinyin: '', translation: '' };
   })();
-  // 题目显示出来了：登记「正在学」。没有学习词时练的是兜底的默认词，也算：服务器位置重试才到、又是另一个词时，
+  // 题目显示出来了：登记「正在学」：服务器位置重试才到、又是另一个词时，
   // 不能把做到一半的练习换掉。切到后台久了也还算的：正在收尾、有作答没存上、这道题已经填了答案还没判（换词都会丢掉）
   // 正被带去别处（见 useFollowingAway）：CHECK 先不能点
   const followingAway = useFollowingAway(learningSession.wordId, 'exercise');
@@ -275,8 +277,7 @@ const Exercise = () => {
     // 另一个词，不能记到当前会话上。跟上之后追踪器随 wordId 重建，带上档位
     initialLevel: learningSession.wordId === wordId ? learningSession.vksLevel ?? undefined : undefined,
     recommendationId: learningSession.wordId === wordId ? learningSession.recommendationId ?? undefined : undefined,
-    // wordId 首帧是默认词（会话状态还没读出），题目加载完才是真正要练的词。
-    // 提前建追踪器会先给默认词写一条 0 秒的幽灵会话
+    // 首帧会话状态还没读出、wordId 还是空的（0），题目加载完才是真正要练的词：之前不建会话
     ready: sessionHydrated && sessionRestored && questionsReady,
     // 有作答没存上（含还在排队、在途的）就离开了：会话不算做完
     // 这一轮做完（收尾时作答都存上了）才算做完：只答了几道就离开、有作答没存上都不算
@@ -317,7 +318,7 @@ const Exercise = () => {
 
       setWordId(data.wordId);
       // 接口按这个词的字拼出的词形为准；学习位置里记的可能是空的，或是别的词留下的
-      const effectiveWordLabel = data.word ?? overrideLabel ?? DEFAULT_WORD_NAME;
+      const effectiveWordLabel = data.word ?? overrideLabel ?? '';
       setWordLabel(effectiveWordLabel);
       setWordDefinition(data.definition ?? '');
       finishedOwnerRef.current = null;
@@ -369,20 +370,18 @@ const Exercise = () => {
   }, [trackEvent]);
 
   // 取到题以后记学习位置（练习这一步）。等服务器上的位置取到了再记：提前记会把本地旧位置的时间刷成现在，
-  // 另一台设备上的新进度随后到了会被丢掉。只记学习位置里的那个词：没有学习词时取的是兜底的默认词，不记
+  // 另一台设备上的新进度随后到了会被丢掉。只记学习位置里的那个词
   useEffect(() => {
     if (!serverStateLoaded || !learningSession.wordId || learningSession.wordId !== wordId || !questionsReady) return;
     updateLearningSession({ wordId, word: wordLabel, module: 'exercise' });
   }, [serverStateLoaded, learningSession.wordId, wordId, wordLabel, questionsReady, updateLearningSession]);
 
-  const desiredWordId = useMemo(() => learningSession.wordId ?? DEFAULT_WORD_ID, [learningSession.wordId]);
-  const desiredWordLabel = useMemo(() => learningSession.word ?? DEFAULT_WORD_NAME, [learningSession.word]);
+  const desiredWordId = learningSession.wordId ?? null;
 
   useEffect(() => {
-    // 等会话从 localStorage 恢复后再加载：恢复前 desiredWordId 是默认词 1，
-    // 提前请求会先拿到「发生」并写回会话。也等服务器上的位置取回（最多 3 秒）：本机的可能是旧词，
+    // 等会话从 localStorage 恢复后再加载：恢复前不知道要练哪个词；恢复完还没有词就不取（见 noWord）。也等服务器上的位置取回（最多 3 秒）：本机的可能是旧词，
     // 先按它出了题、用户答了几道，随后取到另一台设备上更新的词就得打断或者先存着
-    if (!sessionHydrated || !sessionRestored) return;
+    if (!sessionHydrated || !sessionRestored || !desiredWordId) return;
     // 正被带去别处（另一台设备上的位置换了词或步骤，见 useFollowingAway）：不取新词的题，跳走就卸载；没跳成、守卫解除后再看（同 App）
     if (followingAway) return;
     // 这套题是给谁取的也要对上：登录失效退回访客时词可能相同，旧身份下选的、写的答案不能留给新身份提交
@@ -391,11 +390,10 @@ const Exercise = () => {
       // 取题之前先拿学习位置里的词形占位，取到题以后以接口返回的为准。不能每次都拿学习位置里的覆盖：
       // 上面「取到题以后记学习位置」把这里的词形写进学习位置，两边不一致时（学习位置里没有词形，
       // 或是别的词留下的）就你写我、我写你，每一帧都在改，一直停不下来
-      setWordLabel(desiredWordLabel);
-      // 只传学习位置里真有的词形作后备：传兜底的「发生」会把它当成这个词的词形记下来
+      setWordLabel(learningSession.word ?? '');
       loadExercises(desiredWordId, learningSession.word);
     }
-  }, [sessionHydrated, sessionRestored, followingAway, desiredWordId, desiredWordLabel, learningSession.word, wordId, exerciseQuestions.length, loadExercises, userId]);
+  }, [sessionHydrated, sessionRestored, followingAway, desiredWordId, learningSession.word, wordId, exerciseQuestions.length, loadExercises, userId]);
 
   // 按本轮原有的题数：一轮最后补上再考的题时题数变了，不能当成又开始了一节
   useEffect(() => {
@@ -488,6 +486,8 @@ const Exercise = () => {
     if (followingAwayRef.current) return;
     // 这一轮已经收尾（会话结束了）：不再收作答，写进去的会落在结束时间之后（见 handleCopyAgain）
     if (finishedOwnerRef.current === ownerKey({ userId, wordId })) return;
+    // 正在离开（目标页的代码还在加载）：离开的提醒已经问过，这时新答的没存上就没有机会再提醒
+    if (leavingRef.current || reloadingRef.current) return;
     // 上一次 CHECK 还在判分：连点不重复记。按身份和词判断：旧词还在等笔画数据时换到了新词，
     // 新词的 CHECK 不能被旧词卡住（旧词的结果回来时 stillHere() 不成立，会被丢掉）
     const key = ownerKey({ userId, wordId });
@@ -848,69 +848,18 @@ const Exercise = () => {
     };
   }, []);
 
-  useEffect(() => {
-    const onBeforeUnload = (e: BeforeUnloadEvent) => {
-      if (!hasUnsavedAnswers()) return;
-      e.preventDefault();
-      e.returnValue = '';
-    };
-    const leaveCancels = new WeakSet<Error>();
-    const onRouteChangeStart = () => {
-      if (leaveConfirmedRef.current || !hasUnsavedAnswers() || window.confirm(LEAVE_UNSAVED_PROMPT)) {
-        leavingRef.current = true;
-        return;
-      }
-      // pages router 没有取消跳转的接口：在 routeChangeStart 里抛错就停在本页（地址、页面都还没动）。
-      // 这个错误不会被路由当成「取消」吞掉，router.push 会带着它拒绝：本页自己的跳转都先问过（confirmLeave），
-      // 走到这里的是别处发起的跳转（如 Link），没人接这个拒绝，由下面的 unhandledrejection 认领
-      const cancel = new Error('Navigation cancelled: unsaved answers');
-      leaveCancels.add(cancel);
-      throw cancel;
-    };
-    // 只认领上面抛出的那几个错误，别的没人接的报错照常报
-    const onUnhandledRejection = (e: PromiseRejectionEvent) => {
-      if (e.reason instanceof Error && leaveCancels.has(e.reason)) e.preventDefault();
-    };
-    const onRouteChangeError = () => {
-      leaveConfirmedRef.current = false;
+  const confirmLeave = useLeaveGuard({
+    hasUnsaved: () => hasUnsavedAnswers(),
+    prompt: LEAVE_UNSAVED_PROMPT,
+    onLeaving: () => {
+      leavingRef.current = true;
+    },
+    // 改用整页跳转时马上复位：一轮做完以后跳转没成，要能再点 Continue。但不再接受作答（页面马上换掉，见 handleSubmit）
+    onStay: reloading => {
       leavingRef.current = false;
-    };
-    // 浏览器的返回、前进键：地址先变了才轮到 routeChangeStart，抛错拦下后地址和页面对不上。
-    // 在 beforePopState 里先问；选留下时浏览器已经移到了别的历史记录（后退还是前进、一次跳了几格都不知道），
-    // 不猜方向，把本页这条记录重新推回去，地址栏和页面一致（历史里多一条本页记录）
-    const ownEntry = {
-      state: window.history.state,
-      url: window.location.pathname + window.location.search + window.location.hash
-    };
-    router.beforePopState(() => {
-      if (leaveConfirmedRef.current || !hasUnsavedAnswers()) return true;
-      if (window.confirm(LEAVE_UNSAVED_PROMPT)) {
-        leaveConfirmedRef.current = true;
-        return true;
-      }
-      window.history.pushState(ownEntry.state, '', ownEntry.url);
-      return false;
-    });
-    window.addEventListener('beforeunload', onBeforeUnload);
-    window.addEventListener('unhandledrejection', onUnhandledRejection);
-    router.events.on('routeChangeStart', onRouteChangeStart);
-    router.events.on('routeChangeError', onRouteChangeError);
-    return () => {
-      window.removeEventListener('beforeunload', onBeforeUnload);
-      window.removeEventListener('unhandledrejection', onUnhandledRejection);
-      router.events.off('routeChangeStart', onRouteChangeStart);
-      router.events.off('routeChangeError', onRouteChangeError);
-      router.beforePopState(() => true);
-    };
-  }, [router]);
-
-  /** 有作答没存上时先问；用户确认离开（或本来就没有）返回 true，之后的跳转不再问第二遍 */
-  const confirmLeave = (): boolean => {
-    if (!hasUnsavedAnswers()) return true;
-    if (!window.confirm(LEAVE_UNSAVED_PROMPT)) return false;
-    leaveConfirmedRef.current = true;
-    return true;
-  };
+      reloadingRef.current = reloading;
+    }
+  });
 
   /**
    * 顶栏、步骤条离开本页。先问再走：等到 routeChangeStart 再拦的话，router.push 会带着取消的错误拒绝，
@@ -922,7 +871,7 @@ const Exercise = () => {
 
   const handleRetry = () => {
     // 正被带去别处（学习位置换了词、或被清空正回首页）：不取这一页的题
-    if (followingAway) return;
+    if (followingAway || !desiredWordId) return;
     trackButtonClick('retry-button', 'Reload');
     // 用会话里的目标词：加载失败时本地 wordId 没有更新，可能还是初始值 1
     loadExercises(desiredWordId, learningSession.word);
@@ -947,6 +896,8 @@ const Exercise = () => {
         return 'Practice';
     }
   };
+
+  if (noWord) return <NoWordNotice />;
 
   // 恢复还没完、这个身份还没开始取题（上一个身份的报错、题目还在）、或手上的题不是这个身份这个词的（身份或词刚变、
   // 新题还没回来的那一帧）：都先显示加载中，不让人答别的身份、别的词的题
@@ -1322,7 +1273,7 @@ const Exercise = () => {
                                  </p>
                                  {answeredSentence.pinyin && (
                                    <p className="text-base font-medium text-gray-700 leading-snug tracking-wider mb-1.5">
-                                     {answeredSentence.pinyin}
+                                     {pinyinLine(answeredSentence.pinyin)}
                                    </p>
                                  )}
                                  {answeredSentence.translation && (

@@ -5,7 +5,7 @@ import { Button } from "@/components/ui/button";
 import { Battery, Signal, Wifi } from 'lucide-react';
 import Router, { useRouter } from 'next/router';
 import { useComprehensiveTracking } from '@/hooks/useTimeTracking';
-import { TimeTracker } from '@/utils/timeTracker';
+import { stopPendingLoad } from '@/src/lib/stopPendingLoad';
 import { authenticatedFetch, sendRecommendationFeedback } from '@/src/lib/authClient';
 import { isIdentityCurrent, useLearningContext } from '@/src/context/LearningContext';
 import { guestDisplayName, isGuestId, safeGetItem } from '@/src/lib/guestIdentity';
@@ -77,7 +77,8 @@ function EntranceBody() {
   sessionRef.current = learningSession;
 
   const [selectedOption, setSelectedOption] = useState('');
-  const [pageStartTime] = useState(new Date());
+  // 这一节自评从什么时候开始：题目显示出来的那一刻（见下面记 vks_test_start 的地方）
+  const startedAtRef = useRef(new Date());
   const [isSubmitting, setIsSubmitting] = useState(false);
   // 提交以后、进入学习之前选项不能再改（见 handleOptionChange）
   // 正在离开这一页（顶栏跳转、整页跳转还没完成，见 leaveTo、onRouteError）：给界面用，「继续」和选项都不可点
@@ -131,16 +132,6 @@ function EntranceBody() {
   const hardNavTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   // 整页跳转结束等待时要做的：「继续」那次没跳成，到点解开按钮并提示
   const afterHardNavRef = useRef<(() => void) | null>(null);
-  // 取消还在路上的整页加载。window.stop() 也会掐掉整个页面文档在途的请求（这一页和之前离开的页面的结束会话、事件上报、
-  // 档位补写）：让各个追踪器等它们结算后补发。学习位置的保存失败了自己会补传
-  const stopPendingLoad = () => {
-    try {
-      window.stop();
-    } catch {
-      /* 取消不了就算了 */
-    }
-    TimeTracker.recoverAllAfterStop();
-  };
   // 这个清理要写在追踪 hook 之前：卸载时按书写顺序清理，先取消整页加载、交代补发，追踪器再结束会话、换下。
   // 反过来的话，追踪器结束时刚发出的请求（建会话、结束会话、事件）会被随后的 window.stop() 掐掉
   useEffect(() => () => {
@@ -206,6 +197,12 @@ function EntranceBody() {
   useEffect(() => {
     // 本机的学习位置读出来以前不判断：还没读出时会话是空的，地址里带的 wordId 对不上，会白要一条新推荐（同 App）
     if (!userId || !router.isReady || !sessionHydrated) return;
+    // 重新取（地址里的词号变了、点了 Try again）：上一次的结果先作废。不然新的没取到时，页面上还能提交旧词；
+    // 上次是「都学完了」的，换成指定的词以后也一直停在那里
+    setTargetWord(null);
+    setCaughtUp(null);
+    setRecommendationFailed(false);
+    setRecommendationSettled(false);
     // 已有的词形要是真的汉字词形：别的页面以前可能把没有字表的词的占位文字（Word）写进了学习位置
     if (passedWordId && learningSession.wordId === passedWordId && isRealWordForm(learningSession.word)) {
       setTargetWord({ id: passedWordId, word: learningSession.word, recommendationId: learningSession.recommendationId ?? undefined });
@@ -330,16 +327,27 @@ function EntranceBody() {
     // 真取到了要问的词才算开始自评（取不到、都学完了时不记；点 Try again 取到以后再记一次就是唯一的一次）
     if (!recommendationSettled || !targetWord || caughtUp) return;
     trackPageEnter('word-learning-entrance');
-    trackEvent('vks_test_start', 'entrance', {
-      word: targetWord?.word ?? DEFAULT_WORD_NAME,
-      startTime: pageStartTime.toISOString(),
-      userId
-    });
-
     return () => {
       trackPageLeave('word-learning-entrance');
     };
-  }, [trackEvent, trackPageEnter, trackPageLeave, userId, pageStartTime, recommendationSettled, targetWord, caughtUp]);
+  }, [trackPageEnter, trackPageLeave, userId, recommendationSettled, targetWord, caughtUp]);
+
+  // 自评的题目真的显示出来了才算开始、才计时：等推荐、停在「先复习还是学新词」的时间都不算。同一节自评只记一次
+  // （到期列表晚到、题目被那张卡片换下又换回来时不重记，用时从换回来算起）；换了词、重新取推荐是新的一节
+  const startedForRef = useRef<number | null>(null);
+  const askingWord = recommendationSettled && !caughtUp && !askReviewFirst ? targetWord : null;
+  useEffect(() => {
+    if (askedWordId === null) startedForRef.current = null;
+    if (!askingWord) return;
+    startedAtRef.current = new Date();
+    if (startedForRef.current === askingWord.id) return;
+    startedForRef.current = askingWord.id;
+    trackEvent('vks_test_start', 'entrance', {
+      word: askingWord.word,
+      startTime: startedAtRef.current.toISOString(),
+      userId
+    });
+  }, [trackEvent, userId, askedWordId, askingWord]);
 
   const handleOptionChange = (value: string) => {
     // 已经提交、正在进入学习：选择不再改（不然页面上显示的是新选的，实际记下、进入的是提交时的那个）
@@ -526,7 +534,7 @@ function EntranceBody() {
       || submittingRef.current) return;
     trackButtonClick('continue-button', 'CONTINUE', {
       selectedOption,
-      timeToDecision: Date.now() - pageStartTime.getTime()
+      timeToDecision: Date.now() - startedAtRef.current.getTime()
     });
 
     // 还没取到要问的词（按钮本来就不可点，这里兜底）
@@ -580,8 +588,8 @@ function EntranceBody() {
           resolvedPath: resolvedModule.path,
           resolvedModule: resolvedModule.moduleKey,
           recommendationId,
-          decisionTime: Date.now() - pageStartTime.getTime(),
-          totalTime: Date.now() - pageStartTime.getTime(),
+          decisionTime: Date.now() - startedAtRef.current.getTime(),
+          totalTime: Date.now() - startedAtRef.current.getTime(),
           userId
         });
       }

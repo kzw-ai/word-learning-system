@@ -7,6 +7,7 @@
   python3 tests/web/learning_position.py --list     # 列出场景
 """
 import json
+import os
 import sys
 import time
 import traceback
@@ -551,10 +552,10 @@ def main(argv):
             # 出错时场景里开的浏览器环境没关：关掉，下一个场景从干净的状态开始
             for c in list(browser.contexts):
                 c.close()
-        browser.close()
-    failed = [n for n, c in results if not c]
-    print(f'\n{len(results) - len(failed)}/{len(results)} passed' + (f'; errors in {errors}' if errors else ''))
-    return 1 if failed else 0
+        failed = [n for n, c in results if not c]
+        print(f'\n{len(results) - len(failed)}/{len(results)} passed' + (f'; errors in {errors}' if errors else ''), flush=True)
+        # 不等浏览器关完：新版 Chrome 关闭时有时会一直挂着（它随驱动进程一起关）
+        os._exit(1 if failed else 0)
 
 
 if __name__ == '__main__':
