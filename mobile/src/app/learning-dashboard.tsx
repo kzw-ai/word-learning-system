@@ -266,7 +266,7 @@ export default function LearningDashboard() {
               <Icon name="warning" size={17} color={ios.red} />
               <Text style={styles.errorText}>{error}</Text>
             </View>
-            <SecondaryButton title="Reload" onPress={reloadAll} />
+            <SecondaryButton title="Reload" onCard onPress={reloadAll} />
           </View>
         )}
 
@@ -321,7 +321,7 @@ export default function LearningDashboard() {
               <Icon name="warning" size={17} color={ios.red} />
               <Text style={styles.errorText}>Couldn’t load your progress.</Text>
             </View>
-            <SecondaryButton title="Try again" onPress={() => void fetchDashboardData()} />
+            <SecondaryButton title="Try again" onCard onPress={() => void fetchDashboardData()} />
           </View>
         )}
 

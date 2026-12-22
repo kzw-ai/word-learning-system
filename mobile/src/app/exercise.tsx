@@ -49,6 +49,8 @@ import { flushOutbox, recordOutcome } from '@/lib/answerOutbox';
 const DEFAULT_WORD_ID = 1;
 
 const NEED_HANZI = 'Type a Chinese character, not pinyin.';
+const WRITE_UNAVAILABLE = 'Couldn’t check handwriting right now. Type the character instead.';
+const UNSAVED_SUMMARY = 'Some of your answers couldn’t be saved, so this word isn’t marked as done. It will come up again.';
 const CHOOSE_AGAIN = 'Not quite. Think again and choose another one.';
 
 /** 一次作答的编号：重传沿用同一个，服务器据此认出重复，不多记一条 */
@@ -146,6 +148,7 @@ export default function Exercise() {
   const [fillMode, setFillMode] = useState<'write' | 'type'>('write');
   // 打字只打了拼音（或汉字里还夹着拼音）就点了 Check：不判分，提示要打汉字。记下是哪串字，改了就收起提示
   const [rejectedText, setRejectedText] = useState<string | null>(null);
+  const fillInputRef = useRef<ComponentRef<typeof TextInput>>(null);
   // 取不到答案字的笔画数据、没法判手写：这道题先改打字并说明原因；换下一题回到手写（同网页）。
   // 只复位这种被迫的改打字，学习者自己点的 Type instead 照旧
   const [writeUnavailable, setWriteUnavailable] = useState(false);
@@ -491,6 +494,8 @@ export default function Exercise() {
       && (!HAS_HANZI.test(fillAnswer) || HAS_LATIN.test(fillAnswer))) {
       hapticWarning();
       setRejectedText(fillAnswer);
+      // 选中打错的（同网页）：直接打汉字就换掉，不会接成「sheng生」
+      fillInputRef.current?.setSelection(0, fillAnswer.length);
       announce(NEED_HANZI);
       return;
     }
@@ -887,6 +892,14 @@ export default function Exercise() {
   useEffect(() => {
     if (saveError) announce(saveError);
   }, [saveError]);
+  // 手写判不了改打字、小结里「没存上」：同样要自己念
+  useEffect(() => {
+    if (writeUnavailable) announce(WRITE_UNAVAILABLE);
+  }, [writeUnavailable]);
+  const summaryUnsaved = Boolean(summary?.unsaved);
+  useEffect(() => {
+    if (summaryUnsaved) announce(UNSAVED_SUMMARY);
+  }, [summaryUnsaved]);
 
   const goHome = () => {
     router.replace('/');
@@ -980,7 +993,7 @@ export default function Exercise() {
           </View>
           {summary.unsaved ? (
             <Text style={styles.summaryNote} accessibilityRole="alert">
-              Some of your answers couldn’t be saved, so this word isn’t marked as done. It will come up again.
+              {UNSAVED_SUMMARY}
             </Text>
           ) : null}
         </ScrollView>
@@ -1141,7 +1154,9 @@ export default function Exercise() {
                 <TextInput
                   style={[styles.fillInput, showFeedback && (isCorrect ? styles.inputCorrect : styles.inputWrong)]}
                   value={fillAnswer}
-                  onChangeText={setFillAnswer}
+                  ref={fillInputRef}
+                  // 一改字就收起提示：再用拼音键盘打同样的字母、还没选字时不提前说「要打汉字」
+                  onChangeText={text => { setFillAnswer(text); setRejectedText(null); }}
                   editable={!showFeedback && !submitting}
                   placeholder="Type here"
                   autoCapitalize="none"
@@ -1163,7 +1178,7 @@ export default function Exercise() {
                 )}
                 {writeUnavailable && (
                   <Text style={styles.error} accessibilityRole="alert">
-                    Couldn’t check handwriting right now. Type the character instead.
+                    {WRITE_UNAVAILABLE}
                   </Text>
                 )}
                 <Pressable
@@ -1185,6 +1200,10 @@ export default function Exercise() {
               const showCorrect = showFeedback && option === current.correctAnswer;
               const showWrong = showFeedback && isSelected && option !== current.correctAnswer;
               const faded = showFeedback && !showCorrect && !isSelected;
+              // 给读屏器念的对错（屏幕上靠颜色和图标）
+              const verdict = showCorrect ? (isSelected ? 'your answer, correct' : 'the correct answer')
+                : showWrong ? 'your answer, not correct'
+                  : isEliminated ? 'not this one' : null;
               return (
                 <Pressable
                   key={i}
@@ -1209,7 +1228,8 @@ export default function Exercise() {
                   accessible={!showFeedback}
                   accessibilityRole="radio"
                   accessibilityState={{ selected: isSelected, disabled: showFeedback || isEliminated }}
-                  accessibilityLabel={isEliminated ? `${letter}., ${option}: not this one` : `${letter}., ${option}`}
+                  // 安卓判完以后这一行仍会被读屏器整行选中，对错也写在整行的标签里
+                  accessibilityLabel={`${letter}., ${verdict ? `${option}: ${verdict}` : option}`}
                 >
                   <View
                     style={[
@@ -1236,11 +1256,7 @@ export default function Exercise() {
                       isEliminated && styles.optionTextEliminated,
                       faded && styles.optionTextFaded,
                     ]}
-                    accessibilityLabel={
-                      showCorrect ? `${option}: ${isSelected ? 'your answer, correct' : 'the correct answer'}`
-                        : showWrong ? `${option}: your answer, not correct`
-                          : undefined
-                    }
+                    accessibilityLabel={showFeedback && verdict ? `${option}: ${verdict}` : undefined}
                   >
                     {option}
                   </Text>

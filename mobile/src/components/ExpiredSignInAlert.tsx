@@ -116,6 +116,7 @@ export default function ExpiredSignInAlert() {
             />
             <SecondaryButton
               title="Continue as a guest"
+              onCard
               disabled={busy}
               onPress={() => {
                 setHandling(expiredToken);

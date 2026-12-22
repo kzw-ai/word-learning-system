@@ -5,6 +5,7 @@ import { useCarriedTapGuard } from '@/hooks/useTapSettle';
 
 /**
  * 次要按钮：白色胶囊、黑字，和主按钮同形状但不抢眼（一屏只有一个主按钮）。
+ * onCard：放在白卡片、提示层里时用浅灰底，不然看不出是按钮（同网页）。
  * destructive：删除这类不可撤销的操作，红字（同 iOS 的 destructive 样式）。
  */
 export default function SecondaryButton({
@@ -13,6 +14,7 @@ export default function SecondaryButton({
   disabled = false,
   loading = false,
   destructive = false,
+  onCard = false,
   style,
 }: {
   title: string;
@@ -20,6 +22,7 @@ export default function SecondaryButton({
   disabled?: boolean;
   loading?: boolean;
   destructive?: boolean;
+  onCard?: boolean;
   style?: StyleProp<ViewStyle>;
 }) {
   // 读屏器的点击不经过触摸事件：按下时自己告诉学习位置「用户动了」
@@ -36,7 +39,7 @@ export default function SecondaryButton({
       disabled={disabled || loading}
       accessibilityRole="button"
       accessibilityState={{ disabled: disabled || loading, busy: loading }}
-      style={({ pressed }) => [styles.btn, style, pressed && styles.pressed, disabled && styles.disabled]}
+      style={({ pressed }) => [styles.btn, onCard && styles.onCard, style, pressed && styles.pressed, disabled && styles.disabled]}
     >
       {loading ? (
         <ActivityIndicator color={ios.secondaryLabel} />
@@ -56,6 +59,7 @@ const styles = StyleSheet.create({
     justifyContent: 'center',
     paddingHorizontal: 24,
   },
+  onCard: { backgroundColor: ios.groupedBg },
   pressed: { backgroundColor: ios.fill },
   disabled: { opacity: 0.4 },
   text: { ...textStyle.headline, color: ios.label },

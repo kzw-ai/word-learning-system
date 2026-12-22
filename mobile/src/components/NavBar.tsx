@@ -2,6 +2,7 @@ import type { ReactNode } from 'react';
 import { Pressable, StyleSheet, Text, View } from 'react-native';
 import Icon from './Icon';
 import { ios, spacing, textStyle } from '@/theme';
+import { useCarriedTapGuard } from '@/hooks/useTapSettle';
 
 /**
  * 顶栏（同 iOS 导航栏）：标题居中，两侧是不带边框的文字按钮。
@@ -46,10 +47,12 @@ export function NavButton({
   disabled?: boolean;
   accessibilityLabel?: string;
 }) {
+  const guard = useCarriedTapGuard();
   return (
     <Pressable
       style={({ pressed }) => [styles.btn, pressed && styles.pressed]}
-      onPress={onPress}
+      // 连点两下返回：第二下会落在上一层页面同一处的返回上，一路退到首页（练习 → 复习列表 → 首页）
+      onPress={guard(() => onPress?.())}
       disabled={disabled}
       hitSlop={8}
       accessibilityRole="button"

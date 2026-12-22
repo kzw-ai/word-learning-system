@@ -53,7 +53,7 @@ const SECTIONS: { title: string; paragraphs: string[] }[] = [
   {
     title: 'Changes & Contact',
     paragraphs: [
-      'We may update this policy as the app evolves; the latest version is always available here. For privacy inquiries or data deletion requests, please use the developer support contact listed on the app store page.',
+      'We may update this policy as the app evolves; changes come with new versions of the app. For privacy inquiries or data deletion requests, please use the developer support contact listed on the app store page.',
     ],
   },
 ];

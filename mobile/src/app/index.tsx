@@ -198,9 +198,10 @@ export default function HomeScreen() {
   );
 
   const pickLevel = (next: Level) => {
-    // 点的就是现在选中的：正在存它，或者服务器上就是它（新访客是默认选中的 4 级，服务器没存过时也按 4 算）。
-    // 还不知道学过的人是哪一级时两个都没选中，点哪个就存哪个；正提示没存上时也一样（重试）
-    if (!userId || (next === level && levelKnown && !levelState.failed)) return;
+    // 点的就是现在选中的：正在存它，或者服务器上就是它（没存过时服务器按 4 返回）。
+    // 还没从服务器读到等级时点哪个就存哪个：统计和到期都取不到的老用户按新访客画、4 级是默认选中的，点它也要存；
+    // 正提示没存上时也一样（重试）
+    if (!userId || (next === level && levelIsKnown(levelState) && !levelState.failed)) return;
     setError(false);
     // 排队保存，没存上时 levelStore 会退回显示、记下没存上（下面的提示）
     void chooseLevel(userId, next);
@@ -316,139 +317,152 @@ export default function HomeScreen() {
       </View>
 
       <ScrollView style={styles.flex} contentContainerStyle={[styles.content, compact && styles.contentCompact]}>
-        <View style={styles.hero}>
-          <Text style={styles.title} accessibilityRole="header">
-            {returning ? 'Welcome back' : `Learn the ${levelInfo.words} HSK ${level} words`}
-          </Text>
-          <Text style={styles.subtitle}>
-            {!returning
-              ? 'Five steps for each word.'
-              : dueFailed
-                ? 'Couldn’t check reviews. Check your connection. '
-                : due === null
-                  ? 'Checking what’s due…'
-                  : hasDue
-                    ? 'Reviews first, then a new word.'
-                    : 'Time for a new word.'}
-            {returning && dueFailed ? (
-              <Text style={styles.retry} onPress={() => setReloadKey(k => k + 1)} accessibilityRole="button">
-                Try again
+        {/* 本机的学习位置读出来才知道是不是学过的人（同网页）：先按新访客画，等级会从上面跳到最下面 */}
+        {hydrated && (
+          <>
+            <View style={styles.hero}>
+              <Text style={styles.title} accessibilityRole="header">
+                {returning ? 'Welcome back' : `Learn the ${levelInfo.words} HSK ${level} words`}
               </Text>
-            ) : null}
-          </Text>
-        </View>
-
-        {/* 第一次来的人先选等级，下面的示例词跟着变：放在最后的话，小屏上被底栏挡住，不知道能选 */}
-        {!returning && levelSection}
-
-        {/* 学过的人：上次学的词；新访客：所选等级里的一个示例词，先看看要学的是什么样子 */}
-        <View style={styles.section}>
-          <SectionHeader title={showLast ? 'Last word' : `A word from HSK ${level}`} icon="learn" />
-          <View style={styles.wordCard}>
-            <View style={styles.tile}>
-              <Text style={styles.tileText} numberOfLines={1} adjustsFontSizeToFit minimumFontScale={0.5}>
-                {showLast ? session.word : example.chars}
+              <Text style={styles.subtitle}>
+                {!returning
+                  ? 'Five steps for each word.'
+                  : dueFailed
+                    ? 'Couldn’t check reviews. Check your connection.'
+                    : due === null
+                      ? 'Checking what’s due…'
+                      : hasDue
+                        ? 'Reviews first, then a new word.'
+                        : 'Time for a new word.'}
               </Text>
-            </View>
-            <View style={styles.wordInfo}>
-              {showLast ? (
-                lastWord ? (
-                  <>
-                    <Text style={styles.wordPinyin}>{lastWord.pinyin}</Text>
-                    <Text style={styles.wordMeaning} numberOfLines={2}>
-                      {definitionLine(lastWord.definition)}
-                    </Text>
-                  </>
-                ) : (
-                  <Text style={styles.wordMeaning}>You studied this word last time.</Text>
-                )
-              ) : (
-                <>
-                  <Text style={styles.wordPinyin}>{example.pinyin}</Text>
-                  <Text style={styles.wordMeaning}>{example.meaning}</Text>
-                </>
+              {/* 单独一个按钮：嵌在句子里的可点文字，安卓读屏器选不中，也只有一行字高 */}
+              {returning && dueFailed && (
+                <Pressable
+                  onPress={() => setReloadKey(k => k + 1)}
+                  hitSlop={{ top: 4, bottom: 4, left: 16, right: 16 }}
+                  accessibilityRole="button"
+                  style={({ pressed }) => [styles.retryRow, pressed && styles.retryPressed]}
+                >
+                  <Text style={styles.retry}>Try again</Text>
+                </Pressable>
               )}
             </View>
-          </View>
-        </View>
 
-        {returning ? (
-          // 学过的人：今天要复习几个、本级学了多少，点进去是复习页和看板
-          <View style={styles.section}>
-            <SectionHeader title="Today" icon="today" />
-            <View style={styles.list}>
-              <ListRow
-                icon="review"
-                label="Today’s review"
-                detail={dueFailed ? 'Not loaded' : due === null ? undefined : hasDue ? `${due > 99 ? '99+' : due} due` : 'All done'}
-                accessibilityLabel={hasDue ? `Today’s review, ${due} due` : 'Today’s review'}
-                onPress={() => router.replace('/today-review')}
-              />
-              <ListRow
-                icon="progress"
-                label={levelKnown ? `HSK ${level} progress` : 'Your progress'}
-                detail={levelKnown && overview ? `${levelStudied} / ${levelWords}` : undefined}
-                accessibilityLabel={levelKnown && overview ? `HSK ${level} progress: ${levelStudied} of ${levelWords} words learned` : 'Your progress'}
-                onPress={async () => {
-                  // 看板读服务器上的等级：刚切换的要先存上；等的时候去了别处、换了号就不再跳
-                  if (!userId) return;
-                  const here = stayingHere();
-                  if ((await levelSaved(userId)) && here()) router.replace('/learning-dashboard');
-                }}
-                divider
-              />
-            </View>
-          </View>
-        ) : (
-          // 新访客：每个词按这五步学（同学习页顶部的步骤条）
-          <View style={styles.section}>
-            <SectionHeader title="How you learn a word" icon="quiz" />
-            <View style={styles.steps}>
-              {STEPS.map((s, i) => (
-                <View key={s} style={styles.step}>
-                  <View style={styles.stepBadge}>
-                    <Text style={styles.stepNumber}>{i + 1}</Text>
-                  </View>
-                  <Text style={styles.stepLabel} numberOfLines={1} adjustsFontSizeToFit minimumFontScale={0.85}>
-                    {s}
+            {/* 第一次来的人先选等级，下面的示例词跟着变：放在最后的话，小屏上被底栏挡住，不知道能选 */}
+            {!returning && levelSection}
+
+            {/* 学过的人：上次学的词；新访客：所选等级里的一个示例词，先看看要学的是什么样子 */}
+            <View style={styles.section}>
+              <SectionHeader title={showLast ? 'Last word' : `A word from HSK ${level}`} icon="learn" />
+              <View style={styles.wordCard}>
+                <View style={styles.tile}>
+                  <Text style={styles.tileText} numberOfLines={1} adjustsFontSizeToFit minimumFontScale={0.5}>
+                    {showLast ? session.word : example.chars}
                   </Text>
                 </View>
-              ))}
+                <View style={styles.wordInfo}>
+                  {showLast ? (
+                    lastWord ? (
+                      <>
+                        <Text style={styles.wordPinyin}>{lastWord.pinyin}</Text>
+                        <Text style={styles.wordMeaning} numberOfLines={2}>
+                          {definitionLine(lastWord.definition)}
+                        </Text>
+                      </>
+                    ) : (
+                      <Text style={styles.wordMeaning}>You studied this word last time.</Text>
+                    )
+                  ) : (
+                    <>
+                      <Text style={styles.wordPinyin}>{example.pinyin}</Text>
+                      <Text style={styles.wordMeaning}>{example.meaning}</Text>
+                    </>
+                  )}
+                </View>
+              </View>
             </View>
-          </View>
-        )}
 
-        {returning && levelSection}
+            {returning ? (
+              // 学过的人：今天要复习几个、本级学了多少，点进去是复习页和看板
+              <View style={styles.section}>
+                <SectionHeader title="Today" icon="today" />
+                <View style={styles.list}>
+                  <ListRow
+                    icon="review"
+                    label="Today’s review"
+                    detail={dueFailed ? 'Not loaded' : due === null ? undefined : hasDue ? `${due > 99 ? '99+' : due} due` : 'All done'}
+                    accessibilityLabel={hasDue ? `Today’s review, ${due} due` : 'Today’s review'}
+                    onPress={() => router.replace('/today-review')}
+                  />
+                  <ListRow
+                    icon="progress"
+                    label={levelKnown ? `HSK ${level} progress` : 'Your progress'}
+                    detail={levelKnown && overview ? `${levelStudied} / ${levelWords}` : undefined}
+                    accessibilityLabel={levelKnown && overview ? `HSK ${level} progress: ${levelStudied} of ${levelWords} words learned` : 'Your progress'}
+                    onPress={async () => {
+                      // 看板读服务器上的等级：刚切换的要先存上；等的时候去了别处、换了号就不再跳
+                      if (!userId) return;
+                      const here = stayingHere();
+                      if ((await levelSaved(userId)) && here()) router.replace('/learning-dashboard');
+                    }}
+                    divider
+                  />
+                </View>
+              </View>
+            ) : (
+              // 新访客：每个词按这五步学（同学习页顶部的步骤条）
+              <View style={styles.section}>
+                <SectionHeader title="How you learn a word" icon="quiz" />
+                <View style={styles.steps}>
+                  {STEPS.map((s, i) => (
+                    <View key={s} style={styles.step}>
+                      <View style={styles.stepBadge}>
+                        <Text style={styles.stepNumber}>{i + 1}</Text>
+                      </View>
+                      <Text style={styles.stepLabel} numberOfLines={1} adjustsFontSizeToFit minimumFontScale={0.85}>
+                        {s}
+                      </Text>
+                    </View>
+                  ))}
+                </View>
+              </View>
+            )}
+
+            {returning && levelSection}
+          </>
+        )}
       </ScrollView>
 
-      <View style={styles.footer}>
-        {/* 等级没存上时点开始会停在首页：原因写在按钮上面，不用往下滚才看得到 */}
-        {levelFailed && (
-          <View style={styles.errorRow} accessibilityRole="alert">
-            <Icon name="warning" size={17} color={ios.red} />
-            <Text style={styles.error}>{LEVEL_NOT_SAVED}</Text>
-          </View>
-        )}
-        <PrimaryButton
-          title={
-            historyUnknown
-              ? 'Start'
-              : !returning
-              ? 'Start my first word'
-              : hasDue
-                ? `Review ${due} ${due === 1 ? 'word' : 'words'}`
-                : dueFailed
-                  ? 'Go to today’s review'
-                  : 'Learn a new word'
-          }
-          onPress={handleStart}
-          loading={saving}
-          // 等本地与服务端状态恢复完毕再放开主按钮；复习接口失败（dueFailed）时放开按钮避免卡死
-          disabled={
-            !hydrated || !restored || (returning ? dueIds === null && !dueFailed : !historyKnown)
-          }
-        />
-      </View>
+      {hydrated && (
+        <View style={styles.footer}>
+          {/* 等级没存上时点开始会停在首页：原因写在按钮上面，不用往下滚才看得到 */}
+          {levelFailed && (
+            <View style={styles.errorRow} accessibilityRole="alert">
+              <Icon name="warning" size={17} color={ios.red} />
+              <Text style={styles.error}>{LEVEL_NOT_SAVED}</Text>
+            </View>
+          )}
+          <PrimaryButton
+            title={
+              historyUnknown
+                ? 'Start'
+                : !returning
+                ? 'Start my first word'
+                : hasDue
+                  ? `Review ${due} ${due === 1 ? 'word' : 'words'}`
+                  : dueFailed
+                    ? 'Go to today’s review'
+                    : 'Learn a new word'
+            }
+            onPress={handleStart}
+            loading={saving}
+            // 等本地与服务端状态恢复完毕再放开主按钮；复习接口失败（dueFailed）时放开按钮避免卡死
+            disabled={
+              !restored || (returning ? dueIds === null && !dueFailed : !historyKnown)
+            }
+          />
+        </View>
+      )}
     </Screen>
   );
 }
@@ -558,6 +572,8 @@ const styles = StyleSheet.create({
   segmentWords: { fontSize: 14, fontWeight: '500', color: ios.secondaryLabel },
   errorRow: { flexDirection: 'row', alignItems: 'flex-start', gap: spacing.sm },
   error: { ...textStyle.subheadline, color: ios.red, flex: 1 },
-  retry: { fontWeight: '600', color: ios.tint },
+  retryRow: { alignSelf: 'flex-start', minHeight: 36, justifyContent: 'center' },
+  retryPressed: { opacity: 0.6 },
+  retry: { ...textStyle.body, fontWeight: '600', color: ios.tint },
   footer: { paddingHorizontal: spacing.xl, paddingVertical: spacing.sm, gap: spacing.md },
 });

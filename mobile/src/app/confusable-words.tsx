@@ -296,9 +296,11 @@ export default function ConfusableWordsPage() {
   const revisit = revisitParam === '1';
   const loadSeq = useRef(0);
 
-  /** keepPairId：题目更新后重取，仍停在这一对、讲解照样展开 */
+  /** keepPairId：题目更新后重取，仍停在这一对、讲解照样展开。没取成、点 Retry 时照样回到这一对（同网页） */
+  const keepPairRef = useRef<number | undefined>(undefined);
   const loadConfusablePairs = useCallback(async (keepPairId?: number) => {
     if (!userId) return;
+    keepPairRef.current = keepPairId;
     const requestUser = userId;
     const seq = ++loadSeq.current;
     const stale = () => seq !== loadSeq.current;
@@ -458,7 +460,7 @@ export default function ConfusableWordsPage() {
         <NavBar title="Easily confused" left={<NavButton label="Home" direction="back" onPress={leaveToHome} />} />
         <View style={styles.centerPane}>
           <Text style={styles.error}>{error}</Text>
-          <SecondaryButton title="Retry" onPress={() => void loadConfusablePairs()} style={styles.retryWide} />
+          <SecondaryButton title="Retry" onPress={() => void loadConfusablePairs(keepPairRef.current)} style={styles.retryWide} />
         </View>
       </Screen>
     );
@@ -470,7 +472,7 @@ export default function ConfusableWordsPage() {
         <NavBar title="Easily confused" left={<NavButton label="Home" direction="back" onPress={leaveToHome} />} />
         <View style={styles.centerPane}>
           <Text style={styles.muted}>No easily confused words yet</Text>
-          <SecondaryButton title="Retry" onPress={() => void loadConfusablePairs()} style={styles.retryWide} />
+          <SecondaryButton title="Retry" onPress={() => void loadConfusablePairs(keepPairRef.current)} style={styles.retryWide} />
         </View>
       </Screen>
     );

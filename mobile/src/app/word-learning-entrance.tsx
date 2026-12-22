@@ -6,7 +6,7 @@ import NavBar, { NavButton } from '@/components/NavBar';
 import PrimaryButton from '@/components/PrimaryButton';
 import Screen from '@/components/Screen';
 import { authenticatedFetch, sendRecommendationFeedback } from '@/lib/authClient';
-import { formatHiddenReviewTime } from '@/lib/reviewTime';
+import { formatReviewTime } from '@/lib/reviewTime';
 import { fetchWord } from '@/lib/apiClient';
 import { isRealWordForm } from '@/lib/wordForm';
 import { useLearningContext } from '@/context/LearningContext';
@@ -317,9 +317,10 @@ export default function WordLearningEntrance() {
                 <Icon name="done" size={44} color={warm.icon} />
                 <Text style={styles.caughtUpTitle}>You’re all caught up</Text>
                 <Text style={styles.caughtUpText}>
-                  {/* 到这里今天已经没有要复习的了：还排在今天的（今天复习过的词），下次见到是明天 */}
+                  {/* 服务器排在现在、这里又没有到期的：是今天复习过的词，今天不再出现，下一次是明天。
+                      今晚才到期的别的词照写今天几点（同网页） */}
                   {caughtUp.nextReviewAt
-                    ? `Your next review is ${formatHiddenReviewTime(caughtUp.nextReviewAt)}.`
+                    ? `Your next review is ${formatReviewTime(caughtUp.nextReviewAt).replace(/^now$/, 'tomorrow')}.`
                     : 'There are no new words to learn right now.'}
                 </Text>
               </View>
