@@ -277,8 +277,19 @@ def restore_punctuation(answer, task):
                 a['pinyin'] = ' '.join(out)
 
 
+# 模型常标错的读音。「地方」在教材句子里都是 place，「方」读轻声（dìfāng 是和「中央」相对的那个词）
+PINYIN_FIXES = {'地方/dìfāng': '地方/dìfang'}
+
+
+def fix_pinyin(answer):
+    for a in answer.get('examples', []):
+        if isinstance(a, dict) and isinstance(a.get('pinyin'), str):
+            a['pinyin'] = ' '.join(PINYIN_FIXES.get(t, t) for t in a['pinyin'].split(' '))
+
+
 def tidy_check(answer, task):
     join_split_pinyin(answer)
+    fix_pinyin(answer)
     drop_stray_conflicts(answer, task)
     restore_collocation_spaces(answer, task)
     restore_punctuation(answer, task)

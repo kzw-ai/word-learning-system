@@ -33,3 +33,30 @@ export const useClickSettle = (shown: boolean) => {
     }
   }), [settled]);
 };
+
+// 主次按钮、顶栏按钮、分组列表的行上一次收下的点击（不分哪个按钮、哪个页面）。at：处理它的时刻；clickedAt：点下的时刻
+let lastClick = { at: -Infinity, clickedAt: -Infinity };
+
+/**
+ * 各页的主次按钮都在屏幕底部同一处，返回都在左上角：换页很快时，连点两下的第二下落在新页的按钮上，那一页还没看到就过去了
+ * （自评页连点 Continue 会跳过下一页，搭配页会跳过例句页，连点返回会一路退到首页）。离上一次点击不到半秒、按钮又是在那之后才出现的，不收。
+ * 只按「刚出现」算的话，页面打开得慢时学习者的第一下也会被吞掉。
+ * 给按钮的 onClick 包一层。type=submit 没有 onClick 也要包：不收时拦下提交，收下时记一笔。
+ */
+export const useCarriedClickGuard = (onClick?: React.MouseEventHandler<HTMLButtonElement>) => {
+  // 刚换上来还没来得及记时间：当作刚出现
+  const mountedAt = useRef(Infinity);
+  useEffect(() => {
+    mountedAt.current = performance.now();
+  }, []);
+  return (event: React.MouseEvent<HTMLButtonElement>) => {
+    // 间隔按点下的时刻算：新页正在渲染时点击要排队，处理得晚
+    const gap = event.timeStamp - lastClick.clickedAt;
+    if (mountedAt.current > lastClick.at && gap < (event.detail === 0 ? KEY_MS : CLICK_MS)) {
+      event.preventDefault();
+      return;
+    }
+    lastClick = { at: performance.now(), clickedAt: event.timeStamp };
+    onClick?.(event);
+  };
+};

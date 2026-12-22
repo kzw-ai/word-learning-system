@@ -9,7 +9,7 @@ import { Card, ListRow, MessageCard, Section } from '@/components/app/Section';
 import { DoneIcon, NoticeLine } from '@/components/app/icons';
 import { authenticatedFetch, sendRecommendationFeedback } from '@/src/lib/authClient';
 import { useLearningContext } from '@/src/context/LearningContext';
-import { todayReviewKey, useLearningSession, useNotStudyingPage } from '@/src/context/LearningSessionContext';
+import { reviewedToday, todayReviewKey, useLearningSession, useNotStudyingPage } from '@/src/context/LearningSessionContext';
 import { shownDay, useForegroundRefresh, type FetchState } from '@/src/hooks/useForegroundRefresh';
 import { formatReviewTime } from '@/src/lib/reviewTime';
 
@@ -59,6 +59,8 @@ interface DashboardData {
   };
   recommendations: Recommendation[];
   dueReviews: number;
+  /** 到期的是哪些词；旧接口没有 */
+  dueWordIds?: number[];
   strengths: string[];
   weaknesses: string[];
 }
@@ -66,7 +68,7 @@ interface DashboardData {
 const LearningDashboardBody = () => {
   const router = useRouter();
   const { userId } = useLearningContext();
-  const { updateSession } = useLearningSession();
+  const { session, updateSession } = useLearningSession();
   // 不在学的页面：刚离开的学习页不用等交接时间，暂存的服务器位置马上按时间比较
   useNotStudyingPage();
   const [loading, setLoading] = useState(true);
@@ -76,6 +78,7 @@ const LearningDashboardBody = () => {
 
   // 统计取不到（推荐照常显示）
   const [statsFailed, setStatsFailed] = useState(false);
+  const [statsLoading, setStatsLoading] = useState(false);
   // 请求序号：重取（回到页面、点 Reload）时，旧请求晚到的结果不覆盖新的；离开以后也不再改状态
   const statsSeqRef = useRef(0);
   const recommendationSeqRef = useRef(0);
@@ -85,7 +88,8 @@ const LearningDashboardBody = () => {
   const recommendationDayRef = useRef<string | null>(null);
   const fetchStateRef = useRef<Record<'stats' | 'recommendation', FetchState>>({ stats: 'pending', recommendation: 'pending' });
 
-  const fetchDashboardData = async (): Promise<void> => {
+  /** retrying：点提示卡上的 Try again 发起的，提示留着、按钮转圈，取到了才撤（先撤的话下半页要空白好一会儿） */
+  const fetchDashboardData = async (retrying = false): Promise<void> => {
     const seq = ++statsSeqRef.current;
     const requestedDay = todayReviewKey();
     // 屏幕上的不是今天取的：先撤掉，取不到时不能把昨天的数当今天的显示
@@ -93,7 +97,8 @@ const LearningDashboardBody = () => {
       statsDayRef.current = null;
       setDashboardData(null);
     }
-    setStatsFailed(false);
+    if (!retrying) setStatsFailed(false);
+    setStatsLoading(true);
     fetchStateRef.current.stats = 'pending';
     let data: DashboardData | null = null;
     try {
@@ -106,13 +111,13 @@ const LearningDashboardBody = () => {
     }
     if (statsSeqRef.current !== seq) return;
     // 午夜前查、午夜后才回来：「今天」是昨天的，不用，重新取
-    if (data && requestedDay !== todayReviewKey()) return fetchDashboardData();
+    if (data && requestedDay !== todayReviewKey()) return fetchDashboardData(retrying);
     fetchStateRef.current.stats = data ? 'done' : 'failed';
+    setStatsLoading(false);
+    setStatsFailed(!data);
     if (data) {
       statsDayRef.current = requestedDay;
       setDashboardData(data);
-    } else {
-      setStatsFailed(true);
     }
   };
 
@@ -259,9 +264,14 @@ const LearningDashboardBody = () => {
   const levelStudied = levelProgress?.studied ?? overall?.studiedWords ?? 0;
 
   const mastery = overall?.averageMastery ?? 0;
-  const due = dashboardData?.dueReviews ?? 0;
+  // 今天复习过的词今天不再出现，服务器可能还把它排在现在（刚答错的）：不算到期，和首页、今日复习一致。旧接口只给总数
+  const reviewed = reviewedToday(session);
+  const dueWordIds = dashboardData?.dueWordIds;
+  const due = dueWordIds ? dueWordIds.filter(id => !reviewed.includes(id)).length : dashboardData?.dueReviews ?? 0;
   const today = dashboardData?.todayStats;
-  const nextReview = recommendation?.next_review_at ? formatReviewTime(recommendation.next_review_at) : null;
+  const nextReviewTime = recommendation?.next_review_at ? formatReviewTime(recommendation.next_review_at) : null;
+  // 到期的都是今天复习过的：下一次见到是明天（同自评页）。一个到期的都没有时，是取数以后才到期的，照写现在
+  const nextReview = nextReviewTime === 'now' && dueWordIds?.length && due === 0 ? 'tomorrow' : nextReviewTime;
 
   return (
     <Screen nav={<NavBar title="Dashboard" left={<NavButton direction="back" onClick={() => router.push('/')}>Home</NavButton>} />}>
@@ -316,8 +326,9 @@ const LearningDashboardBody = () => {
         {/* 推荐取到了、只有统计没取到：说一声，能重试（两样都没取到时上面已经有 Try again） */}
         {statsFailed && !dashboardData && !error && !loading && (
           <Card className="p-5 desk:p-6 flex flex-col items-center gap-4">
-            <NoticeLine role="alert">Couldn’t load your progress.</NoticeLine>
-            <SecondaryButton onCard className="max-w-xs" onClick={() => void fetchDashboardData()}>Try again</SecondaryButton>
+            {/* 又没取到时重新挂上，读屏器再念一遍 */}
+            <NoticeLine key={String(statsLoading)} role={statsLoading ? undefined : 'alert'}>Couldn’t load your progress.</NoticeLine>
+            <SecondaryButton onCard className="max-w-xs" loading={statsLoading} onClick={() => void fetchDashboardData(true)}>Try again</SecondaryButton>
           </Card>
         )}
 

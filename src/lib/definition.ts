@@ -11,8 +11,9 @@ export const tidyDefinition = (raw: string | null | undefined): string =>
     .replace(/\s*（\s*/g, ' (')
     .replace(/\s*）(?=[\s;,.:]|$)/g, ')')
     .replace(/\s*）/g, ') ')
-    .replace(/\s*\(CL:[^)]*\)|\s*[;,]\s*CL:[^|;)]*/g, '')
+    // 先合并繁简：「; CL:條|条」先去量词的话，会剩下「|条」
     .replace(/[\u4e00-\u9fff]+\|([\u4e00-\u9fff]+)(\[[^\]]*\])?/g, '$1')
+    .replace(/\s*\(CL:[^)]*\)|\s*[;,]\s*CL:[^|;)]*/g, '')
     .replace(/\s*\(opp\.[^)]*\)/g, '')
     .replace(/\(\s+/g, '(')
     .replace(/\s+\)/g, ')')

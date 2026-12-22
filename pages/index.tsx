@@ -564,7 +564,8 @@ const HomeBody = () => {
           <>
             {/* 等级没存上时点开始会停在首页：原因写在按钮上面，不用往下滚才看得到 */}
             {levelError && <NoticeLine role="alert" className="mb-3 px-1">Couldn’t save your level. Check your connection and try again.</NoticeLine>}
-            <PrimaryButton onClick={() => handleStartLearning(!returning)}>
+            {/* key：新手引导收起时算新出现的，连点 Get started 的第二下不会接着点中它（引导盖着的时候它就在同一处） */}
+            <PrimaryButton key={showOnboarding ? 'covered' : 'open'} onClick={() => handleStartLearning(!returning)}>
               {!returning
                 ? 'Start my first word'
                 : dueFailed
@@ -600,21 +601,24 @@ const HomeBody = () => {
             {/* 第一次来的人先选等级，下面的示例词跟着变：放在后面的话，小屏手机上被底栏挡住，不知道能选 */}
             {!returning && levelSection}
 
-            <Section title={showLast ? 'Last word' : `A word from HSK ${level}`} icon={BookText}>
-              <Card className="p-4 desk:p-5 laptop:py-3 flex items-center gap-4 desk:gap-5">
-                <WordTile word={showLast ? session.word ?? '' : levelInfo.example.chars} />
-                <div className="min-w-0">
-                  {!showLast || lastWordInfo?.pinyin || lastWordInfo?.definition ? (
-                    <>
-                      <p className="text-xl desk:text-2xl font-medium text-ios-pinyin">{showLast ? lastWordInfo?.pinyin : levelInfo.example.pinyin}</p>
-                      <p className="mt-0.5 text-[15px] desk:text-[17px] leading-snug text-tidy text-ios-secondary line-clamp-2">{showLast ? lastWordInfo?.definition : levelInfo.example.meaning}</p>
-                    </>
-                  ) : lastWordInfo && (
-                    <p className="text-[15px] desk:text-[17px] text-ios-secondary">You studied this word last time.</p>
-                  )}
-                </div>
-              </Card>
-            </Section>
+            {/* 学过、但还不知道是哪一级：不拿默认的四级冒充 */}
+            {(showLast || levelKnown) && (
+              <Section title={showLast ? 'Last word' : `A word from HSK ${level}`} icon={BookText}>
+                <Card className="p-4 desk:p-5 laptop:py-3 flex items-center gap-4 desk:gap-5">
+                  <WordTile word={showLast ? session.word ?? '' : levelInfo.example.chars} />
+                  <div className="min-w-0">
+                    {!showLast || lastWordInfo?.pinyin || lastWordInfo?.definition ? (
+                      <>
+                        <p className="text-xl desk:text-2xl font-medium text-ios-pinyin">{showLast ? lastWordInfo?.pinyin : levelInfo.example.pinyin}</p>
+                        <p className="mt-0.5 text-[15px] desk:text-[17px] leading-snug text-tidy text-ios-secondary line-clamp-2">{showLast ? lastWordInfo?.definition : levelInfo.example.meaning}</p>
+                      </>
+                    ) : lastWordInfo && (
+                      <p className="text-[15px] desk:text-[17px] text-ios-secondary">You studied this word last time.</p>
+                    )}
+                  </div>
+                </Card>
+              </Section>
+            )}
 
             {returning ? (
               // 学过的人：今天要复习几个、本级学了多少，点进去是复习页和看板

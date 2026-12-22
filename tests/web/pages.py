@@ -233,6 +233,22 @@ def t_home_level_before_stats(browser):
     ctx.close()
 
 
+def t_home_level_unknown_no_last_word(browser):
+    """换了设备的学习者：有到期复习、没有上次学的词，统计没取到。不知道是哪一级，不拿四级的示例词冒充"""
+    ctx, page, _ = guest_page(browser)
+    page.set_default_timeout(10000)
+    due(page, [review(1, '发生')])
+    answers = stats(page, studied=37)
+    answers['now'] = 503
+    page.goto(BASE + '/')
+    ok('home: no example word while the level isn’t known',
+       wait_until(page, lambda: text(page, 'Welcome back')) and not text(page, 'A word from HSK'))
+    answers['now'] = stats_body(37)
+    page.reload()
+    ok('home: the example word shows once the level is known', wait_until(page, lambda: text(page, 'A word from HSK 4')))
+    ctx.close()
+
+
 def t_home_known_learner_new_device(browser):
     """换了设备、到期的都复习完了、没有学习位置：学过词的人不弹新手引导"""
     ctx = browser.new_context(viewport={'width': 390, 'height': 844})
@@ -259,6 +275,7 @@ def t_review_after_midnight(browser):
     page.get_by_role('button', name='Start first review').click()
     ok('review: yesterday\'s list is not started; today\'s list shows instead',
        wait_until(page, lambda: text(page, '发现')) and not text(page, '发生') and page.url.endswith('/today-review'))
+    page.wait_for_timeout(600)  # 新的按钮刚换上来，离上一次点击不到半秒的不收（连点）
     page.get_by_role('button', name='Start first review').click()
     page.wait_for_url('**/word-learning', timeout=15000)
     ok('review: the second tap starts today\'s first word', local(page, guest)['wordId'] == 6)
@@ -324,6 +341,7 @@ def t_dashboard_next_day(browser):
     page.get_by_role('button', name='Start now').click()
     ok('dashboard: yesterday\'s suggestion is not started; today\'s shows instead',
        wait_until(page, lambda: text(page, '发现')) and page.url.endswith('/learning-dashboard') and local(page, guest)['wordId'] == 1)
+    page.wait_for_timeout(600)  # 新的按钮刚换上来，离上一次点击不到半秒的不收（连点）
     page.get_by_role('button', name='Start now').click()
     page.wait_for_url('**/word-learning-entrance?wordId=6', timeout=15000)
     ok('dashboard: the second tap starts today\'s suggestion', local(page, guest)['wordId'] == 6)
@@ -522,6 +540,7 @@ def t_quiz_reload_fails(browser):
     page.get_by_role('button', name='Reload').click()
     page.get_by_role('button', name='Try again').wait_for()
     page.lists['now'] = good
+    page.wait_for_timeout(600)  # 同上：Reload 和换上来的 Try again 在同一处
     page.get_by_role('button', name='Try again').click()
     ok('quiz: when Reload fails, Try again comes back to the same pair', wait_until(page, lambda: text(page, '2 of 3') and text(page, 'Check yourself')))
     ctx.close()
@@ -685,6 +704,68 @@ def t_selfcheck_reload_after_review(browser):
     page.locator('[data-target-word]').wait_for()
     page.wait_for_timeout(600)
     ok('self-check: words reviewed today aren’t due again after a reload', page.locator('[data-review-first]').count() == 0)
+    ctx.close()
+
+
+def t_dashboard_both_failed(browser):
+    """统计和推荐都没取到，重试时推荐先回来：统计还在路上，不先说它没取到"""
+    ctx, page, _ = ready(browser, clock=False)
+    stats(page)['now'] = 503
+    rec = serve(page, '**/api/adaptive/recommendation/*', {'now': 503})
+    page.goto(BASE + '/learning-dashboard')
+    again = page.get_by_role('button', name='Try again')
+    again.wait_for()
+    page.wait_for_timeout(800)
+    held = []
+    page.route('**/api/analytics/user/*/dashboard*', lambda route: held.append(route))
+    rec['now'] = recommendation(6, '发现')
+    again.click()
+    wait_until(page, lambda: text(page, 'Start now') and held)
+    page.wait_for_timeout(300)
+    ok('dashboard: numbers still on their way aren’t reported as failed', not text(page, 'Couldn’t load your progress.'))
+    held[0].fulfill(**OK, body=json.dumps(stats_body()))
+    ok('dashboard: the numbers show when they arrive', wait_until(page, lambda: text(page, 'Words studied')))
+    ctx.close()
+
+
+def t_dashboard_reviewed_today(browser):
+    """今天复习过的词服务器还算到期：看板的到期数和「下次复习」都不算它（同首页）。统计没取到，重试时提示不消失"""
+    ctx, page, guest = ready(browser, clock=False)
+    due(page, [review(1, '发生')])
+    numbers = stats(page)
+    body = stats_body()
+    body['data'].update(dueReviews=2, dueWordIds=[1, 6])
+    numbers['now'] = body
+    past = page.evaluate("new Date(Date.now() - 3600e3).toISOString().slice(0, 19).replace('T', ' ')")
+    serve(page, '**/api/adaptive/recommendation/*', {'now': {'success': True, 'data': {
+        'type': 'all_caught_up', 'priority': 'low', 'word_id': None, 'reason': 'x', 'recommended_module': None,
+        'next_review_at': past, 'confidence': 0.5, 'estimated_time': 0, 'recommendationId': None}}})
+    today = page.evaluate("new Date().toLocaleDateString('sv')")
+    page.goto(BASE + '/privacy')
+    wait_until(page, lambda: (local(page, guest) or {}).get('version') is not None)
+    page.evaluate("([key, extra]) => localStorage.setItem(key, JSON.stringify({ ...JSON.parse(localStorage.getItem(key)), ...extra }))",
+                  ['learningSession:' + guest, {'reviewedWordIds': [1], 'reviewDate': today}])
+    page.goto(BASE + '/learning-dashboard')
+    ok('dashboard: a word reviewed today isn’t counted as due',
+       wait_until(page, lambda: text(page, '1 due') and text(page, 'Check today’s review')))
+    body['data'].update(dueReviews=1, dueWordIds=[1])
+    page.reload()
+    ok('dashboard: only words reviewed today are left, so the next review is tomorrow',
+       wait_until(page, lambda: text(page, 'Your next review is tomorrow.')) and not text(page, ' due'))
+    body['data'].update(dueReviews=0, dueWordIds=[])
+    page.reload()
+    ok('dashboard: a word that fell due after the numbers were fetched is still for today',
+       wait_until(page, lambda: text(page, 'Check today’s review') and text(page, 'Words studied')) and not text(page, 'tomorrow'))
+    numbers['now'] = 503
+    page.reload()
+    again = page.get_by_role('button', name='Try again')
+    again.wait_for()
+    page.route('**/api/analytics/user/*/dashboard*', lambda route: (page.wait_for_timeout(1200), route.fulfill(**OK, body=json.dumps(body))))
+    again.click()
+    page.wait_for_timeout(400)
+    ok('dashboard: the notice stays, with a busy button, while trying again',
+       text(page, 'Couldn’t load your progress.') and again.get_attribute('aria-busy') == 'true')
+    ok('dashboard: it goes once the numbers are here', wait_until(page, lambda: text(page, 'Words studied') and not text(page, 'Couldn’t load your progress.')))
     ctx.close()
 
 

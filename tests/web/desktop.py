@@ -297,6 +297,42 @@ def t_first_visit(browser):
     ctx.close()
 
 
+def t_taps_do_not_carry_over(browser):
+    """连点两下按钮，第二下落在新页（或引导收起后露出来的首页）同一处的按钮上：不收，一次只走一步。隔得久的照常收"""
+    ctx = browser.new_context(viewport={'width': 390, 'height': 844}, has_touch=True, is_mobile=True)
+    page = ctx.new_page()
+    page.set_default_timeout(10000)
+
+    def twice(name, gap=150):
+        button = page.get_by_role('button', name=name, exact=True).last
+        button.wait_for()
+        page.wait_for_timeout(700)
+        box = button.bounding_box()
+        x, y = box['x'] + box['width'] / 2, box['y'] + box['height'] / 2
+        page.touchscreen.tap(x, y)
+        page.wait_for_timeout(gap)
+        page.touchscreen.tap(x, y)
+        page.wait_for_timeout(1500)
+        return page.url.replace(BASE, '')
+
+    page.goto(BASE + '/')
+    for _ in range(2):
+        page.get_by_role('button', name='Next', exact=True).click()
+    ok('taps: tapping Get started twice stays on the home page', twice('Get started') == '/')
+    skip_intro(page)
+    seed(page, current_identity(page), 1, '发生', 'character')
+    P.serve_word(page, [])
+    page.goto(BASE + '/character-learning')
+    for here in ('/word-learning', '/collocation-learning', '/sentence-learning'):
+        ok(f'taps: tapping Continue twice goes one page on, to {here}', twice('Continue') == here)
+    page.goto(BASE + '/learning-dashboard')
+    page.get_by_text('Learn a new word').last.click()
+    page.wait_for_url('**/word-learning-entrance')
+    back = page.locator('button').first
+    ok('taps: tapping the way back twice goes back one page', twice(back.inner_text().strip()) == '/learning-dashboard')
+    ctx.close()
+
+
 def t_level_unknown(browser):
     """学过的人，统计还没回来（或取不到）：不知道是哪一级，不先显示成四级"""
     ctx, page, guest = P.ready(browser, clock=False)

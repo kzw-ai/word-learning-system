@@ -24,6 +24,7 @@ import draft_examples
 import step2_confusables
 import step5_select
 import step6_check_tasks
+import step6d_pair_recheck
 
 
 # 第 6c 步选择题干扰项复查的结果（作者审核过），见 制作流程.md。不提交，和各批审核材料放在一起
@@ -94,7 +95,7 @@ def pick_quiz(key, word, other, candidates, checks):
     """辨析题（论文 3.2.4）：两个选项，一个是正确的词，一个是易混淆词。每个词取 QUIZ_PER_WORD 道
     另一个词填不进去、又适合出题的，按候选顺序（复杂度从低到高）。"""
     rng = random.Random(key)
-    questions, notes = [], []
+    questions = []
     for w in (word, other):
         ok = [dict(q, key=k) for k, q in candidates.items() if q['answer'] == w and checks[k]['usable'] and not checks[k]['other_fits']]
         for q in ok[:QUIZ_PER_WORD]:
@@ -102,9 +103,13 @@ def pick_quiz(key, word, other, candidates, checks):
             rng.shuffle(options)
             questions.append({'question_type': 'confusable', 'stem': q['stem'], 'options': options, 'correct_answer': w,
                               'explanation': checks[q['key']]['explanation']})
-        if len(ok) < QUIZ_PER_WORD:
-            notes.append(f'答案是「{w}」的辨析题只有 {len(ok)} 道（候选句里另一个词也能填或不适合出题）')
-    return questions, notes
+    return questions
+
+
+def quiz_shortage(words, questions):
+    """每个词的辨析题不够 QUIZ_PER_WORD 道的提醒"""
+    counts = {w: sum(q['correct_answer'] == w for q in questions) for w in words}
+    return [f'答案是「{w}」的辨析题只有 {n} 道（候选句里另一个词也能填或不适合出题）' for w, n in counts.items() if n < QUIZ_PER_WORD]
 
 
 def characters(word, sel, check, senses):
@@ -223,6 +228,7 @@ def main(batch, source=None):
     pair_only = step2_confusables.pair_only_words(batch)
     if pair_only:
         md += [f"只做辨析（论文词库已有学习材料，不重做）：{'、'.join(sorted(pair_only))}", '']
+    rechecked = step6d_pair_recheck.load(batch, common.REVIEW)      # 第 6d 步复查过的辨析和释义
     for word in step2_confusables.words_from_args([batch]):
         if word in pair_only:
             continue
@@ -237,6 +243,10 @@ def main(batch, source=None):
             check = dict(check, fill_word=step6b_fill_from_example.load_check(batch, word, fill, source or 'deepseek-flash'))
         material, notes = build(word, sel, check)
         notes += apply_recheck(batch, word, material)
+        changed, stale = step6d_pair_recheck.apply_fixes(
+            {'definitions': [d for d in rechecked.get('definitions', []) if d['word'] == word]}, words=[material])
+        # 清单里的「保留义项」是第 5 步的，学习者看到的释义以这里为准
+        notes += ([f"释义按第 6d 步复查改为：{material['definition']}"] if changed else []) + stale
         materials.append(material)
         md += checklist_entry(material, sel, notes)
     pairs = []
@@ -254,15 +264,22 @@ def main(batch, source=None):
         reason = '\n'.join([a['reason'].rstrip(), corpus, 'Common mistakes:'] + [f'· {x}' for x in a['confusion_points']])
         difference = '\n'.join([a['english'].rstrip(), a['difference'].rstrip(), 'Collocations:']
                                 + [f'· {x}' for x in a['collocation_contrast']])
-        questions, quiz_notes = pick_quiz(key, word, other, task['quiz_candidates'], a['quiz_checks'])
-        pairs.append({'word1': word, 'word2': other, 'reason': reason, 'difference': difference,
-                      'examples': '\n'.join(a['examples']), 'tips': a['tips'], 'difficulty_level': a['difficulty_level'],
-                      'questions': questions, 'corpus': stats, 'word2_level': levels.get(other)})
-        md += [f'## 易混淆词辨析：{word} / {other}', '', '为什么容易混：', ''] + [f'> {x}' for x in reason.splitlines()]
-        md += ['', '区别：', ''] + [f'> {x}' for x in difference.splitlines()]
-        md += ['', '例句：', ''] + [f'- {x}' for x in a['examples']] + ['', f'提示：{a["tips"]}　难度：{a["difficulty_level"]}', '', '辨析题：', '']
-        md += [f"- {q['stem']}　选项 {' / '.join(q['options'])}　答案 {q['correct_answer']}\n  - {q['explanation']}" for q in questions]
+        questions = pick_quiz(key, word, other, task['quiz_candidates'], a['quiz_checks'])
+        pair = {'word1': word, 'word2': other, 'reason': reason, 'difference': difference,
+                'examples': '\n'.join(a['examples']), 'tips': a['tips'], 'difficulty_level': a['difficulty_level'],
+                'questions': questions, 'corpus': stats, 'word2_level': levels.get(other)}
+        _, stale = step6d_pair_recheck.apply_fixes(
+            {'pairs': [p for p in rechecked.get('pairs', []) if (p['word1'], p['word2']) == (word, other)]}, pairs=[pair])
+        quiz_notes = quiz_shortage((word, other), pair['questions']) + stale      # 换题以后再数
+        pairs.append(pair)
+        md += [f'## 易混淆词辨析：{word} / {other}', '', '为什么容易混：', ''] + [f'> {x}' for x in pair['reason'].splitlines()]
+        md += ['', '区别：', ''] + [f'> {x}' for x in pair['difference'].splitlines()]
+        md += ['', '例句：', ''] + [f'- {x}' for x in pair['examples'].splitlines()] + ['', f'提示：{pair["tips"]}　难度：{a["difficulty_level"]}', '', '辨析题：', '']
+        md += [f"- {q['stem']}　选项 {' / '.join(q['options'])}　答案 {q['correct_answer']}\n  - {q['explanation']}" for q in pair['questions']]
         md += [f'- ⚠ {n}' for n in quiz_notes] + ['']
+    made = {(p['word1'], p['word2']) for p in pairs}
+    md += [f"- ⚠ 第 6d 步复查过的「{p['word1']} / {p['word2']}」这次没有生成，复查结果没用上"
+           for p in rechecked.get('pairs', []) if (p['word1'], p['word2']) not in made]
     common.write_json(outdir / '素材.json', {'batch': batch, 'status': '待审核', 'words': materials, 'confusable_pairs': pairs})
     (outdir / '审核清单.md').write_text('\n'.join(md) + '\n', encoding='utf-8')
     print(f'{len(materials)} 个词、{len(pairs)} 对易混淆词 → {outdir / "素材.json"}、{outdir / "审核清单.md"}')

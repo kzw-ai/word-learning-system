@@ -1,5 +1,6 @@
 import React from 'react';
 import { ChevronRight, type LucideIcon } from 'lucide-react';
+import { useCarriedClickGuard } from '@/src/hooks/useClickSettle';
 
 /** 分组（同 App，参照 iOS 设置里的分组列表）：上面一行灰色小标题，图标只帮助扫读，不带颜色含义 */
 export function Section({ title, icon: Icon, children }: { title: string; icon: LucideIcon; children: React.ReactNode }) {
@@ -22,7 +23,7 @@ export const Card = ({ children, className = '' }: { children: React.ReactNode; 
 );
 
 /** 分组列表的一行：灰色小图标、标签、右侧灰字和箭头。放在 Card 里，几行之间有细线 */
-export function ListRow({ icon: Icon, label, detail, ...props }: React.ButtonHTMLAttributes<HTMLButtonElement> & {
+export function ListRow({ icon: Icon, label, detail, onClick, ...props }: React.ButtonHTMLAttributes<HTMLButtonElement> & {
   icon: LucideIcon;
   label: string;
   detail?: React.ReactNode;
@@ -31,6 +32,7 @@ export function ListRow({ icon: Icon, label, detail, ...props }: React.ButtonHTM
     <button
       type="button"
       {...props}
+      onClick={useCarriedClickGuard(onClick)}
       // 悬停的灰要比页面底色深：一样深的话白卡像缺了一块。图标的灰底这时换成白的
       className="group w-full min-h-[52px] desk:min-h-[64px] laptop:min-h-[52px] px-4 desk:px-5 py-2 flex items-center gap-3 desk:gap-4 text-left leading-snug text-[17px] narrow:text-base desk:text-lg border-t border-ios-separator first:border-t-0 hover:bg-ios-fill active:bg-ios-separator first:rounded-t-[inherit] last:rounded-b-[inherit] focus:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ios-tint"
     >

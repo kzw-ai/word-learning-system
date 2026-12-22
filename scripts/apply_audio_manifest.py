@@ -3,7 +3,8 @@
 
 清单由学习资料制作第 8 步生成（step8_audio.py --thesis）：data/learning_materials/audio/论文词库.json，
 和音频文件一样不提交，部署时复制到服务器。按汉字找词，字按顺序、搭配和例句按原文对上再写。
-只填空着的地址，或是早期示例留下的占位（/audio/ 开头，文件并不存在）；别的地址不动。
+只填空着的地址，或是早期示例留下的占位（/audio/ 开头，文件并不存在）；别的地址不动，
+除非是 RERECORDED 里读错、已经重录的。
 批次导入的词由 import_hsk4_batches.py 写发音，不在这份清单里。应用启动时自动执行，重复执行是幂等的。
 """
 from __future__ import annotations
@@ -20,6 +21,10 @@ PROJECT_ROOT = Path(__file__).resolve().parent.parent
 # AUDIO_MANIFEST 可覆盖（测试指向不存在的文件）
 MANIFEST = Path(os.environ.get('AUDIO_MANIFEST') or PROJECT_ROOT / 'data' / 'learning_materials' / 'audio' / '论文词库.json')
 DB_PATH = PROJECT_ROOT / 'words_extended.db'
+# 读音勘误后换了录音的：旧录音 → 新录音（文件名是内容指纹，不会指到别的句子上）
+RERECORDED = {
+    '/api/audio/77eff7363af1a754.mp3': '/api/audio/3bc1f5d7ca204770.mp3',  # 对，我得努力改变自己。「得」读成了 dé，应为 děi
+}
 
 
 def replaceable(value):
@@ -27,7 +32,7 @@ def replaceable(value):
 
 
 def fill(conn, table, row_id, current, audio):
-    if replaceable(current) and audio and current != audio:
+    if audio and current != audio and (replaceable(current) or RERECORDED.get(current) == audio):
         conn.execute(f'UPDATE {table} SET audio = ? WHERE id = ?', (audio, row_id))
         return 1
     return 0

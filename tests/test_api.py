@@ -386,6 +386,25 @@ class TestAdaptiveEndpoints:
         assert data['overview']['averageSessionTime'] == 90, data['overview']
         assert sum(day['studyTime'] for day in data['dailyProgress']) == 180, data['dailyProgress']
 
+    def test_dashboard_says_which_words_are_due(self, app, anon_client):
+        """今天复习过、刚答错的词还排在现在，今天的复习列表里已经没有它：看板拿到词号，自己去掉，才和首页一致"""
+        import app_phase as mod
+        learner = _learner('dueids')
+        now = mod.datetime.utcnow()
+        with app.app_context():
+            mod.db.session.add_all([
+                mod.UserProgress(user_id=learner, word_id=word_id, next_review_suggested=now + mod.timedelta(hours=hours))
+                for word_id, hours in ((1, -1), (2, -30), (3, 5))])
+            mod.db.session.commit()
+        try:
+            data = anon_client.get(f'/api/analytics/user/{learner}/dashboard',
+                                   headers=guest_headers(learner)).get_json()['data']
+            assert (data['dueReviews'], data['dueWordIds']) == (2, [1, 2])
+        finally:
+            with app.app_context():
+                mod.UserProgress.query.filter_by(user_id=learner).delete()
+                mod.db.session.commit()
+
     def test_dashboard_counts_words_per_level_for_the_home_page(self, app, anon_client):
         """首页进度条和等级切换：三级、四级词各一共几个、这个学习者学过几个；一二级的易混淆词不算。
         选等级只接受 3 或 4，只能改自己的；没选过按四级"""
@@ -5570,6 +5589,18 @@ class TestAudio:
         finally:
             conn.close()
         assert am.apply(db, manifest) == 0, '再执行不变'
+
+        # 读错后重录的：旧地址换成清单里的新地址；清单里还是旧的就不动
+        old, new = next(iter(am.RERECORDED.items()))
+        conn = sqlite3.connect(db)
+        try:
+            conn.execute('UPDATE example SET audio = ? WHERE word_id = ?', (old, word_id))
+            conn.commit()
+        finally:
+            conn.close()
+        assert am.apply(db, manifest) == 0
+        manifest.write_text(manifest.read_text(encoding='utf-8').replace(a(11), new), encoding='utf-8')
+        assert am.apply(db, manifest) == 1 and am.apply(db, manifest) == 0
 
 
 class TestFixes1217:

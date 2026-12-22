@@ -1,5 +1,6 @@
 import React from 'react';
 import { ChevronLeft, ChevronRight } from 'lucide-react';
+import { useCarriedClickGuard } from '@/src/hooks/useClickSettle';
 
 /**
  * 顶栏（同 App，参照 iOS 导航栏）：标题居中，两侧是不带边框的文字按钮。
@@ -19,11 +20,12 @@ export default function NavBar({ title, left, right }: { title: React.ReactNode;
 export const NavButton = React.forwardRef<HTMLButtonElement, React.ButtonHTMLAttributes<HTMLButtonElement> & {
   /** back 在文字前加「‹」，forward 在文字后加「›」 */
   direction?: 'back' | 'forward';
-}>(({ direction, children, className = '', ...props }, ref) => (
+}>(({ direction, children, className = '', onClick, ...props }, ref) => (
     <button
       ref={ref}
       type="button"
       {...props}
+      onClick={useCarriedClickGuard(onClick)}
       className={`min-h-11 min-w-11 px-1 inline-flex items-center gap-0.5 rounded-lg text-[17px] text-ios-label whitespace-nowrap hover:opacity-60 active:opacity-50 disabled:text-ios-tertiary disabled:hover:opacity-100 focus:outline-none focus-visible:ring-2 focus-visible:ring-ios-tint ${className}`}
     >
       {direction === 'back' && <ChevronLeft size={22} strokeWidth={2.4} className="-ml-1" aria-hidden="true" />}

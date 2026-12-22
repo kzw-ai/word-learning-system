@@ -3187,13 +3187,14 @@ def generate_dashboard_data(user_id, time_range, tz_offset_minutes=0):
         
         today_exercises = cursor.fetchone()
         
-        # 到期复习数量
+        # 到期的词。给出词号：今天复习过的词今天不再出现，由前端去掉（记在学习位置里，这里不知道）
         cursor.execute("""
-            SELECT COUNT(*) FROM user_progress
+            SELECT word_id FROM user_progress
             WHERE user_id = ? AND next_review_suggested <= datetime('now')
+            ORDER BY word_id
         """, (user_id,))
         
-        due_reviews = cursor.fetchone()[0]
+        due_word_ids = [row[0] for row in cursor.fetchall()]
         
         # 整体进度
         cursor.execute("""
@@ -3265,7 +3266,8 @@ def generate_dashboard_data(user_id, time_range, tz_offset_minutes=0):
                 'hskLevel': user_hsk_level(user_id),
                 'levels': levels
             },
-            'dueReviews': due_reviews,
+            'dueReviews': len(due_word_ids),
+            'dueWordIds': due_word_ids,
             'recommendations': [],
             'strengths': [],
             'weaknesses': []
