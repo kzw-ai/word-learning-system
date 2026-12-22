@@ -83,8 +83,8 @@ interface WordSummary {
   unsaved: boolean;
   /** 做完时是不是在复习：离开时会清掉复习模式，跳转途中按钮不跟着换 */
   reviewing: boolean;
-  /** 记成今天复习过了：今天的复习列表里不再有它 */
-  hiddenToday: boolean;
+  /** 哪天记成复习过了（不是复习、没记就是 null）：那天的复习列表里不再有它，过了那天又会出现 */
+  hiddenOn: string | null;
 }
 
 const HAS_HANZI = /[\u3400-\u9fff]/;
@@ -863,7 +863,7 @@ export default function Exercise() {
       const totalBase = baseCount || questions.length;
       const correctFirstTry = firstTryRef.current.slice(0, totalBase).filter(v => v === true).length;
       if (allSaved) hapticSuccess();
-      setSummary({ correctFirstTry, totalBase, nextReviewAt, unsaved: !allSaved, reviewing: Boolean(session.reviewMode), hiddenToday });
+      setSummary({ correctFirstTry, totalBase, nextReviewAt, unsaved: !allSaved, reviewing: Boolean(session.reviewMode), hiddenOn: hiddenToday ? lastAnswerDayRef.current : null });
     } finally {
       // 换了人或换了一轮：新一轮开始时已经复位过这把锁，之后它自己的收尾可能正锁着，这里不替它解开
       const otherRound = userIdRef.current !== startUserId || roundIdRef.current !== startRoundId;
@@ -987,7 +987,7 @@ export default function Exercise() {
             {summary.nextReviewAt ? (
               <View style={[styles.summaryRow, styles.summaryRowDivider]}>
                 <Text style={styles.summaryRowLabel}>Next review</Text>
-                <Text style={styles.summaryRowValue}>{asLabel(summary.hiddenToday ? formatHiddenReviewTime(summary.nextReviewAt) : formatReviewTime(summary.nextReviewAt))}</Text>
+                <Text style={styles.summaryRowValue}>{asLabel(summary.hiddenOn === todayReviewKey() ? formatHiddenReviewTime(summary.nextReviewAt) : formatReviewTime(summary.nextReviewAt))}</Text>
               </View>
             ) : null}
           </View>

@@ -4,6 +4,7 @@ describe('tidyDefinition', () => {
   it('去掉量词、反义词，繁简并列只留简体', () => {
     expect(tidyDefinition('n. sofa (CL:條|条,張|张)')).toBe('n. sofa');
     expect(tidyDefinition('n. key (for a lock); CL: 把')).toBe('n. key (for a lock)');
+    expect(definitionLine('n. sofa; CL:條|条,張|张 | adj. soft')).toBe('n. sofa; adj. soft');
     expect(tidyDefinition('similar to 於|于[yu2]')).toBe('similar to 于');
     expect(tidyDefinition('adj. first-rate(opp. 最坏 )')).toBe('adj. first-rate');
   });

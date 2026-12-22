@@ -37,7 +37,8 @@ export const useCarriedTapGuard = () => {
     mountedAt.current = now();
   }, []);
   return useCallback((run: () => void) => (event?: GestureResponderEvent) => {
-    const press = { at: now(), touchedAt: event?.nativeEvent?.timestamp };
+    // 读屏器、键盘的点击没有触摸时间，有的给 0：按处理的时刻算
+    const press = { at: now(), touchedAt: event?.nativeEvent?.timestamp || undefined };
     // 间隔按手指点下的时间算：新页正在渲染时点按要排队，等轮到处理可能已经过了一秒多
     const gap = press.touchedAt !== undefined && lastPress.touchedAt !== undefined
       ? press.touchedAt - lastPress.touchedAt

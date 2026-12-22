@@ -83,6 +83,21 @@ describe('useTapSettle', () => {
     expect(second).toHaveBeenCalledTimes(1);
   });
 
+  it('触摸时间是 0（读屏器的点击）：按处理的时刻算，不会一直不收', () => {
+    const touch = (timestamp: number) => ({ nativeEvent: { timestamp } }) as any;
+    const second = jest.fn();
+    t += 60_000;
+    mockLastShown = null;
+    useCarriedTapGuard()(jest.fn())(touch(50_000));
+    t += 100;
+    mockRefs = [];
+    mockLastShown = null;
+    const pressSecond = useCarriedTapGuard()(second);
+    t += TAP_SETTLE_MS;
+    pressSecond(touch(0));
+    expect(second).toHaveBeenCalledTimes(1);
+  });
+
   it('按钮撤下再换上来，重新算', () => {
     const run = jest.fn();
     useTapSettle(true);

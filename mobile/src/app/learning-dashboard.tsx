@@ -2,6 +2,7 @@
 import { router } from 'expo-router';
 import { useEffect, useRef, useState } from 'react';
 import { ActivityIndicator, Pressable, ScrollView, StyleSheet, Text, View } from 'react-native';
+import { announce } from '@/lib/announce';
 import Icon from '@/components/Icon';
 import NavBar, { NavButton } from '@/components/NavBar';
 import PrimaryButton from '@/components/PrimaryButton';
@@ -10,11 +11,12 @@ import Screen from '@/components/Screen';
 import SectionHeader from '@/components/SectionHeader';
 import { authenticatedFetch, sendRecommendationFeedback } from '@/lib/authClient';
 import { useForegroundRefresh } from '@/hooks/useForegroundRefresh';
+import { useCarriedTapGuard } from '@/hooks/useTapSettle';
 import type { DashboardData, Recommendation } from '@/lib/types';
 import { formatReviewTime } from '@/lib/reviewTime';
 import { todayReviewKey } from '@/lib/reviewDay';
 import { useLearningContext } from '@/context/LearningContext';
-import { useLearningSession, useNotStudyingPage } from '@/context/LearningSessionContext';
+import { reviewedToday, useLearningSession, useNotStudyingPage } from '@/context/LearningSessionContext';
 import { hanzi, ios, spacing, textStyle, warm } from '@/theme';
 import { addBackListener } from '@/lib/expiredPrompt';
 
@@ -50,7 +52,7 @@ const TYPE_LABELS: Record<string, string> = {
 
 export default function LearningDashboard() {
   const { userId } = useLearningContext();
-  const { updateSession } = useLearningSession();
+  const { session, updateSession } = useLearningSession();
   // 不在学的页面：刚离开的学习页不用等交接时间，暂存的服务器位置马上按时间比较
   useNotStudyingPage();
   const [loading, setLoading] = useState(true);
@@ -58,6 +60,7 @@ export default function LearningDashboard() {
   const [dashboardData, setDashboardData] = useState<DashboardData | null>(null);
   // 统计没取到（屏幕上也没有上次的）：说一声，能重试
   const [statsFailed, setStatsFailed] = useState(false);
+  const [statsLoading, setStatsLoading] = useState(false);
   const [recommendation, setRecommendation] = useState<Recommendation | null>(null);
   const currentUserRef = useRef(userId);
   currentUserRef.current = userId;
@@ -88,7 +91,8 @@ export default function LearningDashboard() {
       dashboardDayRef.current = null;
       setDashboardData(null);
     }
-    setStatsFailed(false);
+    // 重试时提示留着、按钮转圈，取到了才撤：先撤的话下半页要空白好一会儿
+    setStatsLoading(true);
     try {
       // 带上本地时区偏移：「今天」的数字按用户的本地日期算（后端默认按 UTC，同网页）
       const response = await authenticatedFetch(`/api/analytics/user/${requestUser}/dashboard?tzOffset=${new Date().getTimezoneOffset()}`);
@@ -97,6 +101,7 @@ export default function LearningDashboard() {
       if (response.ok && result.success) {
         dashboardFailedRef.current = false;
         dashboardDayRef.current = requestedDay;
+        setStatsFailed(false);
         setDashboardData(result.data);
       } else {
         dashboardFailedRef.current = true;
@@ -108,6 +113,8 @@ export default function LearningDashboard() {
         dashboardFailedRef.current = true;
         setStatsFailed(true);
       }
+    } finally {
+      if (currentUserRef.current === requestUser && dashboardSeqRef.current === seq) setStatsLoading(false);
     }
   };
 
@@ -166,6 +173,7 @@ export default function LearningDashboard() {
     // 上一个身份的失败不算到新身份头上
     dashboardFailedRef.current = false;
     recommendationFailedRef.current = false;
+    setStatsFailed(false);
     setRecommendation(null);
     setError(null);
     fetchDashboardData(userId);
@@ -245,8 +253,25 @@ export default function LearningDashboard() {
 
   const learnedRatio = levelWords ? levelStudied / levelWords : 0;
   const mastery = dashboardData?.overallProgress.averageMastery ?? 0;
-  const due = dashboardData?.dueReviews ?? 0;
-  const nextReview = recommendation?.next_review_at ? formatReviewTime(recommendation.next_review_at) : null;
+  // 今天复习过的词今天不再出现，服务器可能还把它排在现在（刚答错的）：不算到期，和首页、今日复习一致。旧接口只给总数
+  const reviewed = reviewedToday(session);
+  const dueWordIds = dashboardData?.dueWordIds;
+  const due = dueWordIds ? dueWordIds.filter(id => !reviewed.includes(id)).length : dashboardData?.dueReviews ?? 0;
+  const nextReviewTime = recommendation?.next_review_at ? formatReviewTime(recommendation.next_review_at) : null;
+  // 排在现在的都是今天复习过的：下一次见到是明天（同自评页）
+  const nextReview = nextReviewTime === 'now' && dueWordIds && due === 0 ? 'tomorrow' : nextReviewTime;
+
+  // 没取到时念出来；重试又没取到，再念一遍
+  const statsNotice = statsFailed && !dashboardData && !error && !loading;
+  useEffect(() => {
+    if (error) announce(error);
+  }, [error]);
+  useEffect(() => {
+    if (statsNotice && !statsLoading) announce('Couldn’t load your progress.');
+  }, [statsNotice, statsLoading]);
+
+  // 列表的行不是主次按钮：连点的第二下会落到下一页的按钮上，也要记
+  const guard = useCarriedTapGuard();
 
   return (
     <Screen>
@@ -305,7 +330,7 @@ export default function LearningDashboard() {
                     {recommendation.type === 'new_learning'
                       ? 'Starts with a self-check'
                       : `Starts at ${MODULE_LABELS[recommendation.recommended_module || recommendation.type] ?? 'Word'}`}
-                    {' · '}about {Math.max(1, Math.floor(recommendation.estimated_time / 60))} min
+                    {' · '}about {Math.max(1, Math.floor(recommendation.estimated_time / 60))}{'\u00a0'}min
                   </Text>
                 </View>
               </View>
@@ -315,13 +340,13 @@ export default function LearningDashboard() {
         )}
 
         {/* 推荐取到了、只有统计没取到：说一声，能重试（两样都没取到时上面已经有 Reload） */}
-        {statsFailed && !dashboardData && !error && !loading && (
+        {statsNotice && (
           <View style={styles.card} accessibilityRole="alert">
             <View style={styles.errorRow}>
               <Icon name="warning" size={17} color={ios.red} />
               <Text style={styles.errorText}>Couldn’t load your progress.</Text>
             </View>
-            <SecondaryButton title="Try again" onCard onPress={() => void fetchDashboardData()} />
+            <SecondaryButton title="Try again" onCard loading={statsLoading} onPress={() => void fetchDashboardData()} />
           </View>
         )}
 
@@ -380,10 +405,10 @@ export default function LearningDashboard() {
         <View style={styles.list}>
           <Pressable
             style={({ pressed }) => [styles.listRow, pressed && styles.listRowPressed]}
-            onPress={() => {
+            onPress={guard(() => {
               sendRecommendationFeedback(userId, recommendation?.recommendationId, false, 'today-review');
               router.replace('/today-review');
-            }}
+            })}
             accessibilityRole="button"
             accessibilityLabel={due > 0 ? `Today’s review, ${due} due` : 'Today’s review'}
           >
@@ -396,10 +421,10 @@ export default function LearningDashboard() {
           </Pressable>
           <Pressable
             style={({ pressed }) => [styles.listRow, styles.listRowDivider, pressed && styles.listRowPressed]}
-            onPress={() => {
+            onPress={guard(() => {
               sendRecommendationFeedback(userId, recommendation?.recommendationId, false, 'word-learning-entrance');
               router.replace('/word-learning-entrance');
-            }}
+            })}
             accessibilityRole="button"
           >
             <View style={styles.listIcon}>

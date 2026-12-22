@@ -21,6 +21,7 @@ import {
 } from '@/lib/levelStore';
 import { useForegroundRefresh } from '@/hooks/useForegroundRefresh';
 import { announce } from '@/lib/announce';
+import { useCarriedTapGuard } from '@/hooks/useTapSettle';
 import { authenticatedFetch } from '@/lib/authClient';
 import { definitionLine } from '@/lib/definition';
 import type { DashboardData } from '@/lib/types';
@@ -351,8 +352,9 @@ export default function HomeScreen() {
             {/* 第一次来的人先选等级，下面的示例词跟着变：放在最后的话，小屏上被底栏挡住，不知道能选 */}
             {!returning && levelSection}
 
-            {/* 学过的人：上次学的词；新访客：所选等级里的一个示例词，先看看要学的是什么样子 */}
-            <View style={styles.section}>
+            {/* 学过的人：上次学的词；新访客：所选等级里的一个示例词，先看看要学的是什么样子。
+                学过、但还不知道是哪一级：不拿默认的四级冒充 */}
+            {(showLast || levelKnown) && <View style={styles.section}>
               <SectionHeader title={showLast ? 'Last word' : `A word from HSK ${level}`} icon="learn" />
               <View style={styles.wordCard}>
                 <View style={styles.tile}>
@@ -380,7 +382,7 @@ export default function HomeScreen() {
                   )}
                 </View>
               </View>
-            </View>
+            </View>}
 
             {returning ? (
               // 学过的人：今天要复习几个、本级学了多少，点进去是复习页和看板
@@ -483,10 +485,12 @@ function ListRow({
   onPress: () => void;
   divider?: boolean;
 }) {
+  // 连点的第二下会落到下一页的按钮上：行也要记（同主次按钮）
+  const guard = useCarriedTapGuard();
   return (
     <Pressable
       style={({ pressed }) => [styles.listRow, divider && styles.listRowDivider, pressed && styles.listRowPressed]}
-      onPress={onPress}
+      onPress={guard(onPress)}
       accessibilityRole="button"
       accessibilityLabel={accessibilityLabel}
     >

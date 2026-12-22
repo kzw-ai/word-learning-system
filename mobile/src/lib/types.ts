@@ -137,6 +137,8 @@ export interface DashboardData {
   };
   recommendations: Recommendation[];
   dueReviews: number;
+  /** 到期的是哪些词；旧接口没有 */
+  dueWordIds?: number[];
   strengths: string[];
   weaknesses: string[];
 }

@@ -52,7 +52,7 @@ export default function CollocationLearning() {
 
   const body =
     !hydrated || loading || (!session.wordId && !restored) ? (
-      <Text style={styles.muted}>Loading collocations…</Text>
+      <Text style={styles.muted}>Loading phrases…</Text>
     ) : !session.wordId ? (
       // 学习位置恢复完还是空的：没有要学的词，回首页选词，而不是停在报错
       <NoWordNotice />
@@ -62,7 +62,7 @@ export default function CollocationLearning() {
         <SecondaryButton title="Try again" onPress={refresh} />
       </View>
     ) : word.collocations.length === 0 ? (
-      <Text style={styles.muted}>No collocations for this word.</Text>
+      <Text style={styles.muted}>No phrases for this word.</Text>
     ) : (
       <>
         {/* 一组白底列表（同 iOS 分组列表），一条搭配一行，行间是缩进的细分隔线 */}

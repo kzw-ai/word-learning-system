@@ -147,7 +147,7 @@ export default function StrokeOrderAnimation({
           accessible
           accessibilityLabel={character}
         >
-          <Text style={[styles.fallbackChar, { fontSize: Math.round(size * 0.68), lineHeight: Math.round(size * 0.9) }]}>
+          <Text allowFontScaling={false} style={[styles.fallbackChar, { fontSize: Math.round(size * 0.68), lineHeight: Math.round(size * 0.9) }]}>
             {character}
           </Text>
         </View>
@@ -172,7 +172,7 @@ export default function StrokeOrderAnimation({
     return (
       <View style={styles.wrap}>
         <View style={[styles.frame, styles.fallback, { width: size, height: size }]} accessible accessibilityLabel={character}>
-          <Text style={[styles.fallbackChar, styles.loadingChar, { fontSize: Math.round(size * 0.68), lineHeight: Math.round(size * 0.9) }]}>
+          <Text allowFontScaling={false} style={[styles.fallbackChar, styles.loadingChar, { fontSize: Math.round(size * 0.68), lineHeight: Math.round(size * 0.9) }]}>
             {character}
           </Text>
         </View>
