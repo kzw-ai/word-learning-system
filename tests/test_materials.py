@@ -164,11 +164,14 @@ class TestCleanMaterials:
             CREATE TABLE hsk4_batch_owner (kind TEXT, ref_id INTEGER, batch TEXT, PRIMARY KEY (kind, ref_id));
             INSERT INTO hsk4_batch_owner VALUES ('word', 13, '第01批');
             INSERT INTO word VALUES (11, 'shēn', 'adj. (of relations or feelings)close; intimate'), (12, 'yuēhuì', 'n. date'),
-                                    (13, 'jiǎnzhí', 'adv. simply'), (14, 'gǎnjué', 'n. feeling (edited)');
+                                    (13, 'jiǎnzhí', 'adv. simply'), (14, 'gǎnjué', 'n. feeling (edited)'),
+                                    (15, 'dāng', 'v. works as; serve as; be'), (16, 'dìfāng', 'n. place; space; room');
             INSERT INTO character VALUES (21, '深', 'shēn', 'adj. (of relations or feelings)close; intimate', '', 11),
                 (22, '约', 'yuē', 'v. arrange', '', 12), (23, '会', 'huì', 'n. meeting', '', 12),
                 (24, '简', 'jiǎn', 'adj. simple', '', 13), (25, '直', 'zhí', 'adj. straight', '', 13),
-                (26, '感', 'gǎn', 'v. feel', '', 14), (27, '觉', 'jué', 'v. feel', '', 14);
+                (26, '感', 'gǎn', 'v. feel', '', 14), (27, '觉', 'jué', 'v. feel', '', 14),
+                (28, '当', 'dāng', 'v. works as; serve as; be', '', 15),
+                (29, '地', 'dì', 'n. place; locality', '', 16), (30, '方', 'fāng', 'n. place; region; locality', '', 16);
             INSERT INTO collocation VALUES (31, '有（一级） 约会', 'have a date', '', 12), (32, '跟（三级） X 约会', '', '', 12),
                 (33, '约会', 'dating X', '', 12), (34, '简直', '', '', 13), (35, '简直 X 相信（三级）', 'simply X believe', '', 13);
         """)
@@ -180,6 +183,10 @@ class TestCleanMaterials:
         assert conn.execute('SELECT definition FROM word WHERE id = 11').fetchone()[0] == deep
         assert conn.execute('SELECT definition FROM character WHERE id = 21').fetchone()[0] == deep
         assert conn.execute('SELECT definition FROM word WHERE id = 14').fetchone()[0] == 'n. feeling (edited)', '不是旧值的不动'
+        assert conn.execute('SELECT definition FROM word WHERE id = 15').fetchone()[0] == 'v. to work as; to serve as; to be | prep. when'
+        assert conn.execute('SELECT definition FROM character WHERE id = 28').fetchone()[0] == 'v. to work as; to serve as; to be'
+        assert conn.execute('SELECT pinyin FROM word WHERE id = 16').fetchone()[0] == 'dìfang'
+        assert [p for (p,) in conn.execute('SELECT pinyin FROM character WHERE word_id = 16 ORDER BY id')] == ['dì', 'fang'], '轻声不再补回声调'
         assert conn.execute('SELECT id, translation FROM collocation WHERE word_id = 12 ORDER BY id').fetchall() == \
             [(31, 'have a date'), (32, 'dating X')]
         assert conn.execute('SELECT COUNT(*) FROM collocation WHERE word_id = 13').fetchone()[0] == 2, '归属批次的词不动'

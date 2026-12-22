@@ -20,12 +20,13 @@ import_learning_materials.py 只插入不更新，修好它的解析器并不能
 7. 论文课件素材的拼音错误（2026-10-29 生成发音音频时查出，作者确认改正）：
    「通过」的「通」标成 tòng、「当时」标成 dàngshí、例句里的「当 dàng」「王 wàng」「脏 zàng」；
    2026-12-22 又核对了一遍多音字：「我得努力」的「得」标成 de（应为 děi）、
-   当「处所」讲的「地方」标成 dìfāng（应为 dìfang；dìfāng 是和「中央」相对的那个词）；
+   当「处所」讲的「地方」标成 dìfāng（应为 dìfang，词、字、例句都改；dìfāng 是和「中央」相对的那个词）；
    还有 10 条例句的拼音行缺了句尾（课件里那几个字的拼音没解析出来）。只在仍是错的值时改，
    而且只改论文词库的词：归属四级批次（hsk4_batch_owner）的词由流水线校对，不动
    （「当时 dàngshí」也是合法读音，义为「当即」，不能见到就改）。
 8. 论文课件素材的释义和搭配（2026-12-22 逐条审过，见 docs/core/界面检查记录.md）：释义漏了学习页例句、练习题里
-   用到的意思（「深」只写了感情深，「感觉」没写动词）、词性标错（「暖和」标成副词）、scenery 拼错；
+   用到的意思（「深」只写了感情深，「感觉」没写动词，「当」没写「当……时」）、词性标错（「暖和」标成副词，
+   「更好」标成名词，「堵车」标成动词却按名词解释）、scenery 拼错；
    早先的解析器把带空位的搭配拆成两行，译文留在只有词本身的那一行（「跟 X 约会」没有译文、「约会 = dating X」）。
    课件里本来就没写译文的两条补上。和第 7 条一样，只改论文词库的词，而且只在仍是旧值时改。
 
@@ -58,8 +59,8 @@ from import_learning_materials import (  # noqa: E402
 )
 
 # 7. 论文课件素材的拼音勘误：(词, 错误拼音) → 正确拼音；(词, 字, 错误拼音) → 正确拼音
-WORD_PINYIN_FIXES = {('当时', 'dàngshí'): 'dāngshí'}
-CHAR_PINYIN_FIXES = {('当时', '当', 'dàng'): 'dāng', ('通过', '通', 'tòng'): 'tōng'}
+WORD_PINYIN_FIXES = {('当时', 'dàngshí'): 'dāngshí', ('地方', 'dìfāng'): 'dìfang'}
+CHAR_PINYIN_FIXES = {('当时', '当', 'dàng'): 'dāng', ('通过', '通', 'tòng'): 'tōng', ('地方', '方', 'fāng'): 'fang'}
 # 例句里个别词的读音：例句 → [(错误的「词/拼音」, 正确的)]
 EXAMPLE_TOKEN_FIXES = {
     '当他提出送她回家时，她竟然没有拒绝。': [('当/dàng', '当/dāng')],
@@ -99,9 +100,14 @@ WORD_DEFINITION_FIXES = {
     ('感觉', 'n. sense perception; sensation; feeling'): 'n. sense perception; sensation; feeling | v. to feel; to perceive',
     ('最好', 'adj. best; first-rate(opp. )'): 'adj. best; first-rate | adv. had better; it would be best',
     ('暖和', 'adv. （ of weather, environment, etc. ） warm; mild'): 'adj. (of weather, environment, etc.) warm; mild',
+    ('更好', 'n. better'): 'adj. better',
+    ('堵车', 'v. traffic jam; heavy traffic'): 'v. to be stuck in traffic | n. traffic jam; heavy traffic',
+    ('当', 'v. works as; serve as; be'): 'v. to work as; to serve as; to be | prep. when',
+    ('发现', 'n. find; realize; perceive; notice; be aware of'): 'v. to find; to discover; to realize; to notice | n. discovery',
 }
 CHAR_DEFINITION_FIXES = {
     ('深', '深', 'adj. (of relations or feelings)close; intimate'): 'adj. deep; (of relations or feelings) close; intimate',
+    ('当', '当', 'v. works as; serve as; be'): 'v. to work as; to serve as; to be',
     ('景色', '景', 'n. view; scenary ; scene'): 'n. view; scenery; scene',
     ('景色', '色', 'n. scene; scenary'): 'n. scene; scenery',
 }

@@ -7,7 +7,7 @@
 {"batches": {"第08批": {
     "pairs": [{"word1": "本来", "word2": "原来", "why": ["…"], "old": {"reason": "…"}, "new": {"reason": "…"}}],
     "definitions": [{"word": "原来", "old": "…", "new": "…"}]}}}
-old、new 只列改了的字段。写回 data/learning_materials/hsk4/<批>.json 和 3_审核/<批>/素材.json，别的内容一个字不动；
+old、new 只列改了的字段。单字词的字就是这个词，字的释义（第 7 步取第一个义项）跟着改。写回 data/learning_materials/hsk4/<批>.json 和 3_审核/<批>/素材.json，别的内容一个字不动；
 第 7 步重新生成时也用这份结果。现在的内容和 old 对不上（素材重做过）就不改，提醒重新复查。
 """
 import json
@@ -35,6 +35,9 @@ def apply_fixes(fixes, words=(), pairs=()):
         found = next((w for w in words if w['hanzi'] == d['word']), None)
         result = replace_fields(found, {'definition': d['old']}, {'definition': d['new']}) if found else 'stale'
         changed += result == 'changed'
+        if result != 'stale' and len(d['word']) == 1:
+            old, new = ({'definition': d[k].split(' | ')[0]} for k in ('old', 'new'))
+            changed += sum(replace_fields(c, old, new) == 'changed' for c in found.get('characters', []))
         if result == 'stale':
             notes.append(f"⚠ 「{d['word']}」的释义和第 6d 步复查时不一样，复查结果没用上，需要重新复查")
     for p in fixes.get('pairs', []):

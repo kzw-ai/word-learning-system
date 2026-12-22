@@ -95,7 +95,7 @@ def pick_quiz(key, word, other, candidates, checks):
     """辨析题（论文 3.2.4）：两个选项，一个是正确的词，一个是易混淆词。每个词取 QUIZ_PER_WORD 道
     另一个词填不进去、又适合出题的，按候选顺序（复杂度从低到高）。"""
     rng = random.Random(key)
-    questions, notes = [], []
+    questions = []
     for w in (word, other):
         ok = [dict(q, key=k) for k, q in candidates.items() if q['answer'] == w and checks[k]['usable'] and not checks[k]['other_fits']]
         for q in ok[:QUIZ_PER_WORD]:
@@ -103,9 +103,13 @@ def pick_quiz(key, word, other, candidates, checks):
             rng.shuffle(options)
             questions.append({'question_type': 'confusable', 'stem': q['stem'], 'options': options, 'correct_answer': w,
                               'explanation': checks[q['key']]['explanation']})
-        if len(ok) < QUIZ_PER_WORD:
-            notes.append(f'答案是「{w}」的辨析题只有 {len(ok)} 道（候选句里另一个词也能填或不适合出题）')
-    return questions, notes
+    return questions
+
+
+def quiz_shortage(words, questions):
+    """每个词的辨析题不够 QUIZ_PER_WORD 道的提醒"""
+    counts = {w: sum(q['correct_answer'] == w for q in questions) for w in words}
+    return [f'答案是「{w}」的辨析题只有 {n} 道（候选句里另一个词也能填或不适合出题）' for w, n in counts.items() if n < QUIZ_PER_WORD]
 
 
 def characters(word, sel, check, senses):
@@ -239,8 +243,10 @@ def main(batch, source=None):
             check = dict(check, fill_word=step6b_fill_from_example.load_check(batch, word, fill, source or 'deepseek-flash'))
         material, notes = build(word, sel, check)
         notes += apply_recheck(batch, word, material)
-        notes += step6d_pair_recheck.apply_fixes(
-            {'definitions': [d for d in rechecked.get('definitions', []) if d['word'] == word]}, words=[material])[1]
+        changed, stale = step6d_pair_recheck.apply_fixes(
+            {'definitions': [d for d in rechecked.get('definitions', []) if d['word'] == word]}, words=[material])
+        # 清单里的「保留义项」是第 5 步的，学习者看到的释义以这里为准
+        notes += ([f"释义按第 6d 步复查改为：{material['definition']}"] if changed else []) + stale
         materials.append(material)
         md += checklist_entry(material, sel, notes)
     pairs = []
@@ -258,12 +264,13 @@ def main(batch, source=None):
         reason = '\n'.join([a['reason'].rstrip(), corpus, 'Common mistakes:'] + [f'· {x}' for x in a['confusion_points']])
         difference = '\n'.join([a['english'].rstrip(), a['difference'].rstrip(), 'Collocations:']
                                 + [f'· {x}' for x in a['collocation_contrast']])
-        questions, quiz_notes = pick_quiz(key, word, other, task['quiz_candidates'], a['quiz_checks'])
+        questions = pick_quiz(key, word, other, task['quiz_candidates'], a['quiz_checks'])
         pair = {'word1': word, 'word2': other, 'reason': reason, 'difference': difference,
                 'examples': '\n'.join(a['examples']), 'tips': a['tips'], 'difficulty_level': a['difficulty_level'],
                 'questions': questions, 'corpus': stats, 'word2_level': levels.get(other)}
-        quiz_notes += step6d_pair_recheck.apply_fixes(
-            {'pairs': [p for p in rechecked.get('pairs', []) if (p['word1'], p['word2']) == (word, other)]}, pairs=[pair])[1]
+        _, stale = step6d_pair_recheck.apply_fixes(
+            {'pairs': [p for p in rechecked.get('pairs', []) if (p['word1'], p['word2']) == (word, other)]}, pairs=[pair])
+        quiz_notes = quiz_shortage((word, other), pair['questions']) + stale      # 换题以后再数
         pairs.append(pair)
         md += [f'## 易混淆词辨析：{word} / {other}', '', '为什么容易混：', ''] + [f'> {x}' for x in pair['reason'].splitlines()]
         md += ['', '区别：', ''] + [f'> {x}' for x in pair['difference'].splitlines()]

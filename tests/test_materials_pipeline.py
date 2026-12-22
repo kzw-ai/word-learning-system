@@ -225,6 +225,28 @@ class TestPairRecheck:
         pairs[0]['questions'].append({'stem': 'c'})
         assert self.FIXES['pairs'][0]['new']['questions'] == [{'stem': 'b'}], '素材和复查结果不共用同一个列表'
 
+    def test_single_character_word_updates_its_character(self):
+        # 单字词的字页显示同一个释义（第 7 步取第一个义项）：词已经改过、字还是旧的，再跑一次补上
+        fixes = {'definitions': [{'word': '呢', 'old': 'part. and...?', 'new': 'part. and...?; going on now | part. other'}]}
+        words = [{'hanzi': '呢', 'definition': 'part. and...?; going on now | part. other',
+                  'characters': [{'character': '呢', 'definition': 'part. and...?'}]}]
+        assert s6d.apply_fixes(fixes, words) == (1, [])
+        assert words[0]['characters'][0]['definition'] == 'part. and...?; going on now'
+        assert s6d.apply_fixes(fixes, words) == (0, [])
+        # 只加了别的义项：字页的第一个义项没变
+        fixes = {'definitions': [{'word': '错', 'old': 'adj. wrong', 'new': 'adj. wrong | n. mistake'}]}
+        words = [{'hanzi': '错', 'definition': 'adj. wrong', 'characters': [{'character': '错', 'definition': 'adj. wrong'}]}]
+        assert s6d.apply_fixes(fixes, words) == (1, []) and words[0]['characters'][0]['definition'] == 'adj. wrong'
+        # 字的释义改过、和复查时不一样：不动
+        words = [{'hanzi': '错', 'definition': 'adj. wrong | n. mistake', 'characters': [{'character': '错', 'definition': 'adj. bad'}]}]
+        assert s6d.apply_fixes(fixes, words) == (0, []) and words[0]['characters'][0]['definition'] == 'adj. bad'
+
+    def test_quiz_shortage_counts_the_final_questions(self):
+        questions = [{'correct_answer': '本来'}] * s7.QUIZ_PER_WORD + [{'correct_answer': '原来'}]
+        notes = s7.quiz_shortage(('本来', '原来'), questions)
+        assert len(notes) == 1 and '「原来」的辨析题只有 1 道' in notes[0]
+        assert s7.quiz_shortage(('本来', '原来'), questions + [{'correct_answer': '原来'}] * s7.QUIZ_PER_WORD) == []
+
     def test_leaves_regenerated_material_alone(self):
         # 素材重做过：有一个字段和复查时不一样，整对都不改（半新半旧的讲解和题目对不上）
         words, pairs = self.material()

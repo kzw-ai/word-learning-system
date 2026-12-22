@@ -33,3 +33,26 @@ export const useClickSettle = (shown: boolean) => {
     }
   }), [settled]);
 };
+
+// 主次按钮上一次收下的点击（不分哪个按钮、哪个页面）
+let lastClickAt = -Infinity;
+
+/**
+ * 各页的主次按钮都在屏幕底部同一处：换页很快时，连点两下的第二下落在新页的按钮上，那一页还没看到就过去了
+ * （自评页连点 Continue 会跳过字页，搭配页会跳过例句页）。离上一次点击不到半秒、按钮又是在那之后才出现的，不收。
+ * 只按「刚出现」算的话，页面打开得慢时学习者的第一下也会被吞掉。
+ * 返回的函数在点击时问一次：这一下收不收。
+ */
+export const useCarriedClickGuard = () => {
+  // 刚换上来还没来得及记时间：当作刚出现
+  const mountedAt = useRef(Infinity);
+  useEffect(() => {
+    mountedAt.current = performance.now();
+  }, []);
+  return useCallback((event: React.MouseEvent) => {
+    const now = performance.now();
+    if (mountedAt.current > lastClickAt && now - lastClickAt < (event.detail === 0 ? KEY_MS : CLICK_MS)) return false;
+    lastClickAt = now;
+    return true;
+  }, []);
+};
