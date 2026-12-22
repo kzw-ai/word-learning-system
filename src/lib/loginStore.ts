@@ -37,12 +37,31 @@ const remove = (store: 'localStorage' | 'sessionStorage', key: string) => {
   }
 };
 
-const hasAliveCookie = (): boolean =>
-  typeof document !== 'undefined' && document.cookie.split(';').some(c => c.trim().startsWith(`${ALIVE_COOKIE}=`));
+/**
+ * 写 cookie。浏览器把站点数据全禁了时，设置 document.cookie 也可能抛错：吞掉，
+ * 不能让清登录、存登录的流程半路中断（同 guestIdentity 写访客 cookie）
+ */
+export const setCookieSafely = (cookie: string) => {
+  if (typeof document === 'undefined') return;
+  try {
+    document.cookie = cookie;
+  } catch {
+    // 写不进去就算了：cookie 只是兜底，请求都带身份请求头
+  }
+};
+
+const hasAliveCookie = (): boolean => {
+  if (typeof document === 'undefined') return false;
+  try {
+    return document.cookie.split(';').some(c => c.trim().startsWith(`${ALIVE_COOKIE}=`));
+  } catch {
+    return false;
+  }
+};
 
 const writeAliveCookie = () => {
   const secure = window.location.protocol === 'https:' ? '; Secure' : '';
-  document.cookie = `${ALIVE_COOKIE}=1; Path=/; SameSite=Lax${secure}`;
+  setCookieSafely(`${ALIVE_COOKIE}=1; Path=/; SameSite=Lax${secure}`);
 };
 
 export const getLoginItem = (key: LoginKey): string | null => read(key);
@@ -61,13 +80,28 @@ export const clearLoginStorage = () => {
     // 早先的版本没勾保持登录时存在 sessionStorage，一并清掉
     remove('sessionStorage', key);
   });
-  if (typeof document !== 'undefined') {
-    document.cookie = `${ALIVE_COOKIE}=; Path=/; Max-Age=0`;
-  }
+  setCookieSafely(`${ALIVE_COOKIE}=; Path=/; Max-Age=0`);
 };
 
 /** 登录凭证存好以后在这一页发的通知：这一页自己写存储收不到 storage 事件（学习位置据此重发因登录失效没发出去的保存） */
 export const LOGIN_SAVED_EVENT = 'learning-login-saved';
+
+/**
+ * 没勾保持登录时能不能登录：要靠「这次浏览器还开着」的会话 cookie 分辨浏览器关没关过，写不进去（浏览器拒绝 cookie）的话，
+ * 刷新一下就会被当成浏览器关过、登录被清掉。在存新登录之前查（写一次再读回来），查不过就不存，原来登着的不动
+ */
+export const canKeepSessionSignIn = (): boolean => {
+  if (typeof window === 'undefined') return false;
+  // 写一个这次才有的值再读回同一个值：之前就有的同名 cookie 证明不了这次写得进去
+  const nonce = Math.random().toString(36).slice(2, 10);
+  const secure = window.location.protocol === 'https:' ? '; Secure' : '';
+  setCookieSafely(`${ALIVE_COOKIE}=${nonce}; Path=/; SameSite=Lax${secure}`);
+  try {
+    return document.cookie.split(';').some(c => c.trim() === `${ALIVE_COOKIE}=${nonce}`);
+  } catch {
+    return false;
+  }
+};
 
 /** 存登录凭证；存不进去（浏览器禁用了网站存储）返回 false */
 export const saveLogin = (
@@ -89,7 +123,7 @@ export const saveLogin = (
     // token 最后写：别的标签页从 storage 事件读到 token 时，账号 ID 已经是新的了
     store.setItem('session_token', data.session_token);
     if (remember) {
-      document.cookie = `${ALIVE_COOKIE}=; Path=/; Max-Age=0`;
+      setCookieSafely(`${ALIVE_COOKIE}=; Path=/; Max-Age=0`);
     }
     try {
       window.dispatchEvent(new Event(LOGIN_SAVED_EVENT));

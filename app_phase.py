@@ -3438,8 +3438,17 @@ def register():
             raise
         
         if result['success']:
-            # 先以访客身份学习、后注册的学习者，进度并入新账号
-            guest_id = get_guest_id()
+            # 先以访客身份学习、后注册的学习者，进度并入新账号。登录着注册的不并：网页登录着也留着访客 cookie，
+            # 它可能是共用这台电脑的另一个人的，并进来就把别人的学习记录给了新账号（同 App：登录着注册不带访客身份）。
+            # 「登录着」：请求头带着登录凭证（不论还有没有效）；或者两个身份请求头都没带、浏览器里有登录 cookie
+            # （只靠 cookie 的调用方，保守不并）。请求头明说是访客（X-Guest-Id）的照常并它：残留的登录 cookie 不算
+            # （同 get_current_user_from_request 的规则）。
+            # 页面也可以要求不并（skip_guest_merge）：注册页是登录着打开的，填表期间登录失效、被清掉退回了访客，
+            # 请求头这时已经是访客的了，但填表的人不是那个访客。这个参数只能让服务器少并，不能让它在登录着时并
+            signed_in_page = bool(request.headers.get('X-Session-Token')) or (
+                not request.headers.get('X-Guest-Id') and bool(request.cookies.get('session_token'))) \
+                or data.get('skip_guest_merge') is True
+            guest_id = None if signed_in_page else get_guest_id()
             merged = merge_guest_into_user(guest_id, result['user_id']) if guest_id else 0
             return jsonify({
                 'success': True,
@@ -3448,8 +3457,9 @@ def register():
                     'username': username,
                     'merged_guest_rows': merged or 0,
                     # 账号已建好，但访客数据没并过来（如数据库锁超时）：明确告知，
-                    # 不与「本来就没有访客数据」混为一谈
-                    'guest_merge': 'failed' if merged is None else ('done' if merged else 'none')
+                    # 不与「本来就没有访客数据」混为一谈。登录着注册、按规矩不并的是 skipped
+                    'guest_merge': 'skipped' if signed_in_page else (
+                        'failed' if merged is None else ('done' if merged else 'none'))
                 },
                 'message': result['message']
             })

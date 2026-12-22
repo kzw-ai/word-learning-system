@@ -4,9 +4,11 @@ import { Button } from "@/components/ui/button";
 import { Label } from "@/components/ui/label";
 import { AlertCircle, Eye, EyeOff, Info, LogIn } from 'lucide-react';
 import { authenticatedFetch } from "@/src/lib/authClient";
-import { clearLocalLogin, forgetAccountLocally, rewriteSessionCookie, useLearningContext } from '@/src/context/LearningContext';
+import {
+  clearLocalLogin, forgetAccountLocally, revokeSignIn, rewriteSessionCookie, useLearningContext, wasExpiredLoginDropped
+} from '@/src/context/LearningContext';
 import { ensureGuestId, isGuestId } from '@/src/lib/guestIdentity';
-import { getLoginItem, saveLogin } from '@/src/lib/loginStore';
+import { canKeepSessionSignIn, getLoginItem, saveLogin } from '@/src/lib/loginStore';
 
 const Login = () => {
   const router = useRouter();
@@ -27,6 +29,25 @@ const Login = () => {
   // 这个页面发出的请求会带上新账号的凭证，后端据此拒绝，不会删错
   const [deleteTarget, setDeleteTarget] = useState<{ userId: string | null; username: string | null }>({ userId: null, username: null });
   const scrollToDelete = useRef(false);
+  // 登录请求回来时这一页还在不在：离开以后回来的登录不再生效（见 handleSubmit）
+  const mountedRef = useRef(true);
+  useEffect(() => {
+    mountedRef.current = true;
+    return () => {
+      mountedRef.current = false;
+    };
+  }, []);
+  // 别的标签页改登录（登录、退出、换号）的次数：登录请求在路上时它变了，这次登录作废（见 handleSubmit）。
+  // 只数别的标签页的（storage 事件只发给别的页面）：本页自己清掉失效的旧凭证不算
+  const otherTabSignInChangesRef = useRef(0);
+  useEffect(() => {
+    const onStorage = (e: StorageEvent) => {
+      if (e.storageArea !== window.localStorage) return;
+      if (e.key === null || e.key === 'session_token' || e.key === 'user_id') otherTabSignInChangesRef.current += 1;
+    };
+    window.addEventListener('storage', onStorage);
+    return () => window.removeEventListener('storage', onStorage);
+  }, []);
   const openDelete = () => {
     setDeleteError(null);
     // 没有确定要删的账号就不展开：以前访客也能展开，请求不带要删的账号，后端就不核对，
@@ -58,10 +79,19 @@ const Login = () => {
     }
   }, [deleteOpen]);
 
+  // 登录或删号进行中（同步）：同一帧里连按两次回车时 loading 还没渲染出来，靠它挡住第二次；两件事也不同时做
+  const busyRef = useRef(false);
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
+    if (busyRef.current || loading || deleting) return;
+    busyRef.current = true;
     setError(null);
     setLoading(true);
+    // 提交时的登录状态：请求回来时别的标签页登录、退出、换了号（登录了又退出也算），或者已经离开了这一页，
+    // 这次登录就作废，不能把人登回先提交的这个账号（同 App）
+    const tokenAtSubmit = getLoginItem('session_token');
+    const accountAtSubmit = getLoginItem('user_id');
+    const changesAtSubmit = otherTabSignInChangesRef.current;
 
     try {
       const response = await authenticatedFetch('/api/auth/login', {
@@ -72,6 +102,27 @@ const Login = () => {
 
       const result = await response.json();
 
+      const nowToken = getLoginItem('session_token');
+      // 凭证变成没有、而且正是本页把提交时那个已经失效的旧凭证清掉了（打开时的校验发现失效）：不算被超过
+      const droppedHere = nowToken === null && tokenAtSubmit !== null && wasExpiredLoginDropped(tokenAtSubmit);
+      const overtaken = !mountedRef.current || otherTabSignInChangesRef.current !== changesAtSubmit
+        // 别的标签页的改动可能还没随 storage 事件送到：当场读共用凭证，和提交时不一样就算（退出了、换了号）
+        || (nowToken !== tokenAtSubmit && !droppedHere)
+        || (nowToken !== null && getLoginItem('user_id') !== accountAtSubmit);
+      if (result.success && overtaken) {
+        // 服务器已经下发了这次登录的 cookie：让它作废这次登录，不留一个页面不知道的登录
+        void revokeSignIn(result.data.session_token);
+        if (mountedRef.current) setError('You signed in or out in another tab while this was loading. Try again.');
+        return;
+      }
+      if (result.success && !formData.remember_me && !canKeepSessionSignIn()) {
+        // 没勾保持登录、浏览器却不让写 cookie：存了也是刷新就掉。这次登录作废，原来登着的账号（和它没传上的学习位置）不动
+        void revokeSignIn(result.data.session_token);
+        if (mountedRef.current) {
+          setError('This browser is blocking cookies, so a sign-in that ends with the browser can’t be kept. Allow cookies for this site, or tick “Keep me signed in”.');
+        }
+        return;
+      }
       if (result.success) {
         // 原来登着的账号：saveLogin 失败时会连它的凭证一起清掉，之后就读不到是谁了，先记下
         const previousAccount = getLoginItem('user_id');
@@ -79,11 +130,7 @@ const Login = () => {
         if (!saveLogin(result.data, formData.remember_me)) {
           // 本地存不进去，服务器却已经下发了登录 cookie：页面按访客显示，请求却按 cookie 认成这个账号。
           // 让服务器作废这次登录（cookie 就是它，会一并清掉），和提示的「没登录上」一致
-          // 那个请求回来得晚、期间又有新的登录时，它会清掉新登录的 cookie：回来后按共用凭证补写
-          authenticatedFetch('/api/auth/logout', {
-            method: 'POST',
-            headers: { 'X-Session-Token': result.data.session_token }
-          }).catch(() => {}).finally(rewriteSessionCookie);
+          void revokeSignIn(result.data.session_token);
           // saveLogin 失败时已清掉本机的登录（原先登着的账号也在内）：页面跟着退回访客，不能还显示原账号
           clearLocalLogin();
           // 原账号也一起退出了：和正常退出一样，不把它的学习位置留在这台电脑上
@@ -101,25 +148,30 @@ const Login = () => {
             /* 存储不可用就算了 */
           }
         }
+        // 服务器下发的登录 cookie 可能被同时在路上的另一个作废请求的响应清掉了（它在这次登录的 cookie 到之后才回来）：
+        // 按刚存好的凭证补写一份（服务器下发的还在时浏览器会忽略这次写入）
+        rewriteSessionCookie();
         // 学习系统随即改用账号身份；此前只存了 user_id，学习页仍用旧身份，
         // 请求里的用户与登录凭证对不上而被拒绝
         setUserId(result.data.user_id);
 
         // 跳转到首页
         router.push('/');
-      } else {
+      } else if (mountedRef.current) {
         setError(result.error || 'Sign-in failed');
       }
     } catch (err) {
-      setError('Network error. Please try again later.');
+      if (mountedRef.current) setError('Network error. Please try again later.');
     } finally {
-      setLoading(false);
+      busyRef.current = false;
+      if (mountedRef.current) setLoading(false);
     }
   };
 
   const handleDeleteAccount = async () => {
     const target = deleteTarget.userId;
-    if (!target) return;
+    if (!target || busyRef.current || loading || deleting) return;
+    busyRef.current = true;
     setDeleting(true);
     setDeleteError(null);
     try {
@@ -156,6 +208,7 @@ const Login = () => {
       // 删号响应（哪怕响应体没读完）可能已让浏览器清掉登录 cookie，而本机这时登着别的账号（等响应时
       // 别的标签页登录的）：按共用凭证补写一份。没有登录凭证、或 cookie 本来就在时什么也不改
       rewriteSessionCookie();
+      busyRef.current = false;
       setDeleting(false);
     }
   };
@@ -247,7 +300,8 @@ const Login = () => {
 
             <Button
               type="submit"
-              disabled={loading}
+              // 删号进行中不能同时登录（两个操作都改共用的登录凭证，交错时谁先谁后说不清）
+              disabled={loading || deleting}
               className="w-full h-12 rounded-2xl border-none text-white font-bold tracking-wide text-sm bg-gradient-to-r from-indigo-600 to-violet-600 hover:from-indigo-500 hover:to-violet-500 shadow-md shadow-indigo-500/20 disabled:from-gray-300 disabled:to-gray-300 disabled:shadow-none transition-all duration-300"
             >
               {loading ? 'Signing in…' : 'Sign in'}
@@ -301,7 +355,8 @@ const Login = () => {
                   </Button>
                   <Button
                     onClick={handleDeleteAccount}
-                    disabled={deleting}
+                    // 登录进行中同样不能删号
+                    disabled={deleting || loading}
                     className="flex-1 h-10 rounded-xl bg-rose-600 hover:bg-rose-700 text-white text-sm font-bold disabled:opacity-60"
                   >
                     {deleting ? 'Deleting…' : 'Delete permanently'}

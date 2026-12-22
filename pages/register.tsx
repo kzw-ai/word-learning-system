@@ -1,9 +1,11 @@
-import React, { useEffect, useState } from 'react';
+import React, { useEffect, useRef, useState } from 'react';
 import { useRouter } from 'next/router';
 import { Button } from "@/components/ui/button";
 import { Label } from "@/components/ui/label";
 import { AlertCircle, CheckCircle2, ChevronDown, Eye, EyeOff, UserPlus } from 'lucide-react';
 import { authenticatedFetch } from "@/src/lib/authClient";
+import { getLoginItem, isLoginExpiredWithBrowser } from '@/src/lib/loginStore';
+import { wasSignedInWhenSignUpStarted } from '@/src/context/LearningContext';
 
 const Register = () => {
   const router = useRouter();
@@ -20,6 +22,21 @@ const Register = () => {
   const [success, setSuccess] = useState(false);
   // 账号建好了，但访客的学习记录没并进去（后端只在注册时并一次）：记录还在这个浏览器的访客身份下，退出账号就回到它
   const [guestKept, setGuestKept] = useState(false);
+  // 这张注册表是不是在登录着的时候打开、填写的：登录着注册不并访客（访客记录可能是共用这台电脑的另一个人的）。
+  // 填表期间登录失效被清掉（本页不提示、直接退回访客）时，提交的请求已经是访客的了，靠这个告诉服务器仍然不并
+  const signedInSeenRef = useRef(false);
+  // 登录着：有登录凭证，而且不是随浏览器关闭就该作废的那种（没勾保持登录、浏览器关过又打开：它马上会被清掉，
+  // 这个页面的 effect 比清它的 LearningProvider 先跑，不能把它当成登录着）
+  const signedInNow = () => Boolean(getLoginItem('session_token')) && !isLoginExpiredWithBrowser();
+  useEffect(() => {
+    // 点「注册」时还登录着、注册页加载出来之前登录失效被清掉的，同样算登录着开始的
+    if (signedInNow() || wasSignedInWhenSignUpStarted()) signedInSeenRef.current = true;
+    const onStorage = (e: StorageEvent) => {
+      if (e.storageArea === window.localStorage && e.key === 'session_token' && e.newValue) signedInSeenRef.current = true;
+    };
+    window.addEventListener('storage', onStorage);
+    return () => window.removeEventListener('storage', onStorage);
+  }, []);
   // 注册成功后 3 秒自动去登录页。访客记录没并进去时不跳：留时间看清说明（同 App）。
   // 定时器跟着成功页走：先点了 Sign in now、或已离开这一页（包括请求还没回来就离开）都不会再把人拉回登录页
   useEffect(() => {
@@ -58,7 +75,8 @@ const Register = () => {
           username: formData.username,
           password: formData.password,
           email: formData.email || null,
-          native_language: formData.native_language
+          native_language: formData.native_language,
+          ...(signedInSeenRef.current || signedInNow() ? { skip_guest_merge: true } : {})
         })
       });
 

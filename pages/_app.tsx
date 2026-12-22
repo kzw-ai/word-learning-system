@@ -4,6 +4,7 @@ import '../styles/mobile.css';
 import { AppProps } from 'next/app';
 import UserSwitcher from '@/components/UserSwitcher';
 import NetworkStatus from '@/components/NetworkStatus';
+import StorageWarning from '@/components/StorageWarning';
 import { LearningProvider } from '@/src/context/LearningContext';
 import { LearningSessionProvider } from '@/src/context/LearningSessionContext';
 import { FollowServerMove } from '@/src/hooks/useLearningNavigation';
@@ -40,6 +41,7 @@ function MyApp({ Component, pageProps }: AppProps) {
         {/* 切换测试用户的调试工具：生产环境不显示，它会悬浮遮住各页的主按钮 */}
         {process.env.NODE_ENV !== 'production' && <UserSwitcher />}
         <NetworkStatus />
+        <StorageWarning />
       </LearningSessionProvider>
     </LearningProvider>
   );

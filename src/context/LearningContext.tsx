@@ -10,7 +10,8 @@ import {
 import type { UserProfileSummary } from '@/src/lib/types';
 import { ensureGuestId, hasStoredGuestId, safeGetItem, safeRemoveItem, safeSetItem, storedGuestId } from '@/src/lib/guestIdentity';
 import { authenticatedFetch } from '@/src/lib/authClient';
-import { clearLoginStorage, getLoginItem, isLoginExpiredWithBrowser, isLoginRemembered } from '@/src/lib/loginStore';
+import { LOGIN_CHECK_EVENT } from '@/src/lib/loginCheck';
+import { clearLoginStorage, getLoginItem, isLoginExpiredWithBrowser, isLoginRemembered, setCookieSafely } from '@/src/lib/loginStore';
 
 // 开发期才允许用 UserSwitcher 切换到任意测试用户（后端也须设 ALLOW_USER_ID_PARAM=1）
 const IS_DEV = process.env.NODE_ENV !== 'production';
@@ -77,7 +78,7 @@ export const clearLocalLogin = () => {
   // 「今天先跳过复习」是上一个人做的选择，不带给退回的访客
   safeRemoveItem('review-first-skipped');
   if (accountId) forgetAccountLocally(accountId);
-  document.cookie = 'session_token=; Path=/; Max-Age=0';
+  setCookieSafely('session_token=; Path=/; Max-Age=0');
 };
 
 /**
@@ -140,7 +141,7 @@ export const forgetAccountLocally = (accountId: string) => {
 const writeSessionCookie = (token: string, persistent: boolean) => {
   const secure = window.location.protocol === 'https:' ? '; Secure' : '';
   const maxAge = persistent ? '; Max-Age=604800' : '';
-  document.cookie = `session_token=${token}; Path=/${maxAge}; SameSite=Lax${secure}`;
+  setCookieSafely(`session_token=${token}; Path=/${maxAge}; SameSite=Lax${secure}`);
 };
 
 /**
@@ -152,6 +153,97 @@ export const rewriteSessionCookie = () => {
   if (typeof document === 'undefined') return;
   const token = getLoginItem('session_token');
   if (token) writeSessionCookie(token, isLoginRemembered());
+};
+
+/**
+ * 本页最近一次因为服务器说失效而清掉的登录凭证（见 dropExpiredLogin）。登录页据此分辨提交登录以后凭证变成没有，
+ * 是本页清掉了提交时已经失效的旧凭证（这次登录照常生效），还是别的标签页退出了、通知还没送到（这次登录作废）
+ */
+let lastDroppedExpiredToken: string | null = null;
+export const wasExpiredLoginDropped = (token: string) => token === lastDroppedExpiredToken;
+
+/**
+ * 还没确认作废的登录（迟到的登录响应，见 revokeSignIn）：页面关掉或者几次都没成，下次打开网站时接着作废。
+ * 每个凭证一个键：几个标签页同时记、同时划掉互不覆盖（同 LearningSessionContext 的未上传保存）。
+ * 存储不能用时记在这一页的内存里，恢复联网时还能再试
+ */
+const PENDING_REVOKE_PREFIX = 'login_revoke_pending:';
+const pendingInMemory = new Set<string>();
+const addPendingRevoke = (token: string) => {
+  safeSetItem(PENDING_REVOKE_PREFIX + token, '1');
+  // 存进去了就只认存储里的（别的标签页作废了会删掉它，本页不再重复作废）；存不进去才记在内存里
+  let stored = false;
+  try {
+    stored = window.localStorage.getItem(PENDING_REVOKE_PREFIX + token) === '1';
+  } catch {
+    stored = false;
+  }
+  if (!stored) pendingInMemory.add(token);
+};
+const removePendingRevoke = (token: string) => {
+  pendingInMemory.delete(token);
+  safeRemoveItem(PENDING_REVOKE_PREFIX + token);
+};
+const readPendingRevokes = (): string[] => {
+  const tokens = new Set<string>(Array.from(pendingInMemory));
+  try {
+    for (let i = 0; i < window.localStorage.length; i += 1) {
+      const key = window.localStorage.key(i);
+      if (key?.startsWith(PENDING_REVOKE_PREFIX) && key.length > PENDING_REVOKE_PREFIX.length) {
+        tokens.add(key.slice(PENDING_REVOKE_PREFIX.length));
+      }
+    }
+  } catch {
+    // 存储不能用：只有内存里的
+  }
+  return Array.from(tokens);
+};
+const revoking = new Set<string>();
+
+/**
+ * 让服务器作废一次登录（它下发的 HttpOnly 登录 cookie 随之清掉，页面脚本改不了它），再按共用凭证补写 cookie。
+ * 先记进待作废清单，确认作废了才划掉：页面在这之前关掉、或者三次都没成（断网、超时、服务器出错），
+ * 下次打开网站、恢复联网时接着作废（resumePendingRevokes）。用 keepalive：看到提示就关掉页面也能发完
+ */
+export const revokeSignIn = async (token: string): Promise<boolean> => {
+  // 空凭证不发：请求头空着时后端会改按浏览器里的登录 cookie 认人，作废的就成了正在用的登录
+  if (!token || revoking.has(token)) return false;
+  revoking.add(token);
+  addPendingRevoke(token);
+  let revoked = false;
+  for (let attempt = 0; attempt < 3 && !revoked; attempt += 1) {
+    if (attempt > 0) await new Promise(resolve => setTimeout(resolve, 1500 * attempt));
+    try {
+      const response = await authenticatedFetch('/api/auth/logout', {
+        method: 'POST',
+        keepalive: true,
+        headers: { 'X-Session-Token': token }
+      });
+      revoked = response.ok;
+    } catch {
+      /* 再试 */
+    }
+  }
+  if (revoked) removePendingRevoke(token);
+  revoking.delete(token);
+  rewriteSessionCookie();
+  return revoked;
+};
+
+/**
+ * 开始去注册页的那一刻是否登录着（见 pages/register.tsx）：点了「注册」、注册页还没加载出来的时候登录失效被清掉，
+ * 注册页上就看不出这次注册是登录着开始的了
+ */
+let signedInWhenSignUpStarted = false;
+export const wasSignedInWhenSignUpStarted = () => signedInWhenSignUpStarted;
+
+/** 接着作废上次没作废成的登录。正在用的登录不作废（不会出现，防万一），直接划掉 */
+const resumePendingRevokes = () => {
+  const current = getLoginItem('session_token');
+  readPendingRevokes().forEach(token => {
+    if (token === current) removePendingRevoke(token);
+    else void revokeSignIn(token);
+  });
 };
 
 /**
@@ -239,6 +331,8 @@ const sortUsers = (users: LearningUser[]) =>
 
 /** 回到前台时，距上次确认登录有效超过这么久就再校验一次 */
 const REVALIDATE_IN_FOREGROUND_MS = 10 * 60_000;
+/** 带登录凭证的请求被拒时立即校验（见 loginCheck），但两次之间至少隔这么久：一下子被拒好几个请求时只查一次 */
+const REJECTED_CHECK_GAP_MS = 15_000;
 /** 打开页面后这么久以内拿到「登录失效」直接退回访客；更晚的盖上提示（那时可能已经在作答） */
 const OPENING_CHECK_MS = 3_000;
 /** 在登录、注册页上：这里没有要保护的作答（浏览器自动填充还会被当成动过），登录失效照旧直接清，不盖提示 */
@@ -261,6 +355,7 @@ export const LearningProvider: React.FC<React.PropsWithChildren<{}>> = ({ childr
   // 响应慢时用户可能已重新登录，旧凭证的「失效」不能把刚登录的新账号清掉
   const dropExpiredLogin = useCallback((token: string) => {
     if (getLoginItem('session_token') !== token) return;
+    lastDroppedExpiredToken = token;
     clearLocalLogin();
     // 和主动退出一样把 learningSystem.userId 也换回访客：开发期刷新会读它
     const guestId = ensureGuestId();
@@ -277,25 +372,82 @@ export const LearningProvider: React.FC<React.PropsWithChildren<{}>> = ({ childr
   expiredTokenRef.current = expiredToken;
 
   // 页面一直开着（手机上几天不刷新很常见）：登录凭证可能在这期间过期、或在别的设备上退出了。打开时那次校验
-  // 通过以后不会再查，之后的请求都按访客认人，作答一直存不上、只提示检查网络。回到前台时隔一阵再校验一次
+  // 通过以后不会再查，之后的请求都按访客认人，作答一直存不上、只提示检查网络。回到前台时隔一阵再校验一次；
+  // 带着登录凭证的请求被拒（401、403）时马上校验一次（同 App）
   useEffect(() => {
     let inFlight = false;
-    const onVisible = () => {
-      if (document.visibilityState !== 'visible' || inFlight || expiredTokenRef.current) return;
+    // 校验在途时又有请求被拒：那次校验答「有效」也说明不了它（被拒可能发生在校验之后），在途的结束以后再补查。
+    // 记下被拒时的凭证：在途的是旧凭证、被拒的是换上来的新凭证时，结束后替新凭证查
+    let rejectedDuringFlightToken: string | null = null;
+    // 补查到点时正在查（那次不一定是因为被拒查的）：它得到明确答复就算替补查查过了；没得到答复的话，补查照样要重试
+    let retryDuringFlightToken: string | null = null;
+    // 上一次因为请求被拒而校验的时刻（单调时钟）
+    let lastRejectedCheck = -Infinity;
+    // 因为被拒而校验、却没得到明确答复（断网、503）的连续次数，按凭证记：被拒的可能就这一次，不能因为一次临时故障就再也不查
+    let unanswered = { token: '', count: 0 };
+    // 请求被拒、却因为刚查过（或正在查）没有马上查：到点补查一次。只记一个，之后被拒的都等它。
+    // 记下是替哪个凭证补查：到点时换了号、重新登录、退出了，这次补查就作废（不替新凭证查）
+    let deferred: { timer: ReturnType<typeof setTimeout>; token: string; dueAt: number } | null = null;
+    const deferRejected = (waitMs: number) => {
+      const token = getLoginItem('session_token');
+      if (!token) return;
+      const wait = Math.max(1_000, waitMs);
+      const dueAt = performance.now() + wait;
+      if (deferred) {
+        // 同一个凭证已经排着：它更早到点就用它，新要求的更早就改成新的
+        if (deferred.token === token && deferred.dueAt <= dueAt) return;
+        clearTimeout(deferred.timer);
+      }
+      const timer = setTimeout(() => {
+        deferred = null;
+        // 到点时正在查：那次是在这个补查排下以后才开始的，有答复就算替它查了；没答复的在那次结束时接着重试
+        if (inFlight) {
+          retryDuringFlightToken = token;
+          return;
+        }
+        if (getLoginItem('session_token') === token) check(true);
+      }, wait);
+      deferred = { timer, token, dueAt };
+    };
+    const check = (rejected: boolean) => {
+      if (expiredTokenRef.current) return;
       const token = getLoginItem('session_token');
       const account = getLoginItem('user_id');
       // 只校验本页正在用的这个登录：别的标签页换了号（本页盖着换号提示、等重新加载）时那是别人的凭证，
       // 不能替它判失效、更不能就地改本页的身份
       if (!token || !account || account !== userIdRef.current) return;
-      // 打开时、本页登录、别的标签页同一账号重新登录时都记下了确认时间。没记过的凭证（不知从何时起有效）就查
+      // 正在查：被拒的这次可能发生在那次校验之后（那次答「有效」也说明不了它），等它结束再安排补查
+      if (inFlight) {
+        if (rejected) rejectedDuringFlightToken = token;
+        return;
+      }
+      // 打开时、本页登录、别的标签页同一账号重新登录时都记下了确认时间。没记过的凭证（不知从何时起有效）就查。
+      // 请求被拒时不等 10 分钟，只要求离上次确认、上次这样查过都隔够 15 秒（别的原因的 403，比如辨析题还没解锁，
+      // 不会一直触发校验）。没隔够的到点补查：被拒的可能就这一次（之后没有请求再触发），不补查就一直不提示。
+      // 设备时间往回调过（差是负的）按隔够了算
       const last = lastConfirmedRef.current;
-      if (last && last.token === token && Date.now() - last.at < REVALIDATE_IN_FOREGROUND_MS) return;
+      const gap = rejected ? REJECTED_CHECK_GAP_MS : REVALIDATE_IN_FOREGROUND_MS;
+      const sinceConfirmed = last && last.token === token ? Date.now() - last.at : Infinity;
+      if (sinceConfirmed >= 0 && sinceConfirmed < gap) {
+        if (rejected) deferRejected(gap - sinceConfirmed);
+        return;
+      }
+      if (rejected) {
+        const sinceChecked = performance.now() - lastRejectedCheck;
+        if (sinceChecked < REJECTED_CHECK_GAP_MS) {
+          deferRejected(REJECTED_CHECK_GAP_MS - sinceChecked);
+          return;
+        }
+        lastRejectedCheck = performance.now();
+      }
       inFlight = true;
+      let answered = false;
       authenticatedFetch('/api/auth/validate')
         .then(r => (r.ok ? r.json() : null))
         .then(result => {
-          // 没得到明确答复（断网、503）：保持现状，下次回到前台再查
+          // 没得到明确答复（断网、503）：保持现状。回到前台时查的，下次回到前台再查；因为被拒查的，见 finally
           if (!result || result.success !== true) return;
+          answered = true;
           if (result.valid !== false) {
             if (getLoginItem('session_token') === token) lastConfirmedRef.current = { token, at: Date.now() };
             return;
@@ -303,7 +455,12 @@ export const LearningProvider: React.FC<React.PropsWithChildren<{}>> = ({ childr
           // 校验期间重新登录、退出、换了号：结果不属于现在的登录
           if (getLoginItem('session_token') !== token || getLoginItem('user_id') !== userIdRef.current) return;
           if (onSignInPage()) {
-            dropExpiredLogin(token);
+            // 登录、注册页上不盖提示。回到前台时查到的照旧直接清掉（同打开时的校验）；因为请求被拒查到的不清：
+            // 不声不响地清会连带删掉这个账号还没传上的学习位置（clearLocalLogin），在这里重新登录会盖掉它，
+            // 去别的页面时那里的校验会盖上提示、说清楚会丢什么
+            if (!rejected) dropExpiredLogin(token);
+            // 已经知道失效了：离开这一页、到别的页面再被拒时马上查、马上提示，不用等满 15 秒
+            else lastRejectedCheck = -Infinity;
             return;
           }
           closedByThisPageRef.current = false;
@@ -312,11 +469,73 @@ export const LearningProvider: React.FC<React.PropsWithChildren<{}>> = ({ childr
         .catch(() => undefined)
         .finally(() => {
           inFlight = false;
+          const againToken = rejectedDuringFlightToken;
+          rejectedDuringFlightToken = null;
+          const retryToken = retryDuringFlightToken;
+          retryDuringFlightToken = null;
+          const current = getLoginItem('session_token');
+          // 在途时被拒的是换上来的新凭证：这次的结果不属于它，接着替它查（限流照常算，没隔够就到点补查）
+          if (againToken && againToken === current && againToken !== token) {
+            check(true);
+            return;
+          }
+          // 换了号、重新登录、退出了：之前的被拒和没答复的都不属于现在的登录
+          if (current !== token) return;
+          const again = againToken === token;
+          if (answered) {
+            unanswered = { token, count: 0 };
+            if (again) {
+              deferRejected(REJECTED_CHECK_GAP_MS);
+            } else if (deferred?.token === token) {
+              // 这次查之前被拒的都已经由它答复了：之前排下的补查不用再查
+              clearTimeout(deferred.timer);
+              deferred = null;
+            }
+            return;
+          }
+          if (!rejected && !again && retryToken !== token) return;
+          // 因为被拒而查、没得到答复：隔 15、30、60 秒再查，最多三次；用完以后再有请求被拒，重新给三次（见 onRejected）
+          const count = unanswered.token === token ? unanswered.count : 0;
+          if (count >= 3) return;
+          unanswered = { token, count: count + 1 };
+          deferRejected(REJECTED_CHECK_GAP_MS * 2 ** count);
         });
     };
+    const onVisible = () => {
+      if (document.visibilityState === 'visible') check(false);
+    };
+    const onRejected = () => {
+      // 上一轮重试次数用完了（没有排着的补查）：新的被拒重新开始一轮
+      const token = getLoginItem('session_token');
+      if (token && unanswered.token === token && unanswered.count >= 3 && !deferred) unanswered = { token, count: 0 };
+      check(true);
+    };
     document.addEventListener('visibilitychange', onVisible);
-    return () => document.removeEventListener('visibilitychange', onVisible);
+    window.addEventListener(LOGIN_CHECK_EVENT, onRejected);
+    return () => {
+      document.removeEventListener('visibilitychange', onVisible);
+      window.removeEventListener(LOGIN_CHECK_EVENT, onRejected);
+      if (deferred) clearTimeout(deferred.timer);
+    };
   }, [dropExpiredLogin]);
+
+  // 开始去注册页时记下是否登录着（见 wasSignedInWhenSignUpStarted）
+  useEffect(() => {
+    const onStart = (url: string) => {
+      if (/^\/register(?:[/?#]|$)/.test(url)) {
+        signedInWhenSignUpStarted = Boolean(getLoginItem('session_token')) && !isLoginExpiredWithBrowser();
+      }
+    };
+    Router.events.on('routeChangeStart', onStart);
+    return () => Router.events.off('routeChangeStart', onStart);
+  }, []);
+
+  // 上次没作废成的迟到登录（见 revokeSignIn）：打开网站时接着作废；断网时没成的，恢复联网再试
+  useEffect(() => {
+    resumePendingRevokes();
+    window.addEventListener('online', resumePendingRevokes);
+    return () => window.removeEventListener('online', resumePendingRevokes);
+  }, []);
 
   useEffect(() => {
     setUserIdState(readInitialUserId());

@@ -1,6 +1,7 @@
 import { buildApiUrl } from './apiClient';
 import { getAuthHeaders } from './authHeaders';
 import { fetchWithTimeout } from './fetchWithTimeout';
+import { noteRejectedRequest } from './loginCheck';
 
 /**
  * 带认证的fetch函数
@@ -17,11 +18,14 @@ export async function authenticatedFetch(
   };
 
   // 带超时（20 秒，含读响应体）：挂住的请求不能让页面一直等
-  return fetchWithTimeout(buildApiUrl(url), {
+  const response = await fetchWithTimeout(buildApiUrl(url), {
     ...options,
     headers,
     credentials: 'include', // 支持cookie
   });
+  // 带着登录凭证被拒：可能是登录在页面开着时失效了，马上查一次（见 loginCheck）
+  noteRejectedRequest(response.status, url, headers['X-Session-Token']);
+  return response;
 }
 
 /**

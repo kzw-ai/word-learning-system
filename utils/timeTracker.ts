@@ -5,6 +5,7 @@
 import { getApiBaseUrl } from '@/src/lib/apiClient';
 import { authenticatedFetch } from '@/src/lib/authClient';
 import { getAuthHeaders } from '@/src/lib/authHeaders';
+import { noteRejectedRequest } from '@/src/lib/loginCheck';
 import { fetchWithTimeout } from '@/src/lib/fetchWithTimeout';
 import { isIdentityCurrent } from '@/src/context/LearningContext';
 import { DEFAULT_IDLE_CAP_SECONDS, splitGap } from '@/utils/activeTime';
@@ -782,10 +783,11 @@ export class TimeTracker {
       console.log('📦 Sending batch events:', eventsToSend.length);
       
       // 带超时：挂住的请求不会一直占着（见 fetchWithTimeout）
+      const authHeaders = getAuthHeaders();
       const response = await fetchWithTimeout(`${this.apiBaseUrl}/api/learning/events/batch`, {
         method: 'POST',
         keepalive,
-        headers: { 'Content-Type': 'application/json', ...getAuthHeaders() },
+        headers: { 'Content-Type': 'application/json', ...authHeaders },
         body: JSON.stringify({
           sessionId: this.sessionId,
           userId: this.config.userId,
@@ -799,6 +801,8 @@ export class TimeTracker {
         })
       });
 
+      // 带着登录凭证被拒：可能是登录失效了，马上查一次（见 loginCheck）
+      noteRejectedRequest(response.status, '/api/learning/events/batch', authHeaders['X-Session-Token']);
       const result = await response.json();
       if (result.success) {
         console.log(`✅ Batch events sent: ${result.count} recorded`);

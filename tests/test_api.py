@@ -1578,6 +1578,106 @@ class TestGuestIdentity:
         assert fresh['applied'] is True
 
 
+    def test_register_while_signed_in_does_not_merge_the_browser_guest(self, app):
+        """登录着注册（请求头带着登录凭证）：浏览器里的访客 cookie 可能是共用电脑的另一个人，不并进新账号"""
+        import sqlite3
+        guest = 'guest_' + 'sh4r3dsh4r3dsh4r3dsh'
+        c = app.test_client()
+        assert c.post('/api/learning/session/start', json={
+            'sessionId': 's-shared-guest', 'wordId': 1, 'sessionType': 'learning', 'moduleType': 'word',
+            'startTime': '2026-01-01T10:00:00',
+        }, headers=guest_headers(guest)).status_code == 200
+        assert c.post('/api/auth/register', json={'username': 'first_owner', 'password': 'secret123'},
+                      headers={'X-Guest-Id': 'guest_' + 'n0th1ngn0th1ngn0th1n'}).get_json()['success']
+        token = c.post('/api/auth/login', json={'username': 'first_owner', 'password': 'secret123'}).get_json()['data']['session_token']
+        c.set_cookie('guest_id', guest)
+        reg = c.post('/api/auth/register', json={'username': 'second_owner', 'password': 'secret123'},
+                     headers={'X-Session-Token': token}).get_json()
+        assert reg['success'], reg
+        assert reg['data']['guest_merge'] == 'skipped' and reg['data']['merged_guest_rows'] == 0
+        db = app.config['SQLALCHEMY_DATABASE_URI'].replace('sqlite:///', '')
+        conn = sqlite3.connect(db)
+        try:
+            owner = conn.execute("SELECT user_id FROM learning_session WHERE session_id='s-shared-guest'").fetchone()[0]
+            assert owner == guest
+        finally:
+            conn.close()
+
+
+    def test_register_guest_merge_follows_the_identity_headers(self, app):
+        """注册时并不并访客：失效的登录请求头、只有 cookie 的登录都不并；请求头明说是访客的，残留的登录 cookie 不挡"""
+        import sqlite3
+        db = app.config['SQLALCHEMY_DATABASE_URI'].replace('sqlite:///', '')
+
+        def owner(sid):
+            conn = sqlite3.connect(db)
+            try:
+                return conn.execute("SELECT user_id FROM learning_session WHERE session_id=?", (sid,)).fetchone()[0]
+            finally:
+                conn.close()
+
+        def guest_with_session(c, guest, sid):
+            assert c.post('/api/learning/session/start', json={
+                'sessionId': sid, 'wordId': 1, 'sessionType': 'learning', 'moduleType': 'word',
+                'startTime': '2026-01-01T10:00:00',
+            }, headers=guest_headers(guest)).status_code == 200
+
+        c = app.test_client()
+        assert c.post('/api/auth/register', json={'username': 'cookie_owner', 'password': 'secret123'},
+                      headers={'X-Guest-Id': 'guest_' + 'c00k13c00k13c00k13c0'}).get_json()['success']
+        token = c.post('/api/auth/login', json={'username': 'cookie_owner', 'password': 'secret123'}).get_json()['data']['session_token']
+
+        # 失效的登录请求头：一样不并
+        stale_guest = 'guest_' + 'st4l3st4l3st4l3st4l3'
+        c1 = app.test_client()
+        guest_with_session(c1, stale_guest, 's-stale-header')
+        c1.set_cookie('guest_id', stale_guest)
+        reg = c1.post('/api/auth/register', json={'username': 'after_stale', 'password': 'secret123'},
+                      headers={'X-Session-Token': 'not-a-valid-token'}).get_json()
+        assert reg['success'] and reg['data']['guest_merge'] == 'skipped'
+        assert owner('s-stale-header') == stale_guest
+
+        # 两个身份请求头都没带，浏览器里有登录 cookie 和访客 cookie：不并
+        cookie_guest = 'guest_' + 'b0thc00k1esb0thc00k1'
+        c2 = app.test_client()
+        guest_with_session(c2, cookie_guest, 's-cookie-only')
+        c2.set_cookie('guest_id', cookie_guest)
+        c2.set_cookie('session_token', token)
+        reg = c2.post('/api/auth/register', json={'username': 'cookie_only', 'password': 'secret123'}).get_json()
+        assert reg['success'] and reg['data']['guest_merge'] == 'skipped'
+        assert owner('s-cookie-only') == cookie_guest
+
+        # 请求头明说是访客、浏览器里残留着登录 cookie：照常并这个访客
+        header_guest = 'guest_' + 'h34d3rh34d3rh34d3rh3'
+        c3 = app.test_client()
+        guest_with_session(c3, header_guest, 's-header-guest')
+        c3.set_cookie('session_token', 'left-over-expired-cookie')
+        reg = c3.post('/api/auth/register', json={'username': 'header_guest', 'password': 'secret123'},
+                      headers=guest_headers(header_guest)).get_json()
+        assert reg['success'] and reg['data']['guest_merge'] == 'done'
+        assert owner('s-header-guest') == reg['data']['user_id']
+
+        # 请求头明说是访客、浏览器里的登录 cookie 还有效：同样只认请求头，并这个访客
+        valid_cookie_guest = 'guest_' + 'v4l1dc00k1ev4l1dc00k'
+        c4 = app.test_client()
+        guest_with_session(c4, valid_cookie_guest, 's-valid-cookie')
+        c4.set_cookie('session_token', token)
+        reg = c4.post('/api/auth/register', json={'username': 'valid_cookie', 'password': 'secret123'},
+                      headers=guest_headers(valid_cookie_guest)).get_json()
+        assert reg['success'] and reg['data']['guest_merge'] == 'done'
+        assert owner('s-valid-cookie') == reg['data']['user_id']
+
+        # 页面要求不并（注册页是登录着打开的，填表期间登录失效退回了访客）：不并
+        asked_guest = 'guest_' + '4sk3d4sk3d4sk3d4sk3d'
+        c5 = app.test_client()
+        guest_with_session(c5, asked_guest, 's-asked-skip')
+        reg = c5.post('/api/auth/register', json={'username': 'asked_skip', 'password': 'secret123',
+                                                  'skip_guest_merge': True},
+                      headers=guest_headers(asked_guest)).get_json()
+        assert reg['success'] and reg['data']['guest_merge'] == 'skipped'
+        assert owner('s-asked-skip') == asked_guest
+
+
 class TestCors:
     """跨域只放行线上网站；别的网站（包括已存档的 Capacitor App 来源）默认不放行。"""
 
