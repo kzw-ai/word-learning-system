@@ -15,6 +15,7 @@ import step5_select as s5  # noqa: E402  # pyrefly: ignore
 import step6_check_tasks as s6  # noqa: E402  # pyrefly: ignore
 import step7_build as s7  # noqa: E402  # pyrefly: ignore
 import step6b_fill_from_example as s6b  # noqa: E402  # pyrefly: ignore
+import step6d_pair_recheck as s6d  # noqa: E402  # pyrefly: ignore
 
 SPEAKERS = {'王静', '朋友', '售货员'}
 
@@ -58,7 +59,7 @@ class TestTidyCheck:
         assert a['examples'][0]['pinyin'] == '一个/yíge 活动/huódòng'
 
     def test_drops_conflicts_outside_options_and_restores_collocation_spaces(self):
-        task = {'collocations': ['收 好'], 'exercises': {
+        task = {'collocations': ['收 好'], 'examples': [], 'exercises': {
             'collocation1': {'options': ['流行', '北京'], 'spares': ['饿'], 'correct_answer': '流行'}}}
         a = {'distractor_conflicts': {'collocation1': ['听', '北京', '流行']}, 'collocations': [{'collocation': '收好'}]}
         s6.tidy_check(a, task)
@@ -202,3 +203,41 @@ class TestFillFromExample:
         empty = {'other_fits': [], 'hint': 'yǔ'}
         s6b.tidy(empty, task)
         assert empty['hint'] is None and s6b.validate(empty, task) == []
+
+
+class TestPairRecheck:
+    """第 6d 步：辨析、释义的复查结果套用到素材"""
+
+    def material(self):
+        return ([{'hanzi': '原来', 'definition': 'adv. so'}],
+                [{'word1': '本来', 'word2': '原来', 'reason': 'old', 'tips': 'tip', 'questions': [{'stem': 'a'}], 'word2_level': 4}])
+
+    FIXES = {'definitions': [{'word': '原来', 'old': 'adv. so', 'new': 'adv. so; originally'}],
+             'pairs': [{'word1': '本来', 'word2': '原来', 'why': [], 'old': {'reason': 'old', 'questions': [{'stem': 'a'}]},
+                        'new': {'reason': 'new', 'questions': [{'stem': 'b'}]}}]}
+
+    def test_replaces_only_the_listed_fields_and_is_idempotent(self):
+        words, pairs = self.material()
+        assert s6d.apply_fixes(self.FIXES, words, pairs) == (2, [])
+        assert words == [{'hanzi': '原来', 'definition': 'adv. so; originally'}]
+        assert pairs == [{'word1': '本来', 'word2': '原来', 'reason': 'new', 'tips': 'tip', 'questions': [{'stem': 'b'}], 'word2_level': 4}]
+        assert s6d.apply_fixes(self.FIXES, words, pairs) == (0, [])
+        pairs[0]['questions'].append({'stem': 'c'})
+        assert self.FIXES['pairs'][0]['new']['questions'] == [{'stem': 'b'}], '素材和复查结果不共用同一个列表'
+
+    def test_leaves_regenerated_material_alone(self):
+        # 素材重做过：有一个字段和复查时不一样，整对都不改（半新半旧的讲解和题目对不上）
+        words, pairs = self.material()
+        pairs[0]['reason'] = 'regenerated'
+        words[0]['definition'] = 'adv. regenerated'
+        changed, notes = s6d.apply_fixes(self.FIXES, words, pairs)
+        assert changed == 0 and len(notes) == 2 and '原来' in notes[0] and '本来 / 原来' in notes[1]
+        assert pairs[0]['questions'] == [{'stem': 'a'}] and words[0]['definition'] == 'adv. regenerated'
+
+    def test_refuses_unknown_or_mismatched_fields(self):
+        words, pairs = self.material()
+        base = {'word1': '本来', 'word2': '原来'}
+        with pytest.raises(ValueError):
+            s6d.apply_fixes({'pairs': [{**base, 'old': {'word2_level': 4}, 'new': {'word2_level': 3}}]}, words, pairs)
+        with pytest.raises(ValueError):
+            s6d.apply_fixes({'pairs': [{**base, 'old': {'reason': 'old'}, 'new': {'tips': 'x'}}]}, words, pairs)

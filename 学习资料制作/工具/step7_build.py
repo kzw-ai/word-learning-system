@@ -24,6 +24,7 @@ import draft_examples
 import step2_confusables
 import step5_select
 import step6_check_tasks
+import step6d_pair_recheck
 
 
 # 第 6c 步选择题干扰项复查的结果（作者审核过），见 制作流程.md。不提交，和各批审核材料放在一起
@@ -223,6 +224,7 @@ def main(batch, source=None):
     pair_only = step2_confusables.pair_only_words(batch)
     if pair_only:
         md += [f"只做辨析（论文词库已有学习材料，不重做）：{'、'.join(sorted(pair_only))}", '']
+    rechecked = step6d_pair_recheck.load(batch, common.REVIEW)      # 第 6d 步复查过的辨析和释义
     for word in step2_confusables.words_from_args([batch]):
         if word in pair_only:
             continue
@@ -237,6 +239,8 @@ def main(batch, source=None):
             check = dict(check, fill_word=step6b_fill_from_example.load_check(batch, word, fill, source or 'deepseek-flash'))
         material, notes = build(word, sel, check)
         notes += apply_recheck(batch, word, material)
+        notes += step6d_pair_recheck.apply_fixes(
+            {'definitions': [d for d in rechecked.get('definitions', []) if d['word'] == word]}, words=[material])[1]
         materials.append(material)
         md += checklist_entry(material, sel, notes)
     pairs = []
@@ -255,14 +259,20 @@ def main(batch, source=None):
         difference = '\n'.join([a['english'].rstrip(), a['difference'].rstrip(), 'Collocations:']
                                 + [f'· {x}' for x in a['collocation_contrast']])
         questions, quiz_notes = pick_quiz(key, word, other, task['quiz_candidates'], a['quiz_checks'])
-        pairs.append({'word1': word, 'word2': other, 'reason': reason, 'difference': difference,
-                      'examples': '\n'.join(a['examples']), 'tips': a['tips'], 'difficulty_level': a['difficulty_level'],
-                      'questions': questions, 'corpus': stats, 'word2_level': levels.get(other)})
-        md += [f'## 易混淆词辨析：{word} / {other}', '', '为什么容易混：', ''] + [f'> {x}' for x in reason.splitlines()]
-        md += ['', '区别：', ''] + [f'> {x}' for x in difference.splitlines()]
-        md += ['', '例句：', ''] + [f'- {x}' for x in a['examples']] + ['', f'提示：{a["tips"]}　难度：{a["difficulty_level"]}', '', '辨析题：', '']
-        md += [f"- {q['stem']}　选项 {' / '.join(q['options'])}　答案 {q['correct_answer']}\n  - {q['explanation']}" for q in questions]
+        pair = {'word1': word, 'word2': other, 'reason': reason, 'difference': difference,
+                'examples': '\n'.join(a['examples']), 'tips': a['tips'], 'difficulty_level': a['difficulty_level'],
+                'questions': questions, 'corpus': stats, 'word2_level': levels.get(other)}
+        quiz_notes += step6d_pair_recheck.apply_fixes(
+            {'pairs': [p for p in rechecked.get('pairs', []) if (p['word1'], p['word2']) == (word, other)]}, pairs=[pair])[1]
+        pairs.append(pair)
+        md += [f'## 易混淆词辨析：{word} / {other}', '', '为什么容易混：', ''] + [f'> {x}' for x in pair['reason'].splitlines()]
+        md += ['', '区别：', ''] + [f'> {x}' for x in pair['difference'].splitlines()]
+        md += ['', '例句：', ''] + [f'- {x}' for x in pair['examples'].splitlines()] + ['', f'提示：{pair["tips"]}　难度：{a["difficulty_level"]}', '', '辨析题：', '']
+        md += [f"- {q['stem']}　选项 {' / '.join(q['options'])}　答案 {q['correct_answer']}\n  - {q['explanation']}" for q in pair['questions']]
         md += [f'- ⚠ {n}' for n in quiz_notes] + ['']
+    made = {(p['word1'], p['word2']) for p in pairs}
+    md += [f"- ⚠ 第 6d 步复查过的「{p['word1']} / {p['word2']}」这次没有生成，复查结果没用上"
+           for p in rechecked.get('pairs', []) if (p['word1'], p['word2']) not in made]
     common.write_json(outdir / '素材.json', {'batch': batch, 'status': '待审核', 'words': materials, 'confusable_pairs': pairs})
     (outdir / '审核清单.md').write_text('\n'.join(md) + '\n', encoding='utf-8')
     print(f'{len(materials)} 个词、{len(pairs)} 对易混淆词 → {outdir / "素材.json"}、{outdir / "审核清单.md"}')

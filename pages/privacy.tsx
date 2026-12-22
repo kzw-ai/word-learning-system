@@ -18,7 +18,7 @@ const SECTIONS: { title: string; paragraphs: string[] }[] = [
     paragraphs: [
       'Guest mode: When you study without signing in, the website generates a random guest identifier and keeps it in this browser (a cookie and local storage), so your progress can be saved and restored. Your study records are stored on our server under this identifier. If you clear this website’s data, this browser can no longer get back to them, but they are not deleted from the server.',
       'Optional account: If you choose to register, we store your username, a salted cryptographic hash of your password, your optional email address, and your native language preference (defaults to English and can be changed during sign-up).',
-      'Learning records: Words studied, self-check ratings, exercise answers with the time taken and how often you changed your choice, handwriting practice scores, review schedules, active study time, and study interaction events on the website (such as module navigation, switching to and from the page, and idle intervals), and whether you study on a phone or a computer.',
+      'Learning records: The HSK level you choose, words studied, words we recommend and whether you follow them, self-check ratings, exercise answers with the time taken and how often you changed your choice, handwriting practice scores, review schedules, active study time, and study interaction events on the website (such as module navigation, switching to and from the page, and idle intervals), and whether you study on a phone or a computer.',
       'Server logs: Like most websites, our server records requests (IP address, browser type, page requested, and time) to keep the service running and secure.',
     ],
   },

@@ -4,7 +4,7 @@
 import_learning_materials.py 只插入不更新，修好它的解析器并不能改正已经入库的
 数据，所以由这个脚本按同样的规则修一遍。后端每次启动时也会调用 clean_database。
 
-修复的六类问题：
+修复的八类问题：
 1. 种子脚本 setup_confusable_data.py（已删除）早期写入的词拼音没有声调（yinwei、suoyi……），
    辨析页直接显示成这样。这些是项目自己的种子数据，没有课件可推，按对照表改正。
 2. 课件里单字的拼音和词性释义挤在一行（'hòu NOUN climate'），整行被当成了释义：
@@ -24,6 +24,10 @@ import_learning_materials.py 只插入不更新，修好它的解析器并不能
    还有 10 条例句的拼音行缺了句尾（课件里那几个字的拼音没解析出来）。只在仍是错的值时改，
    而且只改论文词库的词：归属四级批次（hsk4_batch_owner）的词由流水线校对，不动
    （「当时 dàngshí」也是合法读音，义为「当即」，不能见到就改）。
+8. 论文课件素材的释义和搭配（2026-12-22 逐条审过，见 docs/core/界面检查记录.md）：释义漏了学习页例句、练习题里
+   用到的意思（「深」只写了感情深，「感觉」没写动词）、词性标错（「暖和」标成副词）、scenery 拼错；
+   早先的解析器把带空位的搭配拆成两行，译文留在只有词本身的那一行（「跟 X 约会」没有译文、「约会 = dating X」）。
+   课件里本来就没写译文的两条补上。和第 7 条一样，只改论文词库的词，而且只在仍是旧值时改。
 
 归属批次的词（hsk4_batch_owner，三级、四级流水线的素材）以上各条一律不动：它们由流水线校对，
 后端每次启动都按批次素材同步，字、搭配、例句和素材不一致就整组删掉重插。这里改了，同一次启动
@@ -89,6 +93,27 @@ EXAMPLE_PINYIN_LINES = {
     '不愿意发生的事情终于出现了。':
         '不/bù 愿意/yuànyì 发生/fāshēng 的/de 事情/shìqing 终于/zhōngyú 出现/chūxiàn 了/le 。',
 }
+# 8. 释义：(词, 旧释义) → 新释义；(词, 字, 旧释义) → 新释义
+WORD_DEFINITION_FIXES = {
+    ('深', 'adj. (of relations or feelings)close; intimate'): 'adj. deep; (of relations or feelings) close; intimate',
+    ('感觉', 'n. sense perception; sensation; feeling'): 'n. sense perception; sensation; feeling | v. to feel; to perceive',
+    ('最好', 'adj. best; first-rate(opp. )'): 'adj. best; first-rate | adv. had better; it would be best',
+    ('暖和', 'adv. （ of weather, environment, etc. ） warm; mild'): 'adj. (of weather, environment, etc.) warm; mild',
+}
+CHAR_DEFINITION_FIXES = {
+    ('深', '深', 'adj. (of relations or feelings)close; intimate'): 'adj. deep; (of relations or feelings) close; intimate',
+    ('景色', '景', 'n. view; scenary ; scene'): 'n. view; scenery; scene',
+    ('景色', '色', 'n. scene; scenary'): 'n. scene; scenery',
+}
+# 没有译文的搭配：(词, 搭配) → 译文
+COLLOCATION_TRANSLATIONS = {
+    ('约会', '跟（三级） X 约会'): 'dating X',
+    ('发现', '被（三级） X 发现'): 'discovered by X',
+    ('生活', '生活 方便（三级）'): 'life is convenient',
+    ('情况', '了解（三级） 情况'): 'understand the situation',
+}
+# 只剩词本身的搭配行（完整的那条在同一个词下面）：删掉
+BARE_COLLOCATIONS = {'约会', '发现', '简直'}
 _HANZI = re.compile('[\u4e00-\u9fff]')
 
 
@@ -262,6 +287,31 @@ def plan_fixes(conn: sqlite3.Connection) -> list[tuple[str, str, tuple]]:
         if line != (pinyin or ''):
             fixes.append((f'例句 {eid}「{sentence[:12]}…」拼音勘误',
                           'UPDATE example SET pinyin = ? WHERE id = ?', (line, eid)))
+
+    # 8. 论文课件素材的释义和搭配，同样只改论文词库的词
+    for wid, definition in conn.execute('SELECT id, definition FROM word').fetchall():
+        fixed = WORD_DEFINITION_FIXES.get((hanzi_of.get(wid), definition))
+        if fixed:
+            fixes.append((f'词 {wid}（{hanzi_of[wid]}）释义 {definition!r} -> {fixed!r}',
+                          'UPDATE word SET definition = ? WHERE id = ?', (fixed, wid)))
+    for cid, wid, char, _p, definition in chars:
+        fixed = CHAR_DEFINITION_FIXES.get((hanzi_of.get(wid), char, definition))
+        if fixed:
+            fixes.append((f'字 {cid}（{hanzi_of[wid]}的{char}）释义 {definition!r} -> {fixed!r}',
+                          'UPDATE character SET definition = ? WHERE id = ?', (fixed, cid)))
+    collocations: dict[int, list[tuple[int, str, str | None]]] = {}
+    for cid, wid, text, translation in conn.execute('SELECT id, word_id, collocation, translation FROM collocation ORDER BY id'):
+        if wid in hanzi_of:
+            collocations.setdefault(wid, []).append((cid, text, translation))
+    for wid, rows in collocations.items():
+        word = hanzi_of[wid]
+        for cid, text, translation in rows:
+            fixed = COLLOCATION_TRANSLATIONS.get((word, text))
+            if fixed and not (translation or '').strip():
+                fixes.append((f'搭配 {cid}（{word}）{text!r} 补译文 {fixed!r}',
+                              'UPDATE collocation SET translation = ? WHERE id = ?', (fixed, cid)))
+            elif text == word and word in BARE_COLLOCATIONS and any(word in t and t != word for _, t, _ in rows):
+                fixes.append((f'删除只有词本身的搭配 {cid}（{word}）', 'DELETE FROM collocation WHERE id = ?', (cid,)))
 
     return fixes
 
