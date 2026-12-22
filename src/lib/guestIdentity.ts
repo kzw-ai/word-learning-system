@@ -44,6 +44,12 @@ export const safeRemoveItem = (key: string) => {
 
 // 本页面生命周期内的访客 ID。localStorage 不可用时，没有它每次调用都会生成新 ID
 let cachedGuestId: string | null = null;
+// 访客 ID 存没存进浏览器（写进去再读出来对得上）。存不住（站点数据被禁用）时只在这一页有效，
+// 刷新或关掉以后就成了新的访客，之前学的找不回来：要提示学习者（见 components/StorageWarning）
+let guestIdPersisted = true;
+
+/** 最近一次 ensureGuestId 的访客 ID 有没有存进浏览器 */
+export const isGuestIdPersisted = () => guestIdPersisted;
 
 /** 本设备此前是否已有访客 ID（用于判断是不是第一次以访客身份访问） */
 export const hasStoredGuestId = () => isGuestId(safeGetItem(GUEST_STORAGE_KEY));
@@ -57,7 +63,11 @@ const generateGuestId = () => {
 
 const writeGuestCookie = (id: string) => {
   const secure = window.location.protocol === 'https:' ? '; Secure' : '';
-  document.cookie = `${GUEST_COOKIE}=${id}; Path=/; Max-Age=31536000; SameSite=Lax${secure}`;
+  try {
+    document.cookie = `${GUEST_COOKIE}=${id}; Path=/; Max-Age=31536000; SameSite=Lax${secure}`;
+  } catch {
+    // 有的环境连 cookie 也禁了、写入会抛错：访客 ID 照样在本页有效（请求带 X-Guest-Id）
+  }
 };
 
 /** 本设备已有的访客 ID，没有返回 null（不生成）。前后端不在同一主机时 cookie 不会跟着请求走，
@@ -74,6 +84,7 @@ export const ensureGuestId = (): string => {
     id = isGuestId(cachedGuestId) ? cachedGuestId : generateGuestId();
     safeSetItem(GUEST_STORAGE_KEY, id);
   }
+  guestIdPersisted = safeGetItem(GUEST_STORAGE_KEY) === id;
   cachedGuestId = id;
   writeGuestCookie(id);
   return id;

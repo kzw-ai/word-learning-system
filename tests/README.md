@@ -10,6 +10,7 @@
 | `test_time_tracking.js` | 手动脚本 | 时间追踪 API 手动验证 | 是（后端 :5004） |
 | `web/learning_position.py` | 网页浏览器回归 | 多设备学习位置：保存的来源和先后判定、失败补传、第一次读取晚到、注册并号后不写回旧位置、后台补记（17 组场景，约 3 分钟） | **是**（前端 :3100 + 后端 :5004） |
 | `web/learning_flow.py` | 网页浏览器回归 | 学习流程：字页不退回自评页、学习会话没建成时重建（含离开页面以后才失败）、Continue 连点、弱网下作答不逐条重试、收尾跨午夜不记成今天已复习、页面代码加载卡住时不重复记自评、离开途中不提交自评、收尾后不能再作答、整页跳转卡住时能恢复、被掐掉的结束会话和事件会补发（89 项，约 18 分钟） | **是**（前端 :3100 + 后端 :5004） |
+| `web/identity.py` | 网页浏览器回归 | 登录与身份：页面开着时登录失效马上提示、迟到的登录响应作废、浏览器禁用站点数据时提示访客进度保不住、登录着打开的注册页不并访客、作废不成的迟到登录下次接着作废、浏览器拒绝 cookie 时不动原来的登录（29 项，约 5 分钟） | **是**（前端 :3100 + 后端 :5004） |
 | `mobile/run_all.sh` | 手机兼容性测试 | iOS 模拟器 Safari（小屏、大屏）+ 安卓 Chrome 同时用真实触摸走一遍学新词，发布前必做；用法见 `docs/core/测试文档.md`「手机兼容性测试」 | **是**（前端 :3100 + 后端 :5004 + 模拟器） |
 
 ---
@@ -70,6 +71,7 @@ python3 tests/web/learning_position.py --list       # 列出场景
 python3 tests/web/learning_position.py signup 401   # 只跑名字里含 signup 或 401 的场景
 python3 tests/web/learning_flow.py                  # 学习流程，最后一行应为 89/89 passed
 python3 tests/web/learning_flow.py T2b T5b          # 只跑这几项（编号见文件开头）
+python3 tests/web/identity.py                       # 登录与身份，最后一行应为 29/29 passed
 ```
 
 - `WEB_BASE` — 前端地址，默认 `http://127.0.0.1:3100`
