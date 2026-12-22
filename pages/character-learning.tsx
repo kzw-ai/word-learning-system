@@ -8,6 +8,7 @@ import { useFollowingAway, useLearningSession, useStudyingMark } from "@/src/con
 import { isSingleCharacter, useLearningNavigation } from "@/src/hooks/useLearningNavigation";
 import { useSlideIn, useSwipeNavigation } from "@/src/hooks/useSwipeNavigation";
 import SwipeHint from "@/components/learning/SwipeHint";
+import NoWordNotice from "@/components/learning/NoWordNotice";
 import { useLearningContext } from "@/src/context/LearningContext";
 import { useComprehensiveTracking } from "@/hooks/useTimeTracking";
 import { isRealWordForm } from '@/src/lib/wordForm';
@@ -22,15 +23,15 @@ export default function Component() {
   // 取回的还是上一个词，不能按它判断
   const singleChar = Boolean(word && word.id === learningSession.wordId && isSingleCharacter(word));
   // 词显示出来了、就是学习位置里的那个（单字词要转去词页，不算在这里学）：登记「正在学」
-  // 没有学习位置时页面显示默认的 1 号词，也算在学它（同练习页）
-  useStudyingMark(word && word.id === (learningSession.wordId ?? 1) && !singleChar ? word.id : null);
+  useStudyingMark(word && word.id === learningSession.wordId && !singleChar ? word.id : null);
   const { previous, next, exit, leave, goTo } = useLearningNavigation("character", { skipCharacter: singleChar });
   const { userId } = useLearningContext();
   const router = useRouter();
 
   const tracking = useComprehensiveTracking({
     userId,
-    wordId: learningSession.wordId ?? 1,
+    // 没有学习词时不建会话（ready 要等词取到），这个 0 不会发出去
+    wordId: learningSession.wordId ?? 0,
     moduleType: 'character',
     // 从今日复习进来再学一遍记为复习（辨析页同此），和第一次学习分开
     sessionType: learningSession.reviewMode ? 'review' : 'learning',
@@ -38,7 +39,7 @@ export default function Component() {
     recommendationId: learningSession.recommendationId ?? undefined,
     // 等服务器状态恢复完再建会话：档位与推荐可能来自另一台设备
     // 还要等词取到：取不到（出错）不建会话；单字词马上转去词页，不在字页多记一条极短的会话
-    ready: sessionHydrated && sessionRestored && Boolean(word) && word?.id === (learningSession.wordId ?? 1) && !singleChar
+    ready: sessionHydrated && sessionRestored && Boolean(word) && word?.id === learningSession.wordId && !singleChar
   });
   const { pageTracking, interactionTracking, trackEvent } = tracking;
 
@@ -105,7 +106,7 @@ export default function Component() {
 
   const renderBody = () => {
     // 单字词马上会转到词页：不先闪一下字页的内容
-    if (loading || singleChar) {
+    if (!learningSession.wordId || loading || singleChar) {
       return (
         <div className="flex-1 p-3 flex flex-col justify-center items-center text-gray-500 text-sm">
           Loading characters…
@@ -156,6 +157,9 @@ export default function Component() {
       </>
     );
   };
+
+  // 学习位置恢复完还是空的：没有要学的词，回首页选，不拿 1 号词顶上（同 App）
+  if (sessionHydrated && sessionRestored && !learningSession.wordId) return <NoWordNotice />;
 
   return (
     <div className="flex items-center justify-center min-h-[100dvh] bg-gray-50">

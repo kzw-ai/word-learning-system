@@ -146,6 +146,15 @@ async function testNavigation(browser) {
     }
   }
 
+  // 学习链路要有学习词：没有时各页只显示「There’s no word to study here yet」，没有导航按钮
+  await page.goto(BASE + '/', { waitUntil: 'networkidle2', timeout: 20000 });
+  await page.evaluate(() => {
+    const owner = localStorage.getItem('learningSystem.guestId');
+    localStorage.setItem(`learningSession:${owner}`, JSON.stringify({
+      wordId: 1, word: '发生', module: 'character', lastUpdated: new Date().toISOString()
+    }));
+  });
+
   for (const route of CHAIN_PAGES) {
     let buttons = [];
     try {

@@ -1,4 +1,4 @@
-import React, { useState, useRef, useEffect } from 'react';
+import React, { useState, useRef, useEffect, useCallback } from 'react';
 import { Volume2, VolumeX, Loader2 } from 'lucide-react';
 import { Button } from '@/components/ui/button';
 
@@ -13,6 +13,9 @@ interface AudioPlayerProps {
   onEnd?: () => void;
   onError?: (error: Error) => void;
 }
+
+// 同一时间只有一个按钮在响：点另一个按钮时先停掉正在响（或还在加载）的那个，不叠在一起（同 App）
+let stopCurrentPlayer: (() => void) | null = null;
 
 /**
  * 通用音频播放器组件
@@ -42,6 +45,23 @@ export default function AudioPlayer({
   const attemptRef = useRef(0);
   const fellBackRef = useRef(-1);
   const mountedRef = useRef(true);
+
+  // 停掉这个按钮的播放（正在响、还在加载、已经改用朗读都算），按钮回到没点过的样子
+  const stopSelf = useCallback(() => {
+    attemptRef.current += 1;
+    if (audioRef.current) {
+      audioRef.current.pause();
+      audioRef.current.currentTime = 0;
+    }
+    if (synthRef.current && window.speechSynthesis) {
+      synthRef.current = null;
+      window.speechSynthesis.cancel();
+    }
+    if (stopCurrentPlayer === stopSelf) stopCurrentPlayer = null;
+    if (!mountedRef.current) return;
+    setIsPlaying(false);
+    setIsLoading(false);
+  }, []);
 
   useEffect(() => {
     if (autoPlay) {
@@ -77,6 +97,7 @@ export default function AudioPlayer({
     mountedRef.current = true;
     return () => {
       mountedRef.current = false;
+      if (stopCurrentPlayer === stopSelf) stopCurrentPlayer = null;
       attemptRef.current += 1;
       if (synthRef.current && window.speechSynthesis) {
         window.speechSynthesis.cancel();
@@ -88,7 +109,7 @@ export default function AudioPlayer({
         audioRef.current = null;
       }
     };
-  }, []);
+  }, [stopSelf]);
 
   const playWithWebSpeech = () => {
     if (!window.speechSynthesis) {
@@ -117,6 +138,7 @@ export default function AudioPlayer({
     utterance.onend = () => {
       if (synthRef.current === utterance) synthRef.current = null;
       if (!current()) return;
+      if (stopCurrentPlayer === stopSelf) stopCurrentPlayer = null;
       setIsPlaying(false);
       onEnd?.();
     };
@@ -150,25 +172,28 @@ export default function AudioPlayer({
 
     const attempt = attemptRef.current;
     if (!audioRef.current) {
-      audioRef.current = new Audio(audioUrl);
-      
-      audioRef.current.oncanplay = () => {
+      const created = new Audio(audioUrl);
+      audioRef.current = created;
+
+      created.oncanplay = () => {
         setIsLoading(false);
       };
 
       // 第二次起播放的是已经缓冲好的文件（停止后回到开头再点），浏览器不一定再发 canplay：
       // 开始播放就收起加载状态，否则按钮一直转圈、点不了
-      audioRef.current.onplay = () => {
+      created.onplay = () => {
+        // 刚点就被停掉（马上点了另一个按钮）：这个事件是之前排上的，已经不在响了
+        if (created.paused) return;
         setIsPlaying(true);
         setIsLoading(false);
         onPlay?.();
       };
 
-      audioRef.current.onended = () => {
+      created.onended = () => {
+        if (stopCurrentPlayer === stopSelf) stopCurrentPlayer = null;
         setIsPlaying(false);
         onEnd?.();
       };
-
     }
     // 文件取不到（还没部署到服务器、早期的占位地址）：改用浏览器朗读，按钮不至于失灵。
     // 每次播放重新绑定，记住这是哪一次播放、哪个元素：旧元素迟到的错误不能清掉新元素、再回退一次
@@ -213,18 +238,12 @@ export default function AudioPlayer({
 
   const handlePlay = async () => {
     if (isPlaying) {
-      // 停止播放
-      if (audioRef.current) {
-        audioRef.current.pause();
-        audioRef.current.currentTime = 0;
-      }
-      if (window.speechSynthesis) {
-        window.speechSynthesis.cancel();
-      }
-      setIsPlaying(false);
+      stopSelf();
       return;
     }
 
+    if (stopCurrentPlayer !== stopSelf) stopCurrentPlayer?.();
+    stopCurrentPlayer = stopSelf;
     attemptRef.current += 1;
     setIsLoading(true);
     setHasError(false);

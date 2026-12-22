@@ -117,6 +117,8 @@ class TestCleanMaterials:
             INSERT INTO example VALUES
                 (31, '经理：小王，卫生间怎么那么脏啊？', '经理/jīnglǐ 小/xiǎo 王/wàng 卫生间/wèishēngjiān 怎么/zěnme 那么/nàme 脏/zàng 啊/a', 't', '', 11),
                 (32, '生意就这样成了。', '生意/shēngyì 就/jiù 这样/zhèyàng 成/chéng', 't', '', 11),
+                (34, '对，我得努力改变自己。', '对/duì  ， 我/wǒ 得/de 努力/nǔlì 改变/gǎibiàn 自己/zìjǐ  。', 't', '', 11),
+                (35, '一路上经过了很多地方，每个地方都不一样。', '一路上/yīlùshàng 经过/jīngguò 了/le 很多/hěnduō 地方/dìfāng  ， 每个/měigè 地方/dìfāng 都/dōu 不/bù 一样/yīyàng  。', 't', '', 11),
                 (33, '不愿意发生的事情终于出现了。', '不/bù 愿意/yuànyì 发生/fāshēng 的/de 事情/shìqíng 终于/zhōngyú 出现/chūxiàn 了/le 。', 't', '', 11);
         """)
         conn.commit()
@@ -128,6 +130,8 @@ class TestCleanMaterials:
         line = dict(conn.execute('SELECT id, pinyin FROM example WHERE id >= 31'))
         assert '王/wáng' in line[31] and '脏/zāng' in line[31] and 'wàng' not in line[31]
         assert line[32].endswith('成/chéng 了/le 。'), '缺的句尾补上'
+        assert line[34].startswith('对/duì  ， 我/wǒ 得/děi 努力/nǔlì')
+        assert line[35].count('地方/dìfang') == 2 and 'dìfāng' not in line[35]
         assert line[33].endswith('出现/chūxiàn 了/le 。') and 'shìqíng' in line[33], '本来完整的一行不动'
         conn.close()
         assert clean_materials.clean_database(db) == 0

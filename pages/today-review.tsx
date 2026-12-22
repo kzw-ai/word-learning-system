@@ -4,7 +4,8 @@ import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { Button } from "@/components/ui/button";
 import { authenticatedFetch } from "@/src/lib/authClient";
 import { useLearningContext } from '@/src/context/LearningContext';
-import { reviewedToday, useLearningSession, useNotStudyingPage } from '@/src/context/LearningSessionContext';
+import { reviewedToday, todayReviewKey, useLearningSession, useNotStudyingPage } from '@/src/context/LearningSessionContext';
+import { shownDay, useForegroundRefresh, type FetchState } from '@/src/hooks/useForegroundRefresh';
 import { Clock, BookOpen, CheckCircle2 } from 'lucide-react';
 
 interface ReviewItem {
@@ -48,39 +49,75 @@ const TodayReview = () => {
   const reviewed = reviewedToday(session);
   const reviews = dueReviews.filter((r) => !reviewed.includes(r.word_id));
 
-  useEffect(() => {
-    fetchDueReviews();
-  }, [userId]);
+  // 列表是哪天（本机日期）发的请求取到的；还没取到、重新加载中是 null
+  const loadedDayRef = useRef<string | null>(null);
+  const fetchStateRef = useRef<FetchState>('pending');
+  // 请求序号：重取（回到页面、点 Reload）时旧请求晚到的结果不覆盖新的
+  const requestSeqRef = useRef(0);
+  // 正在静默重取：显示的还是上次的。上次是空的（「复习完了」）时，新词按钮等它回来再放开
+  const [refreshing, setRefreshing] = useState(false);
+  const shownCountRef = useRef(0);
+  shownCountRef.current = reviews.length;
 
-  const fetchDueReviews = async () => {
+  /** 今天取到过这个人的列表，重取时照常显示、不转圈，取不到就留着；否则（第一次、报错后重试、昨天的列表）撤掉旧的、转圈 */
+  const fetchDueReviews = async (): Promise<void> => {
     const requestUser = userId;
     if (!requestUser) return;
-    try {
+    const seq = ++requestSeqRef.current;
+    const current = () => requestSeqRef.current === seq && currentUserRef.current === requestUser;
+    // 列表算哪天的按发请求这一刻：午夜前查、午夜后才回来的空列表是昨天的
+    const requestedDay = todayReviewKey();
+    const quiet = loadedFor === requestUser && loadedDayRef.current === requestedDay && !error;
+    fetchStateRef.current = 'pending';
+    if (quiet) {
+      setRefreshing(true);
+    } else {
+      loadedDayRef.current = null;
       setLoading(true);
       setLoadedFor(null);
       setReviews([]);
       // 重试时清掉上次的错误：不清的话取到空列表也一直停在出错页，取到列表则错误和卡片同时显示
       setError(null);
+    }
+    let failure: string | null = null;
+    try {
       // limit 取足：前端还要再滤掉今天复习过的词，后端只给前 N 个的话，
       // 排在后面的到期词会被这批挡住、永远轮不到（词库目前约 70 个词）
       const response = await authenticatedFetch(`/api/review/user/${requestUser}/due?limit=200`);
       const result = await response.json();
-      if (currentUserRef.current !== requestUser) return;
-
+      if (!current()) return;
       if (response.ok && result.success) {
+        // 午夜前查、午夜后才回来：是昨天的列表（空的也不能当成今天复习完了），不用，重新取
+        if (requestedDay !== todayReviewKey()) return fetchDueReviews();
+        loadedDayRef.current = requestedDay;
         setReviews(result.data);
         setLoadedFor(requestUser);
+        setError(null);
       } else {
-        setError(result.error || 'The service is unavailable');
+        failure = result.error || 'The service is unavailable';
       }
     } catch (err) {
-      // 换了身份以后才失败的旧请求：不给新身份的页面报错
-      if (currentUserRef.current !== requestUser) return;
-      setError('Couldn’t connect. Please try again later.');
-    } finally {
-      if (currentUserRef.current === requestUser) setLoading(false);
+      // 换了身份、又重取以后才失败的旧请求：不给现在的页面报错
+      if (!current()) return;
+      failure = 'Couldn’t connect. Please try again later.';
     }
+    fetchStateRef.current = failure ? 'failed' : 'done';
+    // 静默重取失败、显示着列表：照常用。显示的是空的就报错，不能接着说「复习完了」（可能又有到期的了）
+    if (failure && (!quiet || shownCountRef.current === 0)) setError(failure);
+    setLoading(false);
+    setRefreshing(false);
   };
+
+  // 离开久了再回来、页面开着过了夜：到期列表重取
+  const refreshKey = useForegroundRefresh(() => shownDay(loadedDayRef.current, fetchStateRef.current));
+  useEffect(() => {
+    void fetchDueReviews();
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [userId, refreshKey]);
+  // 离开了：还在路上的那次回来以后不再处理（跨了午夜也不再重取）
+  useEffect(() => () => {
+    requestSeqRef.current += 1;
+  }, []);
 
   // 复习清空后退出复习模式，之后学完的词照常去学习看板。
   // 只退出模式、保留今天的已复习记录：未登录时作答没被记下，后端仍会返回这些词，
@@ -91,7 +128,16 @@ const TodayReview = () => {
     }
   }, [hydrated, loadedFor, userId, reviews.length, session.reviewMode, updateSession]);
 
+  // 列表不是今天取的（一直停在这页过了午夜，还没来得及重取）：里面可能有昨天复习过的词（今天的过滤不再藏它们），
+  // 也没有今天新到期的。先重新取，学习者看到今天的列表再点
+  const reloadIfOutdated = () => {
+    if (loadedFor === userId && loadedDayRef.current === todayReviewKey()) return false;
+    void fetchDueReviews();
+    return true;
+  };
+
   const startReview = (review: ReviewItem) => {
+    if (reloadIfOutdated()) return;
     leavingRef.current = true;
     // reviewMode：学完这个词后回到本页，接着复习列表里剩下的词。
     // 复习过的词 SM-2 会推后下次复习时间，重新拉取时自然不在列表里了。
@@ -177,7 +223,7 @@ const TodayReview = () => {
                 <p className="text-base text-rose-700 mb-4">{error}</p>
                 <Button 
                   size="sm" 
-                  onClick={fetchDueReviews}
+                  onClick={() => void fetchDueReviews()}
                   className="w-full bg-red-500 hover:bg-red-600 text-white rounded-xl h-11 text-base"
                 >
                   Reload
@@ -193,7 +239,10 @@ const TodayReview = () => {
                 <p className="text-2xl font-bold text-slate-900 mb-2">All reviews done</p>
                 <p className="text-base text-slate-600 mb-6 leading-relaxed">You've completed all your reviews for today.</p>
                 <Button 
-                  onClick={() => router.push('/word-learning-entrance')}
+                  onClick={() => {
+                    if (!reloadIfOutdated()) router.push('/word-learning-entrance');
+                  }}
+                  disabled={refreshing}
                   className="w-full h-12 rounded-2xl border-none bg-gradient-to-r from-indigo-600 to-violet-600 hover:from-indigo-500 hover:to-violet-500 active:scale-[0.99] text-white text-base font-bold shadow-md shadow-indigo-500/20"
                 >
                   Learn a new word

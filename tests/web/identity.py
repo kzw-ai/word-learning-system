@@ -570,8 +570,7 @@ with sync_playwright() as p:
               len(calls) >= 1 and kept, f'validate calls={len(calls)} kept={kept}')
         ctx.close()
 
-    browser.close()
-
-print(f"\n{sum(ok for _, ok in results)}/{len(results)} passed")
-# nothing ran (a misspelt name on the command line) is not a pass
-sys.exit(0 if results and all(ok for _, ok in results) else 1)
+    print(f"\n{sum(ok for _, ok in results)}/{len(results)} passed", flush=True)
+    # nothing ran (a misspelt name on the command line) is not a pass. Exit without waiting for the browser to close:
+    # recent Chrome versions sometimes hang there (it goes down together with the driver process)
+    os._exit(0 if results and all(ok for _, ok in results) else 1)

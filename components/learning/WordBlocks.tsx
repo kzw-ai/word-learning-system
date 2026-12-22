@@ -3,6 +3,7 @@ import { ChevronDown } from 'lucide-react';
 import AudioPlayer from '@/components/AudioPlayer';
 import CollocationText from '@/components/CollocationText';
 import type { WordData } from '@/hooks/useWordData';
+import { pinyinLine } from '@/src/lib/pinyinLine';
 
 /**
  * 四个学习页（字 / 词 / 搭配 / 例句）共用的内容区块。
@@ -114,9 +115,8 @@ export function ExampleList({ word, limit }: { word: WordData; limit?: number })
               <div className="absolute top-0 right-0">
                 <AudioPlayer text={ex.sentence} audioUrl={ex.audio} language="zh-CN" buttonSize="sm" />
               </div>
-              {/* 素材里的拼音是「对/duì 我/wǒ」，汉字上一行已经有了，只留拼音；词之间的空格保留分词 */}
               {ex.pinyin && (
-                <p className="text-sm text-slate-600 mt-1.5 leading-relaxed">{ex.pinyin.replace(/[\u4e00-\u9fff]+\//g, '')}</p>
+                <p className="text-sm text-slate-600 mt-1.5 leading-relaxed">{pinyinLine(ex.pinyin)}</p>
               )}
               <p className="text-base short:text-sm text-slate-700 mt-2 pt-2 border-t border-slate-100 leading-relaxed">{ex.translation}</p>
             </div>

@@ -6,7 +6,8 @@ import { fetchJson, saveHskLevel } from '@/src/lib/apiClient';
 import { isIdentityCurrent, useLearningContext } from '@/src/context/LearningContext';
 import { isGuestId } from '@/src/lib/guestIdentity';
 import { getLoginItem } from '@/src/lib/loginStore';
-import { reviewedToday, useLearningSession, useNotStudyingPage } from '@/src/context/LearningSessionContext';
+import { reviewedToday, todayReviewKey, useLearningSession, useNotStudyingPage } from '@/src/context/LearningSessionContext';
+import { shownDay, useForegroundRefresh, type FetchState, type ShownDay } from '@/src/hooks/useForegroundRefresh';
 import { Onboarding, onboardingSeen } from '@/components/Onboarding';
 
 // 首页分两版：第一次来的人看到「这是什么、好在哪」（示例词卡和三条做法），先选学三级词还是四级词；
@@ -32,7 +33,8 @@ const POINTS = [
 type Level = 3 | 4;
 
 interface HomeStats {
-  studiedWords: number;
+  /** 学过几个词；统计还没取回、只是先记下点选的等级时没有 */
+  studiedWords?: number;
   hskLevel: Level;
   /** 三级、四级词各一共几个、学过几个（键是 "3"、"4"） */
   levels: Record<string, { words: number; studied: number }>;
@@ -209,6 +211,16 @@ const HomeBody = () => {
   // 到期列表没取到（断网、服务器出错）：和「确实没有到期」分开，不能说成复习都做完了
   const [dueFailed, setDueFailed] = useState(false);
   const [dueReload, setDueReload] = useState(0);
+  // 屏幕上的到期列表是哪天（本机日期）发的请求取到的；正在取时是 undefined，没取到是 null
+  const dueDayRef = useRef<ShownDay>(undefined);
+  // 正在重取（离开久了回来）：显示的还是上次的，点主按钮先去复习页，不按上次的「没有到期」去学新词
+  const [dueStale, setDueStale] = useState(false);
+  // 离开久了再回来、页面开着过了夜：到期数、本级进度重取（各看各的：一样没取到时，回来只补那一样）
+  const dueRefresh = useForegroundRefresh(() => dueDayRef.current);
+  const statsDayRef = useRef<string | null>(null);
+  const statsStateRef = useRef<FetchState>('pending');
+  const statsRefresh = useForegroundRefresh(() => shownDay(statsDayRef.current, statsStateRef.current));
+  const [statsReload, setStatsReload] = useState(0);
   const [stats, setStats] = useState<HomeStats | null>(null);
   // 这一页取到了自己的统计（等级以服务器上的为准了）
   const statsLoadedHere = useRef(false);
@@ -260,7 +272,7 @@ const HomeBody = () => {
     setLevelError(false);
     // 存不上时退回服务器上确认存着的等级（期间取回的统计留着）；还不知道服务器上是哪级时让之后取回的统计来定
     saveLevel(userId, next, level);
-    setStats(s => s ?? { studiedWords: 0, levels: {}, hskLevel: next });
+    setStats(s => s ?? { levels: {}, hskLevel: next });
     levelSettled();
   };
   // 今天已复习过的词不算到期，与复习列表的过滤口径一致
@@ -271,7 +283,8 @@ const HomeBody = () => {
   // 和到期列表都成功取回：老用户换设备登录时本地是空的，学习位置要从服务器取回才知道
   const [showOnboarding, setShowOnboarding] = useState(false);
   const [autoOpened, setAutoOpened] = useState(false);
-  const isNewLearner = serverStateLoaded && dueLoaded && !session.wordId && (dueIds?.length ?? 0) === 0;
+  // 也要看学过几个词：在别的设备上把到期的都复习完了、这里又没有学习位置的老用户，到期列表也是空的
+  const isNewLearner = serverStateLoaded && dueLoaded && !session.wordId && (dueIds?.length ?? 0) === 0 && stats?.studiedWords === 0;
   useEffect(() => {
     if (isNewLearner && !onboardingSeen()) {
       setShowOnboarding(true);
@@ -298,18 +311,38 @@ const HomeBody = () => {
     if (!userId) return;
     let cancelled = false;
     setDueFailed(false);
-    // 重试时回到「加载中」：上次失败留下的空列表会被当成没有到期，等待期间显示「All reviews done」
-    setDueIds(null);
+    // 列表算哪天的按发请求这一刻：午夜前查、午夜后才回来的空列表是昨天的
+    const requestedDay = todayReviewKey();
+    if (dueDayRef.current === requestedDay) {
+      // 今天取到过，静默重取：先照常显示上次的
+      setDueStale(true);
+    } else {
+      // 重试、或者屏幕上的是昨天取的：回到「加载中」。上次失败留下的空列表会被当成没有到期，等待期间显示「All reviews done」
+      dueDayRef.current = undefined;
+      setDueIds(null);
+      // 取回来以前不知道有没有到期的：不能按「没有到期」当成新用户弹引导
+      setDueLoadedFor(null);
+    }
     fetchJson<{ success: boolean; data: { word_id: number }[] }>(`/api/review/user/${userId}/due?limit=200`)
       .then(result => {
         if (cancelled) return;
         const ok = result.success && Array.isArray(result.data);
+        // 午夜前查、午夜后才回来：是昨天的列表，不用，重新取
+        if (ok && requestedDay !== todayReviewKey()) {
+          dueDayRef.current = undefined;
+          setDueReload(n => n + 1);
+          return;
+        }
+        dueDayRef.current = ok ? requestedDay : null;
+        setDueStale(false);
         setDueIds(ok ? result.data.map(r => r.word_id) : []);
         setDueLoadedFor(ok ? userId : null);
         setDueFailed(!ok);
       })
       .catch(() => {
         if (cancelled) return;
+        dueDayRef.current = null;
+        setDueStale(false);
         setDueIds([]);
         setDueLoadedFor(null);
         setDueFailed(true);
@@ -317,18 +350,27 @@ const HomeBody = () => {
     return () => {
       cancelled = true;
     };
-  }, [userId, dueReload]);
+  }, [userId, dueReload, dueRefresh]);
 
   useEffect(() => {
     if (!userId) return;
     let cancelled = false;
     const saves = levelSavesFor(userId);
     const savedBefore = saves.saved;
+    const requestedDay = todayReviewKey();
+    statsStateRef.current = 'pending';
+    // 屏幕上的是昨天的：照常显示（学过几个词是累计的），但不再算作「有昨天的数要换」，这次又没取到时不会每分钟重试
+    if (statsDayRef.current !== requestedDay) statsDayRef.current = null;
     const readNo = ++saves.reads;
     // 等级和进度（只读统计，取不到就不显示进度卡，等级按四级）
     fetchJson<{ success: boolean; data: { overallProgress: HomeStats } }>(`/api/analytics/user/${userId}/dashboard`)
       .then(result => {
-        if (!cancelled && result.success) {
+        if (cancelled) return;
+        statsStateRef.current = result.success ? 'done' : 'failed';
+        if (result.success) statsDayRef.current = requestedDay;
+        // 午夜前查、午夜后才回来：先用着，再取今天的
+        if (result.success && requestedDay !== todayReviewKey()) setStatsReload(n => n + 1);
+        if (result.success) {
           const loaded = result.data.overallProgress;
           // 读的期间没有保存成功过：这就是服务器上的等级（别的设备改过的也以它为准；没存上的保存不改服务器）。
           // 还在存的那次之后成功了会再更新确认值。读的期间有保存成功，这份统计可能是存之前读的，不用
@@ -340,14 +382,19 @@ const HomeBody = () => {
           setStats(loaded);
         }
       })
-      .catch(() => undefined);
+      .catch(() => {
+        if (!cancelled) statsStateRef.current = 'failed';
+      });
     return () => {
       cancelled = true;
     };
-  }, [userId]);
+  }, [userId, statsRefresh, statsReload]);
 
-  // 学过的人：本机或服务器上有学习位置、有到期复习、或学过词
-  const returning = Boolean(session.wordId) || (dueIds?.length ?? 0) > 0 || (stats?.studiedWords ?? 0) > 0;
+  // 学过的人：本机或服务器上有学习位置、有到期复习、或学过词。认出来以后不再变回去：过夜重取、重取失败时到期列表会先清空，
+  // 只靠它认出来的人（换了设备、统计又没取到）会闪回新用户页。换身份时整个首页重建，从头判断
+  const returningRef = useRef(false);
+  if (session.wordId || (dueIds?.length ?? 0) > 0 || (stats?.studiedWords ?? 0) > 0) returningRef.current = true;
+  const returning = returningRef.current;
   const progress = stats?.levels?.[String(level)];
 
   // 主入口的智能路由：有到期复习先复习（记忆曲线优先），否则直接学新词
@@ -372,8 +419,9 @@ const HomeBody = () => {
     // 等的时候开始了别的跳转、离开了首页，或者换了身份（别的标签页换了号）：不再跳
     if (startRef.current !== start || !isIdentityCurrent(userId)) return;
     // 没取到（或还在取）到期列表时先去复习页：那里会重新取，有到期的先复习，没有再学新词。
-    // 还在取的时候不能按「没有到期」直接去学新词，那会跳过到期的复习
-    const reviewFirst = firstWord ? hasDue : hasDue || dueFailed || dueCount === null;
+    // 还在取的时候不能按「没有到期」直接去学新词，那会跳过到期的复习。正在重取的、昨天取的（页面开着过了午夜）也一样
+    const reviewFirst = firstWord ? hasDue
+      : hasDue || dueFailed || dueCount === null || dueStale || dueDayRef.current !== todayReviewKey();
     router.push(reviewFirst ? '/today-review' : '/word-learning-entrance');
   };
 

@@ -342,8 +342,13 @@ export class TimeTracker {
     // 记下「还没写进服务器」，补写成功才清：会话可能其实已经建好、只是响应丢了，那样之后重建只会得到「已经建过」，
     // 不会写进建会话请求里新带的档位。这次没建成、没写成的，等定时器、作答、结束时会话建好了再补写
     this.levelUnsent = true;
+    if (!(await this.ensureSessionStarted())) return;
     // 等会话的时候页面可能要关了（结束改用 keepalive）：补写也跟着用 keepalive
-    if (await this.ensureSessionStarted()) await this.flushInitialLevel({ keepalive: this.endKeepalive });
+    const sending = this.flushInitialLevel({ keepalive: this.endKeepalive });
+    // 已经开始结束了才到的档位：结束时的补写看过了、没有要补的，早退出了，结束确认后定时器也停了。这一次没写成就没人再补：
+    // 交给结束时的补写接手（等这一次，没写成再补一次）
+    if (this.ended) this.startLevelFlushForEnd();
+    await sending;
   }
 
   /**
@@ -560,12 +565,11 @@ export class TimeTracker {
     { keepalive = false, afterDispose = false }: { keepalive?: boolean; afterDispose?: boolean } = {}
   ): Promise<boolean> {
     // 已确认结束：幂等（僵尸实例的 pagehide 会重复调用，不能把做完的会话改写成未完成）。
-    // 页面要关了：结束之后才记的事件、还没写上的档位用 keepalive 再发一次（定时器已停，之后没有机会了）
+    // 结束之后才记的事件（自评提交后的跳转、练习收尾以后的点击）、还没写上的档位再发一次：定时器已停，站内离开、
+    // 关页面都会走到这里，之后没有机会了。关页面用 keepalive
     if (this.endConfirmed) {
-      if (keepalive) {
-        void this.sendBatchEvents({ keepalive: true });
-        void this.flushInitialLevel({ keepalive: true });
-      }
+      void this.sendBatchEvents({ keepalive });
+      void this.flushInitialLevel({ keepalive });
       return true;
     }
     // 结束请求还在路上：跟着那一次的结果走，不能抢先答「结束了」。这时页面要关了（pagehide），
@@ -640,8 +644,8 @@ export class TimeTracker {
       })
       .then(confirmed => {
         this.ending = null;
-        this.releaseIfIdle();
         if (!confirmed) {
+          this.releaseIfIdle();
           // 服务器没确认结束：留着再结束一次的机会（练习页收尾再试一次，页面卸载时还会再调一次），用同一份请求体。
           // 以前不论成败都记成已结束，结束请求失败的会话就永远没有结束时间和时长
           return false;
@@ -651,6 +655,10 @@ export class TimeTracker {
           clearInterval(this.batchEventTimer);
           this.batchEventTimer = null;
         }
+        // 等结束结果的时候记的事件（自评等满 8 秒先往下走，那条跳转事件）：定时器停了，页面可能也已经离开，现在就发
+        void this.sendBatchEvents({ keepalive: this.endKeepalive });
+        // 发完再看是不是没事了：先看的话，这批事件在途时被 window.stop() 掐掉就没人补（见 recoverAllAfterStop）
+        this.releaseIfIdle();
         return true;
       });
     // 剩下的事件另外发，不等它：它挂住时练习页收尾会一直停在 SAVING。同样要等会话建好（事件接口也认会话），

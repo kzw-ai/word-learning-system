@@ -19,6 +19,8 @@ import sqlite3
 import rate_limit
 from api_errors import INTERNAL_ERROR_MESSAGE, error_summary as _error_summary, internal_error as _internal_error
 import hashlib
+import threading
+from collections import Counter
 from sqlalchemy import and_, case, func, not_, or_, text
 from sqlalchemy.exc import IntegrityError
 from werkzeug.exceptions import HTTPException
@@ -354,6 +356,25 @@ class LearningEvent(db.Model):
     page_url = db.Column(db.String(200))
     timestamp = db.Column(db.DateTime, nullable=False)
     created_at = db.Column(db.DateTime, default=datetime.utcnow)
+
+_event_write_lock = threading.Lock()
+
+
+def event_timestamp(value):
+    """事件发生的时刻（UTC，不带时区，和库里存的一致）；没带、格式不对时 None"""
+    if not isinstance(value, str) or not value:
+        return None
+    try:
+        moment = datetime.fromisoformat(value.replace('Z', '+00:00'))
+    except ValueError:
+        return None
+    if moment.tzinfo is None:
+        return moment
+    try:
+        return moment.astimezone(timezone.utc).replace(tzinfo=None)
+    except OverflowError:
+        return None
+
 
 # 论文表 4.3 的按题型特征列：题型 -> (作答次数列, 答对次数列)
 QUESTION_TYPE_PROGRESS_COLUMNS = {
@@ -1894,7 +1915,12 @@ def record_exercise_result(current_user_id=None, **kwargs):
 @app.route('/api/learning/events/batch', methods=['POST'])
 @require_authentication(allow_url_param=True)
 def record_batch_events(current_user_id=None, **kwargs):
-    """批量记录学习事件（页面停留、点击、音频播放等）"""
+    """批量记录学习事件（页面停留、点击、音频播放等）。
+
+    同一批重传不重复记：响应在路上丢了、页面把请求掐断时，服务器可能已经存好，客户端会原样再发一次。
+    同一会话里类型、对象、内容、页面和发生时刻（毫秒）都相同的算同一条。同一批里本来就有几条一样的，
+    按条数比：库里已有几条就跳过几条
+    """
     try:
         data = request.get_json(silent=True)
         if not isinstance(data, dict):
@@ -1926,38 +1952,48 @@ def record_batch_events(current_user_id=None, **kwargs):
         if not events:
             return jsonify({'success': True, 'message': 'No events to record', 'count': 0})
         
-        recorded_count = 0
+        rows = []
         for event in events:
             try:
-                timestamp_str = event.get('timestamp', '')
-                if isinstance(timestamp_str, str) and timestamp_str:
-                    try:
-                        event_time = datetime.fromisoformat(timestamp_str.replace('Z', '+00:00'))
-                    except (ValueError, TypeError):
-                        event_time = datetime.utcnow()
-                else:
-                    event_time = datetime.utcnow()
-                
-                learning_event = LearningEvent(
+                sent_at = event_timestamp(event.get('timestamp'))
+                rows.append((sent_at is not None, LearningEvent(
                     session_id=session_id,
                     event_type=event.get('type', 'unknown'),
                     target=event.get('target'),
-                    event_data=json.dumps(event.get('data')) if event.get('data') else None,
+                    # 0、false、空对象照实存：都记成空的话，查重时会把内容不同的两条当成一条
+                    event_data=json.dumps(event['data']) if event.get('data') is not None else None,
                     page_url=event.get('pageUrl'),
-                    timestamp=event_time
-                )
-                db.session.add(learning_event)
-                recorded_count += 1
+                    timestamp=sent_at or datetime.utcnow()
+                )))
             except Exception as e:
                 print(f"⚠️  跳过无效事件: {_error_summary(e)}")
                 continue
-        
-        db.session.commit()
-        
+
+        def same_event(e):
+            return (e.event_type, e.target, e.event_data, e.page_url, e.timestamp)
+
+        recorded_count = duplicates = 0
+        # 查重和写入之间不能插进另一个请求（重传时第一次的可能还在处理）。后端只有一个工作进程，进程内的锁就够
+        with _event_write_lock:
+            times = [row.timestamp for timed, row in rows if timed]
+            already = Counter(same_event(e) for e in LearningEvent.query.filter(
+                LearningEvent.session_id == session_id,
+                LearningEvent.timestamp.between(min(times), max(times)))) if times else Counter()
+            for timed, row in rows:
+                # 没带时刻的（时刻是现在补的）没法认出重复，照记
+                if timed and already[same_event(row)] > 0:
+                    already[same_event(row)] -= 1
+                    duplicates += 1
+                    continue
+                db.session.add(row)
+                recorded_count += 1
+            db.session.commit()
+
         return jsonify({
             'success': True,
             'message': f'Recorded {recorded_count} events',
-            'count': recorded_count
+            'count': recorded_count,
+            'duplicates': duplicates
         })
         
     except HTTPException:

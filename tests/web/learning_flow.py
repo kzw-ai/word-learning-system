@@ -194,6 +194,20 @@ def session_end_state(sid):
     return row
 
 
+def watch_ends(page):
+    """The session/end requests the page sends. A request sent while the page is being unloaded can get lost when the
+    test intercepts requests (never without interception), so what the page sent is checked instead of the database."""
+    sent = []
+    page.on('request', lambda r: sent.append(r.post_data_json or {})
+            if r.url.endswith('/api/learning/session/end') and r.method == 'POST' else None)
+    return sent
+
+
+def ended_as(sent, sid):
+    """'completed' of the session/end requests sent for this session, e.g. [False]."""
+    return sorted({body.get('completed') for body in sent if body.get('sessionId') == sid})
+
+
 def session_events(sid):
     con = sqlite3.connect(DB)
     rows = con.execute('select event_type, page_url from learning_event where session_id = ? order by id', (sid,)).fetchall()
@@ -980,6 +994,7 @@ with sync_playwright() as p:
         ctx = context(browser, guest, service_workers='block')
         print('T7d multi-character word:', prepare_multichar(guest))
         page = ctx.new_page()
+        ends = watch_ends(page)
         held = hold_page_code(page, 'learning-dashboard')
         starts = {}
         page.on('request', lambda r: starts.setdefault((r.post_data_json or {}).get('moduleType'),
@@ -1007,11 +1022,9 @@ with sync_playwright() as p:
         types = [t for t, _ in evs]
         check('T7d the dashboard opened after all (precondition)', page.url.endswith('/learning-dashboard')
               and 'learning-dashboard' in held['names'], f'url={page.url} held={sorted(held["names"])}')
-        state = session_end_state(sid) if sid else None
         check('T7d Continue on the way out is off and does not submit self-check (ended as not completed)',
-              off and not submitting and types.count('vks_test_complete') == 0
-              and state is not None and state[0] is not None and state[1] == 0,
-              f'off={off} submitting={submitting} state={state} events={types}')
+              off and not submitting and types.count('vks_test_complete') == 0 and ended_as(ends, sid) == [False],
+              f'off={off} submitting={submitting} ended={ended_as(ends, sid)} events={types}')
         ctx.close()
 
     for variant in ('T7e', 'T7f'):
@@ -1021,6 +1034,7 @@ with sync_playwright() as p:
         ctx = context(browser, guest, service_workers='block')
         print(variant, 'multi-character word:', prepare_multichar(guest))
         page = ctx.new_page()
+        ends = watch_ends(page)
         held = hold_page_code(page, 'learning-dashboard')
         starts = {}
         page.on('request', lambda r: starts.setdefault((r.post_data_json or {}).get('moduleType'),
@@ -1048,11 +1062,9 @@ with sync_playwright() as p:
             types = [t for t, _ in evs]
             check('T7e the dashboard opened after all (precondition)', page.url.endswith('/learning-dashboard')
                   and 'learning-dashboard' in held['names'], f'url={page.url} held={sorted(held["names"])}')
-            state = session_end_state(sid) if sid else None
             check('T7e Continue on the way out is off and does not submit self-check (ended as not completed)',
-                  off and not submitting and types.count('vks_test_complete') == 0
-                  and state is not None and state[0] is not None and state[1] == 0,
-                  f'off={off} submitting={submitting} state={state} events={types}')
+                  off and not submitting and types.count('vks_test_complete') == 0 and ended_as(ends, sid) == [False],
+                  f'off={off} submitting={submitting} ended={ended_as(ends, sid)} events={types}')
         else:
             off = go_on.count() > 0 and go_on.first.is_disabled()
             # that navigation is called off by another one that stays on this page (only the address changes)
@@ -1732,9 +1744,7 @@ with sync_playwright() as p:
               page.url == BASE + '/', page.url)
         ctx.close()
 
-
-    browser.close()
-
-print(f"\n{sum(ok for _, ok in results)}/{len(results)} passed")
-# nothing ran (a misspelt name on the command line) is not a pass
-sys.exit(0 if results and all(ok for _, ok in results) else 1)
+    print(f"\n{sum(ok for _, ok in results)}/{len(results)} passed", flush=True)
+    # nothing ran (a misspelt name on the command line) is not a pass. Exit without waiting for the browser to close:
+    # recent Chrome versions sometimes hang there (it goes down together with the driver process)
+    os._exit(0 if results and all(ok for _, ok in results) else 1)

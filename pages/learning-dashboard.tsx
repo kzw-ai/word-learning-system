@@ -1,11 +1,12 @@
-import React, { useState, useEffect } from 'react';
+import React, { useState, useEffect, useRef } from 'react';
 import { useRouter } from 'next/router';
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { Button } from "@/components/ui/button";
 import { Progress } from "@/components/ui/progress";
 import { authenticatedFetch, sendRecommendationFeedback } from "@/src/lib/authClient";
 import { useLearningContext } from '@/src/context/LearningContext';
-import { useLearningSession, useNotStudyingPage } from '@/src/context/LearningSessionContext';
+import { todayReviewKey, useLearningSession, useNotStudyingPage } from '@/src/context/LearningSessionContext';
+import { shownDay, useForegroundRefresh, type FetchState } from '@/src/hooks/useForegroundRefresh';
 import { formatReviewTime } from '@/src/lib/reviewTime';
 import { 
   TrendingUp, BookOpen, 
@@ -60,46 +61,111 @@ const LearningDashboardBody = () => {
   const [dashboardData, setDashboardData] = useState<DashboardData | null>(null);
   const [recommendation, setRecommendation] = useState<Recommendation | null>(null);
 
-  useEffect(() => {
-    if (!userId) return;
-    fetchDashboardData();
-    fetchRecommendation();
-  }, [userId]);
+  // 统计取不到（推荐照常显示）
+  const [statsFailed, setStatsFailed] = useState(false);
+  // 请求序号：重取（回到页面、点 Reload）时，旧请求晚到的结果不覆盖新的；离开以后也不再改状态
+  const statsSeqRef = useRef(0);
+  const recommendationSeqRef = useRef(0);
+  // 屏幕上的统计、推荐是哪天（本机日期）发的请求取到的；没取到过、换了一天撤掉以后是 null。
+  // 按发请求这一刻算：午夜前查、午夜后才回来的「今天」是昨天的
+  const statsDayRef = useRef<string | null>(null);
+  const recommendationDayRef = useRef<string | null>(null);
+  const fetchStateRef = useRef<Record<'stats' | 'recommendation', FetchState>>({ stats: 'pending', recommendation: 'pending' });
 
-  const fetchDashboardData = async () => {
+  const fetchDashboardData = async (): Promise<void> => {
+    const seq = ++statsSeqRef.current;
+    const requestedDay = todayReviewKey();
+    // 屏幕上的不是今天取的：先撤掉，取不到时不能把昨天的数当今天的显示
+    if (statsDayRef.current !== requestedDay) {
+      statsDayRef.current = null;
+      setDashboardData(null);
+    }
+    setStatsFailed(false);
+    fetchStateRef.current.stats = 'pending';
+    let data: DashboardData | null = null;
     try {
       // 带上本地时区偏移：「今天」的数字按用户的本地日期算（后端默认按 UTC）
       const response = await authenticatedFetch(`/api/analytics/user/${userId}/dashboard?tzOffset=${new Date().getTimezoneOffset()}`);
       const result = await response.json();
-
-      if (response.ok && result.success) {
-        setDashboardData(result.data);
-      }
+      if (response.ok && result.success) data = result.data;
     } catch (err) {
       console.error('加载Dashboard数据失败:', err);
     }
-  };
-
-  const fetchRecommendation = async () => {
-    try {
-      setLoading(true);
-      const response = await authenticatedFetch(`/api/adaptive/recommendation/${userId}`);
-      const result = await response.json();
-
-      if (response.ok && result.success) {
-        setRecommendation(result.data);
-      } else {
-        setError(result.error || 'The service is unavailable');
-      }
-    } catch (err) {
-      setError('Couldn’t connect. Please try again later.');
-    } finally {
-      setLoading(false);
+    if (statsSeqRef.current !== seq) return;
+    // 午夜前查、午夜后才回来：「今天」是昨天的，不用，重新取
+    if (data && requestedDay !== todayReviewKey()) return fetchDashboardData();
+    fetchStateRef.current.stats = data ? 'done' : 'failed';
+    if (data) {
+      statsDayRef.current = requestedDay;
+      setDashboardData(data);
+    } else {
+      setStatsFailed(true);
     }
   };
 
+  /** 今天取到过推荐的，重取时照常显示、不转圈，取不到就留着；否则撤掉旧的、转圈，失败给 Reload */
+  const fetchRecommendation = async (): Promise<void> => {
+    const seq = ++recommendationSeqRef.current;
+    const requestedDay = todayReviewKey();
+    const quiet = recommendationDayRef.current === requestedDay;
+    fetchStateRef.current.recommendation = 'pending';
+    if (!quiet) {
+      recommendationDayRef.current = null;
+      setRecommendation(null);
+      setError(null);
+      setLoading(true);
+    }
+    let failure: string | null = null;
+    try {
+      const response = await authenticatedFetch(`/api/adaptive/recommendation/${userId}`);
+      const result = await response.json();
+      if (recommendationSeqRef.current !== seq) return;
+      if (response.ok && result.success) {
+        if (requestedDay !== todayReviewKey()) return fetchRecommendation();
+        recommendationDayRef.current = requestedDay;
+        setRecommendation(result.data);
+        setError(null);
+      } else {
+        failure = result.error || 'The service is unavailable';
+      }
+    } catch (err) {
+      if (recommendationSeqRef.current !== seq) return;
+      failure = 'Couldn’t connect. Please try again later.';
+    }
+    fetchStateRef.current.recommendation = failure ? 'failed' : 'done';
+    if (failure && !quiet) setError(failure);
+    setLoading(false);
+  };
+
+  const reloadAll = () => {
+    void fetchDashboardData();
+    void fetchRecommendation();
+  };
+
+  // 离开久了再回来、页面开着过了夜：重取。统计、推荐各看各的：统计一直取不到时，短暂切出去再回来只补统计，
+  // 不跟着重新要推荐（推荐接口每调一次就多记一条推荐）
+  const statsRefresh = useForegroundRefresh(() => shownDay(statsDayRef.current, fetchStateRef.current.stats));
+  const recommendationRefresh = useForegroundRefresh(() => shownDay(recommendationDayRef.current, fetchStateRef.current.recommendation));
+  useEffect(() => {
+    if (userId) void fetchDashboardData();
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [userId, statsRefresh]);
+  useEffect(() => {
+    if (userId) void fetchRecommendation();
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [userId, recommendationRefresh]);
+  useEffect(() => () => {
+    statsSeqRef.current += 1;
+    recommendationSeqRef.current += 1;
+  }, []);
+
   const startRecommendedLearning = () => {
     if (!recommendation?.word_id) return;
+    // 推荐是昨天取的（页面一直开着过了午夜，还没来得及重取）：不开始旧的，重新取今天的
+    if (recommendationDayRef.current !== todayReviewKey()) {
+      reloadAll();
+      return;
+    }
 
     // 新词先做 VKS 自评（论文表 4.2 按自评档位定复习次数，入口模块也由档位决定），
     // 入口页沿用这条推荐的词，不另取推荐；采纳由入口页在选完档位后上报
@@ -207,7 +273,14 @@ const LearningDashboardBody = () => {
 
             {error && !recommendation && (
               <div className="glass-card mb-4 rounded-3xl p-5 bg-rose-50/50 border border-rose-200/60 shadow-lg">
-                <p className="text-base text-rose-700 font-medium text-center">{error}</p>
+                <p className="text-base text-rose-700 font-medium text-center" role="alert">{error}</p>
+                <button
+                  type="button"
+                  onClick={reloadAll}
+                  className="mt-4 w-full h-11 rounded-xl bg-white border border-slate-200 shadow-sm text-indigo-700 text-base font-semibold hover:bg-indigo-50"
+                >
+                  Reload
+                </button>
               </div>
             )}
 
@@ -262,6 +335,20 @@ const LearningDashboardBody = () => {
                   Start now
                   <ChevronRight size={18} className="ml-1" aria-hidden="true" />
                 </Button>
+              </div>
+            )}
+
+            {/* 推荐取到了、只有统计没取到：说一声，能重试（两样都没取到时上面已经有 Reload） */}
+            {statsFailed && !dashboardData && !error && !loading && (
+              <div className="glass-panel rounded-3xl p-5 short:p-4 flex items-center justify-between gap-3">
+                <p className="text-sm text-slate-600">Couldn’t load your progress.</p>
+                <button
+                  type="button"
+                  onClick={() => void fetchDashboardData()}
+                  className="h-9 px-4 shrink-0 rounded-xl bg-indigo-50 border border-indigo-100 text-indigo-700 text-sm font-semibold hover:bg-indigo-100"
+                >
+                  Try again
+                </button>
               </div>
             )}
 
