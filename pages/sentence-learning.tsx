@@ -106,7 +106,8 @@ export default function Component() {
       onContinue={() => handleNavigate('next')}
       status={status}
       loadingText="Loading example sentences…"
-      errorText="Couldn’t load the example sentences. Check your connection and try again."
+      errorTitle="Couldn’t load the example sentences"
+      pendingWord={learningSession.word}
       onRetry={reloadWord}
     >
       {word && <ExampleList word={word} />}

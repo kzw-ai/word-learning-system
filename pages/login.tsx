@@ -1,21 +1,23 @@
 import React, { useEffect, useRef, useState } from 'react';
+import Head from 'next/head';
 import { useRouter } from 'next/router';
-import { FormField, FormLink, FormSwitch } from '@/components/app/Form';
+import { ShieldCheck, UserRound } from 'lucide-react';
+import { focusFirstError, FormError, FormField, FormLink, FormSwitch } from '@/components/app/Form';
 import NavBar, { NavButton } from '@/components/app/NavBar';
 import { PrimaryButton, SecondaryButton } from '@/components/app/PillButton';
 import Screen from '@/components/app/Screen';
-import { Card } from '@/components/app/Section';
-import { NoticeLine } from '@/components/app/icons';
+import { Card, ListRow, MessageCard } from '@/components/app/Section';
 import { authenticatedFetch } from '@/src/lib/authClient';
-import {
-  clearLocalLogin, forgetAccountLocally, revokeSignIn, rewriteSessionCookie, useLearningContext, wasExpiredLoginDropped
-} from '@/src/context/LearningContext';
+import { clearLocalLogin, forgetAccountLocally, rewriteSessionCookie, useLearningContext } from '@/src/context/LearningContext';
+import { useClickSettle } from '@/src/hooks/useClickSettle';
+import { useSignIn } from '@/src/hooks/useSignIn';
 import { ensureGuestId, isGuestId } from '@/src/lib/guestIdentity';
-import { canKeepSessionSignIn, getLoginItem, saveLogin } from '@/src/lib/loginStore';
+import { getLoginItem } from '@/src/lib/loginStore';
 
 const Login = () => {
   const router = useRouter();
-  const { userId, setUserId } = useLearningContext();
+  const { userId, setUserId, signOut } = useLearningContext();
+  const { signIn } = useSignIn();
   const [formData, setFormData] = useState({
     username: '',
     password: '',
@@ -23,152 +25,107 @@ const Login = () => {
   });
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  // 哪一格没填
+  const [fieldErrors, setFieldErrors] = useState<{ username?: string; password?: string }>({});
+  // 登录成了，正在回首页：页面保持原样，不先闪一下另一种样子（身份这时已经变了）
+  const [leaving, setLeaving] = useState(false);
+  // 已经登录、要换一个账号登，或者要先重新登一次才能删号：显示登录表单
+  const [wantsForm, setWantsForm] = useState(false);
+  const [signingOut, setSigningOut] = useState(false);
   const [deleteOpen, setDeleteOpen] = useState(false);
   const [deleting, setDeleting] = useState(false);
   const [deleteError, setDeleteError] = useState<string | null>(null);
+  // 删号成了：留在这一页说一声，不直接跳回首页（那里看不出账号是删了还是只是退出了）
+  const [deleted, setDeleted] = useState(false);
+  // 撤不回来的操作：确认框刚出现的片刻里不收「Delete permanently」。在首页的账号菜单里连点两下 Delete account，
+  // 第二下正好落在它上面，那句确认还没看到账号就没了
+  const settleDelete = useClickSettle(deleteOpen);
   const deleteSectionRef = useRef<HTMLDivElement>(null);
   // 打开确认框时记下要删的是哪个账号：同一浏览器另一个标签页换登了别的账号时，
   // 这个页面发出的请求会带上新账号的凭证，后端据此拒绝，不会删错
   const [deleteTarget, setDeleteTarget] = useState<{ userId: string | null; username: string | null }>({ userId: null, username: null });
-  const scrollToDelete = useRef(false);
-  // 登录请求回来时这一页还在不在：离开以后回来的登录不再生效（见 handleSubmit）
-  const mountedRef = useRef(true);
-  useEffect(() => {
-    mountedRef.current = true;
-    return () => {
-      mountedRef.current = false;
-    };
-  }, []);
-  // 别的标签页改登录（登录、退出、换号）的次数：登录请求在路上时它变了，这次登录作废（见 handleSubmit）。
-  // 只数别的标签页的（storage 事件只发给别的页面）：本页自己清掉失效的旧凭证不算
-  const otherTabSignInChangesRef = useRef(0);
-  useEffect(() => {
-    const onStorage = (e: StorageEvent) => {
-      if (e.storageArea !== window.localStorage) return;
-      if (e.key === null || e.key === 'session_token' || e.key === 'user_id') otherTabSignInChangesRef.current += 1;
-    };
-    window.addEventListener('storage', onStorage);
-    return () => window.removeEventListener('storage', onStorage);
-  }, []);
   const openDelete = () => {
     setDeleteError(null);
     // 没有确定要删的账号就不展开：以前访客也能展开，请求不带要删的账号，后端就不核对，
     // 另一个标签页这时登录了某个账号，删掉的就是它
     if (!userId || isGuestId(userId)) {
-      setDeleteError('Sign in first to delete your account.');
+      setError('Sign in first to delete your account.');
       return;
     }
     // 删号只认请求头里的凭证（防别的网站借 cookie 代发）：本地没有凭证（开发期切换的测试用户等）就先登录
     if (!getLoginItem('session_token')) {
-      setDeleteError('Sign in again to delete your account.');
+      setWantsForm(true);
+      setError('Sign in again to delete your account.');
       return;
     }
     setDeleteTarget({ userId, username: getLoginItem('username') });
     setDeleteOpen(true);
   };
-  // 首页账号菜单的 Delete account 带着 #delete-account 进来：直接展开确认框。
-  // 身份要等挂载后才读出来（靠 cookie 认出的登录还要等服务器答复），是账号了再展开
+  // 首页账号菜单的 Delete account 带着 #delete-account 进来：直接是确认框，Cancel 回首页。
+  // 身份要等挂载后才读出来（靠 cookie 认出的登录还要等服务器答复），知道是谁了再展开；没登录的提示先登录
+  const [fromMenu, setFromMenu] = useState(false);
   useEffect(() => {
-    if (userId && !isGuestId(userId) && window.location.hash === '#delete-account' && !scrollToDelete.current && !deleteOpen) {
-      scrollToDelete.current = true;
+    if (userId && window.location.hash === '#delete-account' && !fromMenu) {
+      setFromMenu(true);
       openDelete();
     }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [userId]);
-  // 展开以后原来的链接没了：焦点交给确认框，键盘和读屏接着从这里走。
-  // 展开后再滚：展开前滚的话，确认框撑开后两个按钮会落到屏幕下面。自己点开的只滚到刚好露出来
+  // 展开以后原来的链接没了：焦点交给确认框，键盘和读屏接着从这里走
   useEffect(() => {
-    if (!deleteOpen) return;
-    deleteSectionRef.current?.focus({ preventScroll: true });
-    deleteSectionRef.current?.scrollIntoView({ block: scrollToDelete.current ? 'center' : 'nearest' });
+    if (deleteOpen) deleteSectionRef.current?.focus({ preventScroll: true });
   }, [deleteOpen]);
+  const closeDelete = () => {
+    if (fromMenu) {
+      router.push('/');
+      return;
+    }
+    setDeleteOpen(false);
+  };
 
   // 登录或删号进行中（同步）：同一帧里连按两次回车时 loading 还没渲染出来，靠它挡住第二次；两件事也不同时做
   const busyRef = useRef(false);
+  const badPasswords = useRef(0);
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
     if (busyRef.current || loading || deleting) return;
-    busyRef.current = true;
+    const missing = {
+      username: formData.username.trim() ? undefined : 'Enter your username or email.',
+      password: formData.password ? undefined : 'Enter your password.'
+    };
+    setFieldErrors(missing);
     setError(null);
+    if (focusFirstError(missing)) return;
+    busyRef.current = true;
     setLoading(true);
-    // 提交时的登录状态：请求回来时别的标签页登录、退出、换了号（登录了又退出也算），或者已经离开了这一页，
-    // 这次登录就作废，不能把人登回先提交的这个账号（同 App）
-    const tokenAtSubmit = getLoginItem('session_token');
-    const accountAtSubmit = getLoginItem('user_id');
-    const changesAtSubmit = otherTabSignInChangesRef.current;
-
-    try {
-      const response = await authenticatedFetch('/api/auth/login', {
-        method: 'POST',
-        // 用户名首尾的空格去掉（App 端一样）：手机输入法常在词后自动补空格
-        body: JSON.stringify({ ...formData, username: formData.username.trim() })
-      });
-
-      const result = await response.json();
-
-      const nowToken = getLoginItem('session_token');
-      // 凭证变成没有、而且正是本页把提交时那个已经失效的旧凭证清掉了（打开时的校验发现失效）：不算被超过
-      const droppedHere = nowToken === null && tokenAtSubmit !== null && wasExpiredLoginDropped(tokenAtSubmit);
-      const overtaken = !mountedRef.current || otherTabSignInChangesRef.current !== changesAtSubmit
-        // 别的标签页的改动可能还没随 storage 事件送到：当场读共用凭证，和提交时不一样就算（退出了、换了号）
-        || (nowToken !== tokenAtSubmit && !droppedHere)
-        || (nowToken !== null && getLoginItem('user_id') !== accountAtSubmit);
-      if (result.success && overtaken) {
-        // 服务器已经下发了这次登录的 cookie：让它作废这次登录，不留一个页面不知道的登录
-        void revokeSignIn(result.data.session_token);
-        if (mountedRef.current) setError('You signed in or out in another tab while this was loading. Try again.');
-        return;
-      }
-      if (result.success && !formData.remember_me && !canKeepSessionSignIn()) {
-        // 没勾保持登录、浏览器却不让写 cookie：存了也是刷新就掉。这次登录作废，原来登着的账号（和它没传上的学习位置）不动
-        void revokeSignIn(result.data.session_token);
-        if (mountedRef.current) {
-          setError('This browser is blocking cookies, so a sign-in that ends with the browser can’t be kept. Allow cookies for this site, or tick “Keep me signed in”.');
-        }
-        return;
-      }
-      if (result.success) {
-        // 原来登着的账号：saveLogin 失败时会连它的凭证一起清掉，之后就读不到是谁了，先记下
-        const previousAccount = getLoginItem('user_id');
-        // 保存登录凭证（没勾保持登录的，关浏览器即失效，见 loginStore）
-        if (!saveLogin(result.data, formData.remember_me)) {
-          // 本地存不进去，服务器却已经下发了登录 cookie：页面按访客显示，请求却按 cookie 认成这个账号。
-          // 让服务器作废这次登录（cookie 就是它，会一并清掉），和提示的「没登录上」一致
-          void revokeSignIn(result.data.session_token);
-          // saveLogin 失败时已清掉本机的登录（原先登着的账号也在内）：页面跟着退回访客，不能还显示原账号
-          clearLocalLogin();
-          // 原账号也一起退出了：和正常退出一样，不把它的学习位置留在这台电脑上
-          if (previousAccount) forgetAccountLocally(previousAccount);
-          setUserId(ensureGuestId());
-          setError('This browser is blocking site storage, so you can’t stay signed in. Allow site data and try again.');
-          return;
-        }
-        // 直接换登了另一个账号：原账号在这台电脑上等于退出了，同样不留它的学习位置和「今天先跳过复习」
-        if (previousAccount && previousAccount !== String(result.data.user_id)) {
-          forgetAccountLocally(previousAccount);
-          try {
-            localStorage.removeItem('review-first-skipped');
-          } catch {
-            /* 存储不可用就算了 */
-          }
-        }
-        // 服务器下发的登录 cookie 可能被同时在路上的另一个作废请求的响应清掉了（它在这次登录的 cookie 到之后才回来）：
-        // 按刚存好的凭证补写一份（服务器下发的还在时浏览器会忽略这次写入）
-        rewriteSessionCookie();
-        // 学习系统随即改用账号身份；此前只存了 user_id，学习页仍用旧身份，
-        // 请求里的用户与登录凭证对不上而被拒绝
-        setUserId(result.data.user_id);
-
-        // 跳转到首页
-        router.push('/');
-      } else if (mountedRef.current) {
-        setError(result.error || 'Sign-in failed');
-      }
-    } catch (err) {
-      if (mountedRef.current) setError('Network error. Please try again later.');
-    } finally {
-      busyRef.current = false;
-      if (mountedRef.current) setLoading(false);
+    const result = await signIn(formData);
+    busyRef.current = false;
+    if (result.status === 'left') return;
+    if (result.status === 'failed') {
+      setLoading(false);
+      if (result.badPassword) badPasswords.current += 1;
+      // 现在没有找回密码：连着两次不对，多半是忘了，说清楚，不让人一直找「Forgot password」
+      setError(result.badPassword && badPasswords.current > 1
+        ? `${result.error.replace(/([^.!?])$/, '$1.')} Passwords can’t be reset yet, so if you’ve forgotten yours, you’ll need a new account.`
+        : result.error);
+      return;
     }
+    // 按钮一直转圈到页面换掉；没跳成才解开
+    setLeaving(true);
+    const moved = await router.push('/').catch(() => false);
+    if (!moved) {
+      setLoading(false);
+      setLeaving(false);
+    }
+  };
+
+  const handleSignOut = async () => {
+    if (signingOut) return;
+    setSigningOut(true);
+    setError(null);
+    const ok = await signOut();
+    setSigningOut(false);
+    if (!ok) setError('Couldn’t sign out. Check your connection and try again.');
   };
 
   const handleDeleteAccount = async () => {
@@ -184,6 +141,7 @@ const Login = () => {
       });
       const result = await response.json();
       if (response.ok && result.success) {
+        setDeleted(true);
         const current = getLoginItem('session_token') ? getLoginItem('user_id') : null;
         if (!current || current === target) {
           // 清除本地登录态，退回访客身份。等响应时别的标签页重新登了同一个账号也一样清：
@@ -195,18 +153,20 @@ const Login = () => {
           forgetAccountLocally(target);
           setUserId(current);
         }
-        router.push('/');
+      } else if (response.status === 401) {
+        // 登录失效了：确认框里没有登录的地方，换成登录表单
+        setDeleteOpen(false);
+        setWantsForm(true);
+        setError('Sign in again to delete your account.');
       } else {
         setDeleteError(
-          response.status === 401
-            ? 'Sign in first to delete your account.'
-            : response.status === 409
-              ? 'You signed in to a different account in another tab. Reload this page and try again.'
-              : (result.error || 'Could not delete the account.')
+          response.status === 409
+            ? 'You signed in to a different account in another tab. Reload this page and try again.'
+            : (result.error || 'Couldn’t delete the account. Please try again.')
         );
       }
     } catch {
-      setDeleteError('Network error. Please try again later.');
+      setDeleteError('Couldn’t connect. Check your connection and try again.');
     } finally {
       // 删号响应（哪怕响应体没读完）可能已让浏览器清掉登录 cookie，而本机这时登着别的账号（等响应时
       // 别的标签页登录的）：按共用凭证补写一份。没有登录凭证、或 cookie 本来就在时什么也不改
@@ -216,20 +176,90 @@ const Login = () => {
     }
   };
 
-  return (
-    <Screen nav={<NavBar title="Sign in" left={<NavButton direction="back" onClick={() => router.push('/')}>Home</NavButton>} />}>
-      <main className="w-full desk:max-w-[440px] mx-auto flex flex-col gap-5 pb-[env(safe-area-inset-bottom)] desk:pb-10">
-        <p className="text-[17px] desk:text-lg text-ios-secondary">Sign in to continue learning.</p>
+  const home = <NavButton direction="back" onClick={() => router.push('/')}>Home</NavButton>;
+  const signedIn = Boolean(userId) && !isGuestId(userId);
+  // 已经登录的人看到的是账号页，不是一张空的登录表单（以前点 Delete account 落在登录表单底下，像跳错了页、像已经被登出）
+  const viewNow = signedIn && !wantsForm ? 'account' : 'form';
+  const shownView = useRef(viewNow);
+  if (!leaving && !loading && !deleting) shownView.current = viewNow;
 
-        <form onSubmit={handleSubmit} className="flex flex-col gap-5">
+  if (deleted) {
+    return (
+      <Screen nav={<NavBar title="Account" />}>
+        <Head><title>Account · Word Learning</title></Head>
+        <main className="w-full flex flex-col gap-5">
+          <MessageCard title="Account deleted">Your account and its learning records are gone. You can keep studying without an account.</MessageCard>
+          <PrimaryButton onClick={() => router.push('/')}>Back to home</PrimaryButton>
+        </main>
+      </Screen>
+    );
+  }
+
+  if (shownView.current === 'account') {
+    const name = deleteTarget.username ?? getLoginItem('username');
+    return (
+      <Screen
+        nav={
+          <NavBar
+            title={deleteOpen ? 'Delete account' : 'Account'}
+            left={deleteOpen ? <NavButton direction="back" disabled={deleting} onClick={closeDelete}>Account</NavButton> : home}
+          />
+        }
+      >
+        <Head><title>Account · Word Learning</title></Head>
+        <main ref={deleteSectionRef} tabIndex={-1} className="w-full flex flex-col gap-5 outline-none pb-[env(safe-area-inset-bottom)] desk:pb-10">
+          {deleteOpen ? (
+            <Card className="p-5 flex flex-col gap-3">
+              <h2 className="text-[17px] desk:text-lg font-semibold leading-snug text-balance text-ios-label">
+                {name
+                  ? <>Delete the account <span className="break-words [overflow-wrap:anywhere]">{name}</span> permanently?</>
+                  : 'Delete your account permanently?'}
+              </h2>
+              <p className="text-[15px] desk:text-base leading-snug text-tidy text-ios-secondary">This deletes your account and all learning records. This cannot be undone.</p>
+              {deleteError && <FormError>{deleteError}</FormError>}
+              <div className="mt-1 flex flex-col gap-2">
+                <SecondaryButton onCard destructive loading={deleting} {...settleDelete(handleDeleteAccount)}>Delete permanently</SecondaryButton>
+                <SecondaryButton onCard disabled={deleting} onClick={closeDelete}>Cancel</SecondaryButton>
+              </div>
+            </Card>
+          ) : (
+            <>
+              <Card className="px-5 py-4">
+                <p className="text-[15px] desk:text-base text-ios-secondary">Signed in as</p>
+                <p className="mt-0.5 text-[17px] desk:text-lg font-semibold leading-snug text-ios-label break-words [overflow-wrap:anywhere]">{name || 'your account'}</p>
+              </Card>
+              {error && <FormError>{error}</FormError>}
+              <Card>
+                <ListRow icon={UserRound} label="Sign in to a different account" onClick={() => setWantsForm(true)} />
+                <ListRow icon={ShieldCheck} label="Privacy policy" onClick={() => router.push('/privacy')} />
+              </Card>
+              <SecondaryButton loading={signingOut} onClick={handleSignOut}>Sign out</SecondaryButton>
+              {/* 删除账号（上架要求：App 内可删除账号） */}
+              <FormLink action="Delete account" destructive onClick={openDelete} />
+            </>
+          )}
+        </main>
+      </Screen>
+    );
+  }
+
+  return (
+    <Screen nav={<NavBar title="Sign in" left={home} />}>
+      {/* 还不知道登录着没有：先不显示表单，免得登录着的人看到它闪一下 */}
+      <main className={`w-full flex flex-col gap-5 pb-[env(safe-area-inset-bottom)] desk:pb-10 ${userId ? '' : 'invisible'}`}>
+        <form onSubmit={handleSubmit} noValidate className="flex flex-col gap-5">
           <div className="flex flex-col gap-4">
             <FormField
               id="username"
               label="Username or email"
               value={formData.username}
-              onChange={(e) => setFormData({ ...formData, username: e.target.value })}
-              placeholder="Username or email"
+              onChange={(e) => {
+                setFormData({ ...formData, username: e.target.value });
+                setFieldErrors(f => ({ ...f, username: undefined }));
+              }}
+              error={fieldErrors.username}
               autoComplete="username"
+              enterKeyHint="next"
               required
             />
             <FormField
@@ -237,9 +267,13 @@ const Login = () => {
               label="Password"
               password
               value={formData.password}
-              onChange={(e) => setFormData({ ...formData, password: e.target.value })}
-              placeholder="Password"
+              onChange={(e) => {
+                setFormData({ ...formData, password: e.target.value });
+                setFieldErrors(f => ({ ...f, password: undefined }));
+              }}
+              error={fieldErrors.password}
               autoComplete="current-password"
+              enterKeyHint="go"
               required
             />
             <FormSwitch
@@ -249,9 +283,8 @@ const Login = () => {
               onChange={(checked) => setFormData({ ...formData, remember_me: checked })}
             />
           </div>
-          {error && <NoticeLine role="alert">{error}</NoticeLine>}
-          {/* 删号进行中不能同时登录（两个操作都改共用的登录凭证，交错时谁先谁后说不清） */}
-          <PrimaryButton type="submit" loading={loading} disabled={deleting}>Sign in</PrimaryButton>
+          {error && <FormError>{error}</FormError>}
+          <PrimaryButton type="submit" loading={loading}>Sign in</PrimaryButton>
         </form>
 
         <div className="flex flex-col">
@@ -263,28 +296,6 @@ const Login = () => {
         {process.env.NODE_ENV !== 'production' && (
           <p className="text-center text-[15px] text-ios-secondary">Test accounts use the password <code>password123</code></p>
         )}
-
-        {/* 删除账号（上架要求：App 内可删除账号） */}
-        <div id="delete-account" ref={deleteSectionRef} tabIndex={-1} className="flex flex-col gap-3 outline-none">
-          {deleteError && <NoticeLine role="alert" className="justify-center">{deleteError}</NoticeLine>}
-          {deleteOpen ? (
-            <Card className="p-5 flex flex-col gap-3">
-              <h2 className="text-[17px] desk:text-lg font-semibold leading-snug text-ios-label">
-                {deleteTarget.username
-                  ? <>Delete the account <span className="break-words [overflow-wrap:anywhere]">{deleteTarget.username}</span> permanently?</>
-                  : 'Delete your account permanently?'}
-              </h2>
-              <p className="text-[15px] desk:text-base leading-snug text-ios-secondary">This deletes your account and all learning records. This cannot be undone.</p>
-              <div className="mt-1 flex flex-col gap-2">
-                {/* 登录进行中同样不能删号 */}
-                <SecondaryButton onCard destructive loading={deleting} disabled={loading} onClick={handleDeleteAccount}>Delete permanently</SecondaryButton>
-                <SecondaryButton onCard disabled={deleting} onClick={() => setDeleteOpen(false)}>Cancel</SecondaryButton>
-              </div>
-            </Card>
-          ) : (
-            <FormLink action="Delete my account" onClick={openDelete} />
-          )}
-        </div>
       </main>
     </Screen>
   );

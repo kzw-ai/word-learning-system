@@ -386,9 +386,15 @@ class TestAdaptiveEndpoints:
             anon_client.post('/api/learning/session/start', json={
                 'sessionId': session_id, 'wordId': word_id, 'sessionType': 'learning', 'moduleType': module,
                 'startTime': now}, headers=guest_headers(learner))
-        data = anon_client.get(f'/api/analytics/user/{learner}/dashboard',
-                               headers=guest_headers(learner)).get_json()['data']
-        assert data['todayStats']['wordsReviewed'] == 1
+
+        def numbers():
+            data = anon_client.get(f'/api/analytics/user/{learner}/dashboard', headers=guest_headers(learner)).get_json()['data']
+            return data['todayStats']['wordsReviewed'], sum(v['studied'] for v in data['overallProgress']['levels'].values())
+
+        # 还没练过题：今天的和一共的都不算学过，两个数不打架
+        assert numbers() == (0, 0)
+        _practised(learner, 1, 2)
+        assert numbers()[0] == 1
 
     def test_study_time_leaves_out_time_in_the_background(self, anon_client):
         """今日学习时长用有效时长：学一分钟、切到后台一小时再回来，算一分钟，不是六十一分钟；
@@ -575,6 +581,18 @@ def _answer_body(session_id, question, correct, **extra):
             'userAnswer': question['correctAnswer'] if correct else WRONG_ANSWER,
             'correctAnswer': question['correctAnswer'], 'isCorrect': correct,
             'startTime': '2026-01-01T10:00:00', 'endTime': '2026-01-01T10:00:05', **extra}
+
+
+def _practised(learner, *word_ids):
+    """这个学习者练过这些词（练过题才有学习进度）"""
+    import app_phase as mod
+    from sqlalchemy import text
+    with mod.app.app_context():
+        for word_id in word_ids:
+            mod.db.session.execute(text(
+                "INSERT INTO user_progress (user_id, word_id, mastery_level, review_count) VALUES (:user, :word, 0.5, 1)"),
+                {'user': learner, 'word': word_id})
+        mod.db.session.commit()
 
 
 class TestGuestIdentity:
@@ -3392,6 +3410,17 @@ class TestSessionReviewScheduling:
                                headers=guest_headers(learner)).get_json()['data']
         assert data['todayStats']['exercisesCompleted'] == 1
 
+    def test_today_counts_only_the_first_try(self, anon_client):
+        """看板「今天」的题数和正确率只算每题第一次作答，和小结的「Right on the first try」对得上：
+        一题先错后对（再选、最后再考）还是一题、还是没一次答对"""
+        learner = _learner('todayfirsttry')
+        self._session(anon_client, learner, 's-tft')
+        for q, correct in (('q1', False), ('q1', True), ('q2', True), ('q1', True)):
+            self._answer(anon_client, learner, 's-tft', q, correct, **_sent())
+        today = anon_client.get(f'/api/analytics/user/{learner}/dashboard?tzOffset=0',
+                                headers=guest_headers(learner)).get_json()['data']['todayStats']
+        assert today['exercisesCompleted'] == 2 and today['averageAccuracy'] == 0.5, today
+
     def test_simple_due_list_follows_the_schedule(self, app, anon_client):
         """引擎没加载时的简化到期列表：已经排了日程的按日程（排到现在的看得见），不是只看「三天没学」；
         逾期天数按日程算"""
@@ -4376,6 +4405,165 @@ class TestThesisReviewPlan:
         assert rec['type'] in ('urgent_review', 'scheduled_review') and rec['word_id'] == 1, rec
         assert rec['recommended_module'] == 'exercise'
         assert rec['reviews_remaining'] == 2 and rec['review_types'] == ['collocation', 'fill_word']
+
+    def test_due_list_says_when_the_next_review_is_and_whether_the_current_word_is_practised(self, app, anon_client):
+        """首页要的两样：没有到期词时下次什么时候来；上次学的词第一轮练完没有（没练完给「接着学」）"""
+        import app_phase as mod
+        learner = _learner('homeresume')
+        url = f'/api/review/user/{learner}/due?limit=200'
+        body = anon_client.get(url, headers=guest_headers(learner)).get_json()
+        assert body['data'] == [] and body['nextReviewAt'] is None and 'current' not in body
+
+        def current():
+            return anon_client.get(f'{url}&current=1', headers=guest_headers(learner)).get_json()
+
+        assert current()['current'] == {'wordId': 1, 'practiced': False}, '一题都没做'
+        self._session(anon_client, learner, 's-home-1', level='E', answer_types={'definition'})
+        assert current()['current'] == {'wordId': 1, 'practiced': False}, '搭配、填词还没做'
+        self._session(anon_client, learner, 's-home-2', level='E')
+        body = current()
+        assert body['current'] == {'wordId': 1, 'practiced': True}
+        with app.app_context():
+            stored = mod.UserProgress.query.filter_by(user_id=learner, word_id=1).one().next_review_suggested
+            assert body['nextReviewAt'] == stored.strftime('%Y-%m-%d %H:%M:%S')
+            mod.UserProgress.query.filter_by(user_id=learner, word_id=1).update(
+                {'next_review_suggested': mod.datetime.utcnow() - mod.timedelta(hours=1)})
+            mod.db.session.commit()
+        body = current()
+        assert [r['word_id'] for r in body['data']] == [1] and body['nextReviewAt'] is None, '已经到期的不算下次'
+        board = anon_client.get(f'/api/analytics/user/{learner}/dashboard', headers=guest_headers(learner)).get_json()['data']
+        assert board['dueWordIds'] == [1] and board['nextReviewAt'] is None, '看板同一口径'
+
+    def test_word_left_partway_is_offered_again_until_its_first_round_is_done(self, app, anon_client):
+        """学到一半去复习别的词、换设备：接着学的位置从学习会话推出，不靠只有一个的学习位置"""
+        import app_phase as mod
+        learner = _learner('partway')
+        with app.app_context():
+            added = mod.Word(pinyin='yín', definition='silver')
+            mod.db.session.add(added)
+            mod.db.session.flush()
+            word = added.id
+            mod.db.session.add_all([
+                mod.Character(word_id=word, character='银', pinyin='yín', definition='silver', audio=''),
+                mod.Example(word_id=word, sentence='我去银行。', pinyin='wǒ qù yínháng', translation='I’m going to the bank.', audio='')])
+            mod.db.session.commit()
+            assert mod.question_requirements(word), '出得了题'
+
+        def open_step(word_id, module, level=None, days_ago=0.0, rec=None):
+            started = mod.datetime.utcnow() - mod.timedelta(days=days_ago)
+            assert anon_client.post('/api/learning/session/start', json={
+                'sessionId': f's-partway-{word_id}-{module}-{days_ago}', 'userId': learner, 'wordId': word_id,
+                'sessionType': 'exercise' if module == 'exercise' else 'learning', 'moduleType': module,
+                'initialLevel': level, 'recommendationId': rec, 'startTime': started.isoformat() + 'Z',
+            }, headers=guest_headers(learner)).get_json()['success']
+
+        def due():
+            return anon_client.get(f'/api/review/user/{learner}/due?limit=200', headers=guest_headers(learner)).get_json()
+
+        def recommended():
+            return anon_client.get(f'/api/adaptive/recommendation/{learner}', headers=guest_headers(learner)).get_json()['data']
+
+        first = recommended()
+        assert due()['unfinished'] is None and first['unfinished'] is None, '新来的没有'
+        open_step(word, 'entrance')
+        assert due()['unfinished'] is None, '只看了一眼自评不算开始学'
+        with app.app_context():
+            mod.db.session.add(mod.AdaptiveRecommendation(user_id=learner, recommendation_type='new_learning', target_word_id=word))
+            mod.db.session.commit()
+            rec_id = mod.AdaptiveRecommendation.query.filter_by(user_id=learner, target_word_id=word).order_by(
+                mod.AdaptiveRecommendation.id.desc()).first().id
+            hanzi = mod.get_word_hanzi(word)
+        open_step(word, 'word', level='B', rec=rec_id)
+        open_step(word, 'sentence')
+        resume = {'wordId': word, 'word': hanzi, 'module': 'sentence', 'entryModule': 'word', 'vksLevel': 'B',
+                  'recommendationId': rec_id}
+        assert due()['unfinished'] == resume
+
+        # 中间去复习了别的词：仍然记得
+        self._session(anon_client, learner, 's-partway-review')
+        assert due()['unfinished'] == resume
+        rec = recommended()
+        assert rec['type'] == 'new_learning' and rec['word_id'] == word and rec['unfinished'] == resume, '不另推一个新词'
+
+        # 有到期的：先推复习，仍然带着学到一半的词
+        with app.app_context():
+            mod.UserProgress.query.filter_by(user_id=learner, word_id=1).update(
+                {'next_review_suggested': mod.datetime.utcnow() - mod.timedelta(hours=1), 'consecutive_incorrect': 1})
+            mod.db.session.commit()
+        rec = recommended()
+        assert rec['type'] == 'scheduled_review' and rec['word_id'] == 1 and rec['unfinished'] == resume
+        assert due()['data'][0]['missed_last_time'] is True
+
+        # 接着又复习了十几个别的词：仍然记得
+        with app.app_context():
+            others = [row.id for row in mod.db.session.query(mod.Word.id).filter(mod.Word.id != word).order_by(mod.Word.id).limit(12)]
+            if len(others) < 12:
+                made = [mod.Word(pinyin=f'fuxi{n}', definition='n. reviewed') for n in range(12)]
+                mod.db.session.add_all(made)
+                mod.db.session.commit()
+                others = [row.id for row in made]
+            else:
+                made = []
+            made = [row.id for row in made]
+        for other in others:
+            open_step(other, 'exercise')
+        assert due()['unfinished'] == resume, '往回找得够远'
+        assert recommended()['unfinished'] == resume
+
+        def at_level(level, pair_with=None):
+            """这个词换成另一级时，到期列表里 unfinished 和 current 各是什么"""
+            with app.app_context():
+                row = mod.db.session.get(mod.Word, word)
+                before, row.hsk_level = row.hsk_level, level
+                pair = None
+                if pair_with is not None:
+                    pair = mod.ConfusablePair(word1_id=pair_with, word2_id=word, word2_level=3)
+                    target = mod.db.session.get(mod.Word, pair_with)
+                    target_before, target.hsk_level = target.hsk_level, 4
+                    mod.db.session.add(pair)
+                mod.db.session.commit()
+                pair_id = pair.id if pair else None
+            try:
+                got = anon_client.get(f'/api/review/user/{learner}/due?limit=200&current={word}', headers=guest_headers(learner)).get_json()
+                return got['unfinished'], got['current']
+            finally:
+                with app.app_context():
+                    mod.db.session.get(mod.Word, word).hsk_level = before
+                    if pair_id:
+                        mod.db.session.get(mod.Word, pair_with).hsk_level = target_before
+                        mod.ConfusablePair.query.filter_by(id=pair_id).delete()
+                    mod.db.session.commit()
+
+        assert at_level(4) == (resume, {'wordId': word, 'practiced': False})
+        # 选了另一级：不提这一级的词，学习位置还停在它上面的也不叫人接着学
+        assert at_level(3) == (None, {'wordId': word, 'practiced': True})
+        # 三级词是四级目标词的易混淆词：推荐引擎会带给四级学习者，学到一半照样接着学
+        assert at_level(3, pair_with=1) == (resume, {'wordId': word, 'practiced': False})
+
+        # 太久以前的不提
+        with app.app_context():
+            old = mod.datetime.utcnow() - mod.timedelta(days=mod.UNFINISHED_DAYS + 1)
+            mod.LearningSession.query.filter_by(user_id=learner, word_id=word).update({'created_at': old})
+            mod.db.session.commit()
+        assert at_level(4) == (None, {'wordId': word, 'practiced': True})
+        with app.app_context():
+            if made:
+                mod.LearningSession.query.filter(mod.LearningSession.word_id.in_(made)).delete()
+                mod.Word.query.filter(mod.Word.id.in_(made)).delete()
+            for model in (mod.Character, mod.Example):
+                model.query.filter_by(word_id=word).delete()
+            mod.Word.query.filter_by(id=word).delete()
+            mod.db.session.commit()
+
+    def test_word_practised_only_halfway_counts_as_unfinished(self, app, anon_client):
+        """第一轮练习只答了一部分：看板和首页都说「学到一半」，做完才不提"""
+        learner = _learner('halfround')
+        self._session(anon_client, learner, 's-half-1', level='E', answer_types={'definition'})
+        url = f'/api/adaptive/recommendation/{learner}'
+        rec = anon_client.get(url, headers=guest_headers(learner)).get_json()['data']
+        assert rec['word_id'] == 1 and rec['unfinished']['wordId'] == 1 and rec['unfinished']['module'] == 'exercise', rec
+        self._session(anon_client, learner, 's-half-2')
+        assert anon_client.get(url, headers=guest_headers(learner)).get_json()['data']['unfinished'] is None
 
     def test_recommendation_reason_does_not_repeat_the_title_or_show_a_percentage(self, app, anon_client):
         """看板卡片的标题已经是「New word」「Review due」：理由不再说一遍，也不写掌握度的百分比"""
@@ -5546,11 +5734,23 @@ class TestAudio:
         url = '/api/learning/word/1/exercises?limit=10'
         questions = client.get(url).get_json()['data']['questions']
         assert all(q['optionAudio'] == {} for q in questions), '没有清单时都不带'
-        options = next(q['options'] for q in questions if len(q['options']) >= 2)
-        (tmp_path / '选项.json').write_text(json.dumps({'options': {options[0]: self._url(7)}}), encoding='utf-8')
+        before = next(q for q in questions if len(q['options']) >= 2)
+        voiced = before['options'][0]
+        (tmp_path / '选项.json').write_text(json.dumps({'options': {voiced: self._url(7)}}), encoding='utf-8')
         questions = client.get(url).get_json()['data']['questions']
-        q = next(q for q in questions if q['options'] == options)
-        assert q['optionAudio'] == {options[0]: self._url(7)}
+        q = next(q for q in questions if q['id'] == before['id'])
+        # 选项每次打乱顺序，还是那几个
+        assert sorted(q['options']) == sorted(before['options'])
+        assert q['optionAudio'] == {voiced: self._url(7)}
+
+    def test_options_are_shuffled_without_notes(self, monkeypatch):
+        """选项去掉「（动词）」这类命题备注，发音跟着换名字；去掉以后重名的、本身就是答案的照原样；顺序每次打乱"""
+        import app_phase as mod
+        monkeypatch.setattr(mod.random, 'shuffle', lambda items: items.reverse())
+        audio = {'花（动词）': 'a.mp3', '书': 'b.mp3'}
+        assert mod.shown_options(['花（动词）', '发生', '书'], '发生', audio) == (['书', '发生', '花'], {'书': 'b.mp3', '花': 'a.mp3'})
+        assert mod.shown_options(['过（助词）', '过（动词）', '家'], '家', {})[0] == ['家', '过（动词）', '过（助词）']
+        assert mod.shown_options(['等（动词）', '家'], '等（动词）', {})[0] == ['家', '等（动词）']
 
     def test_answer_option_uses_the_words_own_audio(self, app, client, tmp_path, monkeypatch):
         """选项就是这个词本身时用词自己的发音：清单按选项原文配音，单个多音字只能按最常用的读音
@@ -5600,6 +5800,58 @@ class TestAudio:
         assert by_stem['喜欢 ( )']['gloss'] == 'like science'
         assert by_stem['( ) 研究']['gloss'] is None, '搭配表里没有这条，不瞎配'
         assert 'gloss' not in by_stem['science'], '释义题本来就是英文，不带'
+
+    def test_confusable_explanation_is_plain_and_does_not_give_the_quiz_away(self):
+        """讲解第一段的语料库统计换成大白话（出处另给）；和小测题一模一样的例句去掉，免得往上一翻就是答案"""
+        from confusable_api import examples_without_answers, plain_reason
+        raw = ('Both mean "to think". In the HSK Dynamic Composition Corpus, learners made 74 mistakes where 考虑 was '
+               'needed; 31 of them (42%) used 想 instead. The other way round, of 20 mistakes where 想 was needed, '
+               '5 (25%) used 考虑 instead.')
+        said, source = plain_reason(raw)
+        assert said == ('Both mean "to think". This is a common mix-up: when learners got 考虑 wrong in real HSK essays, '
+                        'they wrote 想 42% of the time. The other way round, when they got 想 wrong, they wrote 考虑 '
+                        '25% of the time.')
+        assert source == 'HSK Dynamic Composition Corpus'
+        assert plain_reason('Both mean "often".') == ('Both mean "often".', None)
+        assert plain_reason(None) == (None, None)
+
+        examples = '✓ 我想喝水。 (I want some water.)\n✓ 请你考虑一下。 (Please think about it.)'
+        quiz = [{'stem': '我( )喝水。', 'correct_answer': '想'}]
+        assert examples_without_answers(examples, quiz) == '✓ 请你考虑一下。 (Please think about it.)'
+        both = quiz + [{'stem': '请你( )一下。', 'correct_answer': '考虑'}]
+        assert examples_without_answers(examples, both) == examples, '全去掉就没有例句了，照原样'
+        assert examples_without_answers(None, quiz) is None and examples_without_answers(examples, None) == examples
+        # 缩短版也算泄题；但两个词都至少留一句对的，不能只剩错句
+        lines = ['✓ 教室里空无一人。 (Nobody is there.)', '✓ 没有看到。 (I didn’t see it.)', '✓ 没有人知道。 (Nobody knows.)',
+                 '✗ 我昨天无去学校。 → 我昨天没有去学校。 (I did not go.)']
+        quiz = [{'stem': '下课了，教室里空 ( ) 一人。', 'correct_answer': '无'}, {'stem': '昨天我 ( ) 看到他。', 'correct_answer': '没有'}]
+        assert examples_without_answers('\n'.join(lines), quiz) == '\n'.join(lines[2:])
+        assert examples_without_answers('\n'.join(lines), quiz, ('无', '没有')) == '\n'.join([lines[0]] + lines[2:])
+        # 一个词包含另一个词：「离开」的句子不能算成「离」的，「离」自己的那句要留着
+        lines = ['✓ 他离开了学校。 (He left school.)', '✓ 我家离学校很近。 (My home is near the school.)']
+        quiz = [{'stem': '我家 ( ) 学校很近。', 'correct_answer': '离'}]
+        assert examples_without_answers('\n'.join(lines), quiz, ('离开', '离')) == '\n'.join(lines)
+
+    def test_word_detail_flags_characters_with_two_common_readings(self, app, client):
+        """得（děi / de）这样的字自评时要带拼音，不然学习者按另一个读音自评"""
+        import app_phase as mod
+        with app.app_context():
+            ids = []
+            for hanzi in ('得', '猫', '得到'):
+                word = mod.Word(pinyin='p', definition='d')
+                mod.db.session.add(word)
+                mod.db.session.flush()
+                for char in hanzi:
+                    mod.db.session.add(mod.Character(character=char, pinyin='p', definition='d', audio='', word_id=word.id))
+                ids.append(word.id)
+            mod.db.session.commit()
+        try:
+            assert [client.get(f'/word/{i}').get_json()['ambiguousReading'] for i in ids] == [True, False, False]
+        finally:
+            with app.app_context():
+                mod.Character.query.filter(mod.Character.word_id.in_(ids)).delete()
+                mod.Word.query.filter(mod.Word.id.in_(ids)).delete()
+                mod.db.session.commit()
 
     def test_confusable_words_carry_audio(self, app, client):
         import app_phase as mod
@@ -5870,10 +6122,18 @@ class TestFixes1217:
         conn.close()
         assert rows == [('att-1',), ('att-2',)]
 
-    def test_register_ignores_bad_native_language(self, anon_client):
-        resp = anon_client.post('/api/auth/register', json={
-            'username': 'lang_user_1217', 'password': 'secret123', 'native_language': ['English']})
-        assert resp.status_code == 200, resp.get_json()
+    def test_register_native_language_is_kept_only_when_given(self, app, anon_client):
+        """注册页不再问母语：没带、格式不对都空着，不替学习者填；旧版 App 带来的照存"""
+        import app_phase as mod
+        for name, extra, stored in (('lang_user_1217', {'native_language': ['English']}, None),
+                                    ('lang_none_1223', {}, None),
+                                    ('lang_old_app_1223', {'native_language': 'Thai'}, 'Thai')):
+            resp = anon_client.post('/api/auth/register', json={'username': name, 'password': 'secret123', **extra})
+            assert resp.status_code == 200, resp.get_json()
+            with app.app_context():
+                user = mod.db.session.execute(mod.text(
+                    'SELECT native_language FROM user_profile WHERE username = :n'), {'n': name}).one()
+            assert user[0] == stored, name
 
     def test_guest_header_is_not_overridden_by_shared_login_cookie(self, app):
         """访客页面带着访客头，浏览器里却有别的标签页登的账号 cookie：按访客认，不按 cookie 认成那个账号"""
@@ -6144,6 +6404,7 @@ class TestAuthHardening1218:
         # getTimezoneOffset() = UTC 减本地（分钟）。本地比 UTC 慢这么多时，UTC 今天零点半分的会话在本地是昨天
         offset = min(720, minutes - 2)
         learner = _learner('tzlocal')
+        _practised(learner, 1, 2)
         start = now.replace(hour=0, minute=0, second=30, microsecond=0).isoformat() + 'Z'
         anon_client.post('/api/learning/session/start', json={
             'sessionId': 's-tz-local', 'wordId': 2, 'sessionType': 'learning', 'moduleType': 'word',
@@ -6159,6 +6420,11 @@ class TestAuthHardening1218:
         # 不合法的偏移按 UTC
         assert words_today('?tzOffset=abc') == 1
         assert words_today('?tzOffset=99999') == 1
+        # 看了一对易混淆词的讲解（记在另一个词上）：时长照算，学过的词不多算一个
+        anon_client.post('/api/learning/session/start', json={
+            'sessionId': 's-tz-contrast', 'wordId': 1, 'sessionType': 'learning', 'moduleType': 'contrast',
+            'startTime': start}, headers=guest_headers(learner))
+        assert words_today() == 1
 
     def test_login_limit_counts_per_real_account(self, client):
         """用户名和邮箱登的是同一个账号：算一份；大小写不同的两个账号（用户名区分大小写）各算各的"""

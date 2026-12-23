@@ -1,23 +1,21 @@
 import React, { useEffect, useRef, useState } from 'react';
 import { useRouter } from 'next/router';
-import { FormField, FormLink } from '@/components/app/Form';
+import { focusFirstError, FormError, FormField, FormLink, FormSwitch } from '@/components/app/Form';
 import NavBar, { NavButton } from '@/components/app/NavBar';
 import { PrimaryButton } from '@/components/app/PillButton';
 import Screen from '@/components/app/Screen';
 import { MessageCard } from '@/components/app/Section';
-import { DoneIcon, NoticeLine } from '@/components/app/icons';
+import { ResultIcon } from '@/components/app/icons';
 import { authenticatedFetch } from '@/src/lib/authClient';
+import { useSignIn } from '@/src/hooks/useSignIn';
 import { getLoginItem, isLoginExpiredWithBrowser } from '@/src/lib/loginStore';
 import { wasSignedInWhenSignUpStarted } from '@/src/context/LearningContext';
 
-const LANGUAGES = [
-  { value: 'English', label: 'English' },
-  { value: 'Spanish', label: 'Español' },
-  { value: 'French', label: 'Français' },
-  { value: 'German', label: 'Deutsch' },
-  { value: 'Japanese', label: '日本語' },
-  { value: 'Korean', label: '한국어' },
-];
+type Field = 'username' | 'email' | 'password' | 'confirmPassword';
+/** 服务器说的是哪一格：写到那一格下面，光标也移过去 */
+const fieldOf = (message: string): Field | null =>
+  /email/i.test(message) && !/^Usernames/.test(message) ? 'email' : /username/i.test(message) && !/password/i.test(message) ? 'username'
+    : /password/i.test(message) && !/username/i.test(message) ? 'password' : null;
 
 const Register = () => {
   const router = useRouter();
@@ -26,11 +24,25 @@ const Register = () => {
     password: '',
     confirmPassword: '',
     email: '',
-    native_language: 'English'
+    remember_me: false
   });
+  const { signIn, signInState } = useSignIn();
+  // 注册请求在路上时用浏览器的后退离开了：不再替人登录
+  const mountedRef = useRef(true);
+  useEffect(() => {
+    mountedRef.current = true;
+    return () => {
+      mountedRef.current = false;
+    };
+  }, []);
+  // 提交中（同步）：同一帧里连按两次回车时 loading 还没渲染出来，靠它挡住第二次
+  const busyRef = useRef(false);
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  const [fieldErrors, setFieldErrors] = useState<Partial<Record<Field, string>>>({});
   const [success, setSuccess] = useState(false);
+  // 注册完接着用同一个账号密码登录上了；没登上（或者访客记录没并进去）时请人自己去登录页
+  const [signedIn, setSignedIn] = useState(false);
   // 账号建好了，但访客的学习记录没并进去（后端只在注册时并一次）：记录还在这个浏览器的访客身份下，退出账号就回到它
   const [guestKept, setGuestKept] = useState(false);
   // 这张注册表是不是在登录着的时候打开、填写的：登录着注册不并访客（访客记录可能是共用这台电脑的另一个人的）。
@@ -48,36 +60,29 @@ const Register = () => {
     window.addEventListener('storage', onStorage);
     return () => window.removeEventListener('storage', onStorage);
   }, []);
-  // 注册成功后 3 秒自动去登录页。访客记录没并进去时不跳：留时间看清说明（同 App）。
-  // 定时器跟着成功页走：先点了 Sign in now、或已离开这一页（包括请求还没回来就离开）都不会再把人拉回登录页
-  useEffect(() => {
-    if (!success || guestKept) return;
-    const timer = setTimeout(() => router.push('/login'), 3000);
-    return () => clearTimeout(timer);
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [success, guestKept]);
 
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
+    if (busyRef.current) return;
     setError(null);
 
-    // 客户端验证
-    if (formData.password !== formData.confirmPassword) {
-      setError('The passwords don’t match');
-      return;
-    }
+    // 一次把每一格的问题都标出来，光标移到第一处（顺序同表单，从上到下）
+    const username = formData.username.trim();
+    const email = formData.email.trim();
+    const problems: Record<Field, string | undefined> = {
+      username: !username ? 'Enter a username.' : username.includes('@') ? 'Usernames can’t contain @. Put your email in the email field.'
+        : username.length < 2 || username.length > 30 ? 'Use 2 to 30 characters.' : undefined,
+      email: email && !/^\S+@\S+\.\S+$/.test(email) ? 'Enter a full email address, or leave it empty.' : undefined,
+      password: formData.password.length < 6 ? 'Use at least 6 characters.' : undefined,
+      confirmPassword: formData.password !== formData.confirmPassword ? 'The passwords don’t match.' : undefined
+    };
+    setFieldErrors(problems);
+    if (focusFirstError(problems)) return;
 
-    if (formData.password.length < 6) {
-      setError('Use at least 6 characters for the password');
-      return;
-    }
-
-    if (!formData.username.trim()) {
-      setError('Please enter a username');
-      return;
-    }
-
+    busyRef.current = true;
     setLoading(true);
+    // 点 Sign up 这一刻的登录状态：注册回来时别的标签页登录了别的账号，就不自动登录，请人自己去登
+    const signInAtSubmit = signInState();
 
     try {
       const response = await authenticatedFetch('/api/auth/register', {
@@ -86,84 +91,88 @@ const Register = () => {
           username: formData.username,
           password: formData.password,
           email: formData.email || null,
-          native_language: formData.native_language,
           ...(signedInSeenRef.current || signedInNow() ? { skip_guest_merge: true } : {})
         })
       });
 
       const result = await response.json();
+      if (!mountedRef.current) return;
 
       if (result.success) {
         const mergeFailed = result.data?.guest_merge === 'failed';
+        // 直接登录，不用把刚填的再填一遍。访客记录没并进去的先说清楚：登录以后看不到它，会以为丢了
+        if (!mergeFailed) {
+          const signedInNowWith = await signIn({ username: formData.username, password: formData.password, remember_me: formData.remember_me }, signInAtSubmit);
+          if (signedInNowWith.status === 'left') return;
+          setSignedIn(signedInNowWith.status === 'signed-in');
+        }
         setGuestKept(mergeFailed);
         setSuccess(true);
       } else {
-        setError(result.error || 'Sign-up failed');
+        const message: string = result.error || 'Sign-up failed. Please try again.';
+        const field = fieldOf(message);
+        if (field) {
+          setFieldErrors({ [field]: /[.!?]$/.test(message) ? message : `${message}.` });
+          document.getElementById(field)?.focus();
+        } else {
+          setError(message);
+        }
       }
     } catch (err) {
       // 超时、断网：请求可能已经到了服务器、账号已经建好（只是响应没回来），再点注册会说用户名已被占用
       setError('We couldn’t confirm your sign-up. Check your connection. If the account was created, sign in with this username and password.');
     } finally {
+      busyRef.current = false;
       setLoading(false);
     }
   };
 
-  const set = (field: keyof typeof formData) => (e: React.ChangeEvent<HTMLInputElement>) => setFormData({ ...formData, [field]: e.target.value });
+  const set = (field: Field) => (e: React.ChangeEvent<HTMLInputElement>) => {
+    setFormData({ ...formData, [field]: e.target.value });
+    setFieldErrors(f => ({ ...f, [field]: undefined }));
+  };
 
   if (success) {
     return (
-      <Screen
-        nav={<NavBar title="Sign up" />}
-        footer={<PrimaryButton onClick={() => router.push('/login')}>Sign in now</PrimaryButton>}
-      >
-        <MessageCard icon={<DoneIcon />} title="You’re signed up!">
-          {guestKept
-            ? 'Your account is ready, but your progress so far couldn’t be moved into it. It’s still in this browser under your guest profile: sign in to use your new account, and sign out any time to get back to it.'
-            : 'Your account is ready. Taking you to sign in…'}
-        </MessageCard>
+      <Screen nav={<NavBar title="Sign up" />}>
+        <main className="w-full flex flex-col gap-5">
+          <MessageCard icon={<ResultIcon correct className="w-[34px] h-[34px] desk:w-10 desk:h-10" />} title="You’re signed up!">
+            {guestKept
+              ? 'Your account is ready, but your progress so far couldn’t be moved into it. It’s still in this browser under your guest profile: sign in to use your new account, and sign out any time to get back to it.'
+              : signedIn ? 'You’re signed in, and your progress is saved to your account.' : 'Your account is ready. Sign in to start using it.'}
+          </MessageCard>
+          {signedIn
+            ? <PrimaryButton onClick={() => router.push('/')}>Continue</PrimaryButton>
+            : <PrimaryButton onClick={() => router.push('/login')}>Sign in</PrimaryButton>}
+        </main>
       </Screen>
     );
   }
 
   return (
-    <Screen nav={<NavBar title="Sign up" left={<NavButton direction="back" onClick={() => router.push('/')}>Home</NavButton>} />}>
-      <main className="w-full desk:max-w-[440px] mx-auto flex flex-col gap-5 pb-[env(safe-area-inset-bottom)] desk:pb-10">
+    // 注册请求在路上时不能从这里离开：账号可能已经建好、进度也并进去了，人却不知道，回到首页看到的是空的
+    <Screen nav={<NavBar title="Sign up" left={<NavButton direction="back" disabled={loading} onClick={() => router.push('/')}>Home</NavButton>} />}>
+      <main className="w-full flex flex-col gap-5 pb-[env(safe-area-inset-bottom)] desk:pb-10">
         <p className="text-[17px] desk:text-lg leading-snug text-balance text-ios-secondary">Create an account to keep your progress on any device.</p>
 
-        <form onSubmit={handleSubmit} className="flex flex-col gap-5">
+        <form onSubmit={handleSubmit} noValidate className="flex flex-col gap-5">
           <div className="flex flex-col gap-4">
-            <FormField id="username" label="Username" value={formData.username} onChange={set('username')} placeholder="Username" autoComplete="username" required />
-            <FormField id="email" label="Email (optional)" type="email" value={formData.email} onChange={set('email')} placeholder="Email" autoComplete="email" />
-            <FormField id="password" label="Password" password value={formData.password} onChange={set('password')} hint="At least 6 characters" placeholder="Password" autoComplete="new-password" required />
-            <FormField id="confirmPassword" label="Confirm password" password value={formData.confirmPassword} onChange={set('confirmPassword')} placeholder="Type it again" autoComplete="new-password" required />
-
-            <fieldset className="flex flex-col gap-1.5">
-              <legend className="mb-1.5 px-1 text-[15px] desk:text-base font-semibold text-ios-secondary">Native language</legend>
-              {/* 选中样式同练习选项：蓝色细框加浅蓝底 */}
-              <div className="flex flex-wrap gap-2">
-                {LANGUAGES.map(({ value, label }) => {
-                  const active = formData.native_language === value;
-                  return (
-                    <label
-                      key={value}
-                      className={`relative min-h-10 px-4 inline-flex items-center rounded-full border-2 text-[15px] desk:text-base text-ios-label cursor-pointer transition-colors has-[:focus-visible]:ring-2 has-[:focus-visible]:ring-ios-tint has-[:focus-visible]:ring-offset-2 has-[:focus-visible]:ring-offset-ios-bg ${
-                        active ? 'border-ios-tint bg-ios-tint-bg font-semibold' : 'border-transparent bg-ios-surface font-medium hover:border-ios-separator'
-                      }`}
-                    >
-                      <input type="radio" name="native_language" value={value} checked={active} onChange={set('native_language')} className="sr-only" />
-                      {label}
-                    </label>
-                  );
-                })}
-              </div>
-            </fieldset>
+            <FormField id="username" label="Username" value={formData.username} onChange={set('username')} error={fieldErrors.username} autoComplete="username" enterKeyHint="next" required />
+            <FormField id="email" label="Email (optional)" type="email" value={formData.email} onChange={set('email')} error={fieldErrors.email} hint="You can sign in with it" autoComplete="email" enterKeyHint="next" />
+            <FormField id="password" label="Password" password value={formData.password} onChange={set('password')} error={fieldErrors.password} hint="At least 6 characters" autoComplete="new-password" enterKeyHint="next" required />
+            <FormField id="confirmPassword" label="Confirm password" password value={formData.confirmPassword} onChange={set('confirmPassword')} error={fieldErrors.confirmPassword} autoComplete="new-password" enterKeyHint="go" required />
+            <FormSwitch id="remember" label="Keep me signed in for 7 days" checked={formData.remember_me} onChange={remember_me => setFormData({ ...formData, remember_me })} />
+            {/* 现在没有找回密码：填的时候就说，不等忘了才知道 */}
+            <p className="-mt-1 text-[15px] desk:text-base leading-snug text-tidy text-ios-secondary">Keep your password safe. It can’t be reset yet.</p>
           </div>
-          {/* 紧挨着按钮：放在表单最上面的话，小屏上点完按钮看不到，像是没反应 */}
-          {error && <NoticeLine role="alert">{error}</NoticeLine>}
+          {error && <FormError>{error}</FormError>}
           <PrimaryButton type="submit" loading={loading}>Sign up</PrimaryButton>
         </form>
 
-        <FormLink action="Sign in" onClick={() => router.push('/login')}>Already have an account?</FormLink>
+        <div className="flex flex-col">
+          <FormLink action="Sign in" disabled={loading} onClick={() => router.push('/login')}>Already have an account?</FormLink>
+          <FormLink action="Privacy policy" disabled={loading} onClick={() => router.push('/privacy')} />
+        </div>
       </main>
     </Screen>
   );

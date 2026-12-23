@@ -116,7 +116,8 @@ export default function Component() {
       onContinue={() => handleNavigate('next')}
       status={status}
       loadingText="Loading phrases…"
-      errorText="Couldn’t load the phrases. Check your connection and try again."
+      errorTitle="Couldn’t load the phrases"
+      pendingWord={learningSession.word}
       onRetry={reloadWord}
     >
       {word && <CollocationList word={word} />}

@@ -50,6 +50,60 @@ def curly_quotes(value):
     return '\n'.join(lines)
 
 
+CORPUS_NAME = 'HSK Dynamic Composition Corpus'
+# 素材里的统计句（75 对里 74 对有），固定句式
+_CORPUS_LINE = re.compile(
+    r'In the HSK Dynamic Composition Corpus, learners made \d+ mistakes where (.+?) was needed; '
+    r'\d+ of them \((\d+%)\) used (.+?) instead\.')
+_CORPUS_REVERSE = re.compile(
+    r'The other way round, of \d+ mistakes where (.+?) was needed, \d+ \((\d+%)\) used (.+?)(?: instead)?\.')
+
+
+def plain_reason(reason):
+    """讲「为什么会混」的第一段里那句语料库统计是论文口吻（「learners made 74 mistakes where 考虑 was needed;
+    31 of them (42%) used 想 instead」），换成学习者一眼能懂的说法，比例照旧。返回 (文字, 出处)，没有统计句时出处为空"""
+    if not isinstance(reason, str):
+        return reason, None
+    said, n = _CORPUS_LINE.subn(r'This is a common mix-up: when learners got \1 wrong in real HSK essays, they wrote \3 \2 of the time.', reason)
+    said = _CORPUS_REVERSE.sub(r'The other way round, when they got \1 wrong, they wrote \3 \2 of the time.', said)
+    return said, CORPUS_NAME if n else None
+
+
+def examples_without_answers(examples, questions, words=()):
+    """讲解里的例句去掉下面小测的答案句（填上答案就是那句，或是它的缩短版，标点不算）：不然往上一翻就是答案。
+    但两个词都要留着至少一句对的（✓）：只剩错句的话，看着像这个词总是错的。全去掉就没有例句了时照原样"""
+    if not isinstance(examples, str) or not questions:
+        return examples
+    hanzi = lambda value: re.sub(r'[^\u4e00-\u9fff]', '', value)
+    answers = [hanzi(re.sub(r'\(\s*\)', str(q.get('correct_answer') or ''), str(q.get('stem') or ''))) for q in questions]
+
+    def gives_away(line):
+        # 「✓ 对句 (英文)」「✗ 错句 → 对句 (英文) 讲解」：只比对句，括号里和后面的讲解不算
+        said = hanzi(re.split(r'[(（]', line.split('→')[-1])[0])
+        return any(answer and (answer in said or (len(said) >= 4 and said in answer)) for answer in answers)
+
+    lines = [line for line in examples.split('\n') if line.strip()]
+    kept = {i for i, line in enumerate(lines) if not gives_away(line)}
+    words = [word for word in words if word]
+
+    def right(word):
+        # 「离开」「过去」的句子不能算成「离」「过」的：先去掉包含它的那个词再找
+        longer = [other for other in words if other != word and word in other]
+        found = []
+        for i, line in enumerate(lines):
+            rest = line
+            for other in longer:
+                rest = rest.replace(other, ' ')
+            if line.lstrip().startswith('✓') and word in rest:
+                found.append(i)
+        return found
+
+    for word in words:
+        if right(word) and not kept & set(right(word)):
+            kept.add(right(word)[0])
+    return '\n'.join(line for i, line in enumerate(lines) if i in kept) if kept else examples
+
+
 def register_confusable_apis(app, db, require_authentication, check_ownership, pair_due=None, pair_unlocked=None,
                              schema_ready=None):
     """注册易混淆词相关的API端点。
@@ -147,16 +201,21 @@ def register_confusable_apis(app, db, require_authentication, check_ownership, p
             pairs = []
             
             for row in rows:
+                questions = parse_questions(row[12])
+                reason, source = plain_reason(row[7])
+                word1 = word_payload(row[1], row[3], row[5], prefetched)
+                word2 = word_payload(row[2], row[4], row[6], prefetched)
                 pairs.append({
                     'id': row[0],
-                    'word1': word_payload(row[1], row[3], row[5], prefetched),
-                    'word2': word_payload(row[2], row[4], row[6], prefetched),
-                    'reason': curly_quotes(row[7]),
+                    'word1': word1,
+                    'word2': word2,
+                    'reason': curly_quotes(reason),
+                    'reason_source': source,
                     'difference': curly_quotes(row[8]),
-                    'examples': curly_quotes(row[9]),
+                    'examples': curly_quotes(examples_without_answers(row[9], questions, (word1['hanzi'], word2['hanzi']))),
                     'tips': curly_quotes(row[10]),
                     'difficulty_level': row[11],
-                    'questions': parse_questions(row[12])
+                    'questions': questions
                 })
             
             return jsonify({
@@ -228,16 +287,21 @@ def register_confusable_apis(app, db, require_authentication, check_ownership, p
             if not result:
                 return jsonify({'success': False, 'error': '未找到该易混淆词对'}), 404
             
+            questions = parse_questions(result[12])
+            reason, source = plain_reason(result[7])
+            word1 = word_payload(result[1], result[3], result[5])
+            word2 = word_payload(result[2], result[4], result[6])
             pair = {
                 'id': result[0],
-                'word1': word_payload(result[1], result[3], result[5]),
-                'word2': word_payload(result[2], result[4], result[6]),
-                'reason': curly_quotes(result[7]),
+                'word1': word1,
+                'word2': word2,
+                'reason': curly_quotes(reason),
+                'reason_source': source,
                 'difference': curly_quotes(result[8]),
-                'examples': curly_quotes(result[9]),
+                'examples': curly_quotes(examples_without_answers(result[9], questions, (word1['hanzi'], word2['hanzi']))),
                 'tips': curly_quotes(result[10]),
                 'difficulty_level': result[11],
-                'questions': parse_questions(result[12])
+                'questions': questions
             }
             
             return jsonify({

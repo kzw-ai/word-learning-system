@@ -1,4 +1,5 @@
 import React from 'react';
+import ZhText, { Spoken, Unbroken, Words } from '@/components/ZhText';
 
 /** 原文里的括号注释：绝大多数是「（三级）」这类等级，个别是「（量词）」「（没有 二级）」，都不显示（同 App） */
 const NOTE = /（[^）]*）/g;
@@ -10,21 +11,21 @@ export const cleanCollocation = (text: string) => text.replace(NOTE, '').replace
 
 /** 目标词用淡灰底标出，像教材里划重点。不用颜色：蓝色留给能点的东西，绿和红只表示对错 */
 const Target = ({ children }: { children: string }) => (
-  <mark className="bg-ios-fill text-inherit rounded-[4px]">{children}</mark>
+  <Unbroken><mark className="bg-ios-fill text-inherit rounded-[4px]">{children}</mark></Unbroken>
 );
 
-/** 一段中文，里面的目标词标出来；没有目标词就原样显示 */
+/** 一段中文，里面的目标词标出来；没有目标词就只显示原文。折行时不拆开词 */
 export const TextWithTarget = ({ text, target }: { text: string; target?: string | null }) => {
-  if (!target || !text.includes(target)) return <>{text}</>;
+  if (!target || !text.includes(target)) return <ZhText text={text} />;
   return (
-    <>
+    <Spoken text={text}>
       {text.split(target).map((chunk, i) => (
         <React.Fragment key={i}>
           {i > 0 && <Target>{target}</Target>}
-          {chunk}
+          <Words text={chunk} />
         </React.Fragment>
       ))}
-    </>
+    </Spoken>
   );
 };
 

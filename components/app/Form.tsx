@@ -1,35 +1,56 @@
 import React, { useState } from 'react';
+import { NoticeLine } from '@/components/app/icons';
+import { useCarriedClickGuard } from '@/src/hooks/useClickSettle';
 
 const BOX = 'bg-ios-surface rounded-xl desk:rounded-2xl min-h-[50px] desk:min-h-14';
 
 /**
- * 登录、注册的输入框（同 App）：浅灰底上的白色圆角框，标签在上面用灰字。
- * password：右侧一个「Show / Hide」。hint：要求写在标签右边，不写成占位字（一输入就看不到了）。字号不小于 16px：iOS Safari 聚焦更小的输入框会放大页面
+ * 键盘上的回车写着「下一项」（enterKeyHint="next"）时真的移到下一格：下一格还空着就移过去，都填了就照常提交。
+ * 拼音输入法确认候选词的那次回车不算
  */
-export function FormField({ id, label, hint, password = false, ...props }: Omit<React.InputHTMLAttributes<HTMLInputElement>, 'type'> & {
+const nextOnEnter = (event: React.KeyboardEvent<HTMLInputElement>) => {
+  if (event.key !== 'Enter' || event.nativeEvent.isComposing || event.keyCode === 229) return;
+  const fields = Array.from(event.currentTarget.form?.querySelectorAll<HTMLInputElement>('input:not([type="checkbox"])') ?? []);
+  const next = fields[fields.indexOf(event.currentTarget) + 1];
+  if (!next || next.value) return;
+  event.preventDefault();
+  next.focus();
+};
+
+/**
+ * 登录、注册的输入框（同 App）：浅灰底上的白色圆角框，标签在上面用灰字。
+ * password：右侧一个「Show / Hide」。hint：要求写在标签右边，不写成占位字（一输入就看不到了）；标签已经说了是什么，也不再用占位字重复一遍。
+ * error：这一格哪里不对，写在框下面，框描红边。字号不小于 16px：iOS Safari 聚焦更小的输入框会放大页面
+ */
+export function FormField({ id, label, hint, error, password = false, ...props }: Omit<React.InputHTMLAttributes<HTMLInputElement>, 'type'> & {
   id: string;
   label: string;
   hint?: string;
+  error?: string | null;
   type?: 'text' | 'email';
   password?: boolean;
 }) {
   const [shown, setShown] = useState(false);
   return (
     <div className="flex flex-col gap-1.5">
-      <div className="px-1 flex items-baseline justify-between gap-3 text-[15px] desk:text-base text-ios-secondary">
+      <div className="flex items-baseline justify-between gap-3 text-[15px] desk:text-base text-ios-secondary">
         <label htmlFor={id} className="font-semibold">{label}</label>
         {hint && <span id={`${id}-hint`} className="text-sm desk:text-[15px]">{hint}</span>}
       </div>
-      <div className={`${BOX} flex items-center focus-within:ring-2 focus-within:ring-ios-tint`}>
+      {/* 出错的格子有光标时也是红框（粗一点表示光标在这里）：换成蓝框的话，两格都错时看着只错了一格 */}
+      <div className={`${BOX} flex items-center focus-within:ring-2 ${error ? 'ring-1 ring-ios-red' : 'focus-within:ring-ios-tint'}`}>
         <input
           id={id}
           autoCapitalize="none"
           autoCorrect="off"
           spellCheck={false}
-          aria-describedby={hint ? `${id}-hint` : undefined}
+          aria-invalid={error ? true : undefined}
+          aria-describedby={[error && `${id}-error`, hint && `${id}-hint`].filter(Boolean).join(' ') || undefined}
+          onKeyDown={props.enterKeyHint === 'next' ? nextOnEnter : undefined}
           {...props}
           type={password ? (shown ? 'text' : 'password') : props.type ?? 'text'}
-          className="flex-1 min-w-0 self-stretch px-4 rounded-[inherit] bg-transparent text-[17px] text-ios-label placeholder:text-ios-tertiary outline-none"
+          // scroll-mt：报错后光标移到这一格时，上面的标签也露出来，不停在顶栏后面
+          className="scroll-mt-14 flex-1 min-w-0 self-stretch px-4 rounded-[inherit] bg-transparent text-[17px] text-ios-label placeholder:text-ios-secondary outline-none"
         />
         {password && (
           <button
@@ -42,9 +63,22 @@ export function FormField({ id, label, hint, password = false, ...props }: Omit<
           </button>
         )}
       </div>
+      {error && <NoticeLine id={`${id}-error`}>{error}</NoticeLine>}
     </div>
   );
 }
+
+/** 整张表的出错提示，紧挨着提交按钮：放在表单最上面的话，小屏上点完按钮看不到。服务器给的句子有的没句号，补上 */
+export const FormError = ({ children }: { children: string }) => (
+  <NoticeLine role="alert">{/[.!?…]$/.test(children) ? children : `${children}.`}</NoticeLine>
+);
+
+/** 按顺序把光标移到第一个出错的框 */
+export const focusFirstError = (errors: Record<string, string | null | undefined>) => {
+  const first = Object.keys(errors).find(id => errors[id]);
+  if (first) document.getElementById(first)?.focus();
+  return Boolean(first);
+};
 
 /** 开关一行：文字在左、开关在右，整行都能点。里面是一个透明的勾选框，键盘和读屏照常用 */
 export function FormSwitch({ id, label, checked, onChange, disabled }: {
@@ -67,19 +101,26 @@ export function FormSwitch({ id, label, checked, onChange, disabled }: {
         onChange={e => onChange(e.target.checked)}
         className="peer absolute inset-0 w-full h-full opacity-0 cursor-pointer disabled:cursor-default"
       />
-      <span aria-hidden="true" className={`w-[51px] h-[31px] p-0.5 shrink-0 rounded-full transition-colors peer-disabled:opacity-50 ${checked ? 'bg-ios-tint' : 'bg-[#c7c7cc]'}`}>
-        <span className={`block w-[27px] h-[27px] rounded-full bg-white shadow-[0_1px_3px_rgba(0,0,0,0.2)] transition-transform ${checked ? 'translate-x-5' : ''}`} />
+      <span aria-hidden="true" className={`w-[51px] h-[31px] p-0.5 shrink-0 rounded-full transition-colors peer-disabled:opacity-50 forced-colors:border ${checked ? 'bg-ios-tint' : 'bg-[#c7c7cc]'}`}>
+        <span className={`block w-[27px] h-[27px] rounded-full bg-white shadow-[0_1px_3px_rgba(0,0,0,0.2)] forced-colors:bg-[ButtonText] transition-transform ${checked ? 'translate-x-5' : ''}`} />
       </span>
     </label>
   );
 }
 
-/** 表单下面的去处：「No account yet? Sign up」，灰字里能点的那几个字是蓝色 */
-export const FormLink = ({ children, action, onClick }: { children?: React.ReactNode; action: string; onClick: () => void }) => (
+/** 表单下面的去处：「No account yet? Sign up」，灰字里能点的那几个字是蓝色。destructive：删号，红字 */
+export const FormLink = ({ children, action, onClick, destructive = false, disabled }: {
+  children?: React.ReactNode;
+  action: string;
+  onClick: () => void;
+  destructive?: boolean;
+  disabled?: boolean;
+}) => (
   <button
     type="button"
-    onClick={onClick}
-    className="self-center min-h-11 px-4 rounded-lg text-[15px] desk:text-base text-ios-secondary hover:opacity-70 active:opacity-50 focus:outline-none focus-visible:ring-2 focus-visible:ring-ios-tint"
+    onClick={useCarriedClickGuard(onClick)}
+    disabled={disabled}
+    className={`self-center min-h-11 px-4 rounded-lg text-[15px] desk:text-base ${destructive ? 'text-ios-red' : 'text-ios-secondary'} enabled:hover:opacity-70 enabled:active:opacity-50 disabled:opacity-40 focus:outline-none focus-visible:ring-2 focus-visible:ring-ios-tint`}
   >
     {children ? <>{children} <span className="font-semibold text-ios-tint">{action}</span></> : action}
   </button>

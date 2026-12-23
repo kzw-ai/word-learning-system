@@ -1,5 +1,5 @@
 import React from 'react';
-import { Loader2 } from 'lucide-react';
+import { ChevronLeft, ChevronRight, Loader2 } from 'lucide-react';
 import { useCarriedClickGuard } from '@/src/hooks/useClickSettle';
 
 type Props = React.ButtonHTMLAttributes<HTMLButtonElement> & {
@@ -7,7 +7,7 @@ type Props = React.ButtonHTMLAttributes<HTMLButtonElement> & {
   loading?: boolean;
 };
 
-const SHAPE = 'relative w-full min-h-[52px] desk:min-h-14 px-6 rounded-full inline-flex items-center justify-center text-[17px] desk:text-lg font-semibold transition-colors focus:outline-none focus-visible:ring-2 focus-visible:ring-ios-tint focus-visible:ring-offset-2 focus-visible:ring-offset-ios-bg';
+const SHAPE = 'relative w-full min-h-[52px] desk:min-h-14 px-6 rounded-full inline-flex items-center justify-center text-[17px] desk:text-lg font-semibold motion-safe:enabled:active:scale-[0.98] focus:outline-none focus-visible:ring-2 focus-visible:ring-ios-tint focus-visible:ring-offset-2 focus-visible:ring-offset-ios-bg';
 
 /** 转圈时文字还在（看不见，读屏器照常读出按钮叫什么），按钮宽窄不变 */
 const Label = ({ loading, children }: { loading: boolean; children: React.ReactNode }) => (
@@ -54,3 +54,19 @@ export const SecondaryButton = React.forwardRef<HTMLButtonElement, Props & {
   </button>
 ));
 SecondaryButton.displayName = 'SecondaryButton';
+
+/** 主按钮旁边的圆形箭头按钮：上一个、下一个。和主按钮同高，白底黑箭头（同次要按钮） */
+export const PageButton = ({ direction, label, onClick, disabled }: { direction: 'back' | 'forward'; label: string; onClick: () => void; disabled?: boolean }) => {
+  const Arrow = direction === 'back' ? ChevronLeft : ChevronRight;
+  return (
+    <button
+      type="button"
+      onClick={useCarriedClickGuard(onClick)}
+      disabled={disabled}
+      aria-label={label}
+      className="shrink-0 w-[52px] desk:w-14 min-h-[52px] desk:min-h-14 rounded-full bg-ios-surface text-ios-label inline-flex items-center justify-center hover:bg-ios-fill active:bg-ios-fill disabled:opacity-40 focus:outline-none focus-visible:ring-2 focus-visible:ring-ios-tint focus-visible:ring-offset-2 focus-visible:ring-offset-ios-bg"
+    >
+      <Arrow size={24} strokeWidth={2.4} className={direction === 'back' ? '-ml-0.5' : '-mr-0.5'} aria-hidden="true" />
+    </button>
+  );
+};

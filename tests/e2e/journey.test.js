@@ -118,11 +118,21 @@ const BASE = (process.env.BASE_URL || 'http://localhost:3000').replace(/\/$/, ''
     const pairText = await page.evaluate(() => document.body.innerText.slice(0, 120).replace(/\n/g, ' '));
     console.log('6. 辨析页内容:', pairText);
     await page.evaluate(() => {
-      [...document.querySelectorAll('button')].find((b) => b.innerText.trim() === 'See the full comparison')?.click();
+      [...document.querySelectorAll('button')].find((b) => b.innerText.trim() === 'See the difference')?.click();
     });
     await new Promise((r) => setTimeout(r, 800));
+    // 展开以后主按钮先一道道带去小测，每道选一个，都答完才是「See my progress」
+    for (let i = 0; i < 6; i++) {
+      const left = await page.evaluate(() => {
+        const option = document.querySelector('[data-quiz-question] button[data-state="idle"]:not([disabled])');
+        option?.click();
+        return Boolean(option);
+      });
+      if (!left) break;
+      await new Promise((r) => setTimeout(r, 700));
+    }
     await page.evaluate(() => {
-      [...document.querySelectorAll('button')].find((b) => b.innerText.includes('Done ·'))?.click();
+      [...document.querySelectorAll('button')].find((b) => b.innerText.trim() === 'See my progress')?.click();
     });
     await new Promise((r) => setTimeout(r, 1500));
     console.log('7. 完成辨析后落在:', new URL(page.url()).pathname);

@@ -398,12 +398,24 @@ class TestRecommendationFlow:
             db_path, user_id='u1', word_id=1,
             mastery_level=0.5,
             last_studied=datetime.now() - timedelta(days=8),
+            next_review_suggested=datetime.now() - timedelta(days=7),
             consecutive_incorrect=2,
         )
         rec = engine.get_next_recommendation('u1')
         assert rec['type'] == 'urgent_review'
         assert rec['word_id'] == 1
         assert self.REQUIRED_KEYS <= set(rec)
+
+    def test_recommends_the_first_word_of_the_review_list(self, engine, spaced, db_path):
+        """看板推荐的和今日复习列表的第一个是同一个词"""
+        add_words(db_path, [(3, 1, 1)])
+        due = datetime.now() - timedelta(days=2)
+        insert_progress(db_path, user_id='u1', word_id=1, mastery_level=0.8, next_review_suggested=due - timedelta(hours=5))
+        insert_progress(db_path, user_id='u1', word_id=2, mastery_level=0.5, next_review_suggested=due, consecutive_incorrect=2)
+        insert_progress(db_path, user_id='u1', word_id=3, mastery_level=0.1, next_review_suggested=due + timedelta(hours=1))
+        first = spaced.get_due_reviews('u1')[0]['word_id']
+        rec = engine.get_next_recommendation('u1')
+        assert rec['word_id'] == first == 3
 
     def test_new_user_gets_valid_recommendation(self, engine):
         rec = engine.get_next_recommendation('brand_new_user')

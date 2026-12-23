@@ -110,8 +110,8 @@ export default function HandwritingPad({ strokes, onChange, disabled = false, re
   const border = result === 'correct' ? 'border-ios-green' : result === 'wrong' ? 'border-ios-red' : 'border-transparent';
 
   return (
-    // 显示尺寸：矮屏（iPhone SE 这类）上小一号，高屏手机上大一号；笔画坐标始终按 SIZE 记录（point() 按实际显示大小换算）
-    <div className={`relative rounded-[20px] border-2 bg-ios-surface w-[240px] h-[240px] short:w-[196px] short:h-[196px] roomy:w-[280px] roomy:h-[280px] desk:w-[320px] desk:h-[320px] laptop:w-[240px] laptop:h-[240px] ${border}`}>
+    // 显示尺寸：矮屏（iPhone SE 这类）上小一号，高屏手机上大一号；横过来的手机上不超过顶栏和底栏之间的高度（152px 是它们加上留白）。笔画坐标始终按 SIZE 记录（point() 按实际显示大小换算）
+    <div className={`relative rounded-[20px] border-2 bg-ios-surface w-[240px] h-[240px] short:w-[196px] short:h-[196px] roomy:w-[280px] roomy:h-[280px] desk:w-[320px] desk:h-[320px] laptop:w-[240px] laptop:h-[240px] flat:w-[min(196px,calc(100dvh-152px-env(safe-area-inset-bottom)))] flat:h-[min(196px,calc(100dvh-152px-env(safe-area-inset-bottom)))] ${border}`}>
       {/* 田字格 */}
       <svg className="absolute inset-0 pointer-events-none w-full h-full" viewBox={`0 0 ${SIZE} ${SIZE}`} aria-hidden="true">
         <line x1="0" y1={SIZE / 2} x2={SIZE} y2={SIZE / 2} stroke={GRID} strokeWidth="1.5" strokeDasharray="6 6" />

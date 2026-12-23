@@ -147,6 +147,9 @@ body {
 @media (min-width: 768px) and (min-height: 500px) {
   html {
     scroll-padding-bottom: 7rem;
+    /* 滚动条占宽度的系统（Windows、设成始终显示的 Mac）：先留好位置，答完题内容变长时整栏不往左跳。
+       只留右边：两边都留的话，全屏的遮罩（新手引导）左边盖不到，露出一条亮的 */
+    scrollbar-gutter: stable;
   }
 }
 
@@ -180,6 +183,7 @@ input:where(:not([type="checkbox"]):not([type="radio"])),
 textarea,
 select {
   font-size: 16px;
+  caret-color: theme('colors.ios.tint'); /* 光标用主色，同 App */
 }
 
 /* 按钮优化
@@ -188,11 +192,17 @@ select {
    尺寸交由各组件的 Tailwind 类控制 */
 button {
   cursor: pointer;
-  transition: all 0.15s ease;
+  /* 不写 all：焦点框也会跟着过渡，按 Tab 时先闪一下黑框再变蓝。
+     按下时缩一点只给胶囊和圆按钮（各组件自己写 active:scale）：列表行、整张卡缩小会从白卡里露出边，点不了的按钮也会跟着动 */
+  transition: background-color 0.15s ease, border-color 0.15s ease, color 0.15s ease, opacity 0.15s ease, transform 0.15s ease;
 }
 
-button:active {
-  transform: scale(0.96);
+/* 加载提示晚一点出现（见 components/app/LoadState.tsx） */
+@keyframes loading-late {
+  from { opacity: 0; }
+}
+.loading-late {
+  animation: loading-late 0.2s ease-out 0.25s backwards;
 }
 
 /* ==================== 加载状态优化 ==================== */

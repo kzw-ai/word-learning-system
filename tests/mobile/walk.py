@@ -43,6 +43,8 @@ COUNT_EVENTS_JS = """() => { window.__tracked = [];
   console.log = (...a) => { if (a[0] === '📊 Event tracked:') window.__tracked.push([a[1], a[3] && a[3].pageName]); log(...a); };
 }"""
 TRACKED_JS = """(type, page) => window.__tracked.filter(e => e[0] === type && (!page || e[1] === page)).length"""
+# 答对了：反馈卡标题的三种写法（连对三题才是 Excellent!）
+RIGHT_JS = """() => [...document.querySelectorAll('h2')].some(h => /^(Correct|Excellent!|That’s it!)$/.test(h.innerText.trim()))"""
 ONBOARDING_JS = """() => { const b = [...document.querySelectorAll('button')]
   .find(b => ['Next', 'Get started'].includes(b.textContent.trim()));
   if (b) { b.click(); return true; } return false; }"""
@@ -131,7 +133,7 @@ class Walk:
                    f'{self.path()} word={word}')
         self.shot('03-self-check')
 
-        self.tap('text', r'^I have never seen this word\.$', 0.8)
+        self.tap('text', r'^I’ve never seen this word\.$', 0.8)
         self.tap('text', r'^Continue$', 3)
         steps = ['/word-learning', '/collocation-learning', '/sentence-learning', '/exercise']
         if len(word) > 1:
@@ -149,7 +151,7 @@ class Walk:
         self.check('swipe left through to sentences', self.path() == '/sentence-learning', self.path())
         self.shot('05-sentences')
 
-        self.check('example audio plays', *self.audio_played('button[title="Play audio"]'))
+        self.check('example audio plays', *self.audio_played('main button[title^="Play sentence"]'))
         d.eval(COUNT_EVENTS_JS)
         self.swipe('left')
         self.check('swipe left -> practice', self.path() == '/exercise', self.path())
@@ -165,9 +167,9 @@ class Walk:
                 break
             self.tap('text', '^' + re.escape(q['correctAnswer']) + '$', 0.8)
             self.tap('text', r'^Check$', 1.5)
-            self.check(f"{q['type']} question answered", 'Excellent' in self.body())
+            self.check(f"{q['type']} question answered", d.eval(RIGHT_JS))
             # 答完以后正确答案旁边才有发音（选项是中文词时）；查第一个有发音的选项
-            option_audio = 'div.relative > div.absolute button[title="Play audio"]'
+            option_audio = 'button[title="Play the correct answer"]'
             if not option_audio_checked and d.eval('(css) => !!document.querySelector(css)', option_audio):
                 option_audio_checked = True
                 self.check('option audio plays after answering', *self.audio_played(option_audio))
@@ -191,7 +193,7 @@ class Walk:
                    self.path() == '/exercise' and d.eval('() => document.scrollingElement.scrollTop') == scroll)
         self.shot('07-written')
         self.tap('text', r'^Check$', 3)
-        self.check(f'handwritten {char} graded correct', 'Excellent' in self.body())
+        self.check(f'handwritten {char} graded correct', d.eval(RIGHT_JS))
         self.check('stroke-order animation shown',
                    d.eval('(c) => document.querySelectorAll(`[aria-label="How to write ${c}"] svg`).length', char) == 1)
         self.shot('08-feedback')

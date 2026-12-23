@@ -27,7 +27,7 @@ export const moduleLabelMap: Record<string, string> = {
   collocation: 'Phrases',
   sentence: 'Sentences',
   exercise: 'Practice',
-  dashboard: 'Dashboard'
+  dashboard: 'Progress'
 };
 
 const normaliseModule = (value: string) => {

@@ -342,6 +342,9 @@ const onSignInPage = () => /^\/(login|register)(\/|$)/.test(window.location.path
 /** 算作学习者动过页面的事件：点、按键、触屏，以及只有 click、input 的辅助技术和输入法 */
 const TOUCH_EVENTS = ['pointerdown', 'touchstart', 'keydown', 'click', 'input'] as const;
 
+// 提示层一打开焦点就在这个按钮上：触屏上不画焦点框，看着像多了一圈边
+const NO_TOUCH_RING = '[@media(hover:none)]:focus-visible:ring-0 [@media(hover:none)]:focus-visible:ring-offset-0';
+
 export const LearningProvider: React.FC<React.PropsWithChildren<{}>> = ({ children }) => {
   // 初始值必须与 SSR 一致（不读 localStorage），挂载后由下方 effect 加载存储值，
   // 否则老用户回访时首次客户端渲染与预渲染 HTML 不一致，触发水合错误
@@ -906,31 +909,31 @@ export const LearningProvider: React.FC<React.PropsWithChildren<{}>> = ({ childr
         >
           {identityChange ? (
             <div className="my-auto w-full max-w-[400px] shrink-0 rounded-[22px] bg-ios-surface p-6 flex flex-col gap-3">
-              <h2 id="identity-change-title" className="text-[17px] desk:text-xl font-semibold leading-snug text-ios-label">
+              <h2 id="identity-change-title" className="text-[17px] desk:text-xl font-semibold leading-snug text-balance text-ios-label">
                 {identityChange.signedIn
                   ? identityChange.username
                     ? <>Signed in as <span className="break-all">{identityChange.username}</span> in another tab</>
                     : 'Signed in to another account in another tab'
                   : 'Signed out in another tab'}
               </h2>
-              <p id="identity-change-body" className="text-[15px] desk:text-base leading-snug text-ios-secondary">
+              <p id="identity-change-body" className="text-[15px] desk:text-base leading-snug text-tidy text-ios-secondary">
                 {identityChange.signedIn
                   ? 'Reload this page to continue with that account.'
                   : 'Reload this page to continue as a guest.'}
               </p>
-              <PrimaryButton ref={reloadButtonRef} className="mt-2" onClick={() => window.location.reload()}>Reload page</PrimaryButton>
+              <PrimaryButton ref={reloadButtonRef} className={`mt-2 ${NO_TOUCH_RING}`} onClick={() => window.location.reload()}>Reload page</PrimaryButton>
             </div>
           ) : (
             <div className="my-auto w-full max-w-[400px] shrink-0 rounded-[22px] bg-ios-surface p-6 flex flex-col gap-3">
-              <h2 id="identity-change-title" className="text-[17px] desk:text-xl font-semibold leading-snug text-ios-label">
+              <h2 id="identity-change-title" className="text-[17px] desk:text-xl font-semibold leading-snug text-balance text-ios-label">
                 Your sign-in has expired
               </h2>
-              <p id="identity-change-body" className="text-[15px] desk:text-base leading-snug text-ios-secondary">
+              <p id="identity-change-body" className="text-[15px] desk:text-base leading-snug text-tidy text-ios-secondary">
                 Sign in again to keep saving your progress to your account. Either way, anything on this page that
                 hasn’t been saved yet will be lost.
               </p>
               <div className="mt-2 flex flex-col gap-2">
-                <PrimaryButton ref={reloadButtonRef} disabled={signingInAgain} onClick={signInAgain}>Sign in again</PrimaryButton>
+                <PrimaryButton ref={reloadButtonRef} className={NO_TOUCH_RING} disabled={signingInAgain} onClick={signInAgain}>Sign in again</PrimaryButton>
                 <SecondaryButton onCard disabled={signingInAgain} onClick={continueAsGuest}>Continue as a guest</SecondaryButton>
               </div>
             </div>

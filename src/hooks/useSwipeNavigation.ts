@@ -65,7 +65,8 @@ export const useSwipeNavigation = (onNavigate: (direction: SwipeDirection) => vo
     };
 
     const onKeyDown = (event: KeyboardEvent) => {
-      if (event.altKey || event.ctrlKey || event.metaKey || event.shiftKey || ignored(event.target)) return;
+      // 按住不放只翻一页，不一路翻过去
+      if (event.repeat || event.altKey || event.ctrlKey || event.metaKey || event.shiftKey || ignored(event.target)) return;
       if (event.key === 'ArrowRight') go('next');
       else if (event.key === 'ArrowLeft') go('previous');
     };

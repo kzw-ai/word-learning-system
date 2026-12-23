@@ -11,7 +11,7 @@ export default function NavBar({ title, left, right }: { title: React.ReactNode;
   return (
     <div className="flex items-center gap-2 min-h-11 px-3 desk:px-5">
       <div className="flex-1 basis-0 min-w-fit flex items-center">{left}</div>
-      <h1 className="text-[17px] desk:text-xl font-semibold text-ios-label truncate min-w-0">{title}</h1>
+      <h1 className="text-[17px] narrow:text-base narrow:tracking-tight desk:text-xl font-semibold text-ios-label truncate min-w-0">{title}</h1>
       <div className="flex-1 basis-0 min-w-fit flex items-center justify-end">{right}</div>
     </div>
   );

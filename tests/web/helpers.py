@@ -50,12 +50,31 @@ def new_user():
 
 def register(page, user):
     r = page.request.post(BASE + '/api/auth/register',
-                          data={'username': user, 'password': PASSWORD, 'native_language': 'English'})
+                          data={'username': user, 'password': PASSWORD})
     assert r.ok, r.text()
+
+
+def open_sign_in_form(page):
+    """登录页上露出登录表单：已经登录着的人看到的是账号页，要点一下"""
+    form = page.locator('#username')
+    other = page.get_by_role('button', name='Sign in to a different account')
+    form.or_(other).first.wait_for()
+    page.wait_for_timeout(300)
+    if other.count():
+        other.click()
+        page.wait_for_timeout(600)   # 离上一次点按不到半秒、这之后才出现的按钮不收点击（防连点两下），脚本按得比人快
+
+
+def sign_out(page):
+    """在账号页退出：回到注册、登录之前的那个访客"""
+    page.goto(BASE + '/login')
+    page.get_by_role('button', name='Sign out').click()
+    page.locator('#username').wait_for(timeout=15000)
 
 
 def login(page, user, remember):
     page.goto(BASE + '/login')
+    open_sign_in_form(page)
     page.fill('#username', user)
     page.fill('#password', PASSWORD)
     if remember:
@@ -65,7 +84,7 @@ def login(page, user, remember):
 
 
 def sign_up_in_page(page, user):
-    """在注册页填表注册（访客的学习记录会并进新账号）"""
+    """在注册页填表注册（访客的学习记录会并进新账号，注册完就登录着新账号）"""
     page.fill('#username', user)
     page.fill('#password', PASSWORD)
     page.fill('#confirmPassword', PASSWORD)
@@ -97,7 +116,10 @@ def guest_page(browser):
 # ---------- 学习位置 ----------
 
 def seed(page, owner, word_id, word, module, when='2020-01-01T00:00:00.000Z', extra=None):
-    """直接写本机的学习位置（learningSession:<身份>）"""
+    """直接写本机的学习位置（learningSession:<身份>）。
+    先等当前页面自己那次读取回来（写进本机的位置带 version）：不然它晚一步到，会把这里写的盖掉"""
+    if current_identity(page) == owner:
+        wait_until(page, lambda: (local(page, owner) or {}).get('version') is not None, 3000)
     data = {'wordId': word_id, 'word': word, 'module': module, 'lastUpdated': when, **(extra or {})}
     page.evaluate("(a) => localStorage.setItem('learningSession:' + a[0], JSON.stringify(a[1]))", [owner, data])
 
