@@ -29,8 +29,9 @@ export default function NetworkStatus() {
   const Icon = toast === 'online' ? Wifi : WifiOff;
   return (
     // 只是提示，不接点击：显示的几秒里也不挡顶栏按钮；避开刘海
-    <div className="fixed inset-x-0 top-[max(0.5rem,env(safe-area-inset-top))] z-50 flex justify-center px-4 pointer-events-none" role="status">
-      <p className="min-h-10 px-4 inline-flex items-center gap-2 rounded-full bg-ios-label text-[15px] font-semibold text-white">
+    // 手机上和内容一样宽，整条盖住顶栏那一行：短的一截会把标题盖掉半个
+    <div className="fixed inset-x-0 top-[max(0.25rem,env(safe-area-inset-top))] z-50 flex justify-center px-4 pointer-events-none animate-in fade-in slide-in-from-top-4 duration-200 motion-reduce:animate-none" role="status">
+      <p className="w-full max-w-[440px] desk:w-auto min-h-11 px-5 inline-flex items-center justify-center gap-2 rounded-full bg-ios-label text-[15px] font-semibold text-white">
         <Icon size={18} strokeWidth={2.4} aria-hidden="true" />
         {toast === 'online' ? 'Back online' : 'You’re offline'}
       </p>

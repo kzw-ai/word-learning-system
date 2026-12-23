@@ -20,7 +20,6 @@
       font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, 'Helvetica Neue', Arial, sans-serif;
       background: #f2f2f7;
       color: #111114;
-      -webkit-font-smoothing: antialiased;
     }
     main {
       width: 100%;
@@ -49,6 +48,12 @@
       font-size: 17px;
       font-weight: 600;
       cursor: pointer;
+    }
+    /* 平板、电脑上字大一号、按钮高一点，同各页面 */
+    @media (min-width: 768px) and (min-height: 500px) {
+      h1 { font-size: 26px; }
+      p { font-size: 18px; }
+      button { min-height: 56px; font-size: 18px; }
     }
     button:focus-visible { outline: 2px solid #2563eb; outline-offset: 2px; }
   </style>

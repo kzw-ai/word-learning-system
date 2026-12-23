@@ -1,6 +1,7 @@
 import React, { useCallback, useEffect, useRef, useState } from 'react';
 import { ClipboardCheck, Layers, CalendarClock } from 'lucide-react';
-import { PrimaryButton, SecondaryButton } from '@/components/app/PillButton';
+import { NavButton } from '@/components/app/NavBar';
+import { PrimaryButton } from '@/components/app/PillButton';
 import { safeGetItem, safeSetItem } from '@/src/lib/guestIdentity';
 
 /**
@@ -19,12 +20,12 @@ const STEPS = [
   {
     icon: Layers,
     title: 'Learn it step by step',
-    body: 'Characters → word → phrases → example sentences → practice. You see the parts first, then use the whole word.',
+    body: 'Characters\u00a0→ word\u00a0→ phrases\u00a0→ example\u00a0sentences\u00a0→ practice. You see the parts first, then use the whole word.',
   },
   {
     icon: CalendarClock,
     title: 'Come back to review',
-    body: 'Each word comes back a few times over the next two weeks, then less often. Today’s review shows what is due.',
+    body: 'Each word comes back a few times over the next two weeks, then less often. Today’s review shows what\u00a0is\u00a0due.',
   },
 ] as const;
 
@@ -75,13 +76,19 @@ export function Onboarding({ open, onClose }: { open: boolean; onClose: () => vo
         close();
         return;
       }
+      // 焦点在弹层本身上（刚打开、刚翻页）：回车等于点主按钮
+      if (event.key === 'Enter' && !(event.target instanceof Element && event.target.closest('button'))) {
+        event.preventDefault();
+        if (!event.repeat) primaryRef.current?.click();
+        return;
+      }
       // Tab 只在弹层里循环，不跳到背后的页面
       if (event.key === 'Tab' && dialogRef.current) {
         const items = Array.from(dialogRef.current.querySelectorAll<HTMLElement>(FOCUSABLE));
         if (!items.length) return;
         const first = items[0];
         const last = items[items.length - 1];
-        const inside = dialogRef.current.contains(document.activeElement);
+        const inside = dialogRef.current !== document.activeElement && dialogRef.current.contains(document.activeElement);
         if (event.shiftKey && (document.activeElement === first || !inside)) {
           event.preventDefault();
           last.focus();
@@ -95,73 +102,61 @@ export function Onboarding({ open, onClose }: { open: boolean; onClose: () => vo
     return () => window.removeEventListener('keydown', onKey);
   }, [open, close]);
 
-  // 打开和翻页时把焦点放到主按钮上，键盘用户可以直接回车往下走
+  // 打开和翻页时把焦点放到弹层上：读屏器从标题念起，回车往下走。不放在按钮上：一打开按钮就套着一圈焦点框，像被选中了
   // 横屏手机上卡片比屏幕高：不跟着焦点滚到底，从标题开始看
   useEffect(() => {
-    if (open) primaryRef.current?.focus({ preventScroll: true });
+    if (open) dialogRef.current?.focus({ preventScroll: true });
   }, [open, index]);
 
   if (!open) return null;
 
-  const step = STEPS[index];
-  const Icon = step.icon;
   const last = index === STEPS.length - 1;
 
   return (
     // 能纵向滚动：横过来的手机、放大字号时卡片比屏幕高，也能滚到「Skip」和按钮
-    <div className="fixed inset-0 z-50 flex flex-col items-center overflow-y-auto bg-black/40">
+    <div className="fixed inset-0 z-50 flex flex-col items-center overflow-y-auto bg-black/40 animate-in fade-in duration-200 motion-reduce:animate-none">
       <div
         ref={dialogRef}
         role="dialog"
         aria-modal="true"
         aria-labelledby="onboarding-title"
-        className="mt-auto sm:my-auto shrink-0 w-full max-w-[480px] bg-ios-surface text-ios-label rounded-t-[22px] sm:rounded-[22px] px-6 desk:px-8 pt-4 desk:pt-6 pb-[calc(env(safe-area-inset-bottom)+1.5rem)] desk:pb-8"
+        aria-describedby="onboarding-body"
+        tabIndex={-1}
+        // 换号提示层盖着时打开的话，焦点进不来；提示层收起时按这个标记把焦点交给它（见 LearningContext）
+        data-autofocus=""
+        className="mt-auto sm:my-auto shrink-0 w-full max-w-[480px] bg-ios-surface text-ios-label rounded-t-[22px] sm:rounded-[22px] px-6 desk:px-8 pt-3 desk:pt-5 pb-[calc(env(safe-area-inset-bottom)+1.5rem)] desk:pb-8 outline-none animate-in slide-in-from-bottom-8 sm:slide-in-from-bottom-0 sm:zoom-in-95 duration-200 motion-reduce:animate-none"
       >
-        <div className="flex items-center justify-between mb-5">
-          <span className="text-[15px] font-semibold text-ios-secondary tabular-nums">
-            {index + 1} of {STEPS.length}
-          </span>
-          <button
-            type="button"
-            onClick={close}
-            className="min-h-11 px-3 -mr-3 text-[17px] text-ios-label rounded-lg hover:opacity-60 focus:outline-none focus-visible:ring-2 focus-visible:ring-ios-tint"
-          >
-            Skip
-          </button>
+        <div className="flex items-center justify-between min-h-11 mb-3 desk:mb-4 -mx-1">
+          {/* 第一页没有上一页；位置留着，右边的 Skip 不动 */}
+          {index > 0 ? <NavButton direction="back" onClick={() => setIndex(index - 1)}>Back</NavButton> : <span />}
+          <NavButton onClick={close}>Skip</NavButton>
         </div>
 
-        <div className="w-14 h-14 rounded-2xl bg-ios-fill text-ios-secondary [@media(max-height:500px)]:hidden flex items-center justify-center mb-4">
-          <Icon size={28} aria-hidden="true" />
+        {/* 三页叠在同一格里，高度按最长的一页：翻页时弹层不忽高忽低，按钮不动 */}
+        <div className="grid mb-6">
+          {STEPS.map(({ icon: Icon, title, body }, i) => (
+            <div key={title} className={`[grid-area:1/1] ${i === index ? '' : 'invisible'}`} aria-hidden={i !== index}>
+              <div className="w-14 h-14 rounded-2xl bg-ios-fill text-ios-secondary [@media(max-height:500px)]:hidden flex items-center justify-center mb-4">
+                <Icon size={28} aria-hidden="true" />
+              </div>
+              <h2 id={i === index ? 'onboarding-title' : undefined} className="text-2xl font-bold leading-tight text-balance mb-2">{title}</h2>
+              <p id={i === index ? 'onboarding-body' : undefined} className="text-[17px] text-ios-secondary leading-relaxed text-tidy">{body}</p>
+            </div>
+          ))}
         </div>
-        <h2 id="onboarding-title" className="text-2xl font-bold leading-tight text-balance mb-2">
-          {step.title}
-        </h2>
-        <p className="text-[17px] text-ios-secondary leading-relaxed text-tidy mb-6">{step.body}</p>
 
-        <div className="flex items-center justify-center gap-2 mb-6" aria-hidden="true">
+        <div className="flex items-center justify-center gap-2 mb-6" role="img" aria-label={`${index + 1} of ${STEPS.length}`}>
           {STEPS.map((s, i) => (
             <span
               key={s.title}
-              className={`h-2 rounded-full transition-all ${i === index ? 'w-6 bg-ios-label' : 'w-2 bg-ios-fill'}`}
+              className={`h-2 rounded-full transition-[width,background-color] ${i === index ? 'w-6 bg-ios-label' : 'w-2 bg-ios-separator'}`}
             />
           ))}
         </div>
 
-        <div className="flex gap-3">
-          {index > 0 && (
-            <SecondaryButton onCard className="flex-1 narrow:!px-3" onClick={() => setIndex(index - 1)}>Back</SecondaryButton>
-          )}
-          <PrimaryButton
-            ref={primaryRef}
-            // 换号提示层盖着时打开的话，焦点进不来；提示层收起时按这个标记把焦点交给它（见 LearningContext）
-            data-autofocus=""
-            // 弹层一打开焦点就在这个按钮上：触屏上不画焦点框，看着像多了一圈边
-            className="flex-1 narrow:!px-3 whitespace-nowrap [@media(hover:none)]:focus-visible:ring-0 [@media(hover:none)]:focus-visible:ring-offset-0"
-            onClick={() => (last ? close() : setIndex(index + 1))}
-          >
-            {last ? 'Get started' : 'Next'}
-          </PrimaryButton>
-        </div>
+        <PrimaryButton ref={primaryRef} onClick={() => (last ? close() : setIndex(index + 1))}>
+          {last ? 'Get started' : 'Next'}
+        </PrimaryButton>
       </div>
     </div>
   );

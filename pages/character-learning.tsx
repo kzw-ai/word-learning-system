@@ -123,7 +123,8 @@ export default function Component() {
       onContinue={() => handleNavigate('next')}
       status={status}
       loadingText="Loading characters…"
-      errorText="Couldn’t load the characters. Check your connection and try again."
+      errorTitle="Couldn’t load the characters"
+      pendingWord={learningSession.word}
       onRetry={reloadWord}
     >
       {word && <CharacterCards word={word} />}

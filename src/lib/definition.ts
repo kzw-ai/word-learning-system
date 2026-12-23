@@ -1,3 +1,11 @@
+/** 素材里的英文用直引号、直撇号（one's own、"打"），界面上的都是弯的：显示时统一 */
+export const curly = (text: string): string =>
+  text
+    .replace(/(^|[\s([\u2014/])'/g, '$1‘')
+    .replace(/'/g, '’')
+    .replace(/(^|[\s([\u2014/])"/g, '$1“')
+    .replace(/"/g, '”');
+
 /**
  * 释义的显示。素材里有两种词典记号学习者看不懂：
  * - 量词：「sofa (CL:條|条,張|张)」「key (for a lock); CL: 把」，整个去掉；
@@ -7,7 +15,7 @@
  * 去掉以后，剩下的「|」才是词性之间的分隔（「n. science | adj. scientific」）
  */
 export const tidyDefinition = (raw: string | null | undefined): string =>
-  (raw ?? '')
+  curly(raw ?? '')
     .replace(/\s*（\s*/g, ' (')
     .replace(/\s*）(?=[\s;,.:]|$)/g, ')')
     .replace(/\s*）/g, ') ')
@@ -27,5 +35,30 @@ export const tidyDefinition = (raw: string | null | undefined): string =>
 export const definitionParts = (raw: string | null | undefined): string[] =>
   tidyDefinition(raw).split('|').map(part => part.trim()).filter(Boolean);
 
-/** 写成一行：词性之间用分号 */
-export const definitionLine = (raw: string | null | undefined): string => definitionParts(raw).join('; ');
+/**
+ * 一条意思（分号之间）折行时不拆开：「…; to / need to」断在 to 后面，读起来像两条。二十来个字母以内的整条连着，
+ * 只在分号后面折行；长的照常折
+ */
+export const keepMeanings = (text: string): string =>
+  text.split('; ').map(meaning => (meaning.length <= 22 ? meaning.replace(/ /g, '\u00a0') : meaning)).join('; ');
+
+/** 词性写全称：「aux.」「m.」「part.」这些缩写，英文不是母语的学习者多半不认识 */
+const POS_NAMES: Record<string, string> = {
+  n: 'noun', v: 'verb', adj: 'adjective', adv: 'adverb', m: 'measure word', conj: 'conjunction', prep: 'preposition',
+  pron: 'pronoun', part: 'particle', num: 'number', aux: 'modal verb', det: 'determiner', postp: 'postposition', int: 'interjection',
+  pref: 'prefix', suf: 'suffix', suffix: 'suffix', onom: 'sound word'
+};
+const posName = (abbreviations: string): string =>
+  abbreviations.split(/\s*[/;]\s*/).map(pos => POS_NAMES[pos.replace('.', '')] ?? pos).join(' / ');
+
+const POS = /^([a-z]{1,6}\.(?:\s*[/;]\s*[a-z]{1,6}\.)*)\s+([\s\S]+)$/;
+
+/** 每一段拆成词性（noun、modal verb，兼类的「verb / adjective」）和释义；没写词性的 pos 是空 */
+export const definitionSenses = (raw: string | null | undefined): { pos: string | null; text: string }[] =>
+  definitionParts(raw).map(part => {
+    const match = POS.exec(part);
+    return match ? { pos: posName(match[1]), text: keepMeanings(match[2]) } : { pos: null, text: keepMeanings(part) };
+  });
+
+/** 写成一行、不带词性：首页的词卡、小结这类只要认出是哪个词的地方 */
+export const definitionPlain = (raw: string | null | undefined): string => definitionSenses(raw).map(sense => sense.text).join('; ');

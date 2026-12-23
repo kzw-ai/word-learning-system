@@ -77,7 +77,9 @@ export const useAnswerKeys = (keys: AnswerKeys) => {
     const onClick = (event: MouseEvent) => {
       if (event.detail === 0) return;
       const button = document.activeElement?.closest<HTMLElement>('button');
-      if (button && button.getAttribute('aria-pressed') === null) button.blur();
+      // 只管点的那个：点开菜单后焦点已经移到菜单第一项上，不能把它也撤掉。
+      // 看点击经过了哪些元素，不看 event.target 现在在哪：点喇叭时图标马上换成转圈，点到的那个图标已经不在页面上了
+      if (button && event.composedPath().includes(button) && button.getAttribute('aria-pressed') === null) button.blur();
     };
     window.addEventListener('keydown', onKey);
     window.addEventListener('click', onClick);

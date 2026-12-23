@@ -7,12 +7,14 @@ import { PrimaryButton, SecondaryButton } from '@/components/app/PillButton';
 import Screen from '@/components/app/Screen';
 import { MessageCard } from '@/components/app/Section';
 import { DoneIcon, NoticeLine } from '@/components/app/icons';
+import { LoadError, Loading } from '@/components/app/LoadState';
 import { useComprehensiveTracking } from '@/hooks/useTimeTracking';
 import { stopPendingLoad } from '@/src/lib/stopPendingLoad';
 import { authenticatedFetch, sendRecommendationFeedback } from '@/src/lib/authClient';
 import { isIdentityCurrent, useLearningContext } from '@/src/context/LearningContext';
 import { safeGetItem } from '@/src/lib/guestIdentity';
 import { reviewedToday, todayReviewKey, useLearningSession } from '@/src/context/LearningSessionContext';
+import { resumePosition, STUDY_STEPS, type UnfinishedWord } from '@/src/lib/resume';
 import { formatReviewTime } from '@/src/lib/reviewTime';
 import { fetchWord } from '@/src/lib/apiClient';
 import type { WordResponse } from '@/src/lib/types';
@@ -25,6 +27,8 @@ const REVIEW_FIRST_SKIPPED_KEY = 'review-first-skipped';
 const DEFAULT_WORD_NAME = '发生';
 // 提交自评后最多等结束会话这么久再进入学习（正常几百毫秒；弱网下结束接着在后台做）
 const END_WAIT_MS = 8_000;
+// 单字词等读音最多这么久：取词慢的时候不能一直转圈、点不了
+const READING_WAIT_MS = 2_500;
 // 别处发起的跳转最多挡住「继续」这么久（产品上的取舍，不是 Next 的上限）：Next 等页面代码 3.8 秒（从浏览器空闲时
 // 算起）不到就整页跳转，这里的学习页也没有另外取数据，正常的跳转早有了结果。超过这么久还没等到它的结果（Next 的
 // 事件没对上，例如同一轮里连发两次跳转），不再因为它挡住，免得「继续」一直点不了
@@ -90,6 +94,10 @@ function EntranceBody() {
   const [recommendationError, setRecommendationError] = useState<string | null>(null);
   // 本次要测评的目标词：由推荐引擎决定（挂载后加载，初始用默认词保证水合一致）
   const [targetWord, setTargetWord] = useState<{ id: number; word: string; recommendationId?: number } | null>(null);
+  // 推荐回来的就是学到一半的那个词：先问接着学还是从头来，不让人把刚做过的自评再做一遍
+  const [resume, setResume] = useState<UnfinishedWord | null>(null);
+  const [startOver, setStartOver] = useState(false);
+  const resuming = resume !== null && !startOver;
   // 推荐引擎说暂时没有任务（新词学完、复习未到期）：不再拿默认词来问，显示下次复习时间（UTC 字符串，可能为空）
   const [caughtUp, setCaughtUp] = useState<{ nextReviewAt: string | null } | null>(null);
   // 推荐请求结束（拿到词、暂无任务或失败）以后才建学习会话：之前不知道问的是哪个词，会话会记到默认词上
@@ -140,7 +148,7 @@ function EntranceBody() {
     moduleType: 'entrance',
     sessionType: 'learning',
     // 取到了要问的词才建会话：取推荐失败时不给默认词记一节自评
-    ready: recommendationSettled && !caughtUp && Boolean(targetWord),
+    ready: recommendationSettled && !caughtUp && Boolean(targetWord) && !resuming,
     isComplete: ({ wordId }) => vksTrackedForRef.current === wordId
   });
 
@@ -176,6 +184,28 @@ function EntranceBody() {
     setSelectedOption(askedWordId !== null && learningSession.wordId === askedWordId ? learningSession.vksLevel ?? '' : '');
   }, [askedWordId, learningSession.wordId, learningSession.vksLevel]);
 
+  // 要问的词的拼音（只给有两个常用读音的单字词看）和有没有搭配（告诉学习者会从哪一步开始）。取不到就不显示
+  const [askedWord, setAskedWord] = useState<{ id: number; reading: string | null; hasPhrases: boolean } | null>(null);
+  useEffect(() => {
+    if (askedWordId === null) return;
+    let cancelled = false;
+    const waited = setTimeout(() => setAskedWord(known => (known?.id === askedWordId ? known : { id: askedWordId, reading: null, hasPhrases: true })), READING_WAIT_MS);
+    fetchWord(askedWordId)
+      .then((raw: WordResponse) => ({ id: askedWordId, reading: raw.ambiguousReading ? raw.pinyin : null, hasPhrases: (raw.collocations ?? []).length > 0 }))
+      .catch(() => ({ id: askedWordId, reading: null, hasPhrases: true }))
+      .then(info => {
+        if (!cancelled) setAskedWord(info);
+      });
+    return () => {
+      cancelled = true;
+      clearTimeout(waited);
+    };
+  }, [askedWordId]);
+  const askedInfo = askedWord?.id === askedWordId ? askedWord : null;
+  const singleCharacter = targetWord !== null && Array.from(targetWord.word).length === 1;
+  // 单字词等知道要不要带拼音了再显示：先显示字、再冒出拼音的话，手快的人已经按另一个读音选了
+  const wordShown = targetWord !== null && (!singleCharacter || askedInfo !== null) ? targetWord : null;
+
   // 从推荐引擎获取本次学习的目标词。从看板点「开始」学新词时，看板已经拿到推荐并写进会话，
   // 地址里带着 wordId：直接问这个词，不再请求一次（否则多一条推荐记录，采纳记到另一条上）
   const passedWordId = Number(router.query.wordId) || null;
@@ -186,6 +216,8 @@ function EntranceBody() {
     // 上次是「都学完了」的，换成指定的词以后也一直停在那里
     setTargetWord(null);
     setCaughtUp(null);
+    setResume(null);
+    setStartOver(false);
     setRecommendationFailed(false);
     setRecommendationSettled(false);
     // 已有的词形要是真的汉字词形：别的页面以前可能把没有字表的词的占位文字（Word）写进了学习位置
@@ -226,10 +258,11 @@ function EntranceBody() {
           setRecommendationFailed(true);
           return;
         }
-        const { word_id: wordId, word, recommendationId, type, next_review_at: nextReviewAt } = result.data;
+        const { word_id: wordId, word, recommendationId, type, next_review_at: nextReviewAt, unfinished } = result.data;
         // 词形要有汉字：推荐引擎不可用时的简化推荐以前会拿拼音当词形
         if (wordId && isRealWordForm(word)) {
           setTargetWord({ id: wordId, word, recommendationId });
+          if (unfinished?.wordId === wordId && STUDY_STEPS.includes(unfinished.module)) setResume(unfinished);
         } else if (type === 'all_caught_up') {
           setCaughtUp({ nextReviewAt: nextReviewAt ?? null });
         } else {
@@ -276,13 +309,18 @@ function EntranceBody() {
   const [submittedFor, setSubmittedFor] = useState<number | null>(null);
   // 从今日复习进来（复习模式）本来就在复习，不再问。这个词已经选了档位、提交了自评（到期列表晚到）也不再问：
   // 选好了正要点继续，界面突然换成「先复习还是学新词」，接着按的回车就成了去复习
-  const askReviewFirst = !reviewChoiceMade && !learningSession.reviewMode && (dueCount ?? 0) > 0
+  // 到期的只有学到一半的这个词自己：接着学就是在练它，不另外问「先复习」（同首页）
+  const onlyResumeDue = resuming && dueIds !== null && dueIds.every(id => id === resume.wordId || reviewedIds.includes(id));
+  const askReviewFirst = !reviewChoiceMade && !learningSession.reviewMode && (dueCount ?? 0) > 0 && !onlyResumeDue
     && !(submittedFor !== null && submittedFor === askedWordId)
     && !(selectedOption !== '' && askedWordId !== null && pickedForRef.current === askedWordId);
+  // 到期数还没回来：先不给「Continue」，不然马上又换成「先复习还是接着学」，手快的点到的就是另一个按钮
+  const resumeWaiting = resuming && dueCount === null && !dueFailed && !reviewChoiceMade && !learningSession.reviewMode;
   const chooseReviewFirst = (choice: 'review' | 'new') => {
     trackEvent('review_first_choice', 'entrance', { choice, dueCount });
     if (choice === 'review') {
-      void leaveTo('/today-review');
+      // next=1：到那边直接开始第一个，不用在列表上再点一次（同首页的「Review 3 words」）
+      void leaveTo('/today-review?next=1');
       return;
     }
     try {
@@ -291,22 +329,29 @@ function EntranceBody() {
       /* 存不了就只在这一页有效 */
     }
     setReviewChoiceMade(true);
+    if (resuming) continueUnfinished();
+  };
+  const continueUnfinished = () => {
+    if (!resume) return;
+    sendRecommendationFeedback(userId, targetWord?.recommendationId ?? null, true, `${resume.module}:${resume.wordId}`);
+    updateLearningSession(resumePosition(resume));
+    void leaveTo(moduleRouteMap[resume.module].path, true);
   };
 
   useEffect(() => {
     // 追踪器等推荐结果出来才建（见上），进页和「开始自评」要等它建好再记
     // 真取到了要问的词才算开始自评（取不到、都学完了时不记；点 Try again 取到以后再记一次就是唯一的一次）
-    if (!recommendationSettled || !targetWord || caughtUp) return;
+    if (!recommendationSettled || !targetWord || caughtUp || resuming) return;
     trackPageEnter('word-learning-entrance');
     return () => {
       trackPageLeave('word-learning-entrance');
     };
-  }, [trackPageEnter, trackPageLeave, userId, recommendationSettled, targetWord, caughtUp]);
+  }, [trackPageEnter, trackPageLeave, userId, recommendationSettled, targetWord, caughtUp, resuming]);
 
   // 自评的题目真的显示出来了才算开始、才计时：等推荐、停在「先复习还是学新词」的时间都不算。同一节自评只记一次
   // （到期列表晚到、题目被那张卡片换下又换回来时不重记，用时从换回来算起）；换了词、重新取推荐是新的一节
   const startedForRef = useRef<number | null>(null);
-  const askingWord = recommendationSettled && !caughtUp && !askReviewFirst ? targetWord : null;
+  const askingWord = recommendationSettled && !caughtUp && !askReviewFirst && !resuming ? targetWord : null;
   useEffect(() => {
     if (askedWordId === null) startedForRef.current = null;
     if (!askingWord) return;
@@ -341,8 +386,8 @@ function EntranceBody() {
   };
 
   const learningOptions = [
-    { value: 'A', module: 'character', text: 'I have never seen this word.', path: '/character-learning', label: 'Characters' },
-    { value: 'B', module: 'word', text: 'I don’t know what it means.', path: '/word-learning', label: 'Word' },
+    { value: 'A', module: 'character', text: 'I’ve never seen this word.', path: '/character-learning', label: 'Characters' },
+    { value: 'B', module: 'word', text: 'I’ve seen it, but I don’t know what it means.', path: '/word-learning', label: 'Word' },
     { value: 'C', module: 'collocation', text: "I know what it means, but not which words go with it.", path: '/collocation-learning', label: 'Phrases' },
     { value: 'D', module: 'sentence', text: 'I know which words go with it, but I can’t use it in a sentence yet.', path: '/sentence-learning', label: 'Sentences' },
     { value: 'E', module: 'exercise', text: 'I can use it in a sentence.', path: '/exercise', label: 'Practice' }
@@ -379,13 +424,13 @@ function EntranceBody() {
     }
   };
   // 离开这一页：这个词提交过自评就替换掉历史里的自评页（同「继续」），否则后退回到不带参数的自评页又要一条新词推荐。
-  // 没提交过的照旧保留，后退还能回来接着选。已经在去同一页（网慢、又点了一下）：不再发一次
-  const leaveTo = (path: string) => {
+  // 没提交过的照旧保留，后退还能回来接着选（replace：不留，接着学到一半的词时用）。已经在去同一页（网慢、又点了一下）：不再发一次
+  const leaveTo = (path: string, replace = false) => {
     if (leavingRef.current?.path === path) return Promise.resolve(false);
     const id = ++leaveSeqRef.current;
     leavingRef.current = { id, path, started: false };
     syncNavBlocked();
-    return (submittedHere() ? router.replace(path) : router.push(path))
+    return (replace || submittedHere() ? router.replace(path) : router.push(path))
       .catch(() => false)
       .then(moved => {
         // 这一次没跳成（被取消、出错；整页跳转时 onRouteError 已经接手）：页面还在，不再算离开中
@@ -507,8 +552,8 @@ function EntranceBody() {
       timeToDecision: Date.now() - startedAtRef.current.getTime()
     });
 
-    // 还没取到要问的词（按钮本来就不可点，这里兜底）
-    if (!targetWord) return;
+    // 还没取到要问的词、词还没显示出来（按钮本来就不可点，这里兜底）
+    if (!targetWord || !wordShown) return;
 
     if (!selectedOption) {
       trackEvent('validation_error', 'continue-button', {
@@ -638,8 +683,8 @@ function EntranceBody() {
 
   const continueButton = useRef<HTMLButtonElement>(null);
   const noAudio = useRef<HTMLElement>(null);
-  const canChoose = Boolean(targetWord) && !choiceLocked;
-  const asking = !caughtUp && !askReviewFirst;
+  const canChoose = Boolean(wordShown) && !choiceLocked;
+  const asking = !caughtUp && !askReviewFirst && !resuming;
   useAnswerKeys({
     optionCount: asking && canChoose ? learningOptions.length : 0,
     onChoose: index => handleOptionChange(learningOptions[index].value),
@@ -649,12 +694,24 @@ function EntranceBody() {
 
   const nav = (
     <NavBar
-      title="Self-check"
-      // 最窄的手机上放不下「Dashboard」和标题，只留箭头
-      left={<NavButton direction="back" onClick={() => void leaveTo('/learning-dashboard')} aria-label="Dashboard"><span className="narrow:hidden">Dashboard</span></NavButton>}
-      right={<NavButton direction="forward" onClick={() => void leaveTo('/today-review')}>Review</NavButton>}
+      title={asking ? 'Self-check' : askReviewFirst ? 'Reviews due' : 'Learn'}
+      // 左上角和后面各步一样回首页（以前是看板：新访客从首页来，点了却到一个全是 0 的页面）
+      left={<NavButton direction="back" onClick={() => void leaveTo('/')}>Home</NavButton>}
+      // 有到期的才放复习入口；上面正问着「先复习还是学新词」时不重复
+      right={(dueCount ?? 0) > 0 && !askReviewFirst && !caughtUp
+        ? <NavButton direction="forward" onClick={() => void leaveTo('/today-review')} aria-label={`Today’s review, ${dueCount} due`}>{dueCount} due</NavButton>
+        : undefined}
     />
   );
+  // 选了以后从哪一步开始。没选时先说清为什么要问：不说的话，像是在考他。
+  // 每一句在 320 宽的手机上都只占一行：选了以后变成两行的话，下面的选项会跳一下
+  const startNote = {
+    A: singleCharacter ? 'You’ll start with the word itself.' : 'You’ll start with the characters.',
+    B: 'You’ll start with the word itself.',
+    C: askedInfo?.hasPhrases === false ? 'You’ll skip to example sentences.' : 'You’ll skip to phrases.',
+    D: 'You’ll skip to example sentences.',
+    E: 'You’ll go straight to practice.'
+  }[selectedOption] ?? 'This decides where you start.';
   const dueWords = `${dueCount} ${dueCount === 1 ? 'word' : 'words'}`;
 
   if (caughtUp) {
@@ -668,14 +725,14 @@ function EntranceBody() {
       <Screen
         nav={nav}
         footer={checking ? undefined : due > 0 || dueFailed ? (
-          <PrimaryButton ref={continueButton} onClick={() => void leaveTo('/today-review')}>{due > 0 ? `Review ${dueWords}` : 'Go to today’s review'}</PrimaryButton>
+          <PrimaryButton ref={continueButton} onClick={() => void leaveTo(due > 0 ? '/today-review?next=1' : '/today-review')}>{due > 0 ? `Review ${dueWords}` : 'Go to today’s review'}</PrimaryButton>
         ) : (
           // 不能停在这里没路走：去看板看进度
           <PrimaryButton ref={continueButton} onClick={() => void leaveTo('/learning-dashboard')}>See my progress</PrimaryButton>
         )}
       >
         {checking ? (
-          <p className="py-10 flex justify-center" role="status" aria-label="Loading"><Loader2 size={28} className="animate-spin text-ios-secondary" aria-hidden="true" /></p>
+          <Loading>Checking what’s due…</Loading>
         ) : due > 0 || dueFailed ? (
           // 新词都学完了，但还有到期复习（或者没查到）：不能说「全部完成」
           <MessageCard title="No new words left">
@@ -700,14 +757,48 @@ function EntranceBody() {
       <Screen
         nav={nav}
         footer={
-          <div className="flex flex-col gap-3">
-            <PrimaryButton ref={continueButton} onClick={() => chooseReviewFirst('review')}>Review first</PrimaryButton>
-            <SecondaryButton onClick={() => chooseReviewFirst('new')}>Learn a new word</SecondaryButton>
-          </div>
+          <>
+            <div className="flex flex-col landscape:flex-row-reverse gap-2 landscape:gap-3">
+              <PrimaryButton ref={continueButton} onClick={() => chooseReviewFirst('review')}>Review first</PrimaryButton>
+              <SecondaryButton onClick={() => chooseReviewFirst('new')}>
+                {resuming ? <>Continue <span lang="zh-CN">{resume.word}</span></> : 'Learn a new word'}
+              </SecondaryButton>
+            </div>
+            <KeyHint><Key>Enter</Key> to review first</KeyHint>
+          </>
         }
       >
         <MessageCard data-review-first title={`${dueWords} ${dueCount === 1 ? 'is' : 'are'} due for review`}>
-          {dueCount === 1 ? 'You’re about to forget it. Reviewing it now helps it stick.' : 'You’re about to forget them. Reviewing them now helps them stick.'}
+          {dueCount === 1 ? 'Now is the best time to review it, just before you’d forget.' : 'Now is the best time to review them, just before you’d forget.'}
+        </MessageCard>
+      </Screen>
+    );
+  }
+
+  if (resumeWaiting) {
+    return (
+      <Screen nav={nav}>
+        <Loading>Checking what’s due…</Loading>
+      </Screen>
+    );
+  }
+
+  if (resuming) {
+    return (
+      <Screen
+        nav={nav}
+        footer={
+          <>
+            <div className="flex flex-col landscape:flex-row-reverse gap-2 landscape:gap-3">
+              <PrimaryButton ref={continueButton} disabled={navBlocked} onClick={continueUnfinished}>Continue</PrimaryButton>
+              <SecondaryButton disabled={navBlocked} onClick={() => setStartOver(true)}>Start over</SecondaryButton>
+            </div>
+            <KeyHint><Key>Enter</Key> to continue</KeyHint>
+          </>
+        }
+      >
+        <MessageCard data-resume={resume.word} title={<>You’re partway through <span lang="zh-CN" className="whitespace-nowrap">{resume.word}</span></>}>
+          Pick up where you left off, or start this word over.
         </MessageCard>
       </Screen>
     );
@@ -716,57 +807,58 @@ function EntranceBody() {
   return (
     <Screen
       nav={nav}
-      footer={
+      footer={recommendationFailed && !targetWord ? undefined : (
         <>
           {recommendationError && <NoticeLine role="alert" className="mb-3 justify-center">{recommendationError}</NoticeLine>}
-          {recommendationFailed && !targetWord ? (
-            <PrimaryButton
-              ref={continueButton}
-              onClick={() => {
-                setRecommendationFailed(false);
-                setRecommendationSettled(false);
-                setRecommendationRetry(n => n + 1);
-              }}
-            >
-              Try again
-            </PrimaryButton>
-          ) : (
-            <>
-              <PrimaryButton ref={continueButton} onClick={handleContinue} loading={isSubmitting} disabled={!selectedOption || navBlocked || !targetWord}>Continue</PrimaryButton>
-              <KeyHint><Key>1</Key> to <Key>{learningOptions.length}</Key> to choose, <Key>Enter</Key> to continue</KeyHint>
-            </>
-          )}
+          <PrimaryButton ref={continueButton} onClick={handleContinue} loading={isSubmitting} disabled={!selectedOption || navBlocked || !wordShown}>Continue</PrimaryButton>
+          <KeyHint><Key>1</Key> to <Key>{learningOptions.length}</Key> to choose, <Key>Enter</Key> to continue</KeyHint>
         </>
-      }
+      )}
     >
       {recommendationFailed && !targetWord ? (
-        // 没取到词：不留着问题和点不了的选项，只说原因，下面是 Try again
-        <NoticeLine role="alert" className="mt-4 mx-auto max-w-[17.5rem] desk:max-w-none desk:justify-center">Couldn’t load a new word. Check your connection and try again.</NoticeLine>
+        // 没取到词：不留着问题和点不了的选项
+        <LoadError
+          title="Couldn’t load a new word"
+          buttonRef={continueButton}
+          onRetry={() => {
+            setRecommendationFailed(false);
+            setRecommendationSettled(false);
+            setRecommendationRetry(n => n + 1);
+          }}
+        />
       ) : (
       <main className="flex flex-col gap-4 short:gap-3 desk:gap-5 laptop:gap-3">
         {/* 要自评的词是主角：楷体大字放在白卡中间 */}
-        <div className="bg-ios-surface rounded-[22px] desk:rounded-3xl px-5 py-6 short:py-4 desk:py-8 laptop:py-4 flex flex-col items-center gap-2 short:gap-1 laptop:gap-1 text-center">
-          <p className="text-[15px] desk:text-[17px] font-semibold text-ios-secondary">New word</p>
-          <div className="min-h-[68px] short:min-h-[54px] desk:min-h-[88px] laptop:min-h-[64px] flex items-center justify-center">
-            {targetWord ? (
-              <span data-target-word className="font-hanzi text-[56px] short:text-[44px] desk:text-[72px] laptop:text-[52px] leading-[1.2] text-ios-label" lang="zh-CN">{targetWord.word}</span>
-            ) : (
-              // 推荐的词还没到：占住大字的高度转圈，不先画一个默认词再跳成别的
-              <span role="status" aria-label="Loading"><Loader2 size={28} className="animate-spin text-ios-secondary" aria-hidden="true" /></span>
+        <div className="bg-ios-surface rounded-[22px] desk:rounded-3xl px-5 py-6 short:py-4 flat:py-3 desk:py-8 snug:py-5 laptop:py-4 flex flex-col items-center gap-2 short:gap-1 laptop:gap-1 text-center">
+          <p className="flat:hidden text-[15px] desk:text-[17px] font-semibold text-ios-secondary">New word</p>
+          {/* 矮窗口和横过来的手机：读音放在大字右边，省下一行，五个选项才露得出来 */}
+          <div className="flex flex-col flat:flex-row laptop:flex-row items-center gap-2 short:gap-1 flat:gap-3 laptop:gap-4">
+            <div className="min-h-[68px] short:min-h-[54px] desk:min-h-[88px] laptop:min-h-[64px] flex items-center justify-center">
+              {wordShown ? (
+                <span data-target-word className="font-hanzi text-[56px] short:text-[44px] desk:text-[72px] laptop:text-[52px] leading-[1.2] text-ios-label" lang="zh-CN">{wordShown.word}</span>
+              ) : (
+                // 推荐的词还没到：占住大字的高度转圈，不先画一个默认词再跳成别的
+                <span role="status" aria-label="Loading"><Loader2 size={28} className="animate-spin text-ios-secondary" aria-hidden="true" /></span>
+              )}
+            </div>
+            {/* 有两个常用读音的字：说清问的是哪一个 */}
+            {wordShown && askedInfo?.reading && (
+              <p className="-mt-1 mb-1 flat:my-0 laptop:my-0 text-[22px] short:text-lg desk:text-2xl laptop:text-xl font-medium leading-tight text-ios-pinyin">{askedInfo.reading}</p>
             )}
           </div>
-          <h2 id="vks-question" className="text-[17px] desk:text-xl font-semibold text-balance text-ios-label">How well do you know this word?</h2>
+          <h2 id="vks-question" className="text-[17px] narrow:text-[15px] desk:text-xl font-semibold text-balance text-ios-label">How well do you know this word?</h2>
+          <p aria-live="polite" className="-mt-1 text-[15px] desk:text-[17px] leading-snug text-balance text-ios-secondary">{startNote}</p>
         </div>
 
         {/* 1 到 5 对应认识程度由浅到深（论文表 4.2 的五个档位）；样子和练习题的选项一样 */}
-        <div role="radiogroup" aria-labelledby="vks-question" className="flex flex-col gap-2 short:gap-1.5 desk:gap-3 laptop:gap-1.5">
+        <div role="radiogroup" aria-labelledby="vks-question" className="flex flex-col gap-2 short:gap-1.5 desk:gap-3 snug:gap-2 laptop:gap-1.5">
           {learningOptions.map((option, index) => {
             const active = selectedOption === option.value;
             return (
               <label
                 key={option.value}
-                className={`relative min-h-14 short:min-h-12 desk:min-h-[64px] laptop:min-h-12 px-4 desk:px-5 py-2.5 short:py-1.5 laptop:py-1.5 flex items-center gap-3 desk:gap-4 rounded-2xl border-2 transition-colors has-[:focus-visible]:ring-2 has-[:focus-visible]:ring-ios-tint has-[:focus-visible]:ring-offset-2 has-[:focus-visible]:ring-offset-ios-bg ${
-                  active ? 'border-ios-tint bg-ios-tint-bg' : `border-transparent bg-ios-surface ${canChoose ? 'hover:border-ios-separator' : ''}`
+                className={`relative min-h-14 short:min-h-12 desk:min-h-[64px] snug:min-h-14 laptop:min-h-11 px-4 desk:px-5 py-2.5 short:py-1.5 snug:py-2 laptop:py-1 flex items-center gap-3 desk:gap-4 rounded-2xl border-2 transition-colors has-[:focus-visible]:ring-2 has-[:focus-visible]:ring-ios-tint has-[:focus-visible]:ring-offset-2 has-[:focus-visible]:ring-offset-ios-bg ${
+                  active ? 'border-ios-tint bg-ios-tint-bg' : `border-transparent bg-ios-surface ${canChoose ? 'hover:border-ios-tertiary active:bg-ios-fill' : ''}`
                 } ${canChoose ? 'cursor-pointer' : 'cursor-default'}`}
               >
                 <input

@@ -26,4 +26,6 @@ export const pinyinLine = (raw: string): string =>
     .replace(/\s+([”’》）])/g, '$1')
     .replace(/([“‘《（])\s+/g, '$1')
     .replace(/\s+/g, ' ')
-    .trim();
+    .trim()
+    // 每句开头大写，同教材的拼音课文
+    .replace(/(^|[.!?][”’]? )([“‘《]?)([a-zà-ǜ])/g, (_, before: string, quote: string, letter: string) => before + quote + letter.toUpperCase());

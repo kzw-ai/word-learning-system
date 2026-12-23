@@ -17,7 +17,7 @@ export default function Component() {
   // 词显示出来了、就是学习位置里的那个：登记「正在学」（服务器位置重试才到、又是另一个词时不打断）
   useStudyingMark(word && word.id === learningSession.wordId ? word.id : null);
   // 单字词跳过字页（字页和词页内容一样）。词还没取到、取不到（或还是上一个词）时先按学习位置里的词形判断：
-  // 不然取不到词时步骤条上的「Chars」能点，会去没有内容的字页
+  // 不然取不到词时步骤条上的「Characters」能点，会去没有内容的字页
   const singleChar = word && word.id === learningSession.wordId
     ? isSingleCharacter(word)
     : Array.from(learningSession.word ?? '').length === 1;
@@ -115,7 +115,8 @@ export default function Component() {
       onContinue={() => handleNavigate('next')}
       status={status}
       loadingText="Loading the word…"
-      errorText="Couldn’t load the word. Check your connection and try again."
+      errorTitle="Couldn’t load the word"
+      pendingWord={learningSession.word}
       onRetry={reloadWord}
     >
       {word && (

@@ -3,9 +3,9 @@ import { ChevronRight, type LucideIcon } from 'lucide-react';
 import { useCarriedClickGuard } from '@/src/hooks/useClickSettle';
 
 /** 分组（同 App，参照 iOS 设置里的分组列表）：上面一行灰色小标题，图标只帮助扫读，不带颜色含义 */
-export function Section({ title, icon: Icon, children }: { title: string; icon: LucideIcon; children: React.ReactNode }) {
+export function Section({ title, icon: Icon, className = '', children }: { title: string; icon: LucideIcon; className?: string; children: React.ReactNode }) {
   return (
-    <section aria-label={title} className="flex flex-col gap-2 desk:gap-3 laptop:gap-2">
+    <section aria-label={title} className={`flex flex-col gap-2 desk:gap-3 laptop:gap-2 ${className}`}>
       <h2 className="flex items-center gap-2 px-4 desk:px-5 text-[15px] desk:text-[17px] font-semibold text-ios-secondary">
         <span className="w-[22px] h-[22px] rounded-md bg-ios-fill inline-flex items-center justify-center shrink-0">
           <Icon size={13} strokeWidth={2.6} aria-hidden="true" />
@@ -25,7 +25,7 @@ export const Card = ({ children, className = '' }: { children: React.ReactNode; 
 /** 分组列表的一行：灰色小图标、标签、右侧灰字和箭头。放在 Card 里，几行之间有细线 */
 export function ListRow({ icon: Icon, label, detail, onClick, ...props }: React.ButtonHTMLAttributes<HTMLButtonElement> & {
   icon: LucideIcon;
-  label: string;
+  label: React.ReactNode;
   detail?: React.ReactNode;
 }) {
   return (

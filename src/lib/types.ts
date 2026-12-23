@@ -25,6 +25,8 @@ export interface WordResponse {
   hanzi?: string;
   /** 整词发音地址（/api/audio/<指纹>.mp3）；空字符串表示没有音频文件，用浏览器朗读 */
   audio?: string;
+  /** 单字词另有一个常用读音（得 děi / de）：自评时要带上拼音，不然学习者按另一个读音自评。旧接口没有 */
+  ambiguousReading?: boolean;
   examples: WordExample[];
   collocations: WordCollocation[];
   characters: WordCharacter[];

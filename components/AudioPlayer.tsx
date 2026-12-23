@@ -10,6 +10,8 @@ interface AudioPlayerProps {
   showButton?: boolean;
   /** plain：行尾的小喇叭，36px 点按区；circle：单词大字旁边的浅蓝圆钮，48px */
   variant?: 'plain' | 'circle';
+  /** 读屏器念的名字：一页有好几个喇叭时要分得出是哪一个 */
+  label?: string;
   onPlay?: () => void;
   onEnd?: () => void;
   onError?: (error: Error) => void;
@@ -32,6 +34,7 @@ export default function AudioPlayer({
   autoPlay = false,
   showButton = true,
   variant = 'plain',
+  label: playLabel = 'Play audio',
   onPlay,
   onEnd,
   onError,
@@ -271,7 +274,7 @@ export default function AudioPlayer({
   }
 
   const circle = variant === 'circle';
-  const label = isPlaying ? 'Stop' : 'Play audio';
+  const label = isPlaying ? 'Stop' : playLabel;
 
   return (
     <button
@@ -280,7 +283,7 @@ export default function AudioPlayer({
       // 加载时不用 disabled：按钮一禁用焦点就掉了，接着按回车（想停下）会变成点页面的主按钮、跳到下一题
       aria-disabled={isLoading || undefined}
       aria-busy={isLoading || undefined}
-      className={`shrink-0 inline-flex items-center justify-center rounded-full transition-colors focus:outline-none focus-visible:ring-2 focus-visible:ring-ios-tint ${circle
+      className={`shrink-0 inline-flex items-center justify-center rounded-full motion-safe:active:scale-95 focus:outline-none focus-visible:ring-2 focus-visible:ring-ios-tint ${circle
         ? 'w-12 h-12 bg-ios-tint-bg hover:bg-ios-fill' : 'w-9 h-9 desk:w-10 desk:h-10 hover:bg-ios-tint-bg'} ${hasError ? 'text-ios-red' : 'text-ios-tint'}`}
       title={label}
       aria-label={label}

@@ -8,7 +8,7 @@ import UserSwitcher from '@/components/UserSwitcher';
 import NetworkStatus from '@/components/NetworkStatus';
 import StorageWarning from '@/components/StorageWarning';
 import { LearningProvider } from '@/src/context/LearningContext';
-import { LearningSessionProvider } from '@/src/context/LearningSessionContext';
+import { LearningSessionProvider, useLearningSession } from '@/src/context/LearningSessionContext';
 import { FollowServerMove } from '@/src/hooks/useLearningNavigation';
 import { registerServiceWorker } from '@/src/lib/serviceWorker';
 import { useViewportHeight } from '@/src/hooks/useMobileOptimization';
@@ -22,18 +22,26 @@ const PAGE_TITLES: Record<string, string> = {
   '/collocation-learning': 'Phrases',
   '/sentence-learning': 'Sentences',
   '/exercise': 'Practice',
-  '/learning-dashboard': 'Dashboard',
+  '/learning-dashboard': 'Progress',
   '/today-review': 'Review',
-  '/confusable-words': 'Easily confused',
+  '/confusable-words': 'Easily confused words',
   '/login': 'Sign in',
   '/register': 'Sign up',
   '/privacy': 'Privacy policy',
   '/404': 'Page not found',
 };
 const APP_TITLE = 'Word Learning';
+/** 这几页的标题前面带上正在学的词：几个标签页、历史记录里分得清是哪个词，「Word · Word Learning」也读着重复 */
+const STUDY_PAGES = ['/character-learning', '/word-learning', '/collocation-learning', '/sentence-learning', '/exercise'];
+
+const PageTitle = ({ pathname }: { pathname: string }) => {
+  const { session } = useLearningSession();
+  const word = STUDY_PAGES.includes(pathname) ? session.word : null;
+  const parts = [word, PAGE_TITLES[pathname], APP_TITLE].filter(Boolean);
+  return <Head><title>{parts.length > 1 ? parts.join(' · ') : `${APP_TITLE}: HSK 3 and HSK 4 vocabulary`}</title></Head>;
+};
 
 function MyApp({ Component, pageProps, router }: AppProps) {
-  const pageTitle = PAGE_TITLES[router.pathname];
   // 修复移动端视口高度问题
   useViewportHeight();
 
@@ -56,8 +64,8 @@ function MyApp({ Component, pageProps, router }: AppProps) {
 
   return (
     <LearningProvider>
-      <Head><title>{pageTitle ? `${pageTitle} · ${APP_TITLE}` : `${APP_TITLE}: HSK 3 and HSK 4 vocabulary`}</title></Head>
       <LearningSessionProvider>
+        <PageTitle pathname={router.pathname} />
         <Component {...pageProps} />
         <FollowServerMove />
         {/* 切换测试用户的调试工具：生产环境不显示，它会悬浮遮住各页的主按钮 */}
