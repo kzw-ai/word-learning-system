@@ -210,7 +210,7 @@ class Audit(Walk):
                 # 各平台的打字通道在模拟器上不稳：iOS WebDriver 发字不生效，安卓输入法首次会弹手写笔教程）
                 d.eval("""(v) => { const el = document.querySelector('input[data-fill-input]');
                   Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value').set.call(el, v);
-                  el.dispatchEvent(new Event('input', {bubbles: true})); }""", 'x')
+                  el.dispatchEvent(new Event('input', {bubbles: true})); }""", '错')  # 要是汉字：填字母的话不判分，只提示「要打汉字」
                 d.eval(BLUR_JS)
                 time.sleep(0.8)
                 self.tap('text', r'^Check$', 1.8)
@@ -245,9 +245,9 @@ class Audit(Walk):
                 d.eval(BLUR_JS)
                 self.tap('text', r'^Check$', 1.8)
             else:
-                right = next(q['correctAnswer'] for q in questions if q['type'] != 'fill_word'
-                             and q['correctAnswer'] in self.body() and q['question'][:6] in self.body())
-                self.answer(right)
+                # 按选项认是哪一题（题干显示时整理过，和接口给的不一样）
+                shown = self.d.eval("() => [...document.querySelectorAll('button[aria-pressed]')].map(b => b.querySelector('span.flex-1').innerText.trim())")
+                self.answer(next(q['correctAnswer'] for q in questions if q['type'] != 'fill_word' and q['correctAnswer'] in shown))
             self.tap('text', r'^Continue$', 2.5)
         time.sleep(1.5)
         self.capture('13-after-word', '做完一个词的小结（有易混淆词时是辨析页）')
