@@ -2,7 +2,8 @@ import React from 'react';
 
 /**
  * 页面底和排版（同 App 的 Screen，2026-12-22 起网页和 App 用同一套界面）：浅灰底，内容一栏。
- * 手机：占满一屏，内容区自己滚，footer（主按钮）贴在屏幕底部。
+ * 手机：占满一屏，内容区自己滚，footer（主按钮）贴在屏幕底部，离安全区 8px（同 App，同一台手机上按钮在同一处）。
+ * 最宽 480px：手机竖屏（最宽的 iPhone 是 440px）都占满屏幕宽度，横屏时才限制。改这个数要连 Onboarding 和 WordHero 的 --col 一起改。
  * 电脑和平板（desk）：同样的内容和顺序，加宽到 600px、大一号；整页滚动，footer 跟在内容下面，不用把鼠标移到屏幕底下去点；内容比窗口长时停在窗口底部，一直点得到。
  */
 export default function Screen({ nav, footer, children, center = false }: {
@@ -14,7 +15,7 @@ export default function Screen({ nav, footer, children, center = false }: {
 }) {
   return (
     <div className="flex justify-center min-h-[100dvh] bg-ios-bg text-ios-label">
-      <div className={`w-full max-w-[430px] desk:max-w-[640px] h-[100dvh] flex flex-col ${center ? '' : 'desk:h-auto'}`}>
+      <div className={`w-full max-w-[480px] desk:max-w-[640px] h-[100dvh] flex flex-col ${center ? '' : 'desk:h-auto'}`}>
         {nav && <div className="shrink-0 pt-[env(safe-area-inset-top)] desk:pt-[max(0.75rem,3vh)] laptop:pt-2">{nav}</div>}
         {/* relative：里面 sr-only 的文字是绝对定位的，不圈在这里会把整页撑长 */}
         <div
@@ -27,7 +28,7 @@ export default function Screen({ nav, footer, children, center = false }: {
           {center ? <div className="my-auto flex flex-col items-center gap-3 text-center">{children}</div> : children}
         </div>
         {footer && (
-          <div className="shrink-0 px-5 pt-2 pb-[calc(env(safe-area-inset-bottom)+0.75rem)] desk:sticky desk:bottom-0 desk:bg-ios-bg desk:pt-6 laptop:pt-3 desk:pb-8 laptop:pb-3">{footer}</div>
+          <div className="shrink-0 px-5 pt-2 pb-[calc(env(safe-area-inset-bottom)+0.5rem)] desk:sticky desk:bottom-0 desk:bg-ios-bg desk:pt-6 laptop:pt-3 desk:pb-8 laptop:pb-3">{footer}</div>
         )}
       </div>
     </div>

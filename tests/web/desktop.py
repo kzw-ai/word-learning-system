@@ -760,6 +760,37 @@ def t_no_sideways_scroll(browser):
     ctx.close()
 
 
+def t_button_same_place_as_app(browser):
+    """手机上每一页的主按钮都在同一处，和 App 一样：左右各留 20、下面留 8（安全区另算）；新手引导贴着屏幕两边"""
+    routes = {'/': 'Learn a new word', '/word-learning-entrance': 'Continue', '/character-learning': 'Continue', '/word-learning': 'Continue',
+              '/collocation-learning': 'Continue', '/sentence-learning': 'Continue', '/exercise': 'Check', '/today-review': 'Learn a new word'}
+    ctx, page, guest = P.ready(browser, clock=False)
+    P.due(page, [])
+    P.stats(page, studied=37)
+    P.serve(page, '**/api/adaptive/recommendation/*', {'now': P.recommendation(796, '电子邮件')})
+    seed(page, guest, 796, '电子邮件', 'character')
+    off = []
+    for route, name in routes.items():
+        page.goto(BASE + route)
+        button = page.get_by_role('button', name=name, exact=True)
+        button.wait_for()
+        for width, height in ((375, 667), (412, 915), (440, 956)):  # iPhone SE、安卓、iPhone Pro Max（最宽）
+            page.set_viewport_size({'width': width, 'height': height})
+            page.wait_for_timeout(100)
+            b = button.bounding_box()
+            place = [round(n) for n in (b['x'], width - b['x'] - b['width'], height - b['y'] - b['height'], b['height'])]
+            if place != [20, 20, 8, 52]:
+                off.append(f'{route}@{width} {place}')
+    ok(f'layout: the main button is where the app has it {off or ""}'.rstrip(), not off)
+    ctx.close()
+    ctx = browser.new_context(viewport={'width': 440, 'height': 956}, is_mobile=True, has_touch=True)
+    page = ctx.new_page()
+    page.goto(BASE + '/')
+    box = page.get_by_role('dialog').bounding_box(timeout=10000)
+    ok('layout: the intro sheet reaches both edges of a wide phone', box['x'] == 0 and box['width'] == 440)
+    ctx.close()
+
+
 def t_text_wrapping(browser):
     """题干的空位不会拆成两行、后面的标点贴着它；释义里的词典记号（量词、繁简并列）不显示出来"""
     stem = '我觉得每天坚持写日记是提高写作水平的一种好方 ( ) 。'
