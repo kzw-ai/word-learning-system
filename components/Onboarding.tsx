@@ -115,7 +115,7 @@ export function Onboarding({ open, onClose }: { open: boolean; onClose: () => vo
         role="dialog"
         aria-modal="true"
         aria-labelledby="onboarding-title"
-        className="mt-auto sm:my-auto shrink-0 w-full max-w-[430px] desk:max-w-[480px] bg-ios-surface text-ios-label rounded-t-[22px] sm:rounded-[22px] px-6 desk:px-8 pt-4 desk:pt-6 pb-[calc(env(safe-area-inset-bottom)+1.5rem)] desk:pb-8"
+        className="mt-auto sm:my-auto shrink-0 w-full max-w-[480px] bg-ios-surface text-ios-label rounded-t-[22px] sm:rounded-[22px] px-6 desk:px-8 pt-4 desk:pt-6 pb-[calc(env(safe-area-inset-bottom)+1.5rem)] desk:pb-8"
       >
         <div className="flex items-center justify-between mb-5">
           <span className="text-[15px] font-semibold text-ios-secondary tabular-nums">

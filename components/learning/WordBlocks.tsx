@@ -26,7 +26,7 @@ export function WordHero({ word, audio }: { word: WordData; audio?: RefObject<HT
   return (
     <div className="bg-ios-surface rounded-[22px] desk:rounded-3xl px-5 py-8 short:py-5 desk:py-6 laptop:py-4 flex flex-col items-center gap-2 laptop:gap-1">
       <h2
-        className="font-hanzi text-ios-label leading-[1.2] whitespace-nowrap [--col:min(100vw,430px)] desk:[--col:640px] [--hero:80px] short:[--hero:68px] desk:[--hero:92px] laptop:[--hero:76px]"
+        className="font-hanzi text-ios-label leading-[1.2] whitespace-nowrap [--col:min(100vw,480px)] desk:[--col:640px] [--hero:80px] short:[--hero:68px] desk:[--hero:92px] laptop:[--hero:76px]"
         // 四字以上的词在手机上按屏幕宽度缩小，不折行
         style={{ fontSize: `min(var(--hero), calc((var(--col) - 5.5rem) / ${Math.max(1, Array.from(word.hanzi).length)}))` }}
         lang="zh-CN"
