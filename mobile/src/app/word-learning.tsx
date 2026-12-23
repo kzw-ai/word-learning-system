@@ -1,18 +1,15 @@
 import { useEffect } from 'react';
-import { StyleSheet, Text, View } from 'react-native';
+import { StyleSheet, Text, useWindowDimensions, View } from 'react-native';
 import LearningScreen from '@/components/LearningScreen';
 import AudioPlayer from '@/components/AudioPlayer';
-import PrimaryButton from '@/components/PrimaryButton';
-import SecondaryButton from '@/components/SecondaryButton';
-import NoWordNotice from '@/components/NoWordNotice';
+import { Senses, SenseRows } from '@/components/Senses';
 import SectionHeader from '@/components/SectionHeader';
 import { useWordData } from '@/hooks/useWordData';
 import { useLearningContext } from '@/context/LearningContext';
 import { useLearningSession, useStudyingMark } from '@/context/LearningSessionContext';
 import { hasNoPhrases, isSingleCharacter, useLearningNavigation } from '@/hooks/useLearningNavigation';
 import { useComprehensiveTracking } from '@/hooks/useTimeTracking';
-import { hanzi, ios, pinyinColor, spacing, textStyle } from '@/theme';
-import { definitionLine, definitionParts } from '@/lib/definition';
+import { hanzi, ios, MAX_SCALE, pinyinColor, spacing, textStyle } from '@/theme';
 import { toneMarks } from '@/lib/pinyinLine';
 import { isRealWordForm } from '@/lib/wordForm';
 
@@ -25,6 +22,8 @@ export default function WordLearning() {
   useStudyingMark(word && word.id === session.wordId ? word.id : null);
   // 没有搭配的词跳过搭配页（同网页）
   const noPhrases = hasNoPhrases(word);
+  // 小屏（iPhone SE）：词头收紧一档，下面的「Characters」露得出来，看得出还能往下滚
+  const compact = useWindowDimensions().height < 700;
   const { previous, next, goTo } = useLearningNavigation('word', { skipCharacter: singleChar, skipCollocation: noPhrases });
 
   const tracking = useComprehensiveTracking({
@@ -65,59 +64,6 @@ export default function WordLearning() {
     goTo(target.key);
   };
 
-  const body =
-    !hydrated || loading || (!session.wordId && !restored) ? (
-      <Text style={styles.muted}>Loading the word…</Text>
-    ) : !session.wordId ? (
-      // 学习位置恢复完还是空的：没有要学的词，回首页选词，而不是停在报错
-      <NoWordNotice />
-    ) : error || !word ? (
-      <View style={styles.errorBox}>
-        <Text style={styles.error}>Couldn’t load the word. Please try again later.</Text>
-        <SecondaryButton title="Try again" onPress={refresh} />
-      </View>
-    ) : (
-      <>
-        {/* 汉字是这一页的主角：黑色大字居中，拼音（深灰）和发音紧跟在下面 */}
-        <View style={styles.hero}>
-          <Text style={styles.heroHanzi} numberOfLines={1} adjustsFontSizeToFit minimumFontScale={0.5}>
-            {word.hanzi}
-          </Text>
-          <Text style={styles.heroPinyin}>{word.pinyin}</Text>
-          <AudioPlayer text={word.hanzi} audioUrl={word.audio || undefined} language="zh-CN" variant="circle" />
-        </View>
-
-        <View style={styles.section}>
-          <SectionHeader title="Meaning" icon="meaning" />
-          <View style={styles.group}>
-            <Definition text={word.definition} />
-          </View>
-        </View>
-
-        {!singleChar && word.characters.length > 0 && (
-          <View style={styles.section}>
-            <SectionHeader title="Characters" icon="characters" />
-            <View style={styles.groupList}>
-              {word.characters.map((c, i) => (
-                <View key={i} style={[styles.charRow, i > 0 && styles.charRowDivider]}>
-                  <View style={styles.charTile}>
-                    <Text style={styles.charHanzi}>{c.character}</Text>
-                  </View>
-                  <View style={styles.charInfo}>
-                    <Text style={styles.charPinyin}>{toneMarks(c.pinyin)}</Text>
-                    <Text style={styles.charDef}>{definitionLine(c.definition)}</Text>
-                  </View>
-                  <AudioPlayer text={c.character} audioUrl={c.audio || undefined} language="zh-CN" />
-                </View>
-              ))}
-            </View>
-          </View>
-        )}
-      </>
-    );
-
-  const footer = <PrimaryButton title="Continue" onPress={() => handleNavigate('next')} disabled={!word} />;
-
   return (
     <LearningScreen
       title="Word"
@@ -126,50 +72,75 @@ export default function WordLearning() {
       skipCharacter={singleChar}
       skipCollocation={noPhrases}
       reviewMode={Boolean(session.reviewMode)}
+      word={word}
       // 词语页下面就是大字词头，顶栏不再重复这个词
-      word={null}
+      wordInNav={false}
+      status={!hydrated || loading || (!session.wordId && !restored) ? 'loading' : !session.wordId ? 'empty' : error || !word ? 'error' : 'ready'}
+      loadingText="Loading the word…"
+      errorTitle="Couldn’t load the word"
+      onRetry={refresh}
       onPrevious={() => handleNavigate('previous')}
       onNext={() => handleNavigate('next')}
       onStepSelect={key => {
         tracking.trackEvent('step_progress', 'word', { key });
         goTo(key);
       }}
-      footer={footer}
     >
-      {body}
+      {word && (
+        <>
+          {/* 汉字是这一页的主角：黑色大字居中，拼音（深灰）和发音紧跟在下面 */}
+          <View style={[styles.hero, compact && styles.heroCompact]}>
+            <Text
+              style={[styles.heroHanzi, compact && styles.heroHanziCompact]}
+              numberOfLines={1}
+              adjustsFontSizeToFit
+              minimumFontScale={0.5}
+              maxFontSizeMultiplier={MAX_SCALE.hero}
+              accessibilityRole="header"
+              accessibilityLanguage="zh-CN"
+            >
+              {word.hanzi}
+            </Text>
+            <Text style={styles.heroPinyin}>{word.pinyin}</Text>
+            <AudioPlayer text={word.hanzi} audioUrl={word.audio || undefined} language="zh-CN" variant="circle" label="Play the word" />
+          </View>
+
+          <View style={styles.section}>
+            <SectionHeader title="Meaning" icon="meaning" />
+            <View style={styles.group}>
+              <SenseRows definition={word.definition} />
+            </View>
+          </View>
+
+          {!singleChar && word.characters.length > 0 && (
+            <View style={styles.section}>
+              <SectionHeader title="Characters" icon="characters" />
+              <View style={styles.groupList}>
+                {word.characters.map((c, i) => (
+                  <View key={i} style={styles.charRow}>
+                    <View style={styles.charTile}>
+                      <Text style={styles.charHanzi} maxFontSizeMultiplier={MAX_SCALE.hero} accessibilityLanguage="zh-CN">{c.character}</Text>
+                    </View>
+                    {/* 分隔线从字块右边开始 */}
+                    <View style={[styles.charBody, i > 0 && styles.charRowDivider]}>
+                      <View style={styles.charInfo}>
+                        <Text style={styles.charPinyin}>{toneMarks(c.pinyin)}</Text>
+                        <Senses definition={c.definition} style={styles.charDef} />
+                      </View>
+                      <AudioPlayer text={c.character} audioUrl={c.audio || undefined} language="zh-CN" label={`Play character ${i + 1}`} />
+                    </View>
+                  </View>
+                ))}
+              </View>
+            </View>
+          )}
+        </>
+      )}
     </LearningScreen>
   );
 }
 
-/**
- * 释义：素材里多个词性用「 | 」隔开（「n. science | adj. scientific」），拆成几段；
- * 每段开头的词性缩写（v.、n.、aux.，兼类的「v./adj./n.」）做成小标签，后面是释义正文。
- */
-function Definition({ text }: { text: string }) {
-  const parts = definitionParts(text);
-  return (
-    <View style={styles.defList}>
-      {parts.map((part, i) => {
-        const m = /^([a-z]{1,6}\.(?:\s*[/;]\s*[a-z]{1,6}\.)*)\s+([\s\S]+)$/.exec(part);
-        return (
-          <View key={i} style={styles.defRow}>
-            {m ? (
-              <View style={styles.posPill}>
-                <Text style={styles.posText}>{m[1]}</Text>
-              </View>
-            ) : null}
-            <Text style={styles.defText}>{m ? m[2] : part}</Text>
-          </View>
-        );
-      })}
-    </View>
-  );
-}
-
 const styles = StyleSheet.create({
-  muted: { ...textStyle.subheadline, color: ios.secondaryLabel, textAlign: 'center', marginTop: spacing['2xl'] },
-  error: { ...textStyle.subheadline, color: ios.red, textAlign: 'center' },
-  errorBox: { marginTop: spacing['2xl'], gap: spacing.lg },
   hero: {
     backgroundColor: ios.surface,
     borderRadius: 22,
@@ -178,29 +149,28 @@ const styles = StyleSheet.create({
     alignItems: 'center',
     gap: spacing.sm,
   },
+  heroCompact: { paddingVertical: spacing.xl, gap: spacing.xs },
   heroHanzi: { fontSize: 80, lineHeight: 96, color: ios.label, ...hanzi },
-  heroPinyin: { fontSize: 24, fontWeight: '500', color: pinyinColor, marginBottom: spacing.sm },
+  heroHanziCompact: { fontSize: 68, lineHeight: 80 },
+  heroPinyin: { fontSize: 24, fontWeight: '500', color: pinyinColor, marginBottom: spacing.sm, textAlign: 'center' },
   section: { gap: spacing.sm },
   group: { backgroundColor: ios.surface, borderRadius: 16, padding: spacing.lg },
   groupList: { backgroundColor: ios.surface, borderRadius: 16, paddingLeft: spacing.lg },
-  defList: { gap: spacing.lg },
-  defRow: { gap: spacing.sm, alignItems: 'flex-start' },
-  // 词性标签不能点，用灰色（主色只留给能点的东西）
-  posPill: { backgroundColor: ios.fill, borderRadius: 6, paddingHorizontal: 8, paddingVertical: 2 },
-  posText: { fontSize: 14, fontWeight: '600', color: ios.secondaryLabel },
-  defText: { ...textStyle.body, color: ios.label },
-  charRow: {
+  charRow: { flexDirection: 'row', alignItems: 'center', gap: spacing.md },
+  charBody: {
+    flex: 1,
+    alignSelf: 'stretch',
     flexDirection: 'row',
     alignItems: 'center',
     gap: spacing.md,
+    minHeight: 76,
     paddingVertical: spacing.md,
     paddingRight: spacing.md,
   },
-  // 分隔线从字块右边开始，不贯穿整行（iOS 列表的缩进分隔线）
   charRowDivider: { borderTopWidth: StyleSheet.hairlineWidth, borderTopColor: ios.separator },
   charTile: {
-    width: 52,
-    height: 52,
+    minWidth: 52,
+    minHeight: 52,
     borderRadius: 12,
     backgroundColor: ios.groupedBg,
     alignItems: 'center',

@@ -26,7 +26,7 @@ export type SignInNoticeKind =
   | 'sign-out-not-saved'
   | 'sign-out-and-progress';
 
-const SIGN_OUT_NOT_SAVED = 'This phone couldn’t remove your saved sign-in. '
+const SIGN_OUT_NOT_SAVED = 'This device couldn’t remove your saved sign-in. '
   + 'If the app opens signed in next time, sign out again from the Account page.';
 
 /** 各种提示的标题和正文（界面是英文的） */
@@ -38,25 +38,25 @@ export const SIGN_IN_NOTICE_COPY: Record<SignInNoticeKind, { title: string; mess
   },
   uncertain: {
     title: 'Sign-in not fully saved',
-    message: 'You’re signed in for now, but this phone couldn’t update its saved sign-in. '
+    message: 'You’re signed in for now, but this device couldn’t update its saved sign-in. '
       + 'The next time you open the app, it may still be signed in, possibly to an earlier account. '
       + 'If so, sign out from the Account page.',
   },
   'sign-in-not-loaded': {
     title: 'Your sign-in didn’t load',
-    message: 'This phone couldn’t load your saved sign-in, so you’re studying as a guest for now. '
+    message: 'This device couldn’t load your saved sign-in, so you’re studying as a guest for now. '
       + 'If you were signed in, close and reopen the app to try again. '
       + 'What you study as a guest won’t be added to your account.',
   },
   'data-not-loaded': {
     title: 'Your data didn’t load',
-    message: 'This phone couldn’t load your saved data, so you’re using a temporary guest profile for now. '
+    message: 'This device couldn’t load your saved data, so you’re using a temporary guest profile for now. '
       + 'What you study now may be lost when the app closes, and it won’t be added to your account. '
       + 'If you were signed in, close and reopen the app to try again.',
   },
   'progress-not-kept': {
     title: 'Your progress may not be kept',
-    message: 'This phone couldn’t save your data, so what you study now may be lost when the app closes. '
+    message: 'This device couldn’t save your data, so what you study now may be lost when the app closes. '
       + 'Close and reopen the app to try again.',
   },
   'sign-out-not-saved': {
@@ -65,7 +65,7 @@ export const SIGN_IN_NOTICE_COPY: Record<SignInNoticeKind, { title: string; mess
   },
   'sign-out-and-progress': {
     title: 'Sign-out not fully saved',
-    message: `${SIGN_OUT_NOT_SAVED} This phone also couldn’t save your data, so what you study now may be lost when the app closes.`,
+    message: `${SIGN_OUT_NOT_SAVED} This device also couldn’t save your data, so what you study now may be lost when the app closes.`,
   },
 };
 

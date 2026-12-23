@@ -1,18 +1,16 @@
 import { router } from 'expo-router';
 import { useEffect } from 'react';
-import { StyleSheet, Text, View } from 'react-native';
+import { StyleSheet, Text, useWindowDimensions, View } from 'react-native';
 import LearningScreen from '@/components/LearningScreen';
 import AudioPlayer from '@/components/AudioPlayer';
-import PrimaryButton from '@/components/PrimaryButton';
-import SecondaryButton from '@/components/SecondaryButton';
-import NoWordNotice from '@/components/NoWordNotice';
 import CollocationText, { cleanCollocation } from '@/components/CollocationText';
 import { useWordData } from '@/hooks/useWordData';
 import { useLearningContext } from '@/context/LearningContext';
 import { useFollowingAway, useLearningSession, useStudyingMark } from '@/context/LearningSessionContext';
 import { hasNoPhrases, isSingleCharacter, useLearningNavigation } from '@/hooks/useLearningNavigation';
 import { useComprehensiveTracking } from '@/hooks/useTimeTracking';
-import { ios, spacing, textStyle } from '@/theme';
+import { curly } from '@/lib/definition';
+import { FEW, ios, spacing, textStyle, tidyText } from '@/theme';
 import { isRealWordForm } from '@/lib/wordForm';
 
 export default function CollocationLearning() {
@@ -24,6 +22,8 @@ export default function CollocationLearning() {
   const noPhrases = Boolean(word && word.id === session.wordId && hasNoPhrases(word));
   // 词显示出来了、就是学习位置里的那个（没有搭配的要转去例句页，不算在这里学）：登记「正在学」
   useStudyingMark(word && word.id === session.wordId && !noPhrases ? word.id : null);
+  const compact = useWindowDimensions().height < 700;
+  const big = (word?.collocations.length ?? 0) <= FEW;
   const { previous, next, goTo } = useLearningNavigation('collocation', { skipCharacter: singleChar, skipCollocation: noPhrases });
 
   const tracking = useComprehensiveTracking({
@@ -64,36 +64,6 @@ export default function CollocationLearning() {
     goTo(target.key);
   };
 
-  const body =
-    !hydrated || loading || noPhrases || (!session.wordId && !restored) ? (
-      <Text style={styles.muted}>Loading phrases…</Text>
-    ) : !session.wordId ? (
-      // 学习位置恢复完还是空的：没有要学的词，回首页选词，而不是停在报错
-      <NoWordNotice />
-    ) : error || !word ? (
-      <View style={styles.errorBox}>
-        <Text style={styles.error}>Couldn’t load the word. Please try again later.</Text>
-        <SecondaryButton title="Try again" onPress={refresh} />
-      </View>
-    ) : (
-      <>
-        {/* 一组白底列表（同 iOS 分组列表），一条搭配一行，行间是缩进的细分隔线 */}
-        <View style={styles.group}>
-          {word.collocations.map((c, i) => (
-            <View key={i} style={[styles.row, i > 0 && styles.rowDivider]}>
-              <View style={styles.rowText}>
-                <CollocationText text={c.collocation} target={word.hanzi || word.pinyin} style={styles.collocation} />
-                <Text style={styles.translation}>{c.translation}</Text>
-              </View>
-              <AudioPlayer text={cleanCollocation(c.collocation)} audioUrl={c.audio || undefined} language="zh-CN" />
-            </View>
-          ))}
-        </View>
-      </>
-    );
-
-  const footer = <PrimaryButton title="Continue" onPress={() => handleNavigate('next')} disabled={!word} />;
-
   return (
     <LearningScreen
       title="Phrases"
@@ -102,28 +72,50 @@ export default function CollocationLearning() {
       skipCharacter={singleChar}
       skipCollocation={noPhrases}
       reviewMode={Boolean(session.reviewMode)}
-      word={word ? { hanzi: word.hanzi || session.word, pinyin: word.pinyin, audio: word.audio } : null}
+      word={word}
+      status={!hydrated || loading || noPhrases || (!session.wordId && !restored) ? 'loading' : !session.wordId ? 'empty' : error || !word ? 'error' : 'ready'}
+      loadingText="Loading phrases…"
+      errorTitle="Couldn’t load the phrases"
+      pendingWord={session.word}
+      onRetry={refresh}
       onPrevious={() => handleNavigate('previous')}
       onNext={() => handleNavigate('next')}
       onStepSelect={key => {
         tracking.trackEvent('step_progress', 'collocation', { key });
         goTo(key);
       }}
-      footer={footer}
     >
-      {body}
+      {/* 一组白底列表（同 iOS 分组列表），一条搭配一行，行间是缩进的细分隔线 */}
+      <View style={styles.group}>
+        {word?.collocations.map((c, i) => (
+          <View key={i} style={[styles.row, big && (compact ? styles.rowBigCompact : styles.rowBig), i > 0 && styles.rowDivider]}>
+            <View style={[styles.rowText, big && styles.rowTextBig]}>
+              <CollocationText
+                text={c.collocation}
+                target={word.hanzi || word.pinyin}
+                style={[styles.collocation, big && (compact ? styles.collocationBigCompact : styles.collocationBig)]}
+              />
+              {c.translation ? <Text style={[styles.translation, big && styles.translationBig]} {...tidyText}>{curly(c.translation)}</Text> : null}
+            </View>
+            <AudioPlayer text={cleanCollocation(c.collocation)} audioUrl={c.audio || undefined} language="zh-CN" label={`Play phrase ${i + 1}`} />
+          </View>
+        ))}
+      </View>
     </LearningScreen>
   );
 }
 
 const styles = StyleSheet.create({
-  muted: { ...textStyle.subheadline, color: ios.secondaryLabel, textAlign: 'center', marginTop: spacing['2xl'] },
-  error: { ...textStyle.subheadline, color: ios.red, textAlign: 'center' },
-  errorBox: { marginTop: spacing['2xl'], gap: spacing.lg },
   group: { backgroundColor: ios.surface, borderRadius: 16, paddingLeft: spacing.lg },
   row: { flexDirection: 'row', alignItems: 'center', gap: spacing.md, paddingVertical: spacing.md + 2, paddingRight: spacing.md },
   rowDivider: { borderTopWidth: StyleSheet.hairlineWidth, borderTopColor: ios.separator },
+  rowBig: { paddingVertical: spacing['2xl'] },
+  rowBigCompact: { paddingVertical: spacing.xl },
   rowText: { flex: 1, gap: 4 },
+  rowTextBig: { gap: spacing.sm },
   collocation: { fontSize: 20, fontWeight: '500', color: ios.label, lineHeight: 28 },
+  collocationBig: { fontSize: 28, lineHeight: 36 },
+  collocationBigCompact: { fontSize: 24, lineHeight: 32 },
   translation: { ...textStyle.subheadline, color: ios.secondaryLabel },
+  translationBig: { ...textStyle.body },
 });

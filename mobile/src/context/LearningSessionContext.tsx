@@ -1395,10 +1395,6 @@ export const reviewedToday = (session: LearningSessionState): number[] =>
 
 export { todayReviewKey };
 
-/** 学完一个词之后去哪：复习模式回到复习列表，否则去学习看板 */
-export const afterWordRoute = (session: LearningSessionState) =>
-  session.reviewMode ? '/today-review' : '/learning-dashboard';
-
 const NOOP = () => {};
 
 /**

@@ -1,5 +1,5 @@
 import { ActivityIndicator, Pressable, StyleSheet, Text, type StyleProp, type ViewStyle } from 'react-native';
-import { ios, textStyle } from '@/theme';
+import { ios, MAX_SCALE, textStyle } from '@/theme';
 import { useNoteUserActivity } from '@/context/LearningSessionContext';
 import { useCarriedTapGuard } from '@/hooks/useTapSettle';
 
@@ -38,13 +38,14 @@ export default function SecondaryButton({
       })}
       disabled={disabled || loading}
       accessibilityRole="button"
+      accessibilityLabel={title}
       accessibilityState={{ disabled: disabled || loading, busy: loading }}
       style={({ pressed }) => [styles.btn, onCard && styles.onCard, style, pressed && styles.pressed, disabled && styles.disabled]}
     >
       {loading ? (
         <ActivityIndicator color={ios.secondaryLabel} />
       ) : (
-        <Text style={[styles.text, destructive && styles.destructive]}>{title}</Text>
+        <Text style={[styles.text, destructive && styles.destructive]} maxFontSizeMultiplier={MAX_SCALE.button}>{title}</Text>
       )}
     </Pressable>
   );
@@ -58,10 +59,12 @@ const styles = StyleSheet.create({
     alignItems: 'center',
     justifyContent: 'center',
     paddingHorizontal: 24,
+    // 系统字号调大、文字折行时上下不贴边
+    paddingVertical: 12,
   },
   onCard: { backgroundColor: ios.groupedBg },
   pressed: { backgroundColor: ios.fill },
   disabled: { opacity: 0.4 },
-  text: { ...textStyle.headline, color: ios.label },
+  text: { ...textStyle.headline, color: ios.label, textAlign: 'center' },
   destructive: { color: ios.red },
 });

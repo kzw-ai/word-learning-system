@@ -1,26 +1,25 @@
 // 源文件：pages/today-review.tsx（网页版）。RN 版：跳转用 router.replace。
-import { router } from 'expo-router';
+import { router, useLocalSearchParams } from 'expo-router';
 import { useEffect, useRef, useState } from 'react';
-import { ActivityIndicator, Pressable, ScrollView, StyleSheet, Text, View } from 'react-native';
+import { Pressable, StyleSheet, Text, View } from 'react-native';
 import Icon from '@/components/Icon';
+import { LoadError, Loading } from '@/components/LoadState';
+import MessageCard from '@/components/MessageCard';
 import NavBar, { NavButton, NavNote } from '@/components/NavBar';
 import PrimaryButton from '@/components/PrimaryButton';
 import Screen from '@/components/Screen';
-import SecondaryButton from '@/components/SecondaryButton';
+import ScrollArea from '@/components/ScrollArea';
 import { authenticatedFetch } from '@/lib/authClient';
 import { useForegroundRefresh } from '@/hooks/useForegroundRefresh';
+import { moduleRouteMap } from '@/hooks/useLearningNavigation';
+import { partwayWord, resumePosition, type UnfinishedWord } from '@/lib/resume';
+import { formatReviewTime, laterToday } from '@/lib/reviewTime';
 import type { ReviewItem } from '@/lib/types';
 import { useLearningContext } from '@/context/LearningContext';
 import { reviewedToday, todayReviewKey, useLearningSession, useNotStudyingPage } from '@/context/LearningSessionContext';
-import { hanzi, ios, pinyinColor, spacing, textStyle, warm } from '@/theme';
+import { useCarriedTapGuard } from '@/hooks/useTapSettle';
+import { hanzi, ios, pinyinColor, spacing, textStyle, tidyText, warm } from '@/theme';
 import { addBackListener } from '@/lib/expiredPrompt';
-
-const REVIEW_TYPE_LABELS: Record<string, string> = {
-  definition: 'meaning',
-  collocation: 'phrases',
-  // 窄屏不折行，用连字符
-  fill_word: 'fill\u2011in',
-};
 
 const MODULE_ROUTES: Record<string, string> = {
   character: '/character-learning',
@@ -30,13 +29,14 @@ const MODULE_ROUTES: Record<string, string> = {
   exercise: '/exercise',
 };
 
-const MODULE_LABELS: Record<string, string> = {
-  character: 'Characters',
-  word: 'Word',
-  collocation: 'Phrases',
-  sentence: 'Sentences',
-  exercise: 'Practice',
-};
+/** 卡片第二行：练过几次、还要复习几次。次数是有作答的节数，刚学过一次也算 1，所以写 Practiced 不写 Reviewed */
+const reviewNote = ({ review_count: practiced = 0, reviews_remaining: remaining, missed_last_time: missed }: ReviewItem) => [
+  practiced > 0 ? `Practiced ${practiced} ${practiced === 1 ? 'time' : 'times'}` : null,
+  remaining === undefined ? null
+    // 次数都够了、上次却答错了，才又排回来的：不能写「Mastered」
+    : remaining <= 0 && missed ? 'Missed last time'
+    : remaining > 0 ? `${remaining}\u00a0more\u00a0planned` : 'Mastered, keeping it fresh',
+].filter(Boolean).join(' · ');
 
 export default function TodayReview() {
   const { userId } = useLearningContext();
@@ -44,8 +44,15 @@ export default function TodayReview() {
   // 不在学的页面：刚离开的学习页不用等交接时间，暂存的服务器位置马上按时间比较
   useNotStudyingPage();
   const [loading, setLoading] = useState(true);
-  const [error, setError] = useState<string | null>(null);
+  const [error, setError] = useState(false);
+  // 还没到期的词里最早的那个什么时候到（UTC 字符串）
+  const [nextReviewAt, setNextReviewAt] = useState<string | null>(null);
   const [dueReviews, setReviews] = useState<ReviewItem[]>([]);
+  // 学到一半的词：复习完了接着学它，不另开一个新词（见 lib/resume.ts）
+  const [currentWord, setCurrentWord] = useState<{ wordId: number; practiced: boolean } | null>(null);
+  const [unfinished, setUnfinished] = useState<UnfinishedWord | null>(null);
+  const positionRef = useRef(session.wordId ?? null);
+  positionRef.current = session.wordId ?? null;
   // 列表是哪个用户的：切换用户后，旧用户的（空）列表不能触发对新用户的清理
   const [loadedFor, setLoadedFor] = useState<string | null>(null);
   const currentUserRef = useRef(userId);
@@ -78,7 +85,7 @@ export default function TodayReview() {
       setRefreshing(quiet);
       if (!quiet) {
         setLoading(true);
-        setError(null);
+        setError(false);
         setLoadedFor(null);
         setReviews([]);
         loadedDayRef.current = null;
@@ -86,26 +93,30 @@ export default function TodayReview() {
       // 列表算哪天的按发请求这一刻：午夜前查、午夜后才回来的空列表是昨天的
       const requestedDay = todayReviewKey();
       // limit 取足：前端还要再滤掉今天复习过的词，后端只给前 N 个的话，排在后面的到期词会被挡住
-      const response = await authenticatedFetch(`/api/review/user/${requestUser}/due?limit=200`);
+      const at = positionRef.current;
+      const response = await authenticatedFetch(`/api/review/user/${requestUser}/due?limit=200${at ? `&current=${at}` : ''}`);
       const result = await response.json();
       if (!current()) return;
       if (response.ok && result.success) {
         refreshFailedRef.current = false;
         loadedDayRef.current = requestedDay;
-        setError(null);
+        setError(false);
         setReviews(result.data);
+        setNextReviewAt(result.nextReviewAt ?? null);
+        setCurrentWord(result.current ?? null);
+        setUnfinished(result.unfinished ?? null);
         setLoadedFor(requestUser);
       } else {
         refreshFailedRef.current = true;
         if (!quiet || shownCountRef.current === 0) {
           // 静默重取失败、显示的是空列表：不能接着说「复习完了」（可能是昨天的），报错让学习者重试
-          setError(result.error || 'The service is unavailable');
+          setError(true);
         }
       }
     } catch {
       if (current()) refreshFailedRef.current = true;
       if (current() && (!quiet || shownCountRef.current === 0)) {
-        setError('Couldn’t connect. Please try again later.');
+        setError(true);
       }
     } finally {
       if (current()) {
@@ -171,19 +182,42 @@ export default function TodayReview() {
     router.replace(route as any);
   };
 
+  const partway = partwayWord(session, currentWord, unfinished);
+  // 今天晚些时候还有要复习的：只说现在没有，不说今天的都做完了（首页、看板这时写的是「Next at 8:25 PM」）
+  const later = laterToday(nextReviewAt);
+  const guard = useCarriedTapGuard();
   const leaveReview = () => {
     updateSession({ reviewMode: null });
     router.replace('/');
   };
 
-  if (loading) {
+  // 首页的「Review 3 words」、小结的「Continue reviewing」带着 next=1 过来：取到列表就直接开始第一个，
+  // 不用每个词都在列表上再点一次。只在进来的这一次；没有到期的就停在这页
+  const wantsNext = useLocalSearchParams<{ next?: string }>().next === '1';
+  const autoStartRef = useRef(false);
+  const [autoStartOver, setAutoStartOver] = useState(false);
+  const listReady = !loading && loadedFor === userId && !error;
+  const starting = wantsNext && !autoStartOver && (!listReady || reviews.length > 0) && !error;
+  useEffect(() => {
+    if (!wantsNext || !listReady || !hydrated || autoStartRef.current) return;
+    if (reviews.length === 0) {
+      autoStartRef.current = true;
+      setAutoStartOver(true);
+      return;
+    }
+    // 列表刚取到就过了午夜：startReview 只是去重取，等新的一份回来再开始。先记成「已经开始过」的话，会一直停在加载中
+    autoStartRef.current = loadedDayRef.current === todayReviewKey();
+    startReview(reviews[0]);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [wantsNext, listReady, hydrated, reviews.length]);
+
+  if (loading || starting) {
     return (
       <Screen>
         {/* 弱网下可能要等很久：加载中也能回首页（iOS 关了边缘右滑返回） */}
         <NavBar title="Review" left={<NavButton label="Home" direction="back" onPress={leaveReview} />} />
-        <View style={styles.centerPane}>
-          <ActivityIndicator color={ios.secondaryLabel} />
-          <Text style={styles.muted}>Loading reviews…</Text>
+        <View style={styles.pane}>
+          <Loading>Loading your reviews…</Loading>
         </View>
       </Screen>
     );
@@ -197,97 +231,79 @@ export default function TodayReview() {
         right={reviews.length > 0 ? <NavNote accessibilityLabel={`${reviews.length} due`}>{reviews.length} due</NavNote> : null}
       />
 
-      <ScrollView style={styles.flex} contentContainerStyle={styles.content}>
-        {error && (
-          <View style={styles.errorBlock} accessibilityRole="alert">
-            <View style={styles.errorRow}>
-              <Icon name="warning" size={17} color={ios.red} />
-              <Text style={styles.errorText}>{error}</Text>
-            </View>
-            <SecondaryButton title="Reload" onPress={fetchDueReviews} />
-          </View>
+      <ScrollArea contentContainerStyle={styles.content}>
+        {error && reviews.length === 0 && (
+          <LoadError title="Couldn’t load your reviews" onRetry={() => void fetchDueReviews()} />
         )}
 
-        {/* 复习清空是成就：暖橙色图标 */}
-        {!error && reviews.length === 0 && (
-          <View style={styles.doneCard}>
-            <Icon name="done" size={44} color={warm.icon} />
-            <Text style={styles.doneTitle}>All reviews done</Text>
-            <Text style={styles.doneText}>You’ve completed all your reviews for today.</Text>
-          </View>
+        {/* 今天真复习过、都做完了才是成就：暖橙色图标。一个词都没复习过的人看到「复习完了」加徽章，说的不是事实 */}
+        {!error && reviews.length === 0 && (reviewed.length > 0 && later ? (
+          <MessageCard title="Done for now">{`Your next review is today at ${later}.`}</MessageCard>
+        ) : reviewed.length > 0 ? (
+          <MessageCard icon={<Icon name="done" size={44} color={warm.icon} />} title="Reviews done for today">
+            {nextReviewAt ? `Your next review is ${formatReviewTime(nextReviewAt)}.` : 'Come back tomorrow, or learn a new word now.'}
+          </MessageCard>
+        ) : (
+          <MessageCard title="Nothing to review yet">
+            {nextReviewAt
+              ? `Words you learn come back here. Your next review is ${formatReviewTime(nextReviewAt)}.`
+              : 'Words you learn come back here for review, just before you’d forget them.'}
+          </MessageCard>
+        ))}
+
+        {/* 列表已按「最该复习」排好，只说一句为什么这样排 */}
+        {reviews.length > 1 && (
+          <Text style={styles.hint} {...tidyText}>The words you’re most likely to forget come first.</Text>
         )}
 
-        {!error && reviews.length > 1 && (
-          <Text style={styles.hint}>Start at the top — these are the words you’re most likely to forget.</Text>
-        )}
-
-        {/* 每个到期的词一张卡，整张可点（右边「›」）：词和拼音、复习进度、掌握度 */}
+        {/* 每个到期的词一张卡，整张可点：词和拼音，练过几次、还剩几次。不写掌握度和逾期几天：看着泄气，也不影响要做什么 */}
         {reviews.map((review, index) => {
-          const remaining = review.reviews_remaining;
-          const types = (review.review_types ?? []).map(t => REVIEW_TYPE_LABELS[t] ?? t).join(', ');
+          const note = reviewNote(review);
+          const pinyin = review.pinyin && review.pinyin !== review.word ? review.pinyin : null;
           return (
             <Pressable
               key={`${review.word_id}-${index}`}
               style={({ pressed }) => [styles.card, pressed && styles.cardPressed]}
-              onPress={() => startReview(review)}
+              onPress={guard(() => startReview(review))}
               accessibilityRole="button"
-              accessibilityLabel={`Review ${review.word}`}
+              accessibilityLabel={[`Review ${review.word}`, pinyin, note].filter(Boolean).join(', ')}
             >
-              <View style={styles.cardTop}>
+              <View style={styles.flex}>
                 <View style={styles.wordBlock}>
                   <Text style={styles.wordText}>{review.word}</Text>
-                  {review.pinyin && review.pinyin !== review.word ? <Text style={styles.pinyin}>{review.pinyin}</Text> : null}
+                  {pinyin ? <Text style={styles.pinyin}>{pinyin}</Text> : null}
                 </View>
-                <Icon name="forward" size={16} color={ios.tertiaryLabel} />
+                <Text style={styles.meta}>{note}</Text>
               </View>
-
-              <Text style={styles.meta}>
-                Reviewed {review.review_count ?? 0} {(review.review_count ?? 0) === 1 ? 'time' : 'times'}
-                {review.days_overdue > 0
-                  ? ` · ${review.days_overdue} ${review.days_overdue === 1 ? 'day' : 'days'} overdue`
-                  : ''}
-              </Text>
-              {remaining !== undefined && (
-                <Text style={styles.meta}>
-                  {remaining > 0
-                    ? `${remaining} more ${remaining === 1 ? 'review' : 'reviews'}${types ? ` · ${types}` : ''}`
-                    : 'Mastered · keeping it fresh'}
-                </Text>
-              )}
-
-              {/* 掌握度：中性深色进度条（红绿只表示对错，不拿来分档） */}
-              <View style={styles.masteryRow} accessible accessibilityLabel={`Mastery ${(review.mastery_level * 100).toFixed(0)} percent`}>
-                <Text style={styles.masteryLabel}>Mastery</Text>
-                <View style={styles.masteryTrack}>
-                  <View style={[styles.masteryFill, { width: `${Math.min(100, review.mastery_level * 100)}%` }]} />
-                </View>
-                <Text style={styles.masteryValue}>{(review.mastery_level * 100).toFixed(0)}%</Text>
-              </View>
-
-              <Text style={styles.startsAt}>Starts at {MODULE_LABELS[review.recommended_module] ?? 'Word'}</Text>
+              <Icon name="forward" size={16} color={ios.tertiaryLabel} />
             </Pressable>
           );
         })}
-      </ScrollView>
+      </ScrollArea>
 
       <View style={styles.footer}>
         {reviews.length > 0 ? (
           <PrimaryButton
-            title={session.reviewMode ? `Continue review (${reviews.length} left)` : 'Start first review'}
+            title={session.reviewMode ? 'Continue reviewing' : 'Start reviewing'}
             onPress={() => reviews[0] && startReview(reviews[0])}
           />
         ) : !error ? (
           <PrimaryButton
-            title="Learn a new word"
+            title={partway ? `Continue ${partway.word}` : 'Learn a new word'}
             loading={refreshing}
-            disabled={refreshing}
             onPress={() => {
               if (loadedDayRef.current !== todayReviewKey()) {
                 // 跨了午夜：先重取（照常加载，清掉昨天的列表），取回来还是空的再点就去学新词
                 void fetchDueReviews();
                 return;
               }
-              router.replace('/word-learning-entrance');
+              if (partway) {
+                leavingRef.current = true;
+                updateSession(resumePosition(partway));
+                router.replace(moduleRouteMap[partway.module] as any);
+              } else {
+                router.replace('/word-learning-entrance');
+              }
             }}
           />
         ) : null}
@@ -298,34 +314,14 @@ export default function TodayReview() {
 
 const styles = StyleSheet.create({
   flex: { flex: 1 },
-  centerPane: { flex: 1, alignItems: 'center', justifyContent: 'center', gap: spacing.md },
-  muted: { ...textStyle.subheadline, color: ios.secondaryLabel },
-  content: { paddingHorizontal: spacing.xl, paddingTop: spacing.md, paddingBottom: spacing.xl, gap: spacing.md },
-  errorBlock: { gap: spacing.md },
-  errorRow: { flexDirection: 'row', alignItems: 'flex-start', gap: spacing.sm, paddingHorizontal: spacing.xs },
-  errorText: { ...textStyle.subheadline, color: ios.red, flex: 1 },
-  doneCard: {
-    backgroundColor: ios.surface,
-    borderRadius: 22,
-    padding: spacing['2xl'],
-    alignItems: 'center',
-    gap: spacing.sm,
-  },
-  doneTitle: { ...textStyle.title2, color: ios.label, marginTop: spacing.xs },
-  doneText: { ...textStyle.body, color: ios.secondaryLabel, textAlign: 'center' },
+  pane: { paddingHorizontal: spacing.xl, paddingTop: spacing.lg },
+  content: { paddingHorizontal: spacing.xl, paddingVertical: spacing.lg, gap: spacing.md },
   hint: { ...textStyle.subheadline, color: ios.secondaryLabel, paddingHorizontal: spacing.xs },
-  card: { backgroundColor: ios.surface, borderRadius: 16, padding: spacing.lg, gap: 4 },
+  card: { flexDirection: 'row', alignItems: 'center', gap: spacing.md, backgroundColor: ios.surface, borderRadius: 16, paddingHorizontal: spacing.lg, paddingVertical: spacing.md },
   cardPressed: { backgroundColor: ios.fill },
-  cardTop: { flexDirection: 'row', alignItems: 'center', gap: spacing.md, marginBottom: 2 },
-  wordBlock: { flex: 1, flexDirection: 'row', alignItems: 'baseline', flexWrap: 'wrap', columnGap: spacing.md },
+  wordBlock: { flexDirection: 'row', alignItems: 'baseline', flexWrap: 'wrap', columnGap: spacing.md },
   wordText: { fontSize: 26, color: ios.label, ...hanzi },
   pinyin: { fontSize: 17, fontWeight: '500', color: pinyinColor },
   meta: { ...textStyle.subheadline, color: ios.secondaryLabel },
-  masteryRow: { flexDirection: 'row', alignItems: 'center', gap: spacing.md, marginTop: spacing.sm },
-  masteryLabel: { ...textStyle.subheadline, color: ios.secondaryLabel },
-  masteryTrack: { flex: 1, height: 6, borderRadius: 999, backgroundColor: ios.fill, overflow: 'hidden' },
-  masteryFill: { height: 6, borderRadius: 999, backgroundColor: ios.label },
-  masteryValue: { ...textStyle.subheadline, fontWeight: '600', color: ios.label, fontVariant: ['tabular-nums'], minWidth: 40, textAlign: 'right' },
-  startsAt: { ...textStyle.subheadline, color: ios.secondaryLabel, marginTop: spacing.xs },
   footer: { paddingHorizontal: spacing.xl, paddingVertical: spacing.sm },
 });

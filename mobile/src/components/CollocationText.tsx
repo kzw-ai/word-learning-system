@@ -1,7 +1,8 @@
 // 源文件：components/CollocationText.tsx（网页版）
-import { Fragment, type ReactNode } from 'react';
-import { StyleSheet, Text, type TextStyle } from 'react-native';
+import { Fragment } from 'react';
+import { StyleSheet, Text, type StyleProp, type TextStyle } from 'react-native';
 import { ios } from '@/theme';
+import { glue, keepWords } from '@/lib/zhText';
 
 /** 原文里的括号注释：绝大多数是「（三级）」这类等级，个别是「（量词）」「（没有 二级）」。App 里都不显示 */
 const NOTE = /（[^）]*）/g;
@@ -13,38 +14,38 @@ export function cleanCollocation(text: string) {
   return text.replace(NOTE, '').replace(CJK_SPACE, '$1').trim();
 }
 
-/** 渲染一条搭配：目标词就地用淡灰底色标出 */
-export default function CollocationText({ text, target, style }: { text: string; target: string; style?: TextStyle }) {
+/** 目标词用淡灰底标出，像教材里划重点。不用颜色：蓝色留给能点的东西，绿和红只表示对错 */
+const Target = ({ children }: { children: string }) => <Text style={styles.target}>{glue(children)}</Text>;
+
+/** 一段中文，里面的目标词标出来；没有目标词就只显示原文。segmentedPinyin：例句的拼音素材，折行时不拆开词（见 zhText） */
+export function TextWithTarget({ text, target, segmentedPinyin, style }: {
+  text: string;
+  target?: string | null;
+  segmentedPinyin?: string | null;
+  style?: StyleProp<TextStyle>;
+}) {
+  const shown = keepWords(text, segmentedPinyin);
+  // 分词把目标词拆在别的词里、或没给分词时，按原文的字找；粘过的词里字与字之间有零宽字符
+  const mark = !target ? null : shown.includes(glue(target)) ? glue(target) : target;
+  const chunks = mark && shown.includes(mark) ? shown.split(mark) : [shown];
+  return (
+    <Text style={style} accessibilityLanguage="zh-CN" accessibilityLabel={text}>
+      {chunks.map((chunk, i) => (
+        <Fragment key={i}>
+          {i > 0 && target && <Target>{target}</Target>}
+          {chunk}
+        </Fragment>
+      ))}
+    </Text>
+  );
+}
+
+/** 渲染一条搭配。少数搭配的原文里不含目标词，补在末尾 */
+export default function CollocationText({ text, target, style }: { text: string; target: string; style?: StyleProp<TextStyle> }) {
   const clean = cleanCollocation(text);
-  const hasTarget = Boolean(target) && clean.includes(target);
-  const nodes: ReactNode[] = [];
-
-  const chunks = hasTarget ? clean.split(target) : [clean];
-  chunks.forEach((chunk, j) => {
-    if (j > 0) {
-      nodes.push(
-        <Text key={`target-${j}`} style={styles.target}>
-          {target}
-        </Text>
-      );
-    }
-    if (chunk) nodes.push(<Fragment key={`text-${j}`}>{chunk}</Fragment>);
-  });
-
-  // 少数搭配的原文里不含目标词，沿用网页版的做法补在末尾
-  if (!hasTarget && target) {
-    nodes.push(
-      <Text key="target-tail" style={styles.target}>
-        {target}
-      </Text>
-    );
-  }
-
-  return <Text style={style}>{nodes}</Text>;
+  return <TextWithTarget text={target && !clean.includes(target) ? clean + target : clean} target={target} style={style} />;
 }
 
 const styles = StyleSheet.create({
-  // 搭配用楷体，楷体只有一种粗细，目标词改用淡灰底色标出（像教材里划重点）；
-  // 不用颜色：靛蓝留给能点的东西，绿红只表示对错
   target: { color: ios.label, backgroundColor: ios.fill },
 });

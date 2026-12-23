@@ -2,11 +2,11 @@
 import { router, useFocusEffect } from 'expo-router';
 import { useCallback, useEffect, useState } from 'react';
 import { Alert, StyleSheet, Text, View } from 'react-native';
-import { FormError } from '@/components/Form';
+import ListRow, { ListCard } from '@/components/ListRow';
 import NavBar, { NavButton } from '@/components/NavBar';
+import NoticeLine from '@/components/NoticeLine';
 import Screen from '@/components/Screen';
-import SecondaryButton from '@/components/SecondaryButton';
-import SectionHeader from '@/components/SectionHeader';
+import ScrollArea from '@/components/ScrollArea';
 import { authenticatedFetch } from '@/lib/authClient';
 import { clearOutbox } from '@/lib/answerOutbox';
 import { getActiveAuthUserId, getAuthEpoch, getInMemoryUsername, snapshotSignIn } from '@/lib/authHeaders';
@@ -104,7 +104,11 @@ export default function Account() {
         if (stillSame()) {
           await clearAuth({ clearLocalUserId: userId });
           // 退回访客期间又登录了（深链接进了登录页）：不把登录页、登录后去的页面换回首页
-          if (isGuestId(getActiveAuthUserId())) router.replace('/');
+          if (isGuestId(getActiveAuthUserId())) {
+            router.replace('/');
+            // 首页看不出账号是删了还是只是退出了：说一声
+            Alert.alert('Account deleted', 'Your account and its learning records are gone. You can keep studying without an account.');
+          }
         } else {
           // 账号已经删了：它留在本机的学习位置照样清掉（新身份不动）
           await clearLocalSession(userId);
@@ -115,11 +119,11 @@ export default function Account() {
             ? 'Sign in first to delete your account.'
             : response.status === 409
               ? 'This device is signed in to a different account than shown. Sign out, sign in again, and try again.'
-              : (result.error || 'Could not delete the account.')
+              : (result.error || 'Couldn’t delete the account. Please try again.')
         );
       }
     } catch {
-      setDeleteError('Network error. Please try again later.');
+      setDeleteError('Couldn’t connect. Check your connection and try again.');
     } finally {
       setDeleting(false);
     }
@@ -129,7 +133,7 @@ export default function Account() {
   const confirmDelete = () => {
     setDeleteError(null);
     Alert.alert(
-      'Delete your account permanently?',
+      username ? `Delete the account ${username} permanently?` : 'Delete your account permanently?',
       'This deletes your account and all learning records. This cannot be undone.',
       [
         { text: 'Cancel', style: 'cancel' },
@@ -146,30 +150,48 @@ export default function Account() {
         left={<NavButton label="Home" direction="back" disabled={signingOut || deleting} onPress={() => router.replace('/')} />}
       />
 
-      <View style={styles.content}>
-        <View style={styles.section}>
-          <SectionHeader title="Signed in as" icon="person" />
-          <View style={styles.card}>
-            <Text style={styles.username}>{username || '—'}</Text>
-          </View>
+      <ScrollArea contentContainerStyle={styles.content}>
+        <View style={styles.card} accessible accessibilityLabel={`Signed in as ${username || 'your account'}`}>
+          <Text style={styles.label}>Signed in as</Text>
+          <Text style={styles.username}>{username || 'your account'}</Text>
         </View>
 
-        {deleteError && <FormError message={deleteError} />}
+        <ListCard>
+          <ListRow icon="privacy" label="Privacy policy" onPress={() => router.push('/privacy')} disabled={signingOut || deleting} />
+          <ListRow
+            icon="signOut"
+            label={signingOut ? 'Signing out…' : 'Sign out'}
+            chevron={false}
+            onPress={handleSignOut}
+            disabled={signingOut || deleting}
+            divider
+          />
+        </ListCard>
 
-        <View style={styles.actions}>
-          <SecondaryButton title="Privacy policy" onPress={() => router.push('/privacy')} disabled={signingOut || deleting} />
-          <SecondaryButton title="Sign out" onPress={handleSignOut} loading={signingOut} disabled={deleting} />
-          <SecondaryButton title="Delete my account" destructive onPress={confirmDelete} loading={deleting} disabled={signingOut} />
+        {/* 删除账号单独一组：和「退出」隔开，不会点错 */}
+        <View style={styles.group}>
+          <ListCard>
+            <ListRow
+              icon="remove"
+              label={deleting ? 'Deleting your account…' : 'Delete account'}
+              destructive
+              chevron={false}
+              onPress={confirmDelete}
+              disabled={signingOut || deleting}
+            />
+          </ListCard>
+          {deleteError && <NoticeLine style={styles.notice}>{deleteError}</NoticeLine>}
         </View>
-      </View>
+      </ScrollArea>
     </Screen>
   );
 }
 
 const styles = StyleSheet.create({
-  content: { paddingHorizontal: spacing.xl, paddingTop: spacing.md, gap: spacing.xl },
-  section: { gap: spacing.sm },
-  card: { backgroundColor: ios.surface, borderRadius: 16, paddingHorizontal: spacing.lg, paddingVertical: spacing.lg },
-  username: { ...textStyle.title3, color: ios.label },
-  actions: { gap: spacing.md },
+  content: { paddingHorizontal: spacing.xl, paddingVertical: spacing.lg, gap: spacing.xl },
+  card: { backgroundColor: ios.surface, borderRadius: 16, paddingHorizontal: spacing.lg, paddingVertical: spacing.lg, gap: 2 },
+  label: { ...textStyle.subheadline, color: ios.secondaryLabel },
+  username: { ...textStyle.headline, color: ios.label },
+  group: { gap: spacing.md },
+  notice: { paddingHorizontal: spacing.xs },
 });

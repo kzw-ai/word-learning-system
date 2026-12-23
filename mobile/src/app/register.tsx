@@ -1,13 +1,18 @@
 // 源文件：pages/register.tsx（网页版）。RN 版：跳转用 router.replace。
 import { router, useFocusEffect } from 'expo-router';
-import { useCallback, useEffect, useRef, useState } from 'react';
-import { KeyboardAvoidingView, Pressable, ScrollView, StyleSheet, Text, View } from 'react-native';
-import { FormError, FormField } from '@/components/Form';
+import { useCallback, useEffect, useRef, useState, type ComponentRef } from 'react';
+import { KeyboardAvoidingView, StyleSheet, Text, View, type TextInput } from 'react-native';
+import { FormField, FormLink } from '@/components/Form';
 import Icon from '@/components/Icon';
+import MessageCard from '@/components/MessageCard';
 import NavBar, { NavButton } from '@/components/NavBar';
+import NoticeLine from '@/components/NoticeLine';
 import PrimaryButton from '@/components/PrimaryButton';
 import Screen from '@/components/Screen';
+import ScrollArea from '@/components/ScrollArea';
+import { useSignIn } from '@/hooks/useSignIn';
 import { authenticatedFetch, isAuthSessionChanged } from '@/lib/authClient';
+import { getSignInCount } from '@/lib/authHeaders';
 import { isTemporaryGuestId, storedGuestId } from '@/lib/guestIdentity';
 import { LOCAL_STEP_TIMEOUT_MS } from '@/lib/storage';
 import { withTimeout } from '@/lib/withTimeout';
@@ -15,33 +20,46 @@ import { rotateGuestAfterSignUp, signUpIdentity } from '@/lib/signInPersistence'
 import { drainOutbox, flushOutboxLater, holdOutbox, moveOutbox } from '@/lib/answerOutbox';
 import { clearLocalSession } from '@/context/LearningSessionContext';
 import { useLearningContext } from '@/context/LearningContext';
-import { ios, spacing, textStyle, warm } from '@/theme';
+import { ios, spacing, textStyle, tidyText } from '@/theme';
 import { addBackListener } from '@/lib/expiredPrompt';
 
 const STILL_LOADING = 'We’re still loading your sign-in on this device. Try again in a moment.';
 // 注册请求发出前身份变了（另一个页面登录、退出了）：请求没发，账号没建
 const SIGN_IN_CHANGED = 'Your sign-in changed before we could create your account. Please try again.';
 
-// 提交英文值、显示本族语写法（同网页 <option value>）：以前提交的是显示文字，和网页注册的账号对不上
-const LANGUAGES = [
-  { value: 'English', label: 'English' },
-  { value: 'Spanish', label: 'Español' },
-  { value: 'French', label: 'Français' },
-  { value: 'German', label: 'Deutsch' },
-  { value: 'Japanese', label: '日本語' },
-  { value: 'Korean', label: '한국어' },
-];
+type Field = 'username' | 'email' | 'password' | 'confirmPassword';
+/** 服务器说的是哪一格：写到那一格下面，光标也移过去（同网页） */
+const fieldOf = (message: string): Field | null =>
+  /email/i.test(message) && !/^Usernames/.test(message) ? 'email' : /username/i.test(message) && !/password/i.test(message) ? 'username'
+    : /password/i.test(message) && !/username/i.test(message) ? 'password' : null;
 
 export default function Register() {
   const { setUserId } = useLearningContext();
+  const signIn = useSignIn();
   const [username, setUsername] = useState('');
   const [email, setEmail] = useState('');
   const [password, setPassword] = useState('');
   const [confirmPassword, setConfirmPassword] = useState('');
-  const [nativeLanguage, setNativeLanguage] = useState('English');
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  const [fieldErrors, setFieldErrors] = useState<Partial<Record<Field, string>>>({});
+  const inputs = {
+    username: useRef<ComponentRef<typeof TextInput>>(null),
+    email: useRef<ComponentRef<typeof TextInput>>(null),
+    password: useRef<ComponentRef<typeof TextInput>>(null),
+    confirmPassword: useRef<ComponentRef<typeof TextInput>>(null),
+  };
+  // 服务器说哪一格不对：输入框解开以后才聚焦得上（提交中是锁着的）
+  const [focusField, setFocusField] = useState<Field | null>(null);
+  useEffect(() => {
+    if (loading || !focusField) return;
+    inputs[focusField].current?.focus();
+    setFocusField(null);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [loading, focusField]);
   const [success, setSuccess] = useState(false);
+  // 注册完接着用同一个账号密码登录上了；没登上（或者访客记录没并进去）时请人自己去登录页
+  const [signedIn, setSignedIn] = useState(false);
   // 注册成功但访客进度没能并进新账号（留在本机的访客身份下）
   const [guestKept, setGuestKept] = useState(false);
   const submittingRef = useRef(false);
@@ -54,10 +72,19 @@ export default function Register() {
     };
   }, []);
 
+  /** 没注册就离开：先清空密码。带着填了一半的密码离开，系统会问要不要存密码，存下的是没用过的 */
+  const leaveTo = (path: '/' | '/login') => {
+    setPassword('');
+    setConfirmPassword('');
+    router.replace(path);
+  };
+
   useFocusEffect(
     useCallback(() => {
       const sub = addBackListener(() => {
         if (submittingRef.current) return true;
+        setPassword('');
+        setConfirmPassword('');
         router.replace('/');
         return true;
       });
@@ -68,21 +95,26 @@ export default function Register() {
   const handleSubmit = async () => {
     if (submittingRef.current) return;
     setError(null);
-    // 客户端验证
-    if (password !== confirmPassword) {
-      setError('The passwords don’t match');
-      return;
-    }
-    if (password.length < 6) {
-      setError('Use at least 6 characters for the password');
-      return;
-    }
-    if (!username.trim()) {
-      setError('Please enter a username');
+    // 一次把每一格的问题都标出来，光标移到第一处（顺序同表单，从上到下）
+    const name = username.trim();
+    const address = email.trim();
+    const problems: Record<Field, string | undefined> = {
+      username: !name ? 'Enter a username.' : name.includes('@') ? 'Usernames can’t contain @. Put your email in the email field.'
+        : name.length < 2 || name.length > 30 ? 'Use 2 to 30 characters.' : undefined,
+      email: address && !/^\S+@\S+\.\S+$/.test(address) ? 'Enter a full email address, or leave it empty.' : undefined,
+      password: password.length < 6 ? 'Use at least 6 characters.' : undefined,
+      confirmPassword: password !== confirmPassword ? 'The passwords don’t match.' : undefined,
+    };
+    setFieldErrors(problems);
+    const first = (Object.keys(problems) as Field[]).find(field => problems[field]);
+    if (first) {
+      inputs[first].current?.focus();
       return;
     }
     submittingRef.current = true;
     setLoading(true);
+    // 点 Sign up 这一刻登录过几次：注册回来时别的页面已经登录了别的账号，就不自动登录，不把人换走
+    const signInsAtSubmit = getSignInCount();
     let releaseOutbox: () => void = () => undefined;
     let pendingGuest: string | null = null;
     try {
@@ -131,7 +163,7 @@ export default function Register() {
           return;
         }
       }
-      await submitRegistration(submittedGuestId);
+      await submitRegistration(submittedGuestId, signInsAtSubmit);
     } finally {
       releaseOutbox();
       // 没传完就不注册了：交接结束后让补传接着在后台传（等注册那轮停下再开一轮，不受注册的时限），
@@ -142,7 +174,7 @@ export default function Register() {
     }
   };
 
-  const submitRegistration = async (submittedGuestId: string | null) => {
+  const submitRegistration = async (submittedGuestId: string | null, signInsAtSubmit: number) => {
     // 交接访客：传空作答期间可能换了身份（另一个页面登录了），发请求前再核对一次，带上这时的认证代次：
     // 请求头只有这个访客的 X-Guest-Id，后端据此把访客期间的学习记录并入新账号。读请求头前后身份变了就不发
     let expectedAuthEpoch: number | undefined;
@@ -161,7 +193,6 @@ export default function Register() {
           username: username.trim(),
           password,
           email: email.trim() || null,
-          native_language: nativeLanguage,
         }),
         // 不交接访客（登录着注册）：请求不带身份，服务器不把哪个访客并进新账号
         ...(submittedGuestId ? { expectedAuthEpoch } : { withoutIdentity: true }),
@@ -191,9 +222,24 @@ export default function Register() {
             publish: setUserId,
           });
         }
-        if (mountedRef.current) setSuccess(true);
+        if (!mountedRef.current) return;
+        // 直接登录，不用把刚填的再填一遍（自己的手机，保持登录默认开着，同登录页）。
+        // 访客记录没并进去的先说清楚：登录以后看不到它，会以为丢了
+        if (!mergeFailed && getSignInCount() === signInsAtSubmit) {
+          const outcome = await signIn({ username, password, keepSignedIn: true });
+          if (outcome.status === 'left') return;
+          setSignedIn(outcome.status === 'signed-in');
+        }
+        setSuccess(true);
       } else {
-        setError(result.error || 'Sign-up failed');
+        const message: string = result.error || 'Sign-up failed. Please try again.';
+        const field = fieldOf(message);
+        if (field) {
+          setFieldErrors({ [field]: /[.!?]$/.test(message) ? message : `${message}.` });
+          setFocusField(field);
+        } else {
+          setError(message);
+        }
       }
     } catch (error) {
       if (!mountedRef.current) return;
@@ -210,111 +256,109 @@ export default function Register() {
   if (success) {
     return (
       <Screen>
-        <NavBar title="Sign up" left={<NavButton label="Home" direction="back" disabled={loading} onPress={() => router.replace('/')} />} />
+        <NavBar title="Sign up" />
         <View style={[styles.flex, styles.content]}>
-          <View style={styles.successCard}>
-            {/* 注册成功是成就：暖橙色图标（不用 emoji） */}
-            <Icon name="done" size={44} color={warm.icon} />
-            <Text style={styles.successTitle}>You’re signed up!</Text>
-            <Text style={styles.successText}>
-              {guestKept
-                ? 'Your account is ready, but your progress so far couldn’t be moved into it. It’s still on this phone under your guest profile: sign in to use your new account, and sign out any time to get back to it.'
-                : 'Your account is ready. Sign in to continue.'}
-            </Text>
-          </View>
+          {/* 办成了一件事：绿勾。橙色徽章只留给学习上的成就 */}
+          <MessageCard icon={<Icon name="correct" size={40} color={ios.green} />} title="You’re signed up!">
+            {guestKept
+              ? 'Your account is ready, but your progress so far couldn’t be moved into it. It’s still on this device under your guest profile: sign in to use your new account, and sign out any time to get back to it.'
+              : signedIn ? 'You’re signed in, and your progress is saved to your account.' : 'Your account is ready. Sign in to start using it.'}
+          </MessageCard>
         </View>
         <View style={styles.footer}>
-          <PrimaryButton title="Sign in now" onPress={() => router.replace('/login')} />
+          {signedIn
+            ? <PrimaryButton title="Continue" onPress={() => router.replace('/')} />
+            : <PrimaryButton title="Sign in" onPress={() => router.replace('/login')} />}
         </View>
       </Screen>
     );
   }
 
+  const change = (field: Field, set: (text: string) => void) => (text: string) => {
+    set(text);
+    setFieldErrors(f => ({ ...f, [field]: undefined }));
+  };
+
   return (
     <Screen>
-      <NavBar title="Sign up" left={<NavButton label="Home" direction="back" disabled={loading} onPress={() => router.replace('/')} />} />
+      <NavBar title="Sign up" left={<NavButton label="Home" direction="back" disabled={loading} onPress={() => leaveTo('/')} />} />
 
       <KeyboardAvoidingView style={styles.flex} behavior="padding">
-        <ScrollView style={styles.flex} contentContainerStyle={styles.content} keyboardShouldPersistTaps="handled">
-          <Text style={styles.subtitle}>Create an account to keep your progress on any device.</Text>
+        <ScrollArea contentContainerStyle={styles.content} keyboardShouldPersistTaps="handled">
+          <Text style={styles.subtitle} {...tidyText}>Create an account to keep your progress on any device.</Text>
 
           <View style={styles.fields}>
             <FormField
+              ref={inputs.username}
               label="Username"
               value={username}
-              onChangeText={setUsername}
-              placeholder="Username"
+              onChangeText={change('username', setUsername)}
+              error={fieldErrors.username}
               editable={!loading}
               textContentType="username"
-              autoComplete="username"
+              autoComplete="username-new"
+              returnKeyType="next"
+              submitBehavior="submit"
+              onSubmitEditing={() => inputs.email.current?.focus()}
             />
             <FormField
+              ref={inputs.email}
               label="Email (optional)"
+              hint="You can sign in with it"
               value={email}
-              onChangeText={setEmail}
-              placeholder="Email"
+              onChangeText={change('email', setEmail)}
+              error={fieldErrors.email}
               editable={!loading}
               keyboardType="email-address"
               textContentType="emailAddress"
               autoComplete="email"
+              returnKeyType="next"
+              submitBehavior="submit"
+              onSubmitEditing={() => inputs.password.current?.focus()}
             />
             <FormField
+              ref={inputs.password}
               label="Password"
               hint="At least 6 characters"
               password
               value={password}
-              onChangeText={setPassword}
-              placeholder="Password"
+              onChangeText={change('password', setPassword)}
+              error={fieldErrors.password}
               editable={!loading}
               textContentType="newPassword"
               autoComplete="new-password"
+              returnKeyType="next"
+              submitBehavior="submit"
+              onSubmitEditing={() => inputs.confirmPassword.current?.focus()}
             />
             <FormField
+              ref={inputs.confirmPassword}
               label="Confirm password"
               password
               value={confirmPassword}
-              onChangeText={setConfirmPassword}
-              placeholder="Type the password again"
+              onChangeText={change('confirmPassword', setConfirmPassword)}
+              error={fieldErrors.confirmPassword}
               editable={!loading}
               textContentType="newPassword"
               autoComplete="new-password"
+              returnKeyType="go"
+              onSubmitEditing={handleSubmit}
             />
-
-            <View style={styles.langField}>
-              <Text style={styles.label}>Native language</Text>
-              {/* 选中样式同练习选项：靛蓝细框加浅靛蓝底 */}
-              <View style={styles.langWrap} accessibilityRole="radiogroup">
-                {LANGUAGES.map(lang => {
-                  const active = nativeLanguage === lang.value;
-                  return (
-                    <Pressable
-                      key={lang.value}
-                      style={[styles.langChip, active && styles.langChipActive]}
-                      disabled={loading}
-                      onPress={() => setNativeLanguage(lang.value)}
-                      accessibilityRole="radio"
-                      accessibilityState={{ selected: active }}
-                    >
-                      <Text style={[styles.langText, active && styles.langTextActive]}>{lang.label}</Text>
-                    </Pressable>
-                  );
-                })}
-              </View>
-            </View>
+            {/* 现在没有找回密码：填的时候就说，不等忘了才知道 */}
+            <Text style={styles.note} {...tidyText}>Keep your password safe. It can’t be reset yet.</Text>
           </View>
 
           {/* 报错写在按钮正上方：表单长，写在最上面的话点完按钮看不到 */}
           <View style={styles.submit}>
-            {error && <FormError message={error} />}
+            {error && <NoticeLine>{error}</NoticeLine>}
             <PrimaryButton title="Sign up" onPress={handleSubmit} loading={loading} />
           </View>
 
-          <Pressable style={styles.linkBtn} disabled={loading} onPress={() => router.replace('/login')} accessibilityRole="link">
-            <Text style={styles.linkText}>
-              Already have an account? <Text style={styles.linkStrong}>Sign in</Text>
-            </Text>
-          </Pressable>
-        </ScrollView>
+          <View>
+            <FormLink action="Sign in" disabled={loading} onPress={() => leaveTo('/login')}>Already have an account?</FormLink>
+            <FormLink action="Privacy policy" disabled={loading} onPress={() => router.push('/privacy')} />
+          </View>
+        </ScrollArea>
       </KeyboardAvoidingView>
     </Screen>
   );
@@ -322,31 +366,10 @@ export default function Register() {
 
 const styles = StyleSheet.create({
   flex: { flex: 1 },
-  content: { paddingHorizontal: spacing.xl, paddingTop: spacing.md, paddingBottom: spacing.xl, gap: spacing.xl },
+  content: { paddingHorizontal: spacing.xl, paddingVertical: spacing.lg, gap: spacing.xl },
   subtitle: { ...textStyle.body, color: ios.secondaryLabel },
   fields: { gap: spacing.lg },
+  note: { ...textStyle.subheadline, color: ios.secondaryLabel, paddingHorizontal: spacing.xs, marginTop: -4 },
   submit: { gap: spacing.md },
-  label: { ...textStyle.subheadline, fontWeight: '600', color: ios.secondaryLabel, paddingHorizontal: spacing.xs },
-  langField: { gap: 6 },
-  langWrap: { flexDirection: 'row', flexWrap: 'wrap', gap: spacing.sm },
-  langChip: {
-    minHeight: 40,
-    paddingHorizontal: spacing.lg,
-    borderRadius: 20,
-    borderWidth: 2,
-    borderColor: 'transparent',
-    backgroundColor: ios.surface,
-    alignItems: 'center',
-    justifyContent: 'center',
-  },
-  langChipActive: { borderColor: ios.tint, backgroundColor: ios.tintBg },
-  langText: { fontSize: 15, fontWeight: '500', color: ios.label },
-  langTextActive: { fontWeight: '600' },
-  linkBtn: { minHeight: 44, alignItems: 'center', justifyContent: 'center' },
-  linkText: { ...textStyle.subheadline, color: ios.secondaryLabel },
-  linkStrong: { fontWeight: '600', color: ios.tint },
-  successCard: { backgroundColor: ios.surface, borderRadius: 22, padding: spacing['2xl'], alignItems: 'center', gap: spacing.sm },
-  successTitle: { ...textStyle.title2, color: ios.label, marginTop: spacing.xs },
-  successText: { ...textStyle.body, color: ios.secondaryLabel, textAlign: 'center' },
   footer: { paddingHorizontal: spacing.xl, paddingVertical: spacing.sm },
 });

@@ -1,23 +1,27 @@
 // 源文件：pages/learning-dashboard.tsx（网页版）。RN 版：跳转用 router.replace。
 import { router } from 'expo-router';
 import { useEffect, useRef, useState } from 'react';
-import { ActivityIndicator, Pressable, ScrollView, StyleSheet, Text, View } from 'react-native';
-import { announce } from '@/lib/announce';
+import { StyleSheet, Text, View } from 'react-native';
 import Icon from '@/components/Icon';
+import ListRow, { ListCard } from '@/components/ListRow';
+import { LoadError } from '@/components/LoadState';
+import MessageCard from '@/components/MessageCard';
 import NavBar, { NavButton } from '@/components/NavBar';
 import PrimaryButton from '@/components/PrimaryButton';
-import SecondaryButton from '@/components/SecondaryButton';
 import Screen from '@/components/Screen';
+import ScrollArea from '@/components/ScrollArea';
 import SectionHeader from '@/components/SectionHeader';
+import WordTile from '@/components/WordTile';
 import { authenticatedFetch, sendRecommendationFeedback } from '@/lib/authClient';
 import { useForegroundRefresh } from '@/hooks/useForegroundRefresh';
-import { useCarriedTapGuard } from '@/hooks/useTapSettle';
+import { moduleRouteMap } from '@/hooks/useLearningNavigation';
+import { atPosition, atStudyStep, partwayWord, resumePosition, type UnfinishedWord } from '@/lib/resume';
 import type { DashboardData, Recommendation } from '@/lib/types';
-import { formatReviewTime } from '@/lib/reviewTime';
+import { formatReviewTime, laterToday } from '@/lib/reviewTime';
 import { todayReviewKey } from '@/lib/reviewDay';
 import { useLearningContext } from '@/context/LearningContext';
 import { reviewedToday, useLearningSession, useNotStudyingPage } from '@/context/LearningSessionContext';
-import { hanzi, ios, spacing, textStyle, warm } from '@/theme';
+import { ios, spacing, textStyle, tidyText, warm } from '@/theme';
 import { addBackListener } from '@/lib/expiredPrompt';
 
 const MODULE_ROUTES: Record<string, string> = {
@@ -31,19 +35,22 @@ const MODULE_ROUTES: Record<string, string> = {
   new_learning: '/word-learning',
 };
 
-const MODULE_LABELS: Record<string, string> = {
-  character: 'Characters',
-  word: 'Word',
-  collocation: 'Phrases',
-  sentence: 'Sentences',
-  exercise: 'Practice',
-  urgent_review: 'Urgent review',
-  scheduled_review: 'Scheduled review',
-  new_learning: 'New word',
+/** 这个词从哪一步开始、大约多久（同网页） */
+const planLine = (module: string | null, minutes: number) => {
+  const time = `About\u00a0${minutes}\u00a0min`;
+  const start: Record<string, string> = {
+    entrance: ', starting with a\u00a0self\u2011check',
+    character: ', starting with characters',
+    word: ', starting with the\u00a0word\u00a0itself',
+    collocation: ', starting with phrases',
+    sentence: ', starting with sentences',
+    exercise: ' for\u00a0this\u00a0word',
+  };
+  return `${time}${start[module ?? ''] ?? ''}`;
 };
 
 const TYPE_LABELS: Record<string, string> = {
-  urgent_review: 'Urgent review',
+  urgent_review: 'Review this first',
   scheduled_review: 'Review due',
   new_learning: 'New word',
   simple_recommendation: 'New word',
@@ -51,13 +58,36 @@ const TYPE_LABELS: Record<string, string> = {
   system_default: 'Suggested',
 };
 
+/** 总进度的一行：名字、数字、深色进度条（颜色只表示对错和成就）。有一点进度就至少露出一小段：600 个词学了 1 个，按比例不到 1px，看着像没学过 */
+function ProgressRow({ label, value, total, ratio }: { label: string; value: string | undefined; total?: string; ratio: number }) {
+  return (
+    <View style={styles.progressBlock} accessible accessibilityLabel={value === undefined ? label : `${label}: ${value}${total ? ` of ${total}` : ''}`}>
+      <View style={styles.progressRow}>
+        <Text style={styles.progressLabel}>{label}</Text>
+        {value === undefined ? <Blank width={56} height={20} /> : (
+          <Text style={styles.progressValue}>
+            {value}
+            {total ? <Text style={styles.progressTotal}> of {total}</Text> : null}
+          </Text>
+        )}
+      </View>
+      <View style={styles.progressTrack}>
+        <View style={[styles.progressFill, { width: `${Math.min(100, ratio * 100)}%`, minWidth: ratio > 0 ? 6 : 0 }]} />
+      </View>
+    </View>
+  );
+}
+
+/** 数字还没取到时占着同样大小的位置：下面的行不会等数字到了再往下跳，正要点就跑掉 */
+const Blank = ({ width, height }: { width: number; height: number }) => <View style={[styles.blank, { width, height }]} />;
+
 export default function LearningDashboard() {
   const { userId } = useLearningContext();
   const { session, updateSession } = useLearningSession();
   // 不在学的页面：刚离开的学习页不用等交接时间，暂存的服务器位置马上按时间比较
   useNotStudyingPage();
   const [loading, setLoading] = useState(true);
-  const [error, setError] = useState<string | null>(null);
+  const [error, setError] = useState(false);
   const [dashboardData, setDashboardData] = useState<DashboardData | null>(null);
   // 统计没取到（屏幕上也没有上次的）：说一声，能重试
   const [statsFailed, setStatsFailed] = useState(false);
@@ -133,25 +163,25 @@ export default function LearningDashboard() {
         recommendationDayRef.current = null;
         setRecommendation(null);
         setLoading(true);
-        setError(null);
+        setError(false);
       }
       const response = await authenticatedFetch(`/api/adaptive/recommendation/${requestUser}`);
       const result = await response.json();
       if (!current()) return;
       if (response.ok && result.success) {
         recommendationFailedRef.current = false;
-        setError(null);
+        setError(false);
         recommendationForRef.current = requestUser;
         recommendationDayRef.current = requestedDay;
         setRecommendation(result.data);
       } else {
         recommendationFailedRef.current = true;
-        if (!quiet) setError(result.error || 'The service is unavailable');
+        if (!quiet) setError(true);
       }
     } catch {
       if (current()) recommendationFailedRef.current = true;
       if (current() && !quiet) {
-        setError('Couldn’t connect. Please try again later.');
+        setError(true);
       }
     } finally {
       if (current()) {
@@ -176,7 +206,7 @@ export default function LearningDashboard() {
     dashboardFailedRef.current = false;
     recommendationFailedRef.current = false;
     setRecommendation(null);
-    setError(null);
+    setError(false);
     fetchDashboardData(userId);
     fetchRecommendation(userId);
   }, [userId]);
@@ -208,11 +238,28 @@ export default function LearningDashboard() {
     return () => sub.remove();
   }, []);
 
+  // 学到一半的词（同首页的「Continue」）：学习位置停在它上面的以学习位置为准，否则用服务器从学习记录里推出来的。
+  // 推荐的新词就停在这台设备的学习位置上、服务器还没收到学习记录的，也算
+  const unfinished = recommendation?.unfinished ?? null;
+  const hereNow = atStudyStep(session)
+    && (unfinished?.wordId === session.wordId || (recommendation?.type === 'new_learning' && recommendation.word_id === session.wordId));
+  const unfinishedWord = partwayWord(session, session.wordId ? { wordId: session.wordId, practiced: !hereNow } : null, unfinished);
+  // 推荐的就是它（该学新词了，或者它练到一半已经到期）：主卡写接着学，不从自评重来
+  const partway = unfinishedWord !== null && unfinishedWord.wordId === recommendation?.word_id;
+  const continueWord = (word: UnfinishedWord) => {
+    if (!atPosition(session, word)) updateSession(resumePosition(word));
+    router.replace(moduleRouteMap[word.module] as any);
+  };
+
   const startRecommendedLearning = () => {
     if (!recommendation?.word_id) return;
     if (!recommendationIsCurrent()) {
       // 推荐是昨天取的（停在看板跨过了午夜）：不开始旧的，重新取今天的统计和推荐
       reloadAll();
+      return;
+    }
+    if (partway && unfinishedWord) {
+      continueWord(unfinishedWord);
       return;
     }
     // 新词先做 VKS 自评，入口页沿用这条推荐的词
@@ -252,8 +299,7 @@ export default function LearningDashboard() {
   const levelWords = levelProgress?.words ?? overall?.totalWords ?? 0;
   const levelStudied = levelProgress?.studied ?? overall?.studiedWords ?? 0;
 
-  const learnedRatio = levelWords ? levelStudied / levelWords : 0;
-  const mastery = dashboardData?.overallProgress.averageMastery ?? 0;
+  const mastery = overall?.averageMastery ?? 0;
   // 今天复习过的词今天不再出现，服务器可能还把它排在现在（刚答错的）：不算到期，和首页、今日复习一致。旧接口只给总数
   const reviewed = reviewedToday(session);
   const dueWordIds = dashboardData?.dueWordIds;
@@ -262,108 +308,96 @@ export default function LearningDashboard() {
   // 到期的都是今天复习过的：下一次见到是明天（同自评页）。一个到期的都没有时，是取数以后才到期的，照写现在
   const nextReview = nextReviewTime === 'now' && dueWordIds?.length && due === 0 ? 'tomorrow' : nextReviewTime;
 
-  // 没取到时念出来；重试又没取到，再念一遍
   const statsNotice = statsFailed && !dashboardData && !error && !loading;
-  useEffect(() => {
-    if (error) announce(error);
-  }, [error]);
-  useEffect(() => {
-    if (statsNotice && !statsLoading) announce('Couldn’t load your progress.');
-  }, [statsNotice, statsLoading]);
-
-  // 列表的行不是主次按钮：连点的第二下会落到下一页的按钮上，也要记
-  const guard = useCarriedTapGuard();
+  const today = dashboardData?.todayStats;
+  const isNewWord = Boolean(recommendation?.word_id) && !['urgent_review', 'scheduled_review'].includes(recommendation?.type ?? '');
+  // 一题都没做过时没有正确率可说：写「–」，不写 0%（像是全答错了）
+  const todayStats = [
+    { value: today && String(today.wordsReviewed), label: today?.wordsReviewed === 1 ? 'Word studied' : 'Words studied' },
+    { value: today && String(today.exercisesCompleted), label: today?.exercisesCompleted === 1 ? 'Exercise' : 'Exercises' },
+    // 做过题、但还不到一分钟：不写 0
+    { value: today && (today.studyTimeMinutes === 0 && today.exercisesCompleted > 0 ? '<1' : String(today.studyTimeMinutes)), label: today?.studyTimeMinutes === 1 ? 'Minute' : 'Minutes' },
+    { value: today && (today.exercisesCompleted > 0 ? `${(today.averageAccuracy * 100).toFixed(0)}%` : '–'), label: 'Right first try' },
+  ];
+  const later = laterToday(dashboardData?.nextReviewAt);
+  const reviewDetail = !dashboardData ? undefined
+    : due > 0 ? `${due > 99 ? '99+' : due} due`
+      : later ? `Next at ${later}`
+        : reviewed.length > 0 ? 'All done' : 'None due';
 
   return (
     <Screen>
-      <NavBar title="Dashboard" left={<NavButton label="Home" direction="back" onPress={() => router.replace('/')} />} />
+      <NavBar title="Progress" left={<NavButton label="Home" direction="back" onPress={() => router.replace('/')} />} />
 
-      <ScrollView style={styles.flex} contentContainerStyle={styles.content}>
-        {loading && !recommendation && (
-          <View style={[styles.card, styles.centerCard]}>
-            <ActivityIndicator color={ios.secondaryLabel} />
-            <Text style={styles.muted}>Loading your progress…</Text>
-          </View>
-        )}
+      <ScrollArea contentContainerStyle={styles.content}>
+        {/* 统计取到了、只有推荐没取到：下面的进度好好的，不能说进度没取到 */}
+        {error && !recommendation && <LoadError title={statsFailed ? 'Couldn’t load your progress' : 'Couldn’t load your next word'} onRetry={reloadAll} />}
 
-        {error && !recommendation && (
-          <View style={styles.card} accessibilityRole="alert">
-            <View style={styles.errorRow}>
-              <Icon name="warning" size={17} color={ios.red} />
-              <Text style={styles.errorText}>{error}</Text>
-            </View>
-            <SecondaryButton title="Reload" onCard onPress={reloadAll} />
-          </View>
-        )}
-
-        {/* 暂时没有任务：学完是成就，暖橙色图标 */}
+        {/* 暂时没有任务：不显示开始按钮。学完是成就，暖橙色图标 */}
         {recommendation && !recommendation.word_id && (nextReview === 'now' ? (
           // 新词学完了，但有词已经到期：不能说「全部完成」（同自评页）
-          <View style={[styles.card, styles.centerCard]}>
-            <Text style={styles.caughtUpTitle}>No new words left</Text>
-            <Text style={styles.caughtUpText}>Check today’s review for words that are due.</Text>
-          </View>
+          <MessageCard title="No new words left">Check today’s review for words that are due.</MessageCard>
         ) : (
-          <View style={[styles.card, styles.centerCard]}>
-            <Icon name="done" size={40} color={warm.icon} />
-            <Text style={styles.caughtUpTitle}>You’re all caught up</Text>
-            <Text style={styles.caughtUpText}>
-              {nextReview ? `Your next review is ${nextReview}.` : 'There are no new words to learn right now.'}
-            </Text>
-          </View>
+          <MessageCard icon={<Icon name="done" size={44} color={warm.icon} />} title="You’re all caught up">
+            {nextReview ? `Your next review is ${nextReview}.` : 'There are no new words to learn right now.'}
+          </MessageCard>
         ))}
 
-        {/* 推荐的下一个词：词放在浅灰字格里（同单词页的字块），这一屏唯一的主按钮 */}
-        {recommendation?.word_id && (
+        {/* 推荐的下一个词：学什么、为什么、从哪开始要多久，和这一屏唯一的主按钮。还没取到时占着同样大的位置 */}
+        {(recommendation?.word_id || (loading && !recommendation)) && (
           <View style={styles.section}>
             <SectionHeader title="Up next" icon="learn" />
             <View style={styles.card}>
               <View style={styles.recommendTop}>
-                <View style={styles.tile}>
-                  <Text style={styles.tileText} numberOfLines={1} adjustsFontSizeToFit minimumFontScale={0.5}>
-                    {recommendation.word}
-                  </Text>
-                </View>
+                <WordTile word={recommendation?.word ?? ''} />
                 <View style={styles.recommendInfo}>
-                  <Text style={styles.recommendType}>{TYPE_LABELS[recommendation.type] ?? recommendation.type}</Text>
-                  {recommendation.reason ? <Text style={styles.reason}>{recommendation.reason}</Text> : null}
-                  <Text style={styles.meta}>
-                    {recommendation.type === 'new_learning'
-                      ? 'Starts with a self\u2011check'
-                      : `Starts at ${MODULE_LABELS[recommendation.recommended_module || recommendation.type] ?? 'Word'}`}
-                    {`, about\u00a0${Math.max(1, Math.floor(recommendation.estimated_time / 60))}\u00a0min`}
-                  </Text>
+                  {recommendation ? (
+                    <>
+                      <Text style={styles.recommendType}>{partway ? 'Partway through' : TYPE_LABELS[recommendation.type] ?? recommendation.type}</Text>
+                      {!partway && recommendation.reason ? <Text style={styles.reason} {...tidyText}>{recommendation.reason}</Text> : null}
+                      {/* 新词先做 VKS 自评，从哪一步学由自评决定 */}
+                      <Text style={styles.reason} {...tidyText}>
+                        {partway ? 'Pick up where you left off' : planLine(
+                          recommendation.type === 'new_learning' ? 'entrance' : recommendation.recommended_module,
+                          Math.max(1, Math.floor(recommendation.estimated_time / 60))
+                        )}
+                      </Text>
+                    </>
+                  ) : (
+                    <>
+                      <Blank width={96} height={22} />
+                      <Blank width={170} height={18} />
+                    </>
+                  )}
                 </View>
               </View>
-              <PrimaryButton title="Start now" onPress={startRecommendedLearning} />
+              <PrimaryButton title={partway ? 'Continue' : 'Start now'} onPress={startRecommendedLearning} disabled={!recommendation} />
             </View>
           </View>
         )}
 
-        {/* 推荐取到了、只有统计没取到：说一声，能重试（两样都没取到时上面已经有 Reload） */}
+        {/* 推荐取到了、只有统计没取到：说一声，能重试（两样都没取到时上面已经有 Try again） */}
         {statsNotice && (
-          <View style={styles.card} accessibilityRole="alert">
-            <View style={styles.errorRow}>
-              <Icon name="warning" size={17} color={ios.red} />
-              <Text style={styles.errorText}>Couldn’t load your progress.</Text>
-            </View>
-            <SecondaryButton title="Try again" onCard loading={statsLoading} onPress={() => void fetchDashboardData(userId, { retrying: true })} />
-          </View>
+          <LoadError
+            key={String(statsLoading)}
+            title="Couldn’t load your numbers"
+            loading={statsLoading}
+            onRetry={() => void fetchDashboardData(userId, { retrying: true })}
+          />
         )}
 
         {/* 今日统计：四个数字两行两列，数字黑色、说明灰色 */}
-        {dashboardData && (
+        {(today || !statsFailed) && (
           <View style={styles.section}>
             <SectionHeader title="Today" icon="today" />
             <View style={[styles.card, styles.statGrid]}>
-              {[
-                { value: String(dashboardData.todayStats.wordsReviewed), label: 'Words studied' },
-                { value: String(dashboardData.todayStats.exercisesCompleted), label: 'Exercises' },
-                { value: String(dashboardData.todayStats.studyTimeMinutes), label: 'Minutes' },
-                { value: `${(dashboardData.todayStats.averageAccuracy * 100).toFixed(0)}%`, label: 'Accuracy' },
-              ].map(stat => (
-                <View key={stat.label} style={styles.statCell} accessible accessibilityLabel={`${stat.label}: ${stat.value}`}>
-                  <Text style={styles.statValue}>{stat.value}</Text>
+              {todayStats.map(stat => (
+                <View key={stat.label} style={styles.statCell} accessible accessibilityLabel={`${stat.label}: ${stat.value ?? 'loading'}`}>
+                  {stat.value === undefined ? (
+                    <View style={styles.statBlank}><Blank width={40} height={24} /></View>
+                  ) : (
+                    <Text style={styles.statValue}>{stat.value}</Text>
+                  )}
                   <Text style={styles.statLabel}>{stat.label}</Text>
                 </View>
               ))}
@@ -371,104 +405,71 @@ export default function LearningDashboard() {
           </View>
         )}
 
-        {/* 整体进度：进度条用中性深色（颜色只表示对错和成就） */}
-        {dashboardData && (
+        {/* 按所选等级（三级或四级）的词算，和首页一致；旧接口没有这些字段时退回全部词 */}
+        {(overall || !statsFailed) && (
           <View style={styles.section}>
             <SectionHeader title="Overall" icon="progress" />
             <View style={styles.card}>
-              <View style={styles.progressBlock} accessible accessibilityLabel={`HSK ${hskLevel} words learned: ${levelStudied} of ${levelWords}`}>
-                <View style={styles.progressRow}>
-                  <Text style={styles.progressLabel}>HSK {hskLevel} words learned</Text>
-                  <Text style={styles.progressValue}>
-                    {levelStudied}
-                    <Text style={styles.progressTotal}> / {levelWords}</Text>
-                  </Text>
-                </View>
-                <View style={styles.progressTrack}>
-                  {/* 学过就至少露出一小段：1 / 600 时按比例不到 1px，看着像没进度 */}
-                  <View style={[styles.progressFill, { width: `${Math.min(100, learnedRatio * 100)}%`, minWidth: levelStudied > 0 ? 6 : 0 }]} />
-                </View>
-              </View>
-              <View style={styles.progressBlock} accessible accessibilityLabel={`Average mastery: ${(mastery * 100).toFixed(1)} percent`}>
-                <View style={styles.progressRow}>
-                  <Text style={styles.progressLabel}>Average mastery</Text>
-                  <Text style={styles.progressValue}>{(mastery * 100).toFixed(1)}%</Text>
-                </View>
-                <View style={styles.progressTrack}>
-                  <View style={[styles.progressFill, { width: `${Math.min(100, mastery * 100)}%`, minWidth: mastery > 0 ? 6 : 0 }]} />
-                </View>
-              </View>
+              <ProgressRow
+                label={overall ? `HSK ${hskLevel} words studied` : 'Words studied'}
+                value={overall && String(levelStudied)}
+                total={String(levelWords)}
+                ratio={levelWords ? levelStudied / levelWords : 0}
+              />
+              {/* 每个词最近 10 题的正确率取平均：叫「掌握度」会让人以为是学会了多少 */}
+              <ProgressRow
+                label="Recent accuracy"
+                value={overall && (overall.studiedWords > 0 ? `${(mastery * 100).toFixed(0)}%` : '–')}
+                ratio={mastery}
+              />
             </View>
           </View>
         )}
 
-        {/* 去别处：iOS 分组列表，灰色图标、右边说明文字和「›」 */}
-        <View style={styles.list}>
-          <Pressable
-            style={({ pressed }) => [styles.listRow, pressed && styles.listRowPressed]}
-            onPress={guard(() => {
+        <ListCard>
+          <ListRow
+            icon="review"
+            label="Today’s review"
+            detail={reviewDetail}
+            onPress={() => {
+              // 推荐显示着却去了别处：记为没有采纳
               sendRecommendationFeedback(userId, recommendation?.recommendationId, false, 'today-review');
               router.replace('/today-review');
-            })}
-            accessibilityRole="button"
-            accessibilityLabel={due > 0 ? `Today’s review, ${due} due` : 'Today’s review'}
-          >
-            <View style={styles.listIcon}>
-              <Icon name="review" size={15} color={ios.secondaryLabel} />
-            </View>
-            <Text style={styles.listLabel}>Today’s review</Text>
-            {due > 0 && <Text style={styles.listDetail}>{due > 99 ? '99+' : due} due</Text>}
-            <Icon name="forward" size={14} color={ios.tertiaryLabel} />
-          </Pressable>
-          <Pressable
-            style={({ pressed }) => [styles.listRow, styles.listRowDivider, pressed && styles.listRowPressed]}
-            onPress={guard(() => {
-              sendRecommendationFeedback(userId, recommendation?.recommendationId, false, 'word-learning-entrance');
-              router.replace('/word-learning-entrance');
-            })}
-            accessibilityRole="button"
-          >
-            <View style={styles.listIcon}>
-              <Icon name="learn" size={15} color={ios.secondaryLabel} />
-            </View>
-            <Text style={styles.listLabel}>Learn a new word</Text>
-            <Icon name="forward" size={14} color={ios.tertiaryLabel} />
-          </Pressable>
-        </View>
-      </ScrollView>
+            }}
+          />
+          {/* 上面推荐的就是新词、就是学到一半的词时不再放一个「学新词」：两个按钮去的是同一个地方。
+              上面推荐的是复习、又有学到一半的词：这里是接着学它，不另开一个新词 */}
+          {!isNewWord && !partway && !(loading && !recommendation) && (
+            <ListRow
+              icon="learn"
+              label={unfinishedWord ? `Continue ${unfinishedWord.word}` : 'Learn a new word'}
+              divider
+              onPress={() => {
+                sendRecommendationFeedback(userId, recommendation?.recommendationId, false, unfinishedWord ? unfinishedWord.module : 'word-learning-entrance');
+                if (unfinishedWord) continueWord(unfinishedWord);
+                else router.replace('/word-learning-entrance');
+              }}
+            />
+          )}
+        </ListCard>
+      </ScrollArea>
     </Screen>
   );
 }
 
 const styles = StyleSheet.create({
-  flex: { flex: 1 },
-  content: { paddingHorizontal: spacing.xl, paddingTop: spacing.md, paddingBottom: spacing['2xl'], gap: spacing['2xl'] },
+  content: { paddingHorizontal: spacing.xl, paddingVertical: spacing.lg, gap: spacing['2xl'] },
   section: { gap: spacing.sm },
   card: { backgroundColor: ios.surface, borderRadius: 16, padding: spacing.lg, gap: spacing.lg },
-  centerCard: { alignItems: 'center', gap: spacing.sm, paddingVertical: spacing['2xl'] },
-  muted: { ...textStyle.subheadline, color: ios.secondaryLabel, textAlign: 'center' },
-  errorRow: { flexDirection: 'row', alignItems: 'flex-start', gap: spacing.sm, paddingHorizontal: spacing.xs },
-  errorText: { ...textStyle.subheadline, color: ios.red, flex: 1 },
-  caughtUpTitle: { ...textStyle.title3, color: ios.label },
-  caughtUpText: { ...textStyle.subheadline, color: ios.secondaryLabel, textAlign: 'center' },
+  blank: { borderRadius: 6, backgroundColor: ios.fill, marginVertical: 1 },
   recommendTop: { flexDirection: 'row', alignItems: 'center', gap: spacing.lg },
-  tile: {
-    width: 76,
-    height: 76,
-    borderRadius: 16,
-    backgroundColor: ios.groupedBg,
-    alignItems: 'center',
-    justifyContent: 'center',
-    paddingHorizontal: 6,
-  },
-  tileText: { fontSize: 30, color: ios.label, ...hanzi },
   recommendInfo: { flex: 1, gap: 2 },
   recommendType: { ...textStyle.headline, color: ios.label },
   reason: { ...textStyle.subheadline, color: ios.secondaryLabel },
-  meta: { ...textStyle.subheadline, color: ios.secondaryLabel },
   statGrid: { flexDirection: 'row', flexWrap: 'wrap', rowGap: spacing.lg, columnGap: 0 },
   statCell: { width: '50%', gap: 2 },
-  statValue: { fontSize: 28, fontWeight: '700', color: ios.label, fontVariant: ['tabular-nums'] },
+  statBlank: { minHeight: 34, justifyContent: 'center' },
+  statValue: { fontSize: 28, lineHeight: 34, fontWeight: '700', color: ios.label, fontVariant: ['tabular-nums'] },
   statLabel: { ...textStyle.subheadline, color: ios.secondaryLabel },
   progressBlock: { gap: spacing.sm },
   progressRow: { flexDirection: 'row', justifyContent: 'space-between', alignItems: 'baseline', gap: spacing.md },
@@ -477,11 +478,4 @@ const styles = StyleSheet.create({
   progressTotal: { ...textStyle.subheadline, fontWeight: '400', color: ios.secondaryLabel },
   progressTrack: { height: 6, borderRadius: 999, backgroundColor: ios.fill, overflow: 'hidden' },
   progressFill: { height: 6, borderRadius: 999, backgroundColor: ios.label },
-  list: { backgroundColor: ios.surface, borderRadius: 16, overflow: 'hidden' },
-  listRow: { flexDirection: 'row', alignItems: 'center', gap: spacing.md, minHeight: 52, paddingHorizontal: spacing.lg },
-  listRowDivider: { borderTopWidth: StyleSheet.hairlineWidth, borderTopColor: ios.separator },
-  listRowPressed: { backgroundColor: ios.fill },
-  listIcon: { width: 28, height: 28, borderRadius: 7, backgroundColor: ios.fill, alignItems: 'center', justifyContent: 'center' },
-  listLabel: { ...textStyle.body, color: ios.label, flex: 1 },
-  listDetail: { ...textStyle.body, color: ios.secondaryLabel, fontVariant: ['tabular-nums'] },
 });

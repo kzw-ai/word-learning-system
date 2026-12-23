@@ -1,6 +1,6 @@
 import { ActivityIndicator, Pressable, StyleSheet, Text, View, type StyleProp, type ViewStyle } from 'react-native';
 import { GlassView, isLiquidGlassAvailable } from 'expo-glass-effect';
-import { ios, textStyle } from '@/theme';
+import { ios, MAX_SCALE, textStyle } from '@/theme';
 import { useNoteUserActivity } from '@/context/LearningSessionContext';
 import { useCarriedTapGuard } from '@/hooks/useTapSettle';
 
@@ -28,7 +28,7 @@ export default function PrimaryButton({
   const label = loading ? (
     <ActivityIndicator color="#ffffff" />
   ) : (
-    <Text style={[styles.text, disabled && styles.textDisabled]}>{title}</Text>
+    <Text style={[styles.text, disabled && styles.textDisabled]} maxFontSizeMultiplier={MAX_SCALE.button}>{title}</Text>
   );
 
   // 读屏器的点击不经过触摸事件：按下时自己告诉学习位置「用户动了」
@@ -70,12 +70,14 @@ const styles = StyleSheet.create({
     alignItems: 'center',
     justifyContent: 'center',
     paddingHorizontal: 24,
+    // 系统字号调大、文字折行时上下不贴边
+    paddingVertical: 12,
     overflow: 'hidden',
   },
   solid: { backgroundColor: ios.tint },
   disabled: { backgroundColor: ios.fill },
   pressed: { opacity: 0.85 },
-  text: { ...textStyle.headline, color: '#ffffff' },
+  text: { ...textStyle.headline, color: '#ffffff', textAlign: 'center' },
   // 不可点时仍要读得清「Check」这个字，用二级文字色而不是三级
   textDisabled: { color: ios.secondaryLabel },
 });

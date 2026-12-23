@@ -2,7 +2,7 @@ import { StyleSheet, Text, View } from 'react-native';
 import { useRouter } from 'expo-router';
 import SecondaryButton from '@/components/SecondaryButton';
 import { useLearningSession } from '@/context/LearningSessionContext';
-import { ios, spacing, textStyle } from '@/theme';
+import { ios, spacing, textStyle, tidyText } from '@/theme';
 
 /**
  * 学习页、练习页没有要学的词时显示：学习位置恢复完仍然是空的（新访客、登录失效退回访客）。
@@ -13,7 +13,7 @@ export default function NoWordNotice() {
   const { session, updateSession } = useLearningSession();
   return (
     <View style={styles.box}>
-      <Text style={styles.text}>There’s no word to study here yet. Pick your next word from the home screen.</Text>
+      <Text style={styles.text} {...tidyText}>There’s no word to study here yet. Pick your next word from the home screen.</Text>
       <SecondaryButton
         title="Back to home"
         onPress={() => {

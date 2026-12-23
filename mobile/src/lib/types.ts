@@ -1,4 +1,6 @@
 // 源文件：src/lib/types.ts（网页版）。纯类型定义，改动需与网页版同步。
+import type { UnfinishedWord } from '@/lib/resume';
+
 export interface WordCharacter {
   character: string;
   pinyin: string;
@@ -22,6 +24,8 @@ export interface WordExample {
 export interface WordResponse {
   id: number;
   pinyin: string;
+  /** 有两个常用读音的单字词：自评时要写出问的是哪一个 */
+  ambiguousReading?: boolean;
   definition: string;
   hanzi?: string;
   /** 整词发音地址（/api/audio/<指纹>.mp3）；空字符串表示没有音频文件，用 TTS 朗读 */
@@ -104,6 +108,8 @@ export interface ReviewItem {
   reviews_remaining?: number;
   /** 还需复习的题型 */
   review_types?: string[];
+  /** 最近一次作答是错的 */
+  missed_last_time?: boolean;
 }
 
 export interface Recommendation {
@@ -118,6 +124,8 @@ export interface Recommendation {
   estimated_time: number;
   recommendationId?: number | null;
   next_review_at?: string | null;
+  /** 学到一半的词（见 lib/resume.ts）；旧接口没有 */
+  unfinished?: UnfinishedWord | null;
 }
 
 export interface DashboardData {
@@ -139,6 +147,8 @@ export interface DashboardData {
   dueReviews: number;
   /** 到期的是哪些词；旧接口没有 */
   dueWordIds?: number[];
+  /** 还没到期的词里最早的那个什么时候到（UTC 字符串）；旧接口没有 */
+  nextReviewAt?: string | null;
   strengths: string[];
   weaknesses: string[];
 }
@@ -159,6 +169,8 @@ export interface ConfusablePair {
   word1: ConfusableWord;
   word2: ConfusableWord;
   reason: string;
+  /** 「为什么会混」里的比例出自哪个语料库 */
+  reason_source?: string | null;
   difference: string;
   examples: string;
   tips: string;

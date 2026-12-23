@@ -1,36 +1,17 @@
-import { Fragment, useEffect } from 'react';
-import { StyleSheet, Text, View } from 'react-native';
+import { useEffect } from 'react';
+import { StyleSheet, Text, useWindowDimensions, View } from 'react-native';
 import LearningScreen from '@/components/LearningScreen';
 import AudioPlayer from '@/components/AudioPlayer';
-import PrimaryButton from '@/components/PrimaryButton';
-import SecondaryButton from '@/components/SecondaryButton';
-import NoWordNotice from '@/components/NoWordNotice';
+import { TextWithTarget } from '@/components/CollocationText';
 import { useWordData } from '@/hooks/useWordData';
 import { useLearningContext } from '@/context/LearningContext';
 import { useLearningSession, useStudyingMark } from '@/context/LearningSessionContext';
 import { hasNoPhrases, isSingleCharacter, useLearningNavigation } from '@/hooks/useLearningNavigation';
 import { useComprehensiveTracking } from '@/hooks/useTimeTracking';
-import { ios, pinyinColor, spacing, textStyle } from '@/theme';
+import { FEW, ios, pinyinColor, spacing, textStyle, tidyText } from '@/theme';
+import { curly } from '@/lib/definition';
 import { isRealWordForm } from '@/lib/wordForm';
 import { pinyinLine } from '@/lib/pinyinLine';
-
-/** 在例句里用淡灰底标出目标词（和搭配页 CollocationText 的样式一致） */
-function HighlightedSentence({ sentence, target }: { sentence: string; target?: string | null }) {
-  if (!target || !sentence.includes(target)) {
-    return <Text style={styles.sentence}>{sentence}</Text>;
-  }
-  const chunks = sentence.split(target);
-  return (
-    <Text style={styles.sentence}>
-      {chunks.map((chunk, i) => (
-        <Fragment key={i}>
-          {i > 0 && <Text style={styles.target}>{target}</Text>}
-          {chunk}
-        </Fragment>
-      ))}
-    </Text>
-  );
-}
 
 export default function SentenceLearning() {
   const { userId } = useLearningContext();
@@ -41,6 +22,8 @@ export default function SentenceLearning() {
   useStudyingMark(word && word.id === session.wordId ? word.id : null);
   // 没有搭配的词跳过搭配页（同网页）
   const noPhrases = hasNoPhrases(word);
+  const compact = useWindowDimensions().height < 700;
+  const big = (word?.examples.length ?? 0) <= FEW;
   const { previous, next, goTo } = useLearningNavigation('sentence', { skipCharacter: singleChar, skipCollocation: noPhrases });
 
   const tracking = useComprehensiveTracking({
@@ -77,39 +60,6 @@ export default function SentenceLearning() {
     goTo(target.key);
   };
 
-  const body =
-    !hydrated || loading || (!session.wordId && !restored) ? (
-      <Text style={styles.muted}>Loading sentences…</Text>
-    ) : !session.wordId ? (
-      // 学习位置恢复完还是空的：没有要学的词，回首页选词，而不是停在报错
-      <NoWordNotice />
-    ) : error || !word ? (
-      <View style={styles.errorBox}>
-        <Text style={styles.error}>Couldn’t load the word. Please try again later.</Text>
-        <SecondaryButton title="Try again" onPress={refresh} />
-      </View>
-    ) : word.examples.length === 0 ? (
-      <Text style={styles.muted}>No example sentences for this word.</Text>
-    ) : (
-      <>
-        <View style={styles.group}>
-          {word.examples.map((e, i) => (
-            <View key={i} style={[styles.row, i > 0 && styles.rowDivider]}>
-              <View style={styles.rowText}>
-                <HighlightedSentence sentence={e.sentence} target={word.hanzi || session.word} />
-                {/* 素材里的拼音是「对/duì 我/wǒ」，汉字上一行已经有了，只留拼音；词之间的空格保留分词（同网页版 WordBlocks） */}
-                {e.pinyin ? <Text style={styles.pinyin}>{pinyinLine(e.pinyin)}</Text> : null}
-                {e.translation ? <Text style={styles.translation}>{e.translation}</Text> : null}
-              </View>
-              <AudioPlayer text={e.sentence} audioUrl={e.audio || undefined} language="zh-CN" />
-            </View>
-          ))}
-        </View>
-      </>
-    );
-
-  const footer = <PrimaryButton title="Continue" onPress={() => handleNavigate('next')} disabled={!word} />;
-
   return (
     <LearningScreen
       title="Sentences"
@@ -118,31 +68,71 @@ export default function SentenceLearning() {
       skipCharacter={singleChar}
       skipCollocation={noPhrases}
       reviewMode={Boolean(session.reviewMode)}
-      word={word ? { hanzi: word.hanzi || session.word, pinyin: word.pinyin, audio: word.audio } : null}
+      word={word}
+      status={!hydrated || loading || (!session.wordId && !restored) ? 'loading' : !session.wordId ? 'empty' : error || !word ? 'error' : 'ready'}
+      loadingText="Loading example sentences…"
+      errorTitle="Couldn’t load the example sentences"
+      pendingWord={session.word}
+      onRetry={refresh}
       onPrevious={() => handleNavigate('previous')}
       onNext={() => handleNavigate('next')}
       onStepSelect={key => {
         tracking.trackEvent('step_progress', 'sentence', { key });
         goTo(key);
       }}
-      footer={footer}
     >
-      {body}
+      {word?.examples.length === 0 && <Text style={styles.muted}>No example sentences for this word.</Text>}
+      {word && word.examples.length > 0 && (
+        <View style={styles.group}>
+          {word.examples.map((e, i) => {
+            const audio = (
+              <AudioPlayer
+                text={e.sentence}
+                audioUrl={e.audio || undefined}
+                language="zh-CN"
+                variant={big ? 'circle' : 'plain'}
+                label={`Play sentence ${i + 1}`}
+              />
+            );
+            return (
+              <View key={i} style={[styles.row, big && (compact ? styles.rowBigCompact : styles.rowBig), i > 0 && styles.rowDivider]}>
+                <View style={[styles.rowText, big && styles.rowTextBig]}>
+                  <TextWithTarget
+                    text={e.sentence}
+                    target={word.hanzi || session.word}
+                    segmentedPinyin={e.pinyin}
+                    style={[styles.sentence, big && (compact ? styles.sentenceBigCompact : styles.sentenceBig)]}
+                  />
+                  {/* 素材里的拼音是「对/duì 我/wǒ」，汉字上一行已经有了，只留拼音；词之间的空格保留分词（同网页版 WordBlocks） */}
+                  {e.pinyin ? <Text style={[styles.pinyin, big && styles.lineBig]} {...tidyText}>{pinyinLine(e.pinyin)}</Text> : null}
+                  {e.translation ? <Text style={[styles.translation, big && styles.lineBig]} {...tidyText}>{curly(e.translation)}</Text> : null}
+                  {big && <View style={styles.audioBelow}>{audio}</View>}
+                </View>
+                {!big && audio}
+              </View>
+            );
+          })}
+        </View>
+      )}
     </LearningScreen>
   );
 }
 
 const styles = StyleSheet.create({
   muted: { ...textStyle.subheadline, color: ios.secondaryLabel, textAlign: 'center', marginTop: spacing['2xl'] },
-  error: { ...textStyle.subheadline, color: ios.red, textAlign: 'center' },
-  errorBox: { marginTop: spacing['2xl'], gap: spacing.lg },
   group: { backgroundColor: ios.surface, borderRadius: 16, paddingLeft: spacing.lg },
   // 发音按钮和句子第一行对齐（句子可能折几行）
   row: { flexDirection: 'row', alignItems: 'flex-start', gap: spacing.md, paddingVertical: spacing.lg, paddingRight: spacing.md },
   rowDivider: { borderTopWidth: StyleSheet.hairlineWidth, borderTopColor: ios.separator },
+  rowBig: { paddingVertical: spacing['2xl'] },
+  rowBigCompact: { paddingVertical: spacing.xl },
   rowText: { flex: 1, gap: 6 },
+  rowTextBig: { gap: 10 },
+  audioBelow: { alignSelf: 'flex-start', marginTop: spacing.sm },
   sentence: { fontSize: 19, color: ios.label, lineHeight: 30 },
-  target: { color: ios.label, backgroundColor: ios.fill },
+  sentenceBig: { fontSize: 26, lineHeight: 38 },
+  sentenceBigCompact: { fontSize: 22, lineHeight: 32 },
   pinyin: { ...textStyle.subheadline, color: pinyinColor },
+  lineBig: { fontSize: 17, lineHeight: 24 },
   translation: { ...textStyle.subheadline, color: ios.secondaryLabel },
 });

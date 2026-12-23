@@ -1,38 +1,53 @@
 import { router, useFocusEffect, useLocalSearchParams } from 'expo-router';
 import { useCallback, useEffect, useRef, useState } from 'react';
-import { ActivityIndicator, Pressable, ScrollView, StyleSheet, Text, View, useWindowDimensions } from 'react-native';
+import { ActivityIndicator, Pressable, StyleSheet, Text, View, useWindowDimensions } from 'react-native';
 import Icon from '@/components/Icon';
+import { LoadError, Loading } from '@/components/LoadState';
+import MessageCard from '@/components/MessageCard';
 import NavBar, { NavButton } from '@/components/NavBar';
 import PrimaryButton from '@/components/PrimaryButton';
 import Screen from '@/components/Screen';
+import ScrollArea from '@/components/ScrollArea';
+import SecondaryButton from '@/components/SecondaryButton';
 import { authenticatedFetch, sendRecommendationFeedback } from '@/lib/authClient';
+import { resumePosition, STUDY_STEPS, type UnfinishedWord } from '@/lib/resume';
 import { formatReviewTime } from '@/lib/reviewTime';
 import { fetchWord } from '@/lib/apiClient';
+import { getLocal, setLocal } from '@/lib/storage';
 import { isRealWordForm } from '@/lib/wordForm';
 import { useLearningContext } from '@/context/LearningContext';
-import { reviewedToday, useLearningSession } from '@/context/LearningSessionContext';
+import { reviewedToday, todayReviewKey, useLearningSession } from '@/context/LearningSessionContext';
+import { moduleRouteMap } from '@/hooks/useLearningNavigation';
 import { useComprehensiveTracking } from '@/hooks/useTimeTracking';
-import { hanzi, ios, spacing, textStyle, warm } from '@/theme';
+import { hanzi, ios, MAX_SCALE, pinyinColor, spacing, textStyle, tidyText, useScale, warm } from '@/theme';
 import { hapticSelection } from '@/lib/haptics';
 import { addBackListener } from '@/lib/expiredPrompt';
 
 const DEFAULT_WORD_ID = 1;
+// 有到期复习时选了「学新词」：当天不再问（记日期，和今日复习用同一个日期口径）
+const REVIEW_FIRST_SKIPPED_KEY = 'review-first-skipped';
+// 单字词等读音最多这么久：取词慢的时候不能一直转圈、点不了
+const READING_WAIT_MS = 2_500;
 
 const learningOptions = [
-  { value: 'A', module: 'character', path: '/character-learning', label: 'Characters', text: 'I have never seen this word.' },
-  { value: 'B', module: 'word', path: '/word-learning', label: 'Word', text: 'I don’t know what it means.' },
-  { value: 'C', module: 'collocation', path: '/collocation-learning', label: 'Phrases', text: 'I know what it means, but not which words go with it.' },
-  { value: 'D', module: 'sentence', path: '/sentence-learning', label: 'Sentences', text: 'I know which words go with it, but I can’t use it in a sentence yet.' },
-  { value: 'E', module: 'exercise', path: '/exercise', label: 'Practice', text: 'I can use it in a sentence.' },
+  { value: 'A', module: 'character', path: '/character-learning', text: 'I’ve never seen this word.' },
+  { value: 'B', module: 'word', path: '/word-learning', text: 'I’ve seen it, but I don’t know what it means.' },
+  { value: 'C', module: 'collocation', path: '/collocation-learning', text: 'I know what it means, but not which words go with it.' },
+  { value: 'D', module: 'sentence', path: '/sentence-learning', text: 'I know which words go with it, but I can’t use it in a sentence yet.' },
+  { value: 'E', module: 'exercise', path: '/exercise', text: 'I can use it in a sentence.' },
 ];
 
 export default function WordLearningEntrance() {
   const { userId } = useLearningContext();
   const { session, hydrated, updateSession } = useLearningSession();
   const [targetWord, setTargetWord] = useState<{ id: number; word: string; recommendationId?: number } | null>(null);
+  // 推荐回来的就是学到一半的那个词：先问接着学还是从头来，不让人把刚做过的自评再做一遍（同网页）
+  const [resume, setResume] = useState<UnfinishedWord | null>(null);
+  const [startOver, setStartOver] = useState(false);
+  const resuming = resume !== null && !startOver;
   const [loadedFor, setLoadedFor] = useState<string | null>(null);
   const [settled, setSettled] = useState(false);
-  // 推荐接口失败：词卡里说明，底部主按钮换成「Try again」（以前停在默认词「发生」上，Continue 点了没反应）
+  // 推荐接口失败：说明没取到，给「Try again」
   const [loadFailed, setLoadFailed] = useState(false);
   const [reloadKey, setReloadKey] = useState(0);
   const [selected, setSelected] = useState('');
@@ -40,11 +55,26 @@ export default function WordLearningEntrance() {
   const pickedForRef = useRef<number | null>(null);
   const [submitting, setSubmitting] = useState(false);
   const [caughtUp, setCaughtUp] = useState<{ nextReviewAt: string | null } | null>(null);
-  // 新词都学完了时还有几个到期复习（扣掉今天已复习的）：有的话不能说「全部完成」（同网页）。
-  // 还在取、取不到时也不能说：不知道就按「没有新词了」说，给去今日复习的入口
-  const [dueCount, setDueCount] = useState<number | 'loading' | 'failed'>('loading');
+  // 今天到期的词；null = 还没取到。存词号、显示时再去掉今天复习过的（同首页）
+  const [dueIds, setDueIds] = useState<number[] | null>(null);
+  const reviewedIds = reviewedToday(session);
+  const dueCount = dueIds === null ? null : dueIds.filter(id => !reviewedIds.includes(id)).length;
+  // 到期数没取到：新词都学完时不能说「全部完成」，请人自己去今日复习看
+  const [dueFailed, setDueFailed] = useState(false);
+  // 有到期复习时，先让学习者选「先复习」还是「学新词」；选过学新词的当天不再问。null = 还没从本机读出来
+  const [reviewChoiceMade, setReviewChoiceMade] = useState<boolean | null>(null);
+  useEffect(() => {
+    let cancelled = false;
+    getLocal(REVIEW_FIRST_SKIPPED_KEY).then(day => {
+      if (!cancelled) setReviewChoiceMade(made => made ?? day === todayReviewKey());
+    });
+    return () => {
+      cancelled = true;
+    };
+  }, []);
   // 小屏（iPhone SE）收紧词卡和选项行高：五个选项和 Continue 一屏放下
   const compact = useWindowDimensions().height < 700;
+  const badge = 28 * useScale(MAX_SCALE.badge);
   const mountedRef = useRef(true);
   const leavingRef = useRef(false);
   const submitSeqRef = useRef(0);
@@ -63,6 +93,8 @@ export default function WordLearningEntrance() {
     submitSeqRef.current += 1;
     setSubmitting(false);
     setTargetWord(null);
+    setResume(null);
+    setStartOver(false);
     setCaughtUp(null);
     setLoadedFor(null);
     setSelected('');
@@ -87,29 +119,25 @@ export default function WordLearningEntrance() {
   );
 
   useEffect(() => {
-    setDueCount('loading');
-    if (!caughtUp || !userId) return;
+    setDueIds(null);
+    setDueFailed(false);
+    if (!userId) return;
     let cancelled = false;
-    const requestUser = userId;
-    authenticatedFetch(`/api/review/user/${requestUser}/due?limit=200`)
+    authenticatedFetch(`/api/review/user/${userId}/due?limit=200`)
       .then(resp => resp.json())
       .then(result => {
-        if (cancelled || userIdRef.current !== requestUser) return;
-        if (!result?.success || !Array.isArray(result.data)) {
-          setDueCount('failed');
-          return;
-        }
-        const done = reviewedToday(session);
-        setDueCount((result.data as { word_id: number }[]).filter(r => !done.includes(r.word_id)).length);
+        if (cancelled) return;
+        if (result?.success && Array.isArray(result.data)) setDueIds((result.data as { word_id: number }[]).map(r => r.word_id));
+        else setDueFailed(true);
       })
       .catch(() => {
-        if (!cancelled && userIdRef.current === requestUser) setDueCount('failed');
+        // 取不到就不问先复习还是学新词，直接自评
+        if (!cancelled) setDueFailed(true);
       });
     return () => {
       cancelled = true;
     };
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [caughtUp, userId]);
+  }, [userId]);
 
   const { wordId: paramWordId } = useLocalSearchParams<{ wordId?: string }>();
   const passedWordId = Number(paramWordId) || null;
@@ -121,6 +149,8 @@ export default function WordLearningEntrance() {
     const requestUser = userId;
     setCaughtUp(null);
     setTargetWord(null);
+    setResume(null);
+    setStartOver(false);
     setLoadedFor(null);
     // 只有调用方明确把词传过来（地址带 wordId 且和会话一致）才复用，否则一律请求新词。
     // 不能「会话里有 wordId 就直接用」：学完一个词后会话里一直留着它，会把刚学完的词再问一遍。
@@ -170,10 +200,11 @@ export default function WordLearningEntrance() {
       .then(resp => resp.json())
       .then(result => {
         if (cancelled || userIdRef.current !== requestUser) return;
-        const { word_id, word, recommendationId, type, next_review_at } = (result.success && result.data) || {};
+        const { word_id, word, recommendationId, type, next_review_at, unfinished } = (result.success && result.data) || {};
         // 词形要有汉字（同网页）：推荐引擎不可用时的简化推荐以前会拿拼音当词形
         if (word_id && isRealWordForm(word)) {
           setTargetWord({ id: word_id, word, recommendationId });
+          if (unfinished?.wordId === word_id && STUDY_STEPS.includes(unfinished.module)) setResume(unfinished);
           setLoadedFor(requestUser);
         } else if (type === 'all_caught_up') {
           setCaughtUp({ nextReviewAt: next_review_at ?? null });
@@ -192,6 +223,29 @@ export default function WordLearningEntrance() {
       cancelled = true;
     };
   }, [userId, hydrated, passedWordId, reloadKey]);
+
+  // 要问的词的拼音（只给有两个常用读音的单字词看）和有没有搭配（告诉学习者会从哪一步开始）。取不到就不显示
+  const [askedWord, setAskedWord] = useState<{ id: number; reading: string | null; hasPhrases: boolean } | null>(null);
+  const targetId = targetWord?.id;
+  useEffect(() => {
+    if (targetId === undefined) return;
+    let cancelled = false;
+    const waited = setTimeout(() => setAskedWord(known => (known?.id === targetId ? known : { id: targetId, reading: null, hasPhrases: true })), READING_WAIT_MS);
+    fetchWord(targetId)
+      .then(raw => ({ id: targetId, reading: raw.ambiguousReading ? raw.pinyin : null, hasPhrases: (raw.collocations ?? []).length > 0 }))
+      .catch(() => ({ id: targetId, reading: null, hasPhrases: true }))
+      .then(info => {
+        if (!cancelled) setAskedWord(info);
+      });
+    return () => {
+      cancelled = true;
+      clearTimeout(waited);
+    };
+  }, [targetId]);
+  const askedInfo = askedWord !== null && askedWord.id === targetId ? askedWord : null;
+  const singleCharacter = targetWord !== null && Array.from(targetWord.word).length === 1;
+  // 单字词等知道要不要带拼音了再显示：先显示字、再冒出拼音的话，手快的人已经按另一个读音选了
+  const wordShown = targetWord !== null && (!singleCharacter || askedInfo !== null) ? targetWord : null;
 
   const wordReadyForCurrentUser = hydrated && loadedFor === userId && Boolean(targetWord);
 
@@ -212,11 +266,11 @@ export default function WordLearningEntrance() {
     wordId: askedWordId,
     moduleType: 'entrance',
     sessionType: 'learning',
-    ready: settled && wordReadyForCurrentUser,
+    ready: settled && wordReadyForCurrentUser && !resuming,
   });
 
   const handleContinue = async () => {
-    if (!selected || !targetWord || !wordReadyForCurrentUser || submitting) return;
+    if (!selected || !targetWord || !wordShown || !wordReadyForCurrentUser || submitting) return;
     const opt = learningOptions.find(o => o.value === selected);
     if (!opt) return;
     const startUserId = userIdRef.current;
@@ -269,108 +323,158 @@ export default function WordLearningEntrance() {
     }
   };
 
+  // 从今日复习进来（复习模式）本来就在复习，不再问。这个词已经选了档位（到期列表晚到）也不再问：
+  // 选好了正要点 Continue，界面突然换成「先复习还是学新词」，接着按的就成了去复习
+  // 到期的只有学到一半的这个词自己：接着学就是在练它，不另外问「先复习」（同首页）
+  const onlyResumeDue = resuming && dueIds !== null && dueIds.every(id => id === resume.wordId || reviewedIds.includes(id));
+  const askReviewFirst = reviewChoiceMade === false && !session.reviewMode && (dueCount ?? 0) > 0 && !submitting && !onlyResumeDue
+    && !(selected !== '' && pickedForRef.current === askedWordId);
+  // 到期数还没回来：先不给「Continue」，不然马上又换成「先复习还是接着学」，手快的点到的就是另一个按钮（同网页）
+  const resumeWaiting = resuming && !session.reviewMode && (reviewChoiceMade === null || (!reviewChoiceMade && dueCount === null && !dueFailed));
+  const leaveTo = (path: '/' | '/today-review' | '/learning-dashboard') => {
+    leavingRef.current = true;
+    router.replace(path);
+  };
+  const continueUnfinished = () => {
+    if (!resume) return;
+    leavingRef.current = true;
+    sendRecommendationFeedback(userId, targetWord?.recommendationId ?? null, true, `${resume.module}:${resume.wordId}`);
+    updateSession(resumePosition(resume));
+    router.replace(moduleRouteMap[resume.module] as any);
+  };
+  // 直接开始第一个到期的词，不用在列表上再点一次（同首页的「Review 3 words」）
+  const startReviews = () => {
+    leavingRef.current = true;
+    router.replace({ pathname: '/today-review', params: { next: '1' } });
+  };
+  const chooseReviewFirst = (choice: 'review' | 'new') => {
+    tracking.trackEvent('review_first_choice', 'entrance', { choice, dueCount });
+    if (choice === 'review') {
+      startReviews();
+      return;
+    }
+    void setLocal(REVIEW_FIRST_SKIPPED_KEY, todayReviewKey());
+    setReviewChoiceMade(true);
+    if (resuming) continueUnfinished();
+  };
+  const asking = !caughtUp && !askReviewFirst && !resuming;
+  const dueWords = `${dueCount} ${dueCount === 1 ? 'word' : 'words'}`;
+  const canChoose = wordReadyForCurrentUser && wordShown !== null && !submitting;
+  // 选了以后从哪一步开始。没选时先说清为什么要问：不说的话，像是在考他。
+  // 每一句在最窄的手机上都只占一行：选了以后变成两行的话，下面的选项会跳一下
+  const startNote = {
+    A: singleCharacter ? 'You’ll start with the word itself.' : 'You’ll start with the characters.',
+    B: 'You’ll start with the word itself.',
+    C: askedInfo?.hasPhrases === false ? 'You’ll skip to example sentences.' : 'You’ll skip to phrases.',
+    D: 'You’ll skip to example sentences.',
+    E: 'You’ll go straight to practice.',
+  }[selected] ?? 'This decides where you start.';
+  // 服务器排在现在、这里又没有到期的：是今天复习过的词，今天不再出现，下一次是明天。今晚才到期的别的词照写今天几点
+  const nextReview = caughtUp?.nextReviewAt ? formatReviewTime(caughtUp.nextReviewAt).replace(/^now$/, 'tomorrow') : null;
 
   return (
     <Screen>
       <NavBar
-        title="Self-check"
-        left={
-          <NavButton
-            label="Dashboard"
-            direction="back"
-            onPress={() => {
-              leavingRef.current = true;
-              router.replace('/learning-dashboard');
-            }}
-          />
-        }
-        right={
-          <NavButton
-            label="Review"
-            direction="forward"
-            onPress={() => {
-              leavingRef.current = true;
-              router.replace('/today-review');
-            }}
-          />
-        }
+        title={asking ? 'Self-check' : askReviewFirst ? 'Reviews due' : 'Learn'}
+        // 左上角和后面各步一样回首页（以前是看板：新访客从首页来，点了却到一个全是 0 的页面）
+        left={<NavButton label="Home" direction="back" onPress={() => leaveTo('/')} />}
+        // 有到期的才放复习入口；正问着「先复习还是学新词」时不重复
+        right={(dueCount ?? 0) > 0 && !askReviewFirst && !caughtUp ? (
+          <NavButton label={`${dueCount} due`} direction="forward" onPress={() => leaveTo('/today-review')} accessibilityLabel={`Today’s review, ${dueCount} due`} />
+        ) : null}
       />
 
       {caughtUp ? (
         <>
-          <View style={[styles.content, styles.flex]}>
-            {dueCount === 'loading' ? (
-              <View style={styles.caughtUpCard}>
-                <ActivityIndicator color={ios.secondaryLabel} />
-              </View>
-            ) : dueCount === 'failed' || dueCount > 0 ? (
+          <ScrollArea contentContainerStyle={styles.content}>
+            {dueCount === null && !dueFailed ? (
+              // 到期数还没回来：先不说「全部完成」
+              <Loading>Checking what’s due…</Loading>
+            ) : dueFailed || (dueCount ?? 0) > 0 ? (
               // 新词都学完了，但还有到期复习（或者没查到）：不能说「全部完成」，也不给一个已经过去的日期
-              <View style={styles.caughtUpCard}>
-                <Text style={styles.caughtUpTitle}>No new words left</Text>
-                <Text style={styles.caughtUpText}>
-                  {dueCount === 'failed'
-                    ? 'You’ve learned all the new words at this level. Check today’s review for words that are due.'
-                    : `${dueCount} ${dueCount === 1 ? 'word is' : 'words are'} due for review today.`}
-                </Text>
-              </View>
+              <MessageCard title="No new words left">
+                {dueFailed
+                  ? 'You’ve learned all the new words at this level. Check today’s review for words that are due.'
+                  : `${dueWords} ${dueCount === 1 ? 'is' : 'are'} due for review today.`}
+              </MessageCard>
             ) : (
-              <View style={styles.caughtUpCard}>
-                {/* 学完是成就：暖橙色图标 */}
-                <Icon name="done" size={44} color={warm.icon} />
-                <Text style={styles.caughtUpTitle}>You’re all caught up</Text>
-                <Text style={styles.caughtUpText}>
-                  {/* 服务器排在现在、这里又没有到期的：是今天复习过的词，今天不再出现，下一次是明天。
-                      今晚才到期的别的词照写今天几点（同网页） */}
-                  {caughtUp.nextReviewAt
-                    ? `Your next review is ${formatReviewTime(caughtUp.nextReviewAt).replace(/^now$/, 'tomorrow')}.`
-                    : 'There are no new words to learn right now.'}
-                </Text>
-              </View>
+              // 学完是成就：暖橙色图标
+              <MessageCard icon={<Icon name="done" size={44} color={warm.icon} />} title="You’re all caught up">
+                {nextReview ? `Your next review is ${nextReview}.` : 'There are no new words to learn right now.'}
+              </MessageCard>
+            )}
+          </ScrollArea>
+          <View style={styles.footer}>
+            {dueCount === null && !dueFailed ? null : dueFailed || (dueCount ?? 0) > 0 ? (
+              <PrimaryButton title={dueFailed ? 'Go to today’s review' : `Review ${dueWords}`} onPress={dueFailed ? () => leaveTo('/today-review') : startReviews} />
+            ) : (
+              <PrimaryButton title="See my progress" onPress={() => leaveTo('/learning-dashboard')} />
             )}
           </View>
-          <View style={styles.footer}>
-            {dueCount === 'loading' ? null : dueCount === 'failed' ? (
-              <PrimaryButton title="Go to today’s review" onPress={() => router.replace('/today-review')} />
-            ) : dueCount > 0 ? (
-              <PrimaryButton
-                title={`Review ${dueCount} ${dueCount === 1 ? 'word' : 'words'}`}
-                onPress={() => router.replace('/today-review')}
-              />
-            ) : (
-              <PrimaryButton title="See my progress" onPress={() => router.replace('/learning-dashboard')} />
-            )}
+        </>
+      ) : askReviewFirst ? (
+        // 开始新词前，有到期复习：让学习者选。建议先复习（快忘的时候复习效果最好），但不强制
+        <>
+          <ScrollArea contentContainerStyle={styles.content}>
+            <MessageCard title={`${dueWords} ${dueCount === 1 ? 'is' : 'are'} due for review`}>
+              {`Now is the best time to review ${dueCount === 1 ? 'it' : 'them'}, just before you’d forget.`}
+            </MessageCard>
+          </ScrollArea>
+          <View style={[styles.footer, styles.footerStack]}>
+            <PrimaryButton title="Review first" onPress={() => chooseReviewFirst('review')} />
+            <SecondaryButton title={resuming ? `Continue ${resume.word}` : 'Learn a new word'} onPress={() => chooseReviewFirst('new')} />
+          </View>
+        </>
+      ) : resumeWaiting ? (
+        <View style={styles.content}>
+          <Loading>Checking what’s due…</Loading>
+        </View>
+      ) : resuming ? (
+        <>
+          <ScrollArea contentContainerStyle={styles.content}>
+            <MessageCard title={`You’re partway through ${resume.word}`}>
+              Pick up where you left off, or start this word over.
+            </MessageCard>
+          </ScrollArea>
+          <View style={[styles.footer, styles.footerStack]}>
+            <PrimaryButton title="Continue" onPress={continueUnfinished} />
+            <SecondaryButton title="Start over" onPress={() => setStartOver(true)} />
           </View>
         </>
       ) : loadFailed && !targetWord ? (
-        // 没取到词：不留着问题和点不了的选项，只说原因，下面是 Try again
-        <>
-          <View style={styles.failedPane}>
-            <View style={styles.failedRow} accessibilityRole="alert">
-              <Icon name="warning" size={17} color={ios.red} />
-              <Text style={styles.loadError}>Couldn’t load a new word. Check your connection and try again.</Text>
-            </View>
-          </View>
-          <View style={styles.footer}>
-            <PrimaryButton title="Try again" onPress={() => setReloadKey(k => k + 1)} />
-          </View>
-        </>
+        // 没取到词：不留着问题和点不了的选项
+        <View style={styles.content}>
+          <LoadError title="Couldn’t load a new word" onRetry={() => setReloadKey(k => k + 1)} />
+        </View>
       ) : (
         <>
-          <ScrollView style={styles.flex} contentContainerStyle={[styles.content, compact && styles.contentCompact]}>
+          <ScrollArea contentContainerStyle={[styles.content, compact && styles.contentCompact]}>
             {/* 要自评的词是主角：黑色大字放在白卡中间 */}
             <View style={[styles.card, compact && styles.cardCompact]}>
               <Text style={styles.cardLabel}>New word</Text>
-              {targetWord ? (
-                <Text style={[styles.wordText, compact && styles.wordTextCompact]} numberOfLines={1} adjustsFontSizeToFit minimumFontScale={0.5}>
-                  {targetWord.word}
-                </Text>
+              {wordShown ? (
+                <>
+                  <Text
+                    style={[styles.wordText, compact && styles.wordTextCompact]}
+                    numberOfLines={1}
+                    adjustsFontSizeToFit
+                    minimumFontScale={0.5}
+                    maxFontSizeMultiplier={MAX_SCALE.hero}
+                    accessibilityLanguage="zh-CN"
+                  >
+                    {wordShown.word}
+                  </Text>
+                  {/* 有两个常用读音的字：说清问的是哪一个 */}
+                  {askedInfo?.reading ? <Text style={styles.reading}>{askedInfo.reading}</Text> : null}
+                </>
               ) : (
                 // 推荐的词还没到：占住大字的高度转圈，不先画一个默认词再跳成别的
-                <View style={[styles.wordPlaceholder, compact && styles.wordPlaceholderCompact]}>
+                <View style={[styles.wordPlaceholder, compact && styles.wordPlaceholderCompact]} accessible accessibilityLabel="Loading">
                   <ActivityIndicator color={ios.secondaryLabel} />
                 </View>
               )}
-              <Text style={styles.question}>How well do you know this word?</Text>
+              <Text style={styles.question} accessibilityRole="header" {...tidyText}>How well do you know this word?</Text>
+              <Text style={styles.startNote} accessibilityLiveRegion="polite" {...tidyText}>{startNote}</Text>
             </View>
 
             {/* 五个选项带 1 到 5 序号，一眼看得出有几项；选中样式同练习题的选项 */}
@@ -383,28 +487,29 @@ export default function WordLearningEntrance() {
                     style={[styles.option, compact && styles.optionCompact, active && styles.optionActive]}
                     // 词还没显示出来不能选：没看到词就选的档位，恰好推荐到默认词时会被当成对它的自评
                     // 正在提交时也不能改：显示的要和记下的是同一档
-                    disabled={!wordReadyForCurrentUser || !targetWord || submitting}
+                    disabled={!canChoose}
                     onPress={() => {
-                      if (!wordReadyForCurrentUser || !targetWord || submitting) return;
+                      if (!canChoose || !targetWord) return;
                       hapticSelection();
                       pickedForRef.current = targetWord.id;
                       setSelected(option.value);
                     }}
                     accessibilityRole="radio"
-                    accessibilityState={{ selected: active, disabled: !wordReadyForCurrentUser || !targetWord || submitting }}
+                    accessibilityLabel={option.text}
+                    accessibilityState={{ selected: active, disabled: !canChoose }}
                   >
-                    <View style={[styles.optionBadge, active && styles.optionBadgeActive]}>
-                      <Text style={[styles.optionBadgeText, active && styles.optionBadgeTextActive]}>{index + 1}</Text>
+                    <View style={[styles.optionBadge, { width: badge, height: badge, borderRadius: badge / 2 }, active && styles.optionBadgeActive]}>
+                      <Text style={[styles.optionBadgeText, active && styles.optionBadgeTextActive]} maxFontSizeMultiplier={MAX_SCALE.badge}>{index + 1}</Text>
                     </View>
-                    <Text style={styles.optionText}>{option.text}</Text>
+                    <Text style={styles.optionText} {...tidyText}>{option.text}</Text>
                   </Pressable>
                 );
               })}
             </View>
-          </ScrollView>
+          </ScrollArea>
 
           <View style={styles.footer}>
-            <PrimaryButton title="Continue" onPress={handleContinue} disabled={!selected || !wordReadyForCurrentUser} loading={submitting} />
+            <PrimaryButton title="Continue" onPress={handleContinue} disabled={!selected || !wordShown || !wordReadyForCurrentUser} loading={submitting} />
           </View>
         </>
       )}
@@ -413,7 +518,6 @@ export default function WordLearningEntrance() {
 }
 
 const styles = StyleSheet.create({
-  flex: { flex: 1 },
   content: { paddingHorizontal: spacing.xl, paddingTop: spacing.lg, paddingBottom: spacing.lg, gap: spacing.lg },
   contentCompact: { paddingTop: spacing.sm, gap: spacing.md },
   card: {
@@ -430,19 +534,9 @@ const styles = StyleSheet.create({
   wordTextCompact: { fontSize: 44, lineHeight: 54 },
   wordPlaceholder: { height: 68, alignItems: 'center', justifyContent: 'center' },
   wordPlaceholderCompact: { height: 54 },
-  failedPane: { flex: 1, alignItems: 'center', paddingHorizontal: spacing.xl, paddingTop: spacing.lg },
-  failedRow: { flexDirection: 'row', alignItems: 'flex-start', gap: spacing.sm, maxWidth: 300 },
-  loadError: { ...textStyle.subheadline, color: ios.red, flexShrink: 1 },
+  reading: { fontSize: 22, fontWeight: '500', color: pinyinColor, marginTop: -4 },
   question: { ...textStyle.headline, color: ios.label, textAlign: 'center' },
-  caughtUpCard: {
-    backgroundColor: ios.surface,
-    borderRadius: 22,
-    padding: spacing['2xl'],
-    gap: spacing.sm,
-    alignItems: 'center',
-  },
-  caughtUpTitle: { ...textStyle.title2, color: ios.label, marginTop: spacing.xs },
-  caughtUpText: { ...textStyle.body, color: ios.secondaryLabel, textAlign: 'center' },
+  startNote: { ...textStyle.subheadline, color: ios.secondaryLabel, textAlign: 'center', marginTop: -4 },
   options: { gap: spacing.sm },
   optionsCompact: { gap: 6 },
   // 所有选项都留 2pt 透明边框，选中时只换颜色，行高不跳（同练习页）
@@ -460,17 +554,11 @@ const styles = StyleSheet.create({
   },
   optionCompact: { minHeight: 48, paddingVertical: spacing.sm },
   optionActive: { borderColor: ios.tint, backgroundColor: ios.tintBg },
-  optionBadge: {
-    width: 28,
-    height: 28,
-    borderRadius: 14,
-    backgroundColor: ios.fill,
-    alignItems: 'center',
-    justifyContent: 'center',
-  },
+  optionBadge: { backgroundColor: ios.fill, alignItems: 'center', justifyContent: 'center' },
   optionBadgeActive: { backgroundColor: ios.tint },
   optionBadgeText: { fontSize: 15, fontWeight: '700', color: ios.secondaryLabel, fontVariant: ['tabular-nums'] },
   optionBadgeTextActive: { color: '#ffffff' },
   optionText: { flex: 1, ...textStyle.callout, fontWeight: '500', color: ios.label },
   footer: { paddingHorizontal: spacing.xl, paddingVertical: spacing.sm },
+  footerStack: { gap: spacing.sm },
 });

@@ -1,3 +1,5 @@
+import { Platform, useWindowDimensions } from 'react-native';
+
 // 复用网页版的配色与规格（styles/globals.css、tailwind.config.js、各页面）。
 // 界面文字为英文、学习内容为中文；正文字号不小于 14，按钮高度不小于 36。
 export const colors = {
@@ -49,11 +51,11 @@ export const ios = {
   tintPressed: '#1d4ed8',
   tintBg: '#eaf1ff',
   green: '#1b8259', // 图标/字母对比度 ≥ 4.5
-  greenBar: '#28a372', // 进度条用更清透的一档
+  greenBar: '#219167', // 进度条：和底色对比度 ≥ 3（同网页）
   greenBg: '#e8f6f0',
   red: '#c63b35', // 珊瑚红，白底、灰底上对比度都 ≥ 4.5（同网页）
   redBg: '#fdeeed',
-  amberBar: '#e69738', // 练习进度条「待重做」：和青玉绿邻近和谐，不刺眼
+  amberBar: '#c2701a', // 练习进度条「待重做」
 };
 
 /*
@@ -61,6 +63,12 @@ export const ios = {
  * 靛蓝 = 这一页的主要操作，以及学习内容里能点的东西（发音、选项）；绿 = 答对；红 = 答错；暖橙 = 成就。
  * 导航栏、步骤条这类控件用单色（同 iOS 26 导航栏）；学习内容（汉字、拼音、释义）一律黑灰；背景不加光晕。
  */
+
+/** 输入框的光标、选中文字的底色、选择手柄：都用主色。不设的话安卓是系统的青绿色 */
+export const caret = Platform.select({
+  android: { cursorColor: ios.tint, selectionHandleColor: ios.tint, selectionColor: 'rgba(37, 99, 235, 0.25)' },
+  default: { selectionColor: ios.tint }, // iOS 上这一个颜色管三处，选中的底色由系统调淡
+});
 
 /** 拼音：比汉字浅一级的深灰，靠字号和调号区分，不用颜色 */
 export const pinyinColor = '#3a3a40';
@@ -129,3 +137,21 @@ export const spacing = {
   xl: 20,
   '2xl': 24,
 };
+
+/**
+ * 系统大字号（Dynamic Type）：正文、释义、例句、选项、题干不设上限；控件设上限，图标、圆圈跟着字一起变大。
+ * nav：顶栏；badge：圆圈里的数字、字母；icon：图标；button：按钮文字；hero：56、80 号这类大汉字
+ */
+export const MAX_SCALE = { nav: 1.35, badge: 1.6, icon: 1.6, button: 1.8, hero: 1.5 };
+
+/** 当前字号倍率，不超过 max（不传就是系统的倍率） */
+export const useScale = (max = Infinity) => Math.min(useWindowDimensions().fontScale, max);
+
+/** 折行：英文说明、短句的最后一行不只剩一个词 */
+export const tidyText = { lineBreakStrategyIOS: 'push-out', textBreakStrategy: 'balanced' } as const;
+
+/**
+ * 八成多的词只有一条例句、一两条搭配：照列表的字号排，一屏八成是空的，前一页的大字到这里突然变成小字。
+ * 不超过这么多条时放大，和词页的主卡一个分量（同网页 WordBlocks）
+ */
+export const FEW = 2;

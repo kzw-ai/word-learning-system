@@ -16,6 +16,8 @@ interface AudioPlayerProps {
   language?: string;
   /** plain：只有图标（列表、选项里）；circle：浅主色圆底（单词页大字下面） */
   variant?: 'plain' | 'circle';
+  /** 读屏器念的名字，说清播的是什么（「Play phrase 2」）：一屏好几个喇叭，都叫「Play audio」分不出来 */
+  label?: string;
   onPlay?: () => void;
   onEnd?: () => void;
   onError?: (error: Error) => void;
@@ -53,6 +55,7 @@ export default function AudioPlayer({
   audioUrl,
   language = 'zh-CN',
   variant = 'plain',
+  label = 'Play audio',
   onPlay,
   onEnd,
   onError,
@@ -354,8 +357,9 @@ export default function AudioPlayer({
       ]}
       onPress={handlePlay}
       hitSlop={circle ? 4 : 8}
-      accessibilityLabel={isPlaying ? 'Stop audio' : 'Play audio'}
+      accessibilityLabel={isPlaying ? 'Stop audio' : hasError ? `${label}. It didn’t play. Try again` : label}
       accessibilityRole="button"
+      accessibilityState={{ busy: isLoading }}
     >
       {isLoading ? (
         <ActivityIndicator size="small" color={ios.tint} />
@@ -380,9 +384,9 @@ const styles = StyleSheet.create({
   },
   // 单词页大字下面的圆形按钮：44pt 是 iOS 建议的最小点按尺寸
   circle: {
-    width: 48,
-    height: 48,
-    borderRadius: 24,
+    minWidth: 48,
+    minHeight: 48,
+    borderRadius: 28,
     backgroundColor: ios.tintBg,
     alignItems: 'center',
     justifyContent: 'center',

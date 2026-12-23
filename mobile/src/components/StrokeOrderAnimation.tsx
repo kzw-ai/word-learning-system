@@ -2,7 +2,7 @@
 // 底层画完整字形轮廓（strokes 实心填充），遮罩层按笔顺逐笔画出中线（medians 连线成粗线，
 // strokeDashoffset 动画从全长到 0），字形轮廓只在已画出的中线覆盖区域可见 → 逐笔显露。
 import React, { useCallback, useEffect, useRef, useState } from 'react';
-import { Animated, Pressable, StyleSheet, Text, View } from 'react-native';
+import { AccessibilityInfo, Animated, Pressable, StyleSheet, Text, View } from 'react-native';
 import Svg, { ClipPath, Defs, G, Line, Path } from 'react-native-svg';
 import Icon from './Icon';
 import { loadCharacterData } from '@/lib/strokeData';
@@ -17,6 +17,9 @@ const COORD = 1024;
 const FLIP = 'translate(0, 900) scale(1, -1)';
 // 中线宽度：遮罩可见区域的粗细（够宽才能遮住字形轮廓的笔划）
 const STROKE_WIDTH = 130;
+// 一笔接一笔地写：长笔画多花一点时间（同网页的 hanzi-writer，略慢），两笔之间停一下，看得清先后
+const strokeDuration = (points: Point[]) => (polylineLen(points) + 600) / 3;
+const STROKE_PAUSE = 120;
 // 中性浅灰田字格（与手写框统一）
 const GRID = '#d8d8e0';
 
@@ -51,6 +54,13 @@ export default function StrokeOrderAnimation({
   // render 时 progress[i] 已就绪，AnimatedPath 的 strokeDashoffset 绑定的是 Animated 插值而非静态值。
   const [progress, setProgress] = useState<Animated.Value[]>([]);
   const playedRef = useRef(false);
+  const mountedRef = useRef(true);
+  useEffect(() => {
+    mountedRef.current = true;
+    return () => {
+      mountedRef.current = false;
+    };
+  }, []);
   const completedNotifiedRef = useRef(false);
   const animRef = useRef<Animated.CompositeAnimation | null>(null);
   const onCompleteRef = useRef(onComplete);
@@ -97,10 +107,14 @@ export default function StrokeOrderAnimation({
       if (progress.length === 0) return;
       animRef.current?.stop();
       progress.forEach(p => p.setValue(0));
-      const anims = progress.map(p =>
-        Animated.timing(p, { toValue: 1, duration: 700, useNativeDriver: false })
+      const composite = Animated.sequence(
+        progress.map((p, i) => Animated.timing(p, {
+          toValue: 1,
+          duration: data ? strokeDuration(data.medians[i]) : 400,
+          delay: i > 0 ? STROKE_PAUSE : 0,
+          useNativeDriver: false,
+        }))
       );
-      const composite = Animated.stagger(220, anims);
       animRef.current = composite;
       composite.start(({ finished }) => {
         if (animRef.current === composite) animRef.current = null;
@@ -110,7 +124,7 @@ export default function StrokeOrderAnimation({
         }
       });
     },
-    [progress]
+    [progress, data]
   );
 
   const handleManualReplay = () => {
@@ -133,7 +147,19 @@ export default function StrokeOrderAnimation({
     }
     if (data && progress.length === data.medians.length) {
       playedRef.current = true;
-      play(true);
+      // 开着「减弱动态效果」：直接显示写好的字，照常通知完成（后面的字接着显示）；点 Replay 才播
+      void AccessibilityInfo.isReduceMotionEnabled().catch(() => false).then(reduce => {
+        if (!mountedRef.current) return;
+        if (!reduce) {
+          play(true);
+          return;
+        }
+        progress.forEach(p => p.setValue(1));
+        if (!completedNotifiedRef.current) {
+          completedNotifiedRef.current = true;
+          onCompleteRef.current?.();
+        }
+      });
     }
   }, [autoPlay, data, loadFailed, progress, play]);
 
@@ -216,8 +242,8 @@ export default function StrokeOrderAnimation({
                 ? p.interpolate({ inputRange: [0, 0.001, 1], outputRange: [0, 1, 1] })
                 : 0;
               return (
+                <G key={`stroke-${i}`}>
                 <AnimatedPath
-                  key={`stroke-${i}`}
                   d={toPolyline(points)}
                   stroke={ios.label}
                   strokeWidth={STROKE_WIDTH}
@@ -229,6 +255,13 @@ export default function StrokeOrderAnimation({
                   strokeDashoffset={dashOffset}
                   clipPath={`url(#clip-${character}-${i})`}
                 />
+                {/* 中线到不了笔画的末端（「自」「民」「以」的收笔）：画完的那一刻补上整笔的轮廓，不留一块灰 */}
+                <AnimatedPath
+                  d={data.strokes[i]}
+                  fill={ios.label}
+                  opacity={p ? p.interpolate({ inputRange: [0, 0.97, 1], outputRange: [0, 0, 1] }) : 0}
+                />
+                </G>
               );
             })}
           </G>
@@ -238,8 +271,9 @@ export default function StrokeOrderAnimation({
       <Pressable
         style={({ pressed }) => [styles.replay, pressed && styles.replayPressed]}
         onPress={handleManualReplay}
+        hitSlop={{ top: 4, bottom: 4 }}
         accessibilityRole="button"
-        accessibilityLabel="Replay animation"
+        accessibilityLabel={`Replay the stroke order of ${character}`}
       >
         <Icon name="replay" size={14} color={ios.tint} />
         <Text style={styles.replayText}>Replay</Text>

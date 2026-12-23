@@ -108,7 +108,8 @@ export default function HandwritingPad({ strokes, onChange, disabled = false, re
   ).current;
 
   const { height } = useWindowDimensions();
-  const displaySize = height < 700 ? 200 : height >= 820 ? 268 : SIZE;
+  // 小屏（iPhone SE）上题目、手写格、工具按钮一屏刚好放下；高屏大一号，写着不挤
+  const displaySize = height < 640 ? 200 : height >= 820 ? 280 : SIZE;
   const allStrokes = currentStroke ? [...strokes, currentStroke] : strokes;
   const borderColor = result === 'correct' ? ios.green : result === 'wrong' ? ios.red : 'transparent';
 

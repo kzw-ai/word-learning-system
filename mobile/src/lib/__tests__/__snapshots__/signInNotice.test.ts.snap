@@ -3,7 +3,7 @@
 exports[`身份和数据没存好、读好的提示 各提示的文案（和原来系统提示框的逐字一致） 1`] = `
 {
   "data-not-loaded": {
-    "message": "This phone couldn’t load your saved data, so you’re using a temporary guest profile for now. What you study now may be lost when the app closes, and it won’t be added to your account. If you were signed in, close and reopen the app to try again.",
+    "message": "This device couldn’t load your saved data, so you’re using a temporary guest profile for now. What you study now may be lost when the app closes, and it won’t be added to your account. If you were signed in, close and reopen the app to try again.",
     "title": "Your data didn’t load",
   },
   "not-saved": {
@@ -11,23 +11,23 @@ exports[`身份和数据没存好、读好的提示 各提示的文案（和原�
     "title": "Couldn’t keep you signed in",
   },
   "progress-not-kept": {
-    "message": "This phone couldn’t save your data, so what you study now may be lost when the app closes. Close and reopen the app to try again.",
+    "message": "This device couldn’t save your data, so what you study now may be lost when the app closes. Close and reopen the app to try again.",
     "title": "Your progress may not be kept",
   },
   "sign-in-not-loaded": {
-    "message": "This phone couldn’t load your saved sign-in, so you’re studying as a guest for now. If you were signed in, close and reopen the app to try again. What you study as a guest won’t be added to your account.",
+    "message": "This device couldn’t load your saved sign-in, so you’re studying as a guest for now. If you were signed in, close and reopen the app to try again. What you study as a guest won’t be added to your account.",
     "title": "Your sign-in didn’t load",
   },
   "sign-out-and-progress": {
-    "message": "This phone couldn’t remove your saved sign-in. If the app opens signed in next time, sign out again from the Account page. This phone also couldn’t save your data, so what you study now may be lost when the app closes.",
+    "message": "This device couldn’t remove your saved sign-in. If the app opens signed in next time, sign out again from the Account page. This device also couldn’t save your data, so what you study now may be lost when the app closes.",
     "title": "Sign-out not fully saved",
   },
   "sign-out-not-saved": {
-    "message": "This phone couldn’t remove your saved sign-in. If the app opens signed in next time, sign out again from the Account page.",
+    "message": "This device couldn’t remove your saved sign-in. If the app opens signed in next time, sign out again from the Account page.",
     "title": "Sign-out not fully saved",
   },
   "uncertain": {
-    "message": "You’re signed in for now, but this phone couldn’t update its saved sign-in. The next time you open the app, it may still be signed in, possibly to an earlier account. If so, sign out from the Account page.",
+    "message": "You’re signed in for now, but this device couldn’t update its saved sign-in. The next time you open the app, it may still be signed in, possibly to an earlier account. If so, sign out from the Account page.",
     "title": "Sign-in not fully saved",
   },
 }

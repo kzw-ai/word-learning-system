@@ -4,16 +4,13 @@ import { StyleSheet, Text, View } from 'react-native';
 import LearningScreen from '@/components/LearningScreen';
 import StrokeOrderAnimation from '@/components/StrokeOrderAnimation';
 import AudioPlayer from '@/components/AudioPlayer';
-import PrimaryButton from '@/components/PrimaryButton';
-import SecondaryButton from '@/components/SecondaryButton';
-import NoWordNotice from '@/components/NoWordNotice';
+import { Senses } from '@/components/Senses';
 import { useWordData } from '@/hooks/useWordData';
 import { useLearningContext } from '@/context/LearningContext';
 import { useFollowingAway, useLearningSession, useStudyingMark } from '@/context/LearningSessionContext';
 import { hasNoPhrases, isSingleCharacter, useLearningNavigation } from '@/hooks/useLearningNavigation';
 import { useComprehensiveTracking } from '@/hooks/useTimeTracking';
-import { ios, pinyinColor, spacing, textStyle } from '@/theme';
-import { definitionLine } from '@/lib/definition';
+import { ios, pinyinColor, spacing, textStyle, tidyText } from '@/theme';
 import { toneMarks } from '@/lib/pinyinLine';
 import { isRealWordForm } from '@/lib/wordForm';
 
@@ -74,44 +71,6 @@ export default function CharacterLearning() {
     goTo(target.key);
   };
 
-  const body =
-    !hydrated || loading || singleChar || (!session.wordId && !restored) ? (
-      <Text style={styles.muted}>Loading characters…</Text>
-    ) : !session.wordId ? (
-      // 学习位置恢复完还是空的：没有要学的词，回首页选词，而不是停在报错
-      <NoWordNotice />
-    ) : error || !word ? (
-      <View style={styles.errorBox}>
-        <Text style={styles.error}>Couldn’t load the word. Please try again later.</Text>
-        <SecondaryButton title="Try again" onPress={refresh} />
-      </View>
-    ) : (
-      <>
-        {/* 每个字一张卡：笔顺动画是主角，下面拼音、发音和释义。
-            动画的字形来自楷体笔画数据，系统字体是黑体，所以动画下面不再印一遍这个字，免得两种字形挨着；
-            读屏时由拼音这一行读出汉字 */}
-        {word.characters.map((c, i) => (
-          <View key={i} style={styles.card}>
-            <StrokeOrderAnimation
-              character={c.character}
-              size={156}
-              autoPlay={i <= playUpTo}
-              onComplete={() => setPlayUpTo(prev => Math.max(prev, i + 1))}
-            />
-            <View style={styles.pinyinRow}>
-              <Text style={styles.charPinyin} accessibilityLabel={`${c.character}, ${toneMarks(c.pinyin)}`}>
-                {toneMarks(c.pinyin)}
-              </Text>
-              <AudioPlayer text={c.character} audioUrl={c.audio || undefined} language="zh-CN" />
-            </View>
-            <Text style={styles.charDef}>{definitionLine(c.definition)}</Text>
-          </View>
-        ))}
-      </>
-    );
-
-  const footer = <PrimaryButton title="Continue" onPress={() => handleNavigate('next')} disabled={!word} />;
-
   return (
     <LearningScreen
       title="Characters"
@@ -120,24 +79,50 @@ export default function CharacterLearning() {
       skipCharacter={singleChar}
       skipCollocation={noPhrases}
       reviewMode={Boolean(session.reviewMode)}
-      word={word ? { hanzi: word.hanzi || session.word, pinyin: word.pinyin, audio: word.audio } : null}
+      word={word}
+      status={!hydrated || loading || singleChar || (!session.wordId && !restored) ? 'loading' : !session.wordId ? 'empty' : error || !word ? 'error' : 'ready'}
+      loadingText="Loading characters…"
+      errorTitle="Couldn’t load the characters"
+      pendingWord={session.word}
+      onRetry={refresh}
       onPrevious={() => handleNavigate('previous')}
       onNext={() => handleNavigate('next')}
       onStepSelect={key => {
         tracking.trackEvent('step_progress', 'character', { key });
         goTo(key);
       }}
-      footer={footer}
     >
-      {body}
+      {/* 每个字一张卡：笔顺动画是主角，下面拼音、发音和释义。
+          动画的字形来自楷体笔画数据，系统字体是黑体，所以动画下面不再印一遍这个字，免得两种字形挨着；
+          读屏时由拼音这一行读出汉字 */}
+      {word?.characters.map((c, i) => (
+        <View key={`${word.id}-${i}`} style={styles.card}>
+          <StrokeOrderAnimation
+            character={c.character}
+            size={156}
+            autoPlay={i <= playUpTo}
+            onComplete={() => setPlayUpTo(prev => Math.max(prev, i + 1))}
+          />
+          {/* 左边留出和喇叭一样宽的空：拼音和上面的字在同一条中线上 */}
+          <View style={styles.pinyinRow}>
+            <View style={styles.pinyinAudio} />
+            <Text style={styles.charPinyin} accessibilityLabel={`${c.character}, ${toneMarks(c.pinyin)}`}>
+              {toneMarks(c.pinyin)}
+            </Text>
+            <View style={styles.pinyinAudio}>
+              <AudioPlayer text={c.character} audioUrl={c.audio || undefined} language="zh-CN" label={`Play character ${i + 1}`} />
+            </View>
+          </View>
+          <Senses definition={c.definition} style={styles.charDef} />
+        </View>
+      ))}
+      {word?.characters.length === 0 && <Text style={styles.muted} {...tidyText}>No character breakdown for this word.</Text>}
     </LearningScreen>
   );
 }
 
 const styles = StyleSheet.create({
   muted: { ...textStyle.subheadline, color: ios.secondaryLabel, textAlign: 'center', marginTop: spacing['2xl'] },
-  error: { ...textStyle.subheadline, color: ios.red, textAlign: 'center' },
-  errorBox: { marginTop: spacing['2xl'], gap: spacing.lg },
   card: {
     backgroundColor: ios.surface,
     borderRadius: 22,
@@ -147,7 +132,8 @@ const styles = StyleSheet.create({
     alignItems: 'center',
     gap: spacing.sm,
   },
-  pinyinRow: { flexDirection: 'row', alignItems: 'center', gap: spacing.md },
+  pinyinRow: { flexDirection: 'row', alignItems: 'center' },
+  pinyinAudio: { width: 44, alignItems: 'center' },
   charPinyin: { fontSize: 22, fontWeight: '500', color: pinyinColor },
   charDef: { ...textStyle.callout, color: ios.secondaryLabel, textAlign: 'center' },
 });
