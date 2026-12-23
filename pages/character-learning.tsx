@@ -4,7 +4,7 @@ import LearningScreen from '@/components/app/LearningScreen';
 import { CharacterCards } from '@/components/learning/WordBlocks';
 import { useWordData } from "@/hooks/useWordData";
 import { useFollowingAway, useLearningSession, useStudyingMark } from "@/src/context/LearningSessionContext";
-import { isSingleCharacter, useLearningNavigation } from "@/src/hooks/useLearningNavigation";
+import { hasNoPhrases, isSingleCharacter, useLearningNavigation } from "@/src/hooks/useLearningNavigation";
 import { useSwipeNavigation } from "@/src/hooks/useSwipeNavigation";
 import NoWordNotice from "@/components/learning/NoWordNotice";
 import { useLearningContext } from "@/src/context/LearningContext";
@@ -20,9 +20,11 @@ export default function Component() {
   // 单字词跳过字页（字页和词页内容一样）。只看学习位置里的那个词：学习位置刚恢复成另一个词的那一帧，
   // 取回的还是上一个词，不能按它判断
   const singleChar = Boolean(word && word.id === learningSession.wordId && isSingleCharacter(word));
+  // 没有搭配的词跳过搭配页
+  const noPhrases = hasNoPhrases(word);
   // 词显示出来了、就是学习位置里的那个（单字词要转去词页，不算在这里学）：登记「正在学」
   useStudyingMark(word && word.id === learningSession.wordId && !singleChar ? word.id : null);
-  const { previous, next, exit, leave, goTo } = useLearningNavigation("character", { skipCharacter: singleChar });
+  const { previous, next, exit, leave, goTo } = useLearningNavigation("character", { skipCharacter: singleChar, skipCollocation: noPhrases });
   const { userId } = useLearningContext();
   const router = useRouter();
 
@@ -98,8 +100,8 @@ export default function Component() {
     goTo(key);
   };
 
-  // 左滑 / → 下一步，右滑 / ← 上一步；词加载出来以后才能翻
-  useSwipeNavigation(handleNavigate, Boolean(word));
+  // 左滑 / → 下一步，右滑 / ← 上一步；词加载出来以后才能翻。单字词正要转去词页时也不翻（会打断那次跳转，多留一条历史）
+  useSwipeNavigation(handleNavigate, Boolean(word) && !singleChar);
 
   // 学习位置恢复完还是空的：没有要学的词，回首页选，不拿 1 号词顶上（同 App）
   if (sessionHydrated && sessionRestored && !learningSession.wordId) return <NoWordNotice />;
@@ -114,6 +116,7 @@ export default function Component() {
       module="character"
       entry={learningSession.entryModule}
       skipCharacter={singleChar}
+      skipCollocation={noPhrases}
       exitLabel={exit.label}
       onExit={handleExit}
       onStepSelect={handleStepSelect}

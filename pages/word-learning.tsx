@@ -3,7 +3,7 @@ import LearningScreen from '@/components/app/LearningScreen';
 import { CharacterBreakdown, DefinitionBlock, WordHero } from '@/components/learning/WordBlocks';
 import { useWordData } from '@/hooks/useWordData';
 import { useLearningSession, useStudyingMark } from '@/src/context/LearningSessionContext';
-import { isSingleCharacter, useLearningNavigation } from '@/src/hooks/useLearningNavigation';
+import { hasNoPhrases, isSingleCharacter, useLearningNavigation } from '@/src/hooks/useLearningNavigation';
 import { useSwipeNavigation } from '@/src/hooks/useSwipeNavigation';
 import NoWordNotice from '@/components/learning/NoWordNotice';
 import { useLearningContext } from '@/src/context/LearningContext';
@@ -21,7 +21,9 @@ export default function Component() {
   const singleChar = word && word.id === learningSession.wordId
     ? isSingleCharacter(word)
     : Array.from(learningSession.word ?? '').length === 1;
-  const { previous, next, exit, leave, goTo } = useLearningNavigation('word', { skipCharacter: singleChar });
+  // 没有搭配的词跳过搭配页
+  const noPhrases = hasNoPhrases(word);
+  const { previous, next, exit, leave, goTo } = useLearningNavigation('word', { skipCharacter: singleChar, skipCollocation: noPhrases });
 
   const tracking = useComprehensiveTracking({
     userId,
@@ -106,6 +108,7 @@ export default function Component() {
       module="word"
       entry={learningSession.entryModule}
       skipCharacter={singleChar}
+      skipCollocation={noPhrases}
       exitLabel={exit.label}
       onExit={handleExit}
       onStepSelect={handleStepSelect}

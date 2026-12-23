@@ -199,6 +199,33 @@ class TestConfusableApi:
         assert data['success'] is True
         assert data['pair']['id'] == pair
 
+    def test_explanations_use_curly_quotes(self, app, client, pair):
+        """讲解、例句、答题后的解释里的直引号在接口里换成弯引号（库里的原文不动）；题干、选项、答案照原文"""
+        import json
+        import app_phase as mod
+        from confusable_api import question_version
+        texts = {'reason': '都表示"变低"，和"千/万"',
+                 'difference': "却 means 'but / yet'; it doesn't show \"also\".\n答案 dá'àn ('answer')",
+                 'tips': '"成对"的换\n一行里有三个 " 的"不"动',
+                 'examples': "✓ I can't go\n✗ I 'can' go",
+                 'questions': json.dumps([{'stem': "( ) don't", 'options': ["a'", 'b'], 'correct_answer': "a'",
+                                           'explanation': '用"a"，it\'s right'}], ensure_ascii=False)}
+        with app.app_context():
+            mod.ConfusablePair.query.filter_by(id=pair).update(texts)
+            mod.db.session.commit()
+        single = client.get(f'/api/confusable/pair/{pair}').get_json()['pair']
+        listed = client.get('/api/confusable/pairs?limit=20').get_json()['pairs'][0]
+        for got in (single, listed):
+            assert got['reason'] == '都表示“变低”，和“千/万”'
+            assert got['difference'] == '却 means ‘but / yet’; it doesn’t show “also”.\n答案 dá’àn (‘answer’)'
+            assert got['tips'] == '“成对”的换\n一行里有三个 " 的"不"动', '一行里不成对的不动'
+            assert got['examples'] == '✓ I can’t go\n✗ I ‘can’ go'
+            question, source = got['questions'][0], json.loads(texts['questions'])[0]
+            assert question['explanation'] == '用“a”，it’s right'
+            assert {k: question[k] for k in ('stem', 'options', 'correct_answer')} == \
+                {k: source[k] for k in ('stem', 'options', 'correct_answer')}
+            assert question['version'] == question_version(source), '换引号不改版本号，以前的作答还算数'
+
     def test_single_pair_not_found(self, client):
         resp = client.get('/api/confusable/pair/9999')
         assert resp.status_code == 404
@@ -4263,6 +4290,49 @@ class TestThesisReviewPlan:
         with app.app_context():
             assert mod.review_entry_module(learner, 1) == 'exercise'
 
+    def test_word_without_phrases_starts_at_sentences_instead(self, app, anon_client):
+        """没有搭配的词没有搭配这一步：复习列表、推荐里该从搭配开始的都改从例句开始"""
+        import json
+        import app_phase as mod
+        learner = _learner('plannophrases')
+        self._session(anon_client, learner, 's-plan-np1', level='B', wrong_types={'collocation'})
+        fields = ('id', 'collocation', 'translation', 'audio', 'word_id')
+        with app.app_context():
+            kept = [{f: getattr(c, f) for f in fields} for c in mod.Collocation.query.all()]
+            assert mod.study_module(1, 'collocation') == 'collocation'
+            mod.Collocation.query.delete()
+            mod.UserProgress.query.filter_by(user_id=learner, word_id=1).update(
+                {'next_review_suggested': mod.datetime.utcnow() - mod.timedelta(hours=1)})
+            mod.db.session.commit()
+        try:
+            with app.app_context():
+                assert mod.review_entry_module(learner, 1) == 'sentence'
+                assert mod.study_module(1, 'word') == 'word' and mod.study_module(None, 'collocation') == 'collocation'
+            due = anon_client.get(f'/api/review/user/{learner}/due', headers=guest_headers(learner)).get_json()['data']
+            assert next(r for r in due if r['word_id'] == 1)['recommended_module'] == 'sentence'
+            with app.app_context():
+                assert mod.get_simple_recommendation(learner, {'vks_level': 'C'})['recommended_module'] == 'sentence'
+                # 有进度、没有作答记录的到期词：起点由推荐引擎给，也要改
+                unanswered = _learner('plannophrasesnoanswer')
+                mod.db.session.add(mod.UserProgress(
+                    user_id=unanswered, word_id=1, mastery_level=0.5, review_count=1, collocation_attempts=2,
+                    last_studied=mod.datetime.utcnow() - mod.timedelta(days=5),
+                    next_review_suggested=mod.datetime.utcnow() - mod.timedelta(hours=1)))
+                mod.db.session.commit()
+                assert mod.review_state(unanswered, 1) is None
+            due = anon_client.get(f'/api/review/user/{unanswered}/due', headers=guest_headers(unanswered)).get_json()['data']
+            assert next(r for r in due if r['word_id'] == 1)['recommended_module'] == 'sentence'
+            for level, module in (('C', 'sentence'), ('D', 'sentence'), ('B', 'word')):
+                newcomer = _learner(f'plannophrases{level}')
+                rec = anon_client.get(f'/api/adaptive/recommendation/{newcomer}',
+                                      query_string={'context': json.dumps({'vks_level': level, 'new_only': True})},
+                                      headers=guest_headers(newcomer)).get_json()['data']
+                assert rec['word_id'] and rec['recommended_module'] == module, rec
+        finally:
+            with app.app_context():
+                mod.db.session.add_all([mod.Collocation(**row) for row in kept])
+                mod.db.session.commit()
+
     def test_unfinished_first_session_does_not_drop_question_types(self, app, anon_client):
         """第一节只答了释义题就离开：没答到的搭配、填词题不能当成「不复习」"""
         import app_phase as mod
@@ -4490,6 +4560,33 @@ class TestThesisReviewPlan:
                                headers=guest_headers(learner)).get_json()['data']
         assert [q['type'] for q in data['questions']] == \
             ['definition', 'definition', 'collocation', 'collocation', 'fill_word']
+
+    def test_definition_stem_does_not_show_the_answer(self, app, anon_client):
+        """释义里带着用法例子的词（把 + noun + verb）：释义题的题干里不出现答案；词页上的释义、别的题型的题干不动"""
+        import json
+        import app_phase as mod
+        with app.app_context():
+            rows = []
+            for authored in (True, False):
+                word = mod.Word(pinyin='chìchù', definition='used before the verb (彳亍 + verb, e.g. 去彳亍)')
+                mod.db.session.add(word)
+                mod.db.session.flush()
+                for char, pinyin in (('彳', 'chì'), ('亍', 'chù')):
+                    mod.db.session.add(mod.Character(character=char, pinyin=pinyin, definition='', audio='', word_id=word.id))
+                rows.append(word.id)
+                for i, (kind, stem) in enumerate((('definition', word.definition), ('collocation', '( ) 彳亍'))) if authored else ():
+                    mod.db.session.add(mod.ExerciseItem(
+                        word_id=word.id, question_type=kind, stem=stem, correct_answer='彳亍', source_slide=i,
+                        options_json=json.dumps(['彳亍', '以前'], ensure_ascii=False), source_deck='pytest-hide'))
+            mod.db.session.commit()
+        for word_id in rows:
+            data = anon_client.get(f'/api/learning/word/{word_id}/exercises').get_json()['data']
+            question = next(q for q in data['questions'] if q['type'] == 'definition')
+            assert question['question'] == 'used before the verb (___ + verb, e.g. 去___)'
+            assert question['correctAnswer'] == '彳亍'
+            assert data['definition'] == 'used before the verb (彳亍 + verb, e.g. 去彳亍)'
+        authored = anon_client.get(f'/api/learning/word/{rows[0]}/exercises').get_json()['data']['questions']
+        assert [q['question'] for q in authored if q['type'] == 'collocation'] == ['( ) 彳亍']
 
     def test_three_questions_keep_every_type(self, app, anon_client):
         """题数上限只有 3 道时先保住每种题型：第二道搭配不挤掉填词"""

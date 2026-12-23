@@ -52,9 +52,15 @@ export const resolveModuleLabel = (module?: string | null) => {
 export const isSingleCharacter = (word?: { characters?: unknown[] } | null) =>
   (word?.characters?.length ?? 0) === 1;
 
+/** 没有搭配的词（一百多个，多是连词、副词）：搭配页是空的，跳过，从词页直接到例句页。词还没取到时不算 */
+export const hasNoPhrases = (word?: { collocations?: unknown[] } | null) =>
+  Boolean(word) && (word?.collocations?.length ?? 0) === 0;
+
 export interface NavigationOptions {
   /** 跳过字页（单字词） */
   skipCharacter?: boolean;
+  /** 跳过搭配页（没有搭配的词） */
+  skipCollocation?: boolean;
 }
 
 export interface NavigationTarget {
@@ -63,7 +69,7 @@ export interface NavigationTarget {
   path: string;
 }
 
-export const useLearningNavigation = (currentModule: string, { skipCharacter = false }: NavigationOptions = {}) => {
+export const useLearningNavigation = (currentModule: string, { skipCharacter = false, skipCollocation = false }: NavigationOptions = {}) => {
   const router = useRouter();
   const { session, serverStateLoaded, updateSession } = useLearningSession();
   const { userId } = useLearningContext();
@@ -73,17 +79,21 @@ export const useLearningNavigation = (currentModule: string, { skipCharacter = f
 
   const canonical = normaliseModule(currentModule);
   const order: readonly string[] = useMemo(
-    () => (skipCharacter ? moduleOrder.filter(key => key !== 'character') : moduleOrder),
-    [skipCharacter]
+    () => moduleOrder.filter(key => !(skipCharacter && key === 'character') && !(skipCollocation && key === 'collocation')),
+    [skipCharacter, skipCollocation]
   );
 
   const { previous, next } = useMemo(() => {
-    const index = order.indexOf(canonical);
+    // 在完整顺序里找前后最近的、没被跳过的一步（同 App）：当前这一步本身被跳过时（没有搭配的词停在搭配页，
+    // 正要转去例句页）也有上一步、下一步
+    const fullIndex = (moduleOrder as readonly string[]).indexOf(canonical);
+    const before = fullIndex < 0 ? [] : moduleOrder.slice(0, fullIndex).filter(key => order.includes(key));
+    const after = fullIndex < 0 ? [] : moduleOrder.slice(fullIndex + 1).filter(key => order.includes(key));
     // 字页（单字词是词页）不再退回自评页（同 App）：自评页不带参数时另要一条新词推荐，复习中的词会换成别的新词、
     // 复习被打断；新词也会多记一条推荐。这一步左上角改为离开（见下面的 exit）
-    const rawPrevKey = index > 0 ? order[index - 1] : null;
+    const rawPrevKey = before.length > 0 ? before[before.length - 1] : null;
     const prevKey = rawPrevKey === 'entrance' ? null : rawPrevKey;
-    const nextKey = index >= 0 && index < order.length - 1 ? order[index + 1] : null;
+    const nextKey = after.length > 0 ? after[0] : null;
 
     const toNavigationTarget = (key: string | null): NavigationTarget | null => {
       if (!key) return null;

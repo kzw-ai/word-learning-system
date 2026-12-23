@@ -1609,7 +1609,7 @@ const STEP_MODULES = new Set(['character', 'word', 'collocation', 'sentence', 'e
 
 /**
  * 这一页（某个词的某一步）正在被带去另一步：服务器位置刚并进来、跟随组件还没跳过去。这期间这一页不建计时会话
- * （跳走时会多出一条极短、按完成结束的会话），字页也不做单字词跳转（会和跟随的跳转抢）。不在 Provider 里时为 false
+ * （跳走时会多出一条极短、按完成结束的会话），字页对单字词、搭配页对没有搭配的词也不跳转（会和跟随的跳转抢）。不在 Provider 里时为 false
  */
 export const useFollowingAway = (wordId: number | null | undefined, module: string) => {
   const context = useContext(LearningSessionContext);

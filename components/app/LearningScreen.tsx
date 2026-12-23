@@ -23,6 +23,7 @@ interface LearningScreenProps {
   module: string;
   entry?: string | null;
   skipCharacter?: boolean;
+  skipCollocation?: boolean;
   /** 复习中离开回复习列表，平时回首页（见 useLearningNavigation 的 exit） */
   exitLabel: string;
   onExit: () => void;
@@ -37,7 +38,7 @@ interface LearningScreenProps {
 
 /** 字、词、搭配、例句四页共用的外壳（同 App 的 LearningScreen）：顶栏、步骤条、内容、底部的 Continue */
 export default function LearningScreen({
-  title, word, wordInNav = true, audio, module, entry, skipCharacter = false, exitLabel, onExit, onStepSelect,
+  title, word, wordInNav = true, audio, module, entry, skipCharacter = false, skipCollocation = false, exitLabel, onExit, onStepSelect,
   onContinue, status, loadingText, errorText, onRetry, children,
 }: LearningScreenProps) {
   const continueButton = useRef<HTMLButtonElement>(null);
@@ -70,7 +71,7 @@ export default function LearningScreen({
             )}
           />
           <div className="px-5 pt-1 desk:pt-3 laptop:pt-1">
-            <StepProgress current={module} entry={entry} skipCharacter={skipCharacter} ready={ready} onSelect={onStepSelect} />
+            <StepProgress current={module} entry={entry} skipCharacter={skipCharacter} skipCollocation={skipCollocation} ready={ready} onSelect={onStepSelect} />
           </div>
         </>
       }

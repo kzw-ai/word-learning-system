@@ -25,14 +25,29 @@ def question_version(question):
 
 
 def parse_questions(raw):
-    """confusable_pairs.questions（JSON）→ 辨析题列表，每题附上 version；旧数据没有这一列的值时为空列表"""
+    """confusable_pairs.questions（JSON）→ 辨析题列表，每题附上 version；旧数据没有这一列的值时为空列表。
+    答完题显示的解释换成弯引号（见 curly_quotes），题干、选项、答案照原文：版本号和判分都按它们"""
     try:
         questions = json.loads(raw) if raw else []
     except ValueError:
         return []
     if not isinstance(questions, list):
         return []
-    return [dict(q, version=question_version(q)) for q in questions if isinstance(q, dict)]
+    return [dict(q, version=question_version(q), **({'explanation': curly_quotes(q['explanation'])} if 'explanation' in q else {}))
+            for q in questions if isinstance(q, dict)]
+
+
+def curly_quotes(value):
+    """讲解里的直引号换成弯引号，和页面上别的文字一致（素材里中文、英文讲解都用的是键盘上的直引号）。
+    双引号按行配对，一行里不成对的不动；单引号前面是空白、左括号、左双引号的是开头，其余是撇号或结尾"""
+    if not isinstance(value, str) or not re.search('["\']', value):
+        return value
+    lines = []
+    for line in value.split('\n'):
+        if line.count('"') % 2 == 0:
+            line = re.sub('"([^"]*)"', '“\\1”', line)
+        lines.append(re.sub(r"(^|[\s(（\[“])'", '\\1‘', line).replace("'", '’'))
+    return '\n'.join(lines)
 
 
 def register_confusable_apis(app, db, require_authentication, check_ownership, pair_due=None, pair_unlocked=None,
@@ -136,10 +151,10 @@ def register_confusable_apis(app, db, require_authentication, check_ownership, p
                     'id': row[0],
                     'word1': word_payload(row[1], row[3], row[5], prefetched),
                     'word2': word_payload(row[2], row[4], row[6], prefetched),
-                    'reason': row[7],
-                    'difference': row[8],
-                    'examples': row[9],
-                    'tips': row[10],
+                    'reason': curly_quotes(row[7]),
+                    'difference': curly_quotes(row[8]),
+                    'examples': curly_quotes(row[9]),
+                    'tips': curly_quotes(row[10]),
                     'difficulty_level': row[11],
                     'questions': parse_questions(row[12])
                 })
@@ -217,10 +232,10 @@ def register_confusable_apis(app, db, require_authentication, check_ownership, p
                 'id': result[0],
                 'word1': word_payload(result[1], result[3], result[5]),
                 'word2': word_payload(result[2], result[4], result[6]),
-                'reason': result[7],
-                'difference': result[8],
-                'examples': result[9],
-                'tips': result[10],
+                'reason': curly_quotes(result[7]),
+                'difference': curly_quotes(result[8]),
+                'examples': curly_quotes(result[9]),
+                'tips': curly_quotes(result[10]),
                 'difficulty_level': result[11],
                 'questions': parse_questions(result[12])
             }
