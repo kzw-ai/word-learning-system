@@ -251,6 +251,7 @@ const LearningDashboardBody = () => {
       urgent_review: 'Urgent review',
       scheduled_review: 'Review due',
       new_learning: 'New word',
+      simple_recommendation: 'New word',
       all_caught_up: 'All caught up',
       system_default: 'Suggested'
     };

@@ -4377,6 +4377,26 @@ class TestThesisReviewPlan:
         assert rec['recommended_module'] == 'exercise'
         assert rec['reviews_remaining'] == 2 and rec['review_types'] == ['collocation', 'fill_word']
 
+    def test_recommendation_reason_does_not_repeat_the_title_or_show_a_percentage(self, app, anon_client):
+        """看板卡片的标题已经是「New word」「Review due」：理由不再说一遍，也不写掌握度的百分比"""
+        import app_phase as mod
+        learner = _learner('reasontext')
+        url = f'/api/adaptive/recommendation/{learner}'
+        rec = anon_client.get(url, headers=guest_headers(learner)).get_json()['data']
+        assert rec['type'] == 'new_learning' and rec['reason'] == '', rec
+        with app.app_context():
+            now = mod.datetime.utcnow()
+            mod.db.session.add(mod.UserProgress(user_id=learner, word_id=1, mastery_level=0.2,
+                                                next_review_suggested=now - mod.timedelta(hours=1)))
+            mod.db.session.commit()
+            rec = anon_client.get(url, headers=guest_headers(learner)).get_json()['data']
+            assert rec['type'] == 'scheduled_review' and rec['reason'] == '', rec
+            mod.UserProgress.query.filter_by(user_id=learner, word_id=1).update(
+                {'mastery_level': 0.45, 'consecutive_incorrect': 2, 'last_studied': now - mod.timedelta(days=8)})
+            mod.db.session.commit()
+            rec = anon_client.get(url, headers=guest_headers(learner)).get_json()['data']
+            assert rec['type'] == 'urgent_review' and rec['reason'] == 'You missed this word last time', rec
+
     def test_self_check_asks_for_a_new_word_even_with_reviews_due(self, app, anon_client):
         """自评页要新词（context.new_only）：有到期复习时也不能把学过的词当新词再自评一次"""
         import json
