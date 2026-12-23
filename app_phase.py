@@ -995,6 +995,19 @@ def review_summary(state):
     }
 
 
+def study_module(word_id, module):
+    """没有搭配的词没有搭配这一步（网页和 App 都跳过）：该从搭配开始的改从例句开始。
+    复习列表、看板会写出从哪一步开始，不改的话写着 Phrases、打开的却是例句"""
+    if module != 'collocation' or not word_id:
+        return module
+    pre = g.get('review_prefetch') if has_request_context() else None
+    if pre is not None and word_id in pre['words']:
+        count = pre['collocations'].get(word_id, 0)
+    else:
+        count = Collocation.query.filter_by(word_id=word_id).count()
+    return module if count else 'sentence'
+
+
 def review_entry_module(user_id, word_id, state=None):
     """复习从哪个模块开始：上一节练习答错的题型先看对应的学习材料，都对就直接练习。
 
@@ -1004,7 +1017,7 @@ def review_entry_module(user_id, word_id, state=None):
     if state is None:
         return None
     modules = [REVIEW_MATERIAL_MODULE[t] for t in state['last_wrong_types'] if t in REVIEW_MATERIAL_MODULE]
-    return min(modules, key=MODULE_ORDER.index) if modules else 'exercise'
+    return study_module(word_id, min(modules, key=MODULE_ORDER.index)) if modules else 'exercise'
 
 
 def finite_number(value):
@@ -2025,6 +2038,12 @@ def pick_questions(items, limit, type_of):
     return [item for item in items if any(item is k for k in kept)]
 
 
+def hide_answer(definition, answer):
+    """释义题的题干是英文释义，有几个词的释义带着用法例子（「把 + noun + verb」「e.g. 网上购物」），
+    里面就有答案，不用懂意思也能选对：换成横线。词页上的释义照常显示"""
+    return definition.replace(answer, '___') if definition and answer else definition
+
+
 @app.route('/api/learning/word/<int:word_id>/exercises', methods=['GET'])
 def get_word_exercises(word_id):
     """为指定词汇生成练习题集"""
@@ -2092,7 +2111,8 @@ def get_word_exercises(word_id):
             question = {
                 'id': f'authored-{item.id}',
                 'type': item.question_type,
-                'question': item.stem,
+                'question': (hide_answer(item.stem, item.correct_answer)
+                             if item.question_type == 'definition' else item.stem),
                 'options': options,
                 'optionAudio': answer_audio(option_audio(options), options, word),
                 'correctAnswer': item.correct_answer,
@@ -2160,7 +2180,7 @@ def get_word_exercises(word_id):
     questions.append({
         'id': f'definition-{word.id}',
         'type': 'definition',
-        'question': word.definition,
+        'question': hide_answer(word.definition, base_hanzi),
         'options': definition_options,
         'correctAnswer': base_hanzi,
         'feedback': f"正确答案：{base_hanzi}。释义：{word.definition}"
@@ -2741,6 +2761,8 @@ def get_adaptive_recommendation(user_id, current_user_id=None, **kwargs):
                 recommendation['recommended_module'] = vks_modules.get(vks_level, 'word')
             elif recommendation.get('recommended_module') is None and recommendation.get('word_id'):
                 recommendation['recommended_module'] = 'word'
+            recommendation['recommended_module'] = study_module(
+                recommendation.get('word_id'), recommendation.get('recommended_module'))
 
             # 保存推荐记录。暂无任务（all_caught_up，没有词）不算一次推荐，不记
             recommendation['recommendationId'] = (recommendation_engine.save_recommendation(user_id, recommendation)
@@ -2832,6 +2854,7 @@ def get_due_reviews(user_id, current_user_id=None, **kwargs):
         for review in reviews:
             state = review_state(user_id, review['word_id'])
             if state is None:
+                review['recommended_module'] = study_module(review['word_id'], review.get('recommended_module'))
                 continue
             review['recommended_module'] = review_entry_module(user_id, review['word_id'], state)
             review.update(review_summary(state))
@@ -3033,7 +3056,7 @@ def get_simple_recommendation(user_id, context):
         'word_id': word.id,
         'word': hanzi or word.pinyin,
         'reason': 'Keep going with a new word',
-        'recommended_module': vks_modules.get(vks_level, 'word'),
+        'recommended_module': study_module(word.id, vks_modules.get(vks_level, 'word')),
         'confidence': 0.5,
         'estimated_time': 300,
         'algorithm_version': 'simple_1.0'

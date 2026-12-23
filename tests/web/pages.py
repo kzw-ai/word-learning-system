@@ -75,7 +75,9 @@ def serve_word(page, examples):
     page.route('**/api/audio/*', lambda route: route.fulfill(status=200, content_type='audio/wav', body=SILENCE))
     char = lambda c: {'character': c, 'pinyin': 'x', 'definition': 'x', 'audio': '/api/audio/test0.mp3'}
     page.route(re.compile(r'.*/word/1(\?.*)?$'), lambda route: route.fulfill(**OK, body=json.dumps({
-        'id': 1, 'pinyin': 'fāshēng', 'definition': 'x', 'hanzi': '发生', 'audio': '/api/audio/test0.mp3', 'collocations': [],
+        'id': 1, 'pinyin': 'fāshēng', 'definition': 'x', 'hanzi': '发生', 'audio': '/api/audio/test0.mp3',
+        # 要有搭配：没有搭配的词跳过搭配页，查不到那一页
+        'collocations': [{'collocation': '发生 变化', 'translation': 'x', 'audio': '/api/audio/test0.mp3'}],
         'characters': [char('发'), char('生')], 'examples': examples})))
 
 

@@ -26,7 +26,9 @@ interface StepProgressProps {
   entry?: string | null;
   /** 单字词跳过字页：「Chars」这一格显示为跳过（格子照留，五格不变） */
   skipCharacter?: boolean;
-  /** 点一格跳到那一步（不必按顺序左右滑）；不传时只显示位置。当前这一步和单字词的「Chars」（没有这一页）不能点 */
+  /** 没有搭配的词跳过搭配页：「Phrases」这一格同样显示为跳过 */
+  skipCollocation?: boolean;
+  /** 点一格跳到那一步（不必按顺序左右滑）；不传时只显示位置。当前这一步和这个词没有的那一页（见上面两项）不能点 */
   onSelect?: (key: string) => void;
   /**
    * 词的数据到了没有。没到时还不知道是不是单字词（skipCharacter 先是 false），会把「Chars」误算成跳过：
@@ -47,15 +49,17 @@ interface StepProgressProps {
  * 单色（同 App）：当前一步黑字黑条，做完的和没到的灰字、横条一深一浅，跳过的最浅。
  * 导航只用黑灰，蓝色留给页面里能点的主要操作。跳过的不划线：划线读起来像「错了、作废」
  */
-export default function StepProgress({ current, entry, skipCharacter = false, onSelect, ready = true }: StepProgressProps) {
+export default function StepProgress({ current, entry, skipCharacter = false, skipCollocation = false, onSelect, ready = true }: StepProgressProps) {
+  // 这个词没有的那一页：不是跳过，点不开
+  const absent = (key: string) => (skipCharacter && key === 'character') || (skipCollocation && key === 'collocation');
   const currentIndex = STEPS.findIndex(step => step.key === current);
   const entryIndex = Math.max(0, STEPS.findIndex(step => step.key === entry));
   // 当前步骤在入口之前（例如从后面的步骤点了「上一步」）时，按当前步骤为起点
   const startIndex = Math.min(entryIndex, Math.max(currentIndex, 0));
-  // 单字词的「Chars」不算：那是没有这一页，不是跳过，也点不开。
+  // 单字词的「Chars」、没有搭配的词的「Phrases」不算：那是没有这一页，不是跳过，也点不开。
   // 提示里直接点名跳过的步骤：说「浅色的」分不清，还没到的步骤也是灰的
   const skippedLabels = STEPS.slice(0, startIndex)
-    .filter(step => !(skipCharacter && step.key === 'character'))
+    .filter(step => !absent(step.key))
     .map(step => step.label);
   const hasSkipped = skippedLabels.length > 0 && Boolean(onSelect);
 
@@ -75,12 +79,12 @@ export default function StepProgress({ current, entry, skipCharacter = false, on
       aria-label="Learning steps"
     >
       {STEPS.map((step, index) => {
-        const skipped = index < startIndex || (skipCharacter && step.key === 'character');
+        const skipped = index < startIndex || absent(step.key);
         const done = !skipped && index >= startIndex && index < currentIndex;
         const active = index === currentIndex;
         const state = active ? 'current' : done ? 'done' : skipped ? 'skipped' : 'not started';
-        const selectable = onSelect && !active && !(skipCharacter && step.key === 'character');
-        // 跳过的步骤还能点：字要看得清（对比度 4.5），用细一点的字和更浅的横条区分；单字词的 Chars 点不了，用浅灰
+        const selectable = onSelect && !active && !absent(step.key);
+        // 跳过的步骤还能点：字要看得清（对比度 4.5），用细一点的字和更浅的横条区分；没有那一页的（单字词的 Chars、没有搭配的 Phrases）点不了，用浅灰
         const text = active ? 'font-bold text-ios-label'
           : !skipped ? 'font-medium text-ios-secondary' : selectable ? 'font-normal text-ios-secondary' : 'font-medium text-ios-tertiary';
         const bar = active ? 'bg-ios-label' : done ? 'bg-[#c7c7cc]' : skipped ? 'bg-[#ececf1]' : 'bg-ios-fill';

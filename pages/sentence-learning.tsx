@@ -3,7 +3,7 @@ import LearningScreen from '@/components/app/LearningScreen';
 import { ExampleList } from '@/components/learning/WordBlocks';
 import { useWordData } from '@/hooks/useWordData';
 import { useLearningSession, useStudyingMark } from '@/src/context/LearningSessionContext';
-import { isSingleCharacter, useLearningNavigation } from '@/src/hooks/useLearningNavigation';
+import { hasNoPhrases, isSingleCharacter, useLearningNavigation } from '@/src/hooks/useLearningNavigation';
 import { useSwipeNavigation } from '@/src/hooks/useSwipeNavigation';
 import NoWordNotice from '@/components/learning/NoWordNotice';
 import { useLearningContext } from '@/src/context/LearningContext';
@@ -17,7 +17,9 @@ export default function Component() {
   useStudyingMark(word && word.id === learningSession.wordId ? word.id : null);
   // 单字词跳过字页（字页和词页内容一样）
   const singleChar = isSingleCharacter(word);
-  const { previous, next, exit, leave, goTo } = useLearningNavigation('sentence', { skipCharacter: singleChar });
+  // 没有搭配的词跳过搭配页
+  const noPhrases = hasNoPhrases(word);
+  const { previous, next, exit, leave, goTo } = useLearningNavigation('sentence', { skipCharacter: singleChar, skipCollocation: noPhrases });
   const { userId } = useLearningContext();
 
   const tracking = useComprehensiveTracking({
@@ -47,8 +49,10 @@ export default function Component() {
   // 页面上的词也要就是学习位置里的那个：学习位置刚换了词、新词还在加载（或加载失败）时，用户并没有看到它的这一步
   useEffect(() => {
     if (!sessionHydrated || !serverStateLoaded || !learningSession.wordId || word?.id !== learningSession.wordId) return;
-    updateLearningSession({ module: 'sentence' });
-  }, [sessionHydrated, serverStateLoaded, learningSession.wordId, word?.id, updateLearningSession]);
+    // 没有搭配的词从搭配页转过来的：这一轮本来从搭配页开始，改记为从例句页开始（同词页对单字词的做法）
+    const fixEntry = noPhrases && learningSession.entryModule === 'collocation';
+    updateLearningSession({ module: 'sentence', ...(fixEntry ? { entryModule: 'sentence' } : {}) });
+  }, [sessionHydrated, serverStateLoaded, learningSession.wordId, word?.id, noPhrases, learningSession.entryModule, updateLearningSession]);
 
   // 只给学习位置里的那个词补写词形：换了身份或位置以后，旧请求取回的词、兜底的默认词都不能写进学习位置；
   // 没有汉字的占位词形（没有字表的词）也不写
@@ -95,6 +99,7 @@ export default function Component() {
       module="sentence"
       entry={learningSession.entryModule}
       skipCharacter={singleChar}
+      skipCollocation={noPhrases}
       exitLabel={exit.label}
       onExit={handleExit}
       onStepSelect={handleStepSelect}

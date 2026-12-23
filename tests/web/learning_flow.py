@@ -45,8 +45,9 @@ T8f (B12) as T8d, but what gets cut off is what an earlier self-check left behin
     (that one was not submitted: ended as not completed).
 T8g (B12) as T8e, but creating the session again takes 12 s and the first events upload after it fails: a later
     round sends the events.
+T9 a word without phrases: rating C starts at Sentences, the Phrases step cannot be opened, Continue skips it.
 
-  python3 tests/web/learning_flow.py            # 全部（约 18 分钟），最后一行应为 89/89 passed
+  python3 tests/web/learning_flow.py            # 全部（约 18 分钟），最后一行应为 98/98 passed
   python3 tests/web/learning_flow.py T2b T5b    # 只跑这几项
 
 前端地址取 WEB_BASE（默认 http://127.0.0.1:3100），后端取 WEB_API（默认 http://127.0.0.1:5004），
@@ -1748,6 +1749,73 @@ with sync_playwright() as p:
         check('T8 browser Back from the character page goes to the home page, not self-check',
               page.url == BASE + '/', page.url)
         ctx.close()
+
+    if not ONLY or 'T9' in ONLY:
+        # 没有搭配的词（多字词，这样步骤条上只有 Phrases 一格是空的），和有搭配的词对照
+        db = sqlite3.connect(f'file:{DB}?mode=ro', uri=True)
+        pick = lambda has: db.execute(f"""SELECT w.id, (SELECT group_concat(character, '') FROM character c WHERE c.word_id = w.id)
+            FROM word w WHERE {'' if has else 'NOT '}EXISTS (SELECT 1 FROM collocation c WHERE c.word_id = w.id)
+            AND EXISTS (SELECT 1 FROM example e WHERE e.word_id = w.id)
+            AND (SELECT COUNT(*) FROM character c WHERE c.word_id = w.id) = 2 ORDER BY w.id LIMIT 1""").fetchone()
+        without, having = pick(False), pick(True)
+        db.close()
+        guest = new_guest()
+        ctx = context(browser, guest)
+        page = ctx.new_page()
+        steps = lambda: page.locator('ol[aria-label="Learning steps"]')
+        ask = {}
+
+        def recommend(route):
+            """The recommended new word, replaced by the one this check needs."""
+            resp = route.fetch()
+            body = resp.json()
+            body['data'].update(word_id=ask['id'], word=ask['word'])
+            route.fulfill(response=resp, json=body)
+        page.route('**/api/adaptive/recommendation/**', recommend)
+
+        def rate_c(word):
+            ask.update(id=word[0], word=word[1])
+            page.goto(f'{BASE}/word-learning-entrance', wait_until='networkidle')
+            page.get_by_text('I know what it means, but not which words go with it.').click()
+            page.wait_for_timeout(700)
+            page.get_by_role('button', name='Continue').click()
+            page.wait_for_url(re.compile(r'/(collocation|sentence)-learning$'))
+            page.wait_for_load_state('networkidle')
+            page.wait_for_timeout(1200)
+
+        rate_c(having)
+        check('T9 rating C on a word with phrases starts at Phrases', page.url.endswith('/collocation-learning'), page.url)
+        rate_c(without)
+        check('T9 rating C on a word without phrases starts at Sentences',
+              page.url.endswith('/sentence-learning') and page.get_by_text('No phrases for this word.').count() == 0, page.url)
+        phrases = steps().get_by_label('Phrases: skipped', exact=True)
+        check('T9 Phrases is shown as skipped and cannot be opened; Chars and Word still can',
+              phrases.count() == 1 and steps().get_by_role('button', name=re.compile('^Phrases')).count() == 0
+              and steps().get_by_role('button', name=re.compile('^(Chars|Word): skipped')).count() == 2)
+        page.wait_for_timeout(1500)
+        state = page.evaluate("JSON.stringify(Object.entries(localStorage).filter(([k]) => k.includes('ession')))")
+        check('T9 the round is recorded as starting at Sentences, not Phrases',
+              'entryModule' in state and 'collocation' not in state, state[:300])
+        page.keyboard.press('ArrowLeft')
+        page.wait_for_url(re.compile(r'/word-learning$'))
+        page.wait_for_timeout(1200)
+        check('T9 stepping back from Sentences goes to Word', page.url.endswith('/word-learning'), page.url)
+        page.get_by_role('button', name='Continue', exact=True).click()
+        page.wait_for_url(re.compile(r'/(collocation|sentence)-learning$'))
+        page.wait_for_timeout(1200)
+        check('T9 Continue on the word page goes straight to Sentences', page.url.endswith('/sentence-learning'), page.url)
+        saved = []
+        page.on('request', lambda r: saved.append(r.post_data_json or {}) if '/learning-state' in r.url and r.method != 'GET' else None)
+        page.goto(BASE + '/collocation-learning', wait_until='networkidle')
+        page.wait_for_timeout(2500)
+        check('T9 opening Phrases directly lands on Sentences', page.url.endswith('/sentence-learning'), page.url)
+        check('T9 Phrases is never saved as the current step on the way',
+              'collocation' not in json.dumps(saved), json.dumps(saved)[:200])
+        ctx.close()
+        db = sqlite3.connect(f'file:{DB}?mode=ro', uri=True)
+        modules = [m for (m,) in db.execute('SELECT module_type FROM learning_session WHERE user_id = ? AND word_id = ?', (guest, without[0]))]
+        db.close()
+        check('T9 no Phrases session is recorded for that word', 'sentence' in modules and 'collocation' not in modules, str(modules))
 
     print(f"\n{sum(ok for _, ok in results)}/{len(results)} passed", flush=True)
     # nothing ran (a misspelt name on the command line) is not a pass. Exit without waiting for the browser to close:

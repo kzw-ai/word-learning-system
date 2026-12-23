@@ -1,9 +1,10 @@
 import React, { useEffect } from 'react';
+import { useRouter } from 'next/router';
 import LearningScreen from '@/components/app/LearningScreen';
 import { CollocationList } from '@/components/learning/WordBlocks';
 import { useWordData } from '@/hooks/useWordData';
-import { useLearningSession, useStudyingMark } from '@/src/context/LearningSessionContext';
-import { isSingleCharacter, useLearningNavigation } from '@/src/hooks/useLearningNavigation';
+import { useFollowingAway, useLearningSession, useStudyingMark } from '@/src/context/LearningSessionContext';
+import { hasNoPhrases, isSingleCharacter, useLearningNavigation } from '@/src/hooks/useLearningNavigation';
 import { useSwipeNavigation } from '@/src/hooks/useSwipeNavigation';
 import NoWordNotice from '@/components/learning/NoWordNotice';
 import { useLearningContext } from '@/src/context/LearningContext';
@@ -13,11 +14,14 @@ import { isRealWordForm } from '@/src/lib/wordForm';
 export default function Component() {
   const { session: learningSession, hydrated: sessionHydrated, restored: sessionRestored, serverStateLoaded, updateSession: updateLearningSession } = useLearningSession();
   const { word, loading, error, refresh: reloadWord } = useWordData({ initialWordId: learningSession.wordId ?? undefined });
-  // 词显示出来了、就是学习位置里的那个：登记「正在学」（服务器位置重试才到、又是另一个词时不打断）
-  useStudyingMark(word && word.id === learningSession.wordId ? word.id : null);
+  // 没有搭配的词跳过这一页。只看学习位置里的那个词（同字页对单字词的判断）
+  const noPhrases = Boolean(word && word.id === learningSession.wordId && hasNoPhrases(word));
+  // 词显示出来了、就是学习位置里的那个（没有搭配的要转去例句页，不算在这里学）：登记「正在学」
+  useStudyingMark(word && word.id === learningSession.wordId && !noPhrases ? word.id : null);
   // 单字词跳过字页（字页和词页内容一样）
   const singleChar = isSingleCharacter(word);
-  const { previous, next, exit, leave, goTo } = useLearningNavigation('collocation', { skipCharacter: singleChar });
+  const { previous, next, exit, leave, goTo } = useLearningNavigation('collocation', { skipCharacter: singleChar, skipCollocation: noPhrases });
+  const router = useRouter();
   const { userId } = useLearningContext();
 
   const tracking = useComprehensiveTracking({
@@ -30,8 +34,8 @@ export default function Component() {
     initialLevel: learningSession.vksLevel ?? undefined,
     recommendationId: learningSession.recommendationId ?? undefined,
     // 等服务器状态恢复完再建会话：档位与推荐可能来自另一台设备
-    // 还要等词取到：取不到（出错）时不建一条什么也没学的会话
-    ready: sessionHydrated && sessionRestored && Boolean(word)
+    // 还要等词取到：取不到（出错）时不建一条什么也没学的会话；没有搭配的词马上转去例句页，也不在这里记
+    ready: sessionHydrated && sessionRestored && Boolean(word) && word?.id === learningSession.wordId && !noPhrases
   });
   const { pageTracking, interactionTracking, trackEvent } = tracking;
 
@@ -45,10 +49,11 @@ export default function Component() {
   // 等服务器上的学习位置真的取到了再记（serverStateLoaded）：提前记会把本地旧位置的时间刷成现在，另一台设备上的
   // 新进度随后到了会因为「比本地旧」被丢掉。没有学习词（页面显示的是兜底的默认词）不记
   // 页面上的词也要就是学习位置里的那个：学习位置刚换了词、新词还在加载（或加载失败）时，用户并没有看到它的这一步
+  // 没有搭配的词转去例句页，不记搭配页
   useEffect(() => {
-    if (!sessionHydrated || !serverStateLoaded || !learningSession.wordId || word?.id !== learningSession.wordId) return;
+    if (!sessionHydrated || !serverStateLoaded || !learningSession.wordId || word?.id !== learningSession.wordId || noPhrases) return;
     updateLearningSession({ module: 'collocation' });
-  }, [sessionHydrated, serverStateLoaded, learningSession.wordId, word?.id, updateLearningSession]);
+  }, [sessionHydrated, serverStateLoaded, learningSession.wordId, word?.id, noPhrases, updateLearningSession]);
 
   // 只给学习位置里的那个词补写词形：换了身份或位置以后，旧请求取回的词、兜底的默认词都不能写进学习位置；
   // 没有汉字的占位词形（没有字表的词）也不写
@@ -57,6 +62,14 @@ export default function Component() {
       updateLearningSession({ wordId: word.id, word: word.hanzi });
     }
   }, [serverStateLoaded, word, learningSession.wordId, updateLearningSession]);
+
+  // 没有搭配的词直接转到例句页：接住自评选 C、复习列表、看板、恢复上次位置这些直接送进来的入口。
+  // 只跳不记，例句页取到词的数据后自己记；正要跟服务器的位置去另一步时不跳（都同字页对单字词的做法）
+  const followingAway = useFollowingAway(word?.id, 'collocation');
+  useEffect(() => {
+    if (!noPhrases || !sessionRestored || followingAway) return;
+    router.replace('/sentence-learning');
+  }, [noPhrases, sessionRestored, followingAway, router]);
 
   const handleNavigate = (direction: 'previous' | 'next') => {
     const target = direction === 'previous' ? previous : next;
@@ -80,13 +93,14 @@ export default function Component() {
     goTo(key);
   };
 
-  // 左滑 / → 下一步，右滑 / ← 上一步；词加载出来以后才能翻
-  useSwipeNavigation(handleNavigate, Boolean(word));
+  // 左滑 / → 下一步，右滑 / ← 上一步；词加载出来以后才能翻。没有搭配的词正要转去例句页时也不翻（同字页）
+  useSwipeNavigation(handleNavigate, Boolean(word) && !noPhrases);
 
   // 学习位置恢复完还是空的：没有要学的词，回首页选，不拿 1 号词顶上（同 App）
   if (sessionHydrated && sessionRestored && !learningSession.wordId) return <NoWordNotice />;
 
-  const status = !learningSession.wordId || loading ? 'loading' : error || !word ? 'error' : 'ready';
+  // 没有搭配的词马上会转到例句页：先显示加载中，不闪一下空页
+  const status = !learningSession.wordId || loading || noPhrases ? 'loading' : error || !word ? 'error' : 'ready';
 
   return (
     <LearningScreen
@@ -95,6 +109,7 @@ export default function Component() {
       module="collocation"
       entry={learningSession.entryModule}
       skipCharacter={singleChar}
+      skipCollocation={noPhrases}
       exitLabel={exit.label}
       onExit={handleExit}
       onStepSelect={handleStepSelect}
