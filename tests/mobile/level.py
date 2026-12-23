@@ -13,7 +13,7 @@ from pathlib import Path
 from drivers import AndroidDriver, IOSDriver
 from walk import ONBOARDING_JS, ROOT, Walk
 
-H1_JS = "() => document.querySelector('h1')?.innerText.trim() || ''"
+H1_JS = "() => (document.querySelector('h1')?.innerText || '').replace(/\\s+/g, ' ').trim()"
 LEVEL_JS = "() => document.querySelector('[role=radio][aria-checked=true]')?.innerText.split('\\n')[0].trim() || ''"
 
 
@@ -29,11 +29,11 @@ class LevelWalk(Walk):
             if not d.eval(ONBOARDING_JS):
                 break
             time.sleep(1)
-        self.check('new visitor sees HSK 4 by default', d.eval(H1_JS) == 'Learn the 600 HSK 4 words', d.eval(H1_JS))
+        self.check('new visitor sees HSK 4 by default', d.eval(H1_JS) == 'Learn HSK 4 words', d.eval(H1_JS))
         self.shot('l1-new-hsk4')
 
         self.tap('text', r'^HSK 3 ?300 words$', 1.5)
-        self.check('choosing HSK 3 changes the title', d.eval(H1_JS) == 'Learn the 300 HSK 3 words', d.eval(H1_JS))
+        self.check('choosing HSK 3 changes the title', d.eval(H1_JS) == 'Learn HSK 3 words', d.eval(H1_JS))
         self.shot('l2-new-hsk3')
 
         self.tap('text', r'^Start my first word', 3)
@@ -41,7 +41,7 @@ class LevelWalk(Walk):
         self.check('first word is the top HSK 3 word', self.path() == '/word-learning-entrance' and word == '自己',
                    f'{self.path()} word={word}')
         self.shot('l3-self-check')
-        self.tap('text', r'^I have never seen this word\.$', 0.8)
+        self.tap('text', r'^I’ve never seen this word\.$', 0.8)
         self.tap('text', r'^Continue$', 3)
 
         d.goto('/')
@@ -49,7 +49,7 @@ class LevelWalk(Walk):
         self.check('returning learner still has HSK 3', d.eval(LEVEL_JS) == 'HSK 3', d.eval(LEVEL_JS))
         self.shot('l4-returning-hsk3')
         self.tap('text', r'^HSK 4 ?600 words$', 2)
-        self.check('switching shows HSK 4 progress', d.eval(LEVEL_JS) == 'HSK 4' and '/ 600' in self.body(), d.eval(LEVEL_JS))
+        self.check('switching shows HSK 4 progress', d.eval(LEVEL_JS) == 'HSK 4' and 'of 600' in self.body(), d.eval(LEVEL_JS))
         self.shot('l5-returning-hsk4')
         d.goto('/')
         time.sleep(3)

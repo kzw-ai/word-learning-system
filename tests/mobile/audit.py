@@ -169,7 +169,7 @@ class Audit(Walk):
     def wrong_option(self, right):
         """页面上还能点的（没被划掉的）选项里，挑一个错的"""
         return self.d.eval("""(right) => [...document.querySelectorAll('button[aria-pressed]')].filter(b => !b.disabled)
-          .map(b => b.getAttribute('aria-label').replace(/^[A-Z]\\. /, '')).find(t => t !== right)""", right)
+          .map(b => b.querySelector('span.flex-1').innerText.trim()).find(t => t !== right)""", right)
 
     def answer(self, text):
         self.tap('text', '^' + re.escape(text) + '$', 0.8)
@@ -184,7 +184,7 @@ class Audit(Walk):
         self.word_id = d.eval("() => new URLSearchParams(location.search).get('wordId')")
         self.tap('text', r'^I know what it means, but not which words go with it\.$', 0.8)
         self.capture('04-self-check', '自评页，选中一项')
-        self.tap('text', r'^I have never seen this word\.$', 0.8)
+        self.tap('text', r'^I’ve never seen this word\.$', 0.8)
         self.tap('text', r'^Continue$', 3)
         self.capture('05-first-step', '自评选「没见过」后的第一步（单字词是词语页）')
         self.swipe('left')
@@ -258,7 +258,7 @@ class Audit(Walk):
         self.locate('text', r'^Start now$')
         self.capture('14-dashboard-after-one', '学完一个词后的看板')
         self.tap('text', r'^Start now$', 2.5)
-        self.tap('text', r'^I have never seen this word\.$', 0.8)
+        self.tap('text', r'^I’ve never seen this word\.$', 0.8)
         self.tap('text', r'^Continue$', 3)
         self.capture('15-word2-first-step', '第二个词，自评「没见过」后的第一步（多字词是汉字页）')
 

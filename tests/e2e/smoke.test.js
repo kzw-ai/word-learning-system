@@ -39,7 +39,7 @@ const HOME_NAV_TARGETS = ['/word-learning-entrance', '/today-review', '/learning
 // 顶栏左上角离开，底部 Continue 到下一步，步骤条跳到任意一步（练习页没有步骤条）
 const CHAIN_PAGES = {
   '/character-learning': { 'Back to home': '/', 'Continue': '/word-learning', 'Phrases': '/collocation-learning' },
-  '/word-learning': { 'Back to home': '/', 'Continue': '/collocation-learning', 'Chars': '/character-learning' },
+  '/word-learning': { 'Back to home': '/', 'Continue': '/collocation-learning', 'Characters': '/character-learning' },
   '/collocation-learning': { 'Back to home': '/', 'Continue': '/sentence-learning', 'Word': '/word-learning' },
   '/sentence-learning': { 'Back to home': '/', 'Continue': '/exercise', 'Phrases': '/collocation-learning' },
   '/exercise': { 'Back to home': '/' },

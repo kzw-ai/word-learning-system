@@ -16,7 +16,8 @@ from playwright.sync_api import sync_playwright
 
 from helpers import (BASE, GUEST_KEY, HIDE, MOBILE, PASSWORD, SHOW, STATE, account_button, current_identity,
                      guest_page, guest_state, local, login, new_user, ok, open_word_page, other_identity, put_log,
-                     put_state, register, results, seed, server_state, session_token, sign_up_in_page, skip_intro,
+                     open_sign_in_form, put_state, register, results, seed, server_state, session_token, sign_out,
+                     sign_up_in_page, skip_intro,
                      to_phrases, unsent, wait_until, word_ready)
 
 HOUR = 3600_000
@@ -351,7 +352,8 @@ def signup_leftover_save(browser):
     ok('the leftover save is still waiting', len(unsent(pg, guest)) == 1)
     sign_up_in_page(pg, new_user())
     ok('signed up (the guest position is merged)', wait_until(pg, lambda: guest_state(pg, guest).get('wordId') is None, 15000))
-    # 网络恢复后（这个访客的页面再打开），留下的保存发出去
+    # 退出账号、网络恢复后（这个访客的页面再打开），留下的保存发出去
+    sign_out(pg)
     ctx.unroute(STATE)
     log = put_log(ctx)
     pg.goto(BASE + '/')
@@ -394,6 +396,7 @@ def signup_tombstone(browser):
     ok('signed up (the guest position is merged)', wait_until(pg, lambda: guest_state(pg, guest).get('wordId') is None, 15000))
     tomb = guest_state(pg, guest)
     print('  tombstone version', tomb.get('version'), '> before', v)
+    sign_out(pg)
     pg.goto(BASE + '/')
     ok("the guest's local position is cleared", wait_until(pg, lambda: (local(pg, guest) or {}).get('wordId') is None, 8000))
     ok('it now follows the tombstone version', (local(pg, guest) or {}).get('version') == tomb.get('version'))
@@ -465,6 +468,7 @@ def relogin_401(browser):
     def relogin_in_tab(pg, user):
         pg.evaluate("window.next.router.push('/login')")
         pg.wait_for_url('**/login', timeout=15000)
+        open_sign_in_form(pg)
         pg.fill('#username', user)
         pg.fill('#password', PASSWORD)
         pg.get_by_role('button', name='Sign in', exact=True).last.click()

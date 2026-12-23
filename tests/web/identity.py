@@ -63,7 +63,7 @@ def new_account():
 
 
 def sign_up(page, name):
-    page.get_by_placeholder('Username').fill(name)
+    page.locator('#username').fill(name)
     page.locator('#password').fill('secret123')
     page.locator('#confirmPassword').fill('secret123')
     with page.expect_response(lambda r: '/api/auth/register' in r.url) as info:
@@ -71,10 +71,20 @@ def sign_up(page, name):
     return info.value.json()
 
 
+def open_form(page):
+    """someone signed in sees their account on /login; the form is one tap away"""
+    page.wait_for_timeout(300)
+    other = page.get_by_role('button', name='Sign in to a different account')
+    if other.count():
+        other.click()
+        page.wait_for_timeout(600)   # a button that appeared after the last click ignores clicks for half a second
+
+
 def sign_in(page, name):
     page.goto(BASE + '/login', wait_until='networkidle')
-    page.get_by_placeholder('Username or email').fill(name)
-    page.get_by_placeholder('Password').fill('secret123')
+    open_form(page)
+    page.locator('#username').fill(name)
+    page.locator('#password').fill('secret123')
     page.locator('button[type="submit"]').click()
 
 
@@ -180,8 +190,8 @@ with sync_playwright() as p:
                 except Exception:
                     pass
         page1.on('response', on_response)
-        page1.get_by_placeholder('Username or email').fill(first)
-        page1.get_by_placeholder('Password').fill('secret123')
+        page1.locator('#username').fill(first)
+        page1.locator('#password').fill('secret123')
         page1.locator('button[type="submit"]').click()
         page1.wait_for_timeout(800)
         # another tab signs in as someone else meanwhile
@@ -224,8 +234,8 @@ with sync_playwright() as p:
             route.continue_()
         page1.goto(BASE + '/login', wait_until='networkidle')
         page1.route('**/api/auth/login', hold_b)
-        page1.get_by_placeholder('Username or email').fill(first)
-        page1.get_by_placeholder('Password').fill('secret123')
+        page1.locator('#username').fill(first)
+        page1.locator('#password').fill('secret123')
         page1.locator('button[type="submit"]').click()
         page1.wait_for_timeout(800)
         page2 = ctx.new_page()
@@ -269,9 +279,11 @@ with sync_playwright() as p:
         ctx.route('**/api/auth/login', hold_login)
         # reload the sign-in page: its check of the (now expired) stored sign-in is slow
         page.goto(BASE + '/login')
+        page.get_by_role('button', name='Sign in to a different account').click()
         page.wait_for_selector('button[type="submit"]')
-        page.get_by_placeholder('Username or email').fill(fresh)
-        page.get_by_placeholder('Password').fill('secret123')
+        page.wait_for_timeout(600)
+        page.locator('#username').fill(fresh)
+        page.locator('#password').fill('secret123')
         page.locator('button[type="submit"]').click()
         page.wait_for_timeout(800)
         held['validate'].continue_()   # the old sign-in is dropped by this page itself
@@ -406,8 +418,8 @@ with sync_playwright() as p:
         page1.goto(BASE + '/login', wait_until='networkidle')
         page1.route('**/api/auth/login', hold_w5)
         page1.on('response', on_response_w5)
-        page1.get_by_placeholder('Username or email').fill(first)
-        page1.get_by_placeholder('Password').fill('secret123')
+        page1.locator('#username').fill(first)
+        page1.locator('#password').fill('secret123')
         page1.locator('button[type="submit"]').click()
         page1.wait_for_timeout(800)
         page2 = ctx.new_page()
@@ -449,8 +461,8 @@ with sync_playwright() as p:
         ctx = browser.new_context(viewport={'width': 390, 'height': 844}, locale='en-US')
         page = ctx.new_page()
         page.goto(BASE + '/login', wait_until='networkidle')
-        page.get_by_placeholder('Username or email').fill(first)
-        page.get_by_placeholder('Password').fill('secret123')
+        page.locator('#username').fill(first)
+        page.locator('#password').fill('secret123')
         page.locator('#remember').check()
         page.locator('button[type="submit"]').click()
         page.wait_for_url(BASE + '/', timeout=15000)
@@ -482,8 +494,9 @@ with sync_playwright() as p:
                     pass
         page.on('response', on_response_w6)
         page.goto(BASE + '/login', wait_until='networkidle')
-        page.get_by_placeholder('Username or email').fill(second)
-        page.get_by_placeholder('Password').fill('secret123')
+        open_form(page)
+        page.locator('#username').fill(second)
+        page.locator('#password').fill('secret123')
         page.locator('button[type="submit"]').click()
         page.wait_for_timeout(4000)
         now_id = page.evaluate("() => localStorage.getItem('user_id')")
@@ -527,6 +540,7 @@ with sync_playwright() as p:
         api('POST', '/api/learning/session/start', {'sessionId': sid_w7, 'wordId': 1, 'sessionType': 'learning',
             'moduleType': 'word', 'startTime': '2026-01-01T10:00:00'}, headers={'X-Guest-Id': guest})
         page.wait_for_timeout(800)
+        open_form(page)
         page.get_by_text('No account yet? Sign up').click()
         page.wait_for_timeout(500)
         if held['validate'] is not None:

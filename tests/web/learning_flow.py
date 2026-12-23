@@ -15,21 +15,21 @@ T4c (A2) the round is finished but the page after it never loads: "Type it again
 T5 (R5) finishing a review after midnight does not mark it as reviewed today.
 T5b (R5) last base answer yesterday, repeat-round answer after midnight: not marked reviewed today.
 T7 (B12) browser Back from the character page goes to the page before self-check, not to self-check.
-T7a (B12) Dashboard clicked while self-check is ending and its code is slow; Continue again on the way out: ignored,
+T7a (B12) Home clicked while self-check is ending and its code is slow; Continue again on the way out: ignored,
     and one completion event (also after the full page load that follows).
-T7b (B12) Dashboard clicked (and loads normally) while self-check is ending: Back skips self-check.
+T7b (B12) Home clicked (and loads normally) while self-check is ending: Back skips self-check.
 T7c (B12) the list of due reviews arrives after self-check was submitted: "review first" does not replace it.
-T7d (B12) Dashboard clicked (twice; its code is slow), then Continue: self-check is not submitted on the way out.
+T7d (B12) Home clicked (twice; its code is slow), then Continue: self-check is not submitted on the way out.
 T7e (B12) something else on the page heads elsewhere (its code is slow), then Continue: not submitted on the way out.
 T7f (B12) that other navigation is called off: Continue works again (submitted once).
 T7g (B12) an older navigation's completion arrives after a newer one started (route events sent directly, in the order
     Next sends them when the older one is being rendered): Continue stays off.
 T7h (B12) browser Back to a page whose code fails (route events sent directly; the address bar already shows the target,
     Next's route is still self-check, so Next falls back to a full page load): Continue is off meanwhile.
-T7i (B12) an older navigation (route events sent directly) is overtaken by Dashboard (its code is slow), which a
+T7i (B12) an older navigation (route events sent directly) is overtaken by Home (its code is slow), which a
     hash-only navigation then calls off: Continue works again (submitted once).
-T7k (B12) Review and Dashboard start in the same go (both codes slow; Next cannot call off the first); a hash-only
-    navigation calls off Dashboard: while Review is still on its way, Continue stays off (then Review opens).
+T7k (B12) Review and Home start in the same go (both codes slow; Next cannot call off the first); a hash-only
+    navigation calls off Home: while Review is still on its way, Continue stays off (then Review opens).
 T7l (B12) as T7k, but both are navigations to Review from elsewhere: calling off one leaves the other one's lock.
 T8 (B12) the character page's code does not load in time (Next falls back to a full page load): Back skips self-check.
 T8a (B12) that full page load is stopped by the learner: self-check unlocks again.
@@ -37,7 +37,7 @@ T8b (B12) that full page load is just very slow: after 15 s self-check unlocks a
     the session end, which timed out while waiting, is sent again.
 T8c (B12) calling off that load also cuts off the events upload in flight (the session end was already confirmed):
     the events are sent again.
-T8d (B12) the learner goes to the dashboard while that load is pending: it is called off, and the session end and
+T8d (B12) the learner goes to the home page while that load is pending: it is called off, and the session end and
     events upload it cuts off are sent again.
 T8e (B12) as T8d, but the session was not created at first and its second try (sent at Continue) is what gets cut off:
     it is created after all, ended, with its events.
@@ -149,7 +149,7 @@ def start_new_word(page):
     page.goto(BASE + '/word-learning-entrance', wait_until='networkidle')
     if page.get_by_role('button', name='Learn a new word').count():
         page.get_by_role('button', name='Learn a new word').click()
-    page.get_by_text('I have never seen this word.').click()
+    page.get_by_text('I’ve never seen this word.').click()
     page.get_by_role('button', name='Continue').click()
     page.wait_for_url(re.compile(r'/(character|word)-learning$'))
     page.wait_for_load_state('networkidle')
@@ -250,6 +250,15 @@ def abort_first_start(page, module):
     return state
 
 
+def page_name(url):
+    """The file name of the page at this address: the home page is 'index'."""
+    return url.split('?')[0].split('#')[0][len(BASE):].strip('/') or 'index'
+
+
+def at_home(page):
+    return page.url == BASE + '/'
+
+
 def hold_page_code(page, *pages):
     """Hold the code of these pages (as if the network were stuck) until a full page load of one of them starts.
     A client-side navigation to them waits, and after Next's 3.8 s limit it falls back to a full page load."""
@@ -265,10 +274,10 @@ def hold_page_code(page, *pages):
 
     def on_request(request):
         if request.is_navigation_request() and request.frame == page.main_frame \
-                and request.url.split('?')[0].rstrip('/').rsplit('/', 1)[-1] in pages:
+                and page_name(request.url) in pages:
             state['loads'].append(request.url)
         if state['on'] and request.is_navigation_request() and request.frame == page.main_frame \
-                and request.url.split('?')[0].rstrip('/').rsplit('/', 1)[-1] in pages:
+                and page_name(request.url) in pages:
             state['on'] = False
             for route in state['held']:
                 try:
@@ -466,7 +475,7 @@ with sync_playwright() as p:
         page.goto(BASE + '/word-learning-entrance', wait_until='networkidle')
         if page.get_by_role('button', name='Learn a new word').count():
             page.get_by_role('button', name='Learn a new word').click()
-        page.get_by_text('I have never seen this word.').click()
+        page.get_by_text('I’ve never seen this word.').click()
         page.get_by_role('button', name='Continue').click()
         page.wait_for_url(re.compile(r'/character-learning$'))
         page.wait_for_timeout(3000)
@@ -818,7 +827,7 @@ with sync_playwright() as p:
         ctx = context(browser, guest, service_workers='block')
         print('T7a multi-character word:', prepare_multichar(guest))
         page = ctx.new_page()
-        held = hold_page_code(page, 'learning-dashboard', 'exercise')
+        held = hold_page_code(page, 'index', 'exercise')
         starts = {}
         page.on('request', lambda r: starts.setdefault((r.post_data_json or {}).get('moduleType'),
                                                        (r.post_data_json or {}).get('sessionId'))
@@ -832,20 +841,20 @@ with sync_playwright() as p:
             route.continue_()
         page.route('**/api/learning/session/end', route_end)
         open_self_check(page)
-        page.get_by_text('I have never seen this word.').click()
+        page.get_by_text('I’ve never seen this word.').click()
         page.get_by_role('button', name='Continue').click()
         for _ in range(50):
             if end['route'] is not None:
                 break
             page.wait_for_timeout(100)
-        # ending the self-check session is slow; meanwhile the learner taps Dashboard, whose code does not load
-        page.get_by_role('button', name='Dashboard').click()
+        # ending the self-check session is slow; meanwhile the learner taps Home, whose code does not load
+        page.get_by_role('button', name='Home').click()
         page.wait_for_timeout(300)
         if end['route'] is not None:
             end['route'].continue_()
         unlocked = True
         try:
-            # the first submission is over (no longer busy), the page is still there, on its way to the dashboard
+            # the first submission is over (no longer busy), the page is still there, on its way to the home page
             # (the label stays in the page while the button is busy, so wait for the busy mark to go)
             page.wait_for_selector('button:has-text("Continue"):not([aria-busy="true"])', timeout=2500)
         except Exception:
@@ -860,16 +869,16 @@ with sync_playwright() as p:
             go_on.first.click(force=True)
             page.wait_for_timeout(300)
             resubmitted = page.locator('button[aria-busy="true"]').count() > 0
-        # the dashboard's code does not load: Next falls back to a full page load (pagehide sends what is queued)
+        # the home page's code does not load: Next falls back to a full page load (pagehide sends what is queued)
         for _ in range(40):
             page.wait_for_timeout(500)
-            if page.url.endswith('/learning-dashboard'):
+            if at_home(page):
                 break
         page.wait_for_timeout(3000)
-        check('T7a the first session end and the dashboard\'s code were held, then a full page load to the dashboard (precondition)',
-              end['route'] is not None and 'learning-dashboard' in held['names']
-              and any(u.split('?')[0].endswith('/learning-dashboard') for u in held['loads'])
-              and page.url.endswith('/learning-dashboard'),
+        check('T7a the first session end and the home page\'s code were held, then a full page load to the home page (precondition)',
+              end['route'] is not None and 'index' in held['names']
+              and any(page_name(u) == 'index' for u in held['loads'])
+              and at_home(page),
               f'held={sorted(held["names"])} loads={held["loads"]} url={page.url}')
         check('T7a Continue on the way out does not submit again', unlocked and not resubmitted)
         sid = starts.get('entrance')
@@ -894,21 +903,21 @@ with sync_playwright() as p:
         page.route('**/api/learning/session/end', route_end_b)
         page.goto(BASE + '/', wait_until='networkidle')
         open_self_check(page)
-        page.get_by_text('I have never seen this word.').click()
+        page.get_by_text('I’ve never seen this word.').click()
         page.get_by_role('button', name='Continue').click()
         for _ in range(50):
             if end_b['route'] is not None:
                 break
             page.wait_for_timeout(100)
-        # self-check is submitted and still ending; the learner goes to the dashboard (it loads normally)
-        page.get_by_role('button', name='Dashboard').click()
-        page.wait_for_url(re.compile(r'/learning-dashboard$'))
+        # self-check is submitted and still ending; the learner goes to the home page (it loads normally)
+        page.get_by_role('button', name='Home').click()
+        page.wait_for_url(BASE + '/')
         if end_b['route'] is not None:
             end_b['route'].continue_()
         page.wait_for_timeout(1500)
         page.go_back()
         page.wait_for_timeout(2500)
-        check('T7b submitted self-check, then Dashboard: Back goes to the home page, not self-check',
+        check('T7b submitted self-check, then Home: Back goes to the home page, not self-check',
               end_b['route'] is not None and page.url == BASE + '/', page.url)
         ctx.close()
 
@@ -922,7 +931,7 @@ with sync_playwright() as p:
         page.goto(BASE + '/', wait_until='load')
         page.wait_for_timeout(1500)
         open_self_check(page)
-        page.get_by_text('I have never seen this word.').click()
+        page.get_by_text('I’ve never seen this word.').click()
         page.get_by_role('button', name='Continue').click()
         for _ in range(40):
             if loads:
@@ -968,7 +977,7 @@ with sync_playwright() as p:
         page.route('**/api/learning/session/end', route_end_c)
         page.goto(BASE + '/word-learning-entrance', wait_until='load')
         page.wait_for_timeout(2500)
-        page.get_by_text('I have never seen this word.').click()
+        page.get_by_text('I’ve never seen this word.').click()
         page.get_by_role('button', name='Continue').click()
         for _ in range(50):
             if end_c['route'] is not None:
@@ -1001,17 +1010,17 @@ with sync_playwright() as p:
         print('T7d multi-character word:', prepare_multichar(guest))
         page = ctx.new_page()
         ends = watch_ends(page)
-        held = hold_page_code(page, 'learning-dashboard')
+        held = hold_page_code(page, 'index')
         starts = {}
         page.on('request', lambda r: starts.setdefault((r.post_data_json or {}).get('moduleType'),
                                                        (r.post_data_json or {}).get('sessionId'))
                 if r.url.endswith('/api/learning/session/start') and r.method == 'POST' else None)
         open_self_check(page)
-        page.get_by_text('I have never seen this word.').click()
-        # the learner heads to the dashboard (its code is slow), taps it once more, then changes their mind and taps Continue
-        page.get_by_role('button', name='Dashboard').click()
+        page.get_by_text('I’ve never seen this word.').click()
+        # the learner heads to the home page (its code is slow), taps it once more, then changes their mind and taps Continue
+        page.get_by_role('button', name='Home').click()
         page.wait_for_timeout(300)
-        page.get_by_role('button', name='Dashboard').click()
+        page.get_by_role('button', name='Home').click()
         page.wait_for_timeout(500)
         go_on = page.get_by_role('button', name='Continue')
         off = go_on.count() > 0 and go_on.first.is_disabled()
@@ -1020,14 +1029,14 @@ with sync_playwright() as p:
         submitting = page.locator('button[aria-busy="true"]').count() > 0
         for _ in range(40):
             page.wait_for_timeout(500)
-            if page.url.endswith('/learning-dashboard'):
+            if at_home(page):
                 break
         page.wait_for_timeout(3000)
         sid = starts.get('entrance')
         evs, _ = session_events(sid) if sid else ([], 0)
         types = [t for t, _ in evs]
-        check('T7d the dashboard opened after all (precondition)', page.url.endswith('/learning-dashboard')
-              and 'learning-dashboard' in held['names'], f'url={page.url} held={sorted(held["names"])}')
+        check('T7d the home page opened after all (precondition)', at_home(page)
+              and 'index' in held['names'], f'url={page.url} held={sorted(held["names"])}')
         check('T7d Continue on the way out is off and does not submit self-check (ended as not completed)',
               off and not submitting and types.count('vks_test_complete') == 0 and ended_as(ends, sid) == [False],
               f'off={off} submitting={submitting} ended={ended_as(ends, sid)} events={types}')
@@ -1047,7 +1056,7 @@ with sync_playwright() as p:
                                                        (r.post_data_json or {}).get('sessionId'))
                 if r.url.endswith('/api/learning/session/start') and r.method == 'POST' else None)
         open_self_check(page)
-        page.get_by_text('I have never seen this word.').click()
+        page.get_by_text('I’ve never seen this word.').click()
         # not the page's own buttons: something else takes the learner away (like browser Back, a link, or the learning
         # position from another device); the next page's code is slow
         page.evaluate("() => { window.next.router.push('/learning-dashboard'); }")
@@ -1101,7 +1110,7 @@ with sync_playwright() as p:
         print(variant, 'multi-character word:', prepare_multichar(guest))
         page = ctx.new_page()
         open_self_check(page)
-        page.get_by_text('I have never seen this word.').click()
+        page.get_by_text('I’ve never seen this word.').click()
         go_on = page.get_by_role('button', name='Continue')
         on_before = go_on.count() > 0 and not go_on.first.is_disabled()
         if variant == 'T7g':
@@ -1136,27 +1145,27 @@ with sync_playwright() as p:
         ctx = context(browser, guest, service_workers='block')
         print('T7i multi-character word:', prepare_multichar(guest))
         page = ctx.new_page()
-        held = hold_page_code(page, 'learning-dashboard')
+        held = hold_page_code(page, 'index')
         starts = {}
         page.on('request', lambda r: starts.setdefault((r.post_data_json or {}).get('moduleType'),
                                                        (r.post_data_json or {}).get('sessionId'))
                 if r.url.endswith('/api/learning/session/start') and r.method == 'POST' else None)
         open_self_check(page)
-        page.get_by_text('I have never seen this word.').click()
-        # an older navigation (staying on this page) starts; the learner taps Dashboard (its code is slow) before the
+        page.get_by_text('I’ve never seen this word.').click()
+        # an older navigation (staying on this page) starts; the learner taps Home (its code is slow) before the
         # older one completes; its completion then comes, overtaken
         page.evaluate("""() => {
             window.__older = { shallow: true };
             window.next.router.events.emit('routeChangeStart', location.pathname + location.search, window.__older);
         }""")
-        page.get_by_role('button', name='Dashboard').click()
+        page.get_by_role('button', name='Home').click()
         page.wait_for_timeout(500)
         page.evaluate("""() => {
             window.next.router.events.emit('routeChangeComplete', location.pathname + location.search, window.__older);
         }""")
-        # a hash-only navigation calls Dashboard off (Next sends no routeChangeComplete for it)
+        # a hash-only navigation calls Home off (Next sends no routeChangeComplete for it)
         page.evaluate("() => { window.next.router.push(location.pathname + location.search + '#top'); }")
-        # Dashboard's navigation settles once its code times out (3.8 s)
+        # Home's navigation settles once its code times out (3.8 s)
         page.wait_for_timeout(6000)
         go_on = page.get_by_role('button', name='Continue')
         back_on = go_on.count() > 0 and not go_on.first.is_disabled()
@@ -1170,8 +1179,8 @@ with sync_playwright() as p:
         sid = starts.get('entrance')
         evs, _ = session_events(sid) if sid else ([], 0)
         types = [t for t, _ in evs]
-        check('T7i Dashboard was called off by the hash-only navigation (precondition)',
-              'learning-dashboard' in held['names'] and not page.url.endswith('/learning-dashboard'),
+        check('T7i Home was called off by the hash-only navigation (precondition)',
+              'index' in held['names'] and not at_home(page),
               f'held={sorted(held["names"])} url={page.url}')
         check('T7i Continue works again and self-check is recorded once',
               back_on and '/character-learning' in page.url and types.count('vks_test_complete') == 1,
@@ -1183,29 +1192,29 @@ with sync_playwright() as p:
         ctx = context(browser, guest, service_workers='block')
         print('T7k multi-character word:', prepare_multichar(guest))
         page = ctx.new_page()
-        holds = {'today-review': [], 'learning-dashboard': []}
-        code = re.compile(r'/_next/static/chunks/pages/(today-review|learning-dashboard)-[^/]*\.js')
+        holds = {'today-review': [], 'index': []}
+        code = re.compile(r'/_next/static/chunks/pages/(today-review|index)-[^/]*\.js')
         page.route(code, lambda route, request: holds[code.search(request.url).group(1)].append(route))
         open_self_check(page)
-        page.get_by_text('I have never seen this word.').click()
-        # in one go: something else heads to Review, and the learner's tap on Dashboard. Next checks for a navigation it
+        page.get_by_text('I’ve never seen this word.').click()
+        # in one go: something else heads to Review, and the learner's tap on Home. Next checks for a navigation it
         # can call off before either has started loading, so the later one does not call off the earlier one
         page.evaluate("""() => {
             window.next.router.push('/today-review');
-            Array.from(document.querySelectorAll('button')).find(b => b.textContent.includes('Dashboard')).click();
+            Array.from(document.querySelectorAll('button')).find(b => b.textContent.includes('Home')).click();
         }""")
         page.wait_for_timeout(300)
-        # a hash-only navigation calls off the one Next can call off (Dashboard); then Dashboard's code arrives,
+        # a hash-only navigation calls off the one Next can call off (Home); then Home's code arrives,
         # so its navigation settles; Review's code is still on its way
         page.evaluate("() => { window.next.router.push(location.pathname + location.search + '#top'); }")
         page.wait_for_timeout(200)
-        for route in holds['learning-dashboard']:
+        for route in holds['index']:
             route.continue_()
         page.wait_for_timeout(800)
         go_on = page.get_by_role('button', name='Continue')
         off = go_on.count() > 0 and go_on.first.is_disabled()
         check('T7k both navigations started and Review is still on its way (precondition)',
-              bool(holds['today-review']) and bool(holds['learning-dashboard'])
+              bool(holds['today-review']) and bool(holds['index'])
               and '/word-learning-entrance' in page.url, f'held={[k for k, v in holds.items() if v]} url={page.url}')
         # Review's code arrives: the navigation nobody called off opens Review
         for route in holds['today-review']:
@@ -1227,7 +1236,7 @@ with sync_playwright() as p:
         page.route(re.compile(r'/_next/static/chunks/pages/today-review-[^/]*\.js'),
                    lambda route, request: held_review.append(route))
         open_self_check(page)
-        page.get_by_text('I have never seen this word.').click()
+        page.get_by_text('I’ve never seen this word.').click()
         # two navigations to Review in the same go (its code is slow); a hash-only navigation calls off one of them
         page.evaluate("""() => {
             const r = window.next.router;
@@ -1280,7 +1289,7 @@ with sync_playwright() as p:
         page.goto(BASE + '/', wait_until='load')
         page.wait_for_timeout(1500)
         open_self_check(page)
-        page.get_by_text('I have never seen this word.').click()
+        page.get_by_text('I’ve never seen this word.').click()
         page.get_by_role('button', name='Continue').click()
         for _ in range(60):
             if stalled['loads']:
@@ -1376,7 +1385,7 @@ with sync_playwright() as p:
         page.goto(BASE + '/', wait_until='load')
         page.wait_for_timeout(1500)
         open_self_check(page)
-        page.get_by_text('I have never seen this word.').click()
+        page.get_by_text('I’ve never seen this word.').click()
         page.get_by_role('button', name='Continue').click()
         page.wait_for_timeout(10000)
         if net['start']:
@@ -1442,23 +1451,23 @@ with sync_playwright() as p:
         page.goto(BASE + '/', wait_until='load')
         page.wait_for_timeout(1500)
         open_self_check(page)
-        page.get_by_text('I have never seen this word.').click()
-        # where the Dashboard button is: while a full page load is pending, locators wait for it, the mouse does not
-        box = page.get_by_role('button', name='Dashboard').bounding_box()
+        page.get_by_text('I’ve never seen this word.').click()
+        # where the Home button is: while a full page load is pending, locators wait for it, the mouse does not
+        box = page.get_by_role('button', name='Home').bounding_box()
         page.get_by_role('button', name='Continue').click()
         for _ in range(60):
             if stalled['loads']:
                 break
             page.wait_for_timeout(500)
         page.wait_for_timeout(1500)
-        # while self-check waits for the slow full page load, the learner goes to the dashboard (its code loads fine)
+        # while self-check waits for the slow full page load, the learner goes to the home page (its code loads fine)
         page.mouse.click(box['x'] + box['width'] / 2, box['y'] + box['height'] / 2)
         for _ in range(20):
             page.wait_for_timeout(500)
-            if page.url.endswith('/learning-dashboard'):
+            if at_home(page):
                 break
         page.wait_for_timeout(3000)
-        # the slow page would arrive now: it was called off, the learner stays on the dashboard
+        # the slow page would arrive now: it was called off, the learner stays on the home page
         let_through(stalled)
         page.wait_for_timeout(4000)
         sid = hold['sid']
@@ -1471,8 +1480,8 @@ with sync_playwright() as p:
               bool(stalled['loads']) and hold['end'] is not None and hold['batch'] is not None
               and sorted(n for n, _ in cut) == ['batch', 'end'] and all(t < 19 for _, t in cut),
               f'loads={len(stalled["loads"])} failed={hold["failed"]}')
-        check('T8d the learner stays on the dashboard (the old page load was called off)',
-              page.url.endswith('/learning-dashboard'), page.url)
+        check('T8d the learner stays on the home page (the old page load was called off)',
+              at_home(page), page.url)
         check('T8d the cut-off session end (as completed) and events are sent again',
               state is not None and state[0] is not None and state[1] == 1 and types.count('vks_test_complete') == 1,
               f'ends={hold["ends"]} state={state} events={types}')
@@ -1513,19 +1522,19 @@ with sync_playwright() as p:
         page.goto(BASE + '/', wait_until='load')
         page.wait_for_timeout(1500)
         open_self_check(page)
-        page.get_by_text('I have never seen this word.').click()
-        box = page.get_by_role('button', name='Dashboard').bounding_box()
+        page.get_by_text('I’ve never seen this word.').click()
+        box = page.get_by_role('button', name='Home').bounding_box()
         page.get_by_role('button', name='Continue').click()
         for _ in range(60):
             if stalled['loads']:
                 break
             page.wait_for_timeout(500)
         page.wait_for_timeout(1500)
-        # while self-check waits for the slow full page load, the learner goes to the dashboard
+        # while self-check waits for the slow full page load, the learner goes to the home page
         page.mouse.click(box['x'] + box['width'] / 2, box['y'] + box['height'] / 2)
         for _ in range(20):
             page.wait_for_timeout(500)
-            if page.url.endswith('/learning-dashboard'):
+            if at_home(page):
                 break
         page.wait_for_timeout(3000)
         let_through(stalled)
@@ -1538,8 +1547,8 @@ with sync_playwright() as p:
         check('T8e the second try to create the session was cut off when the learner left, within its 20 s limit '
               '(precondition)', bool(stalled['loads']) and e8['held'] is not None and cut is not None and cut < 19,
               f'loads={len(stalled["loads"])} starts={e8["starts"]} cut_after={cut}')
-        check('T8e the learner stays on the dashboard (the old page load was called off)',
-              page.url.endswith('/learning-dashboard'), page.url)
+        check('T8e the learner stays on the home page (the old page load was called off)',
+              at_home(page), page.url)
         check('T8e the same session is created after all (a third try), ended as completed, with the completion event',
               e8['starts'] >= 3 and len(set(e8['sids'])) == 1 and state is not None and state[0] is not None
               and state[1] == 1 and types.count('vks_test_complete') == 1,
@@ -1551,6 +1560,7 @@ with sync_playwright() as p:
         guest = new_guest()
         ctx = context(browser, guest, service_workers='block')
         print('T8f multi-character word:', prepare_multichar(guest))
+        make_due(guest)  # with nothing due there is no way to Review from this page
         page = ctx.new_page()
         stalled = stall_pages(page, 'today-review')
         f8 = {'sids': [], 'end': None, 'batch': None, 'sent': None, 'failed': []}
@@ -1580,10 +1590,10 @@ with sync_playwright() as p:
         page.on('requestfailed', lambda r: f8['failed'].append((r.url.rsplit('/', 1)[-1], round(time.time() - f8['sent'], 1)))
                 if f8['sent'] and '/api/learning/' in r.url else None)
         open_self_check(page)
-        page.get_by_text('I have never seen this word.').click()
-        # leave the first self-check for the dashboard, then come back to self-check in the same page
-        page.get_by_role('button', name='Dashboard').click()
-        page.wait_for_url(re.compile(r'/learning-dashboard$'), timeout=15000)
+        page.get_by_text('I’ve never seen this word.').click()
+        # leave the first self-check for the home page, then come back to self-check in the same page
+        page.get_by_role('button', name='Home').click()
+        page.wait_for_url(BASE + '/', timeout=15000)
         page.wait_for_timeout(1000)
         page.evaluate("() => { window.next.router.push('/word-learning-entrance'); }")
         page.wait_for_url(re.compile(r'/word-learning-entrance'), timeout=15000)
@@ -1591,10 +1601,10 @@ with sync_playwright() as p:
         if page.get_by_role('button', name='Learn a new word').count():
             page.get_by_role('button', name='Learn a new word').click()
             page.wait_for_timeout(2000)
-        box = page.get_by_role('button', name='Dashboard').bounding_box()
+        box = page.get_by_role('button', name='Home').bounding_box()
         # the second self-check: Review, whose code is slow (Next falls back to a full page load, which stalls);
-        # meanwhile the learner goes to the dashboard
-        page.get_by_role('button', name='Review', exact=True).click()
+        # meanwhile the learner goes to the home page
+        page.get_by_role('button', name=re.compile('^Today’s review')).click()
         for _ in range(30):
             if stalled['loads']:
                 break
@@ -1603,7 +1613,7 @@ with sync_playwright() as p:
         page.mouse.click(box['x'] + box['width'] / 2, box['y'] + box['height'] / 2)
         for _ in range(20):
             page.wait_for_timeout(500)
-            if page.url.endswith('/learning-dashboard'):
+            if at_home(page):
                 break
         page.wait_for_timeout(3000)
         let_through(stalled)
@@ -1617,8 +1627,8 @@ with sync_playwright() as p:
               'left, within their 20 s limit (precondition)',
               bool(stalled['loads']) and len(f8['sids']) >= 2 and sorted(n for n, _ in cut) == ['batch', 'end']
               and all(t < 19 for _, t in cut), f'loads={len(stalled["loads"])} sids={len(f8["sids"])} failed={f8["failed"]}')
-        check('T8f the learner stays on the dashboard (the old page load was called off)',
-              page.url.endswith('/learning-dashboard'), page.url)
+        check('T8f the learner stays on the home page (the old page load was called off)',
+              at_home(page), page.url)
         second = session_end_state(f8['sids'][1]) if len(f8['sids']) >= 2 else None
         check('T8f the first self-check\'s session end (as not completed: it was not submitted) and events are sent '
               'again; the second one (not submitted either) is ended as not completed',
@@ -1677,8 +1687,8 @@ with sync_playwright() as p:
         page.goto(BASE + '/', wait_until='load')
         page.wait_for_timeout(1500)
         open_self_check(page)
-        page.get_by_text('I have never seen this word.').click()
-        box = page.get_by_role('button', name='Dashboard').bounding_box()
+        page.get_by_text('I’ve never seen this word.').click()
+        box = page.get_by_role('button', name='Home').bounding_box()
         page.get_by_role('button', name='Continue').click()
         for _ in range(60):
             if stalled['loads']:
@@ -1709,7 +1719,7 @@ with sync_playwright() as p:
               f'loads={len(stalled["loads"])} cut_after={round(g8["cut"] - g8["sent"], 1) if g8["cut"] and g8["sent"] else None} '
               f'starts={g8["starts"]} same_id={len(set(g8["sids"])) == 1} posts={g8["posts"]}')
         check('T8g the session is ended as completed and its events are sent by a later round',
-              page.url.endswith('/learning-dashboard') and state is not None and state[0] is not None and state[1] == 1
+              at_home(page) and state is not None and state[0] is not None and state[1] == 1
               and types.count('vks_test_complete') == 1, f'url={page.url} state={state} events={types}')
         for route in g8['held']:
             try:
@@ -1729,7 +1739,7 @@ with sync_playwright() as p:
         page.goto(BASE + '/', wait_until='load')
         page.wait_for_timeout(1500)
         open_self_check(page)
-        page.get_by_text('I have never seen this word.').click()
+        page.get_by_text('I’ve never seen this word.').click()
         page.get_by_role('button', name='Continue').click()
         # poll instead of wait_for_url: the page replaces Next's full page load with its own, and the first one is aborted
         reached = False
@@ -1788,10 +1798,10 @@ with sync_playwright() as p:
         rate_c(without)
         check('T9 rating C on a word without phrases starts at Sentences',
               page.url.endswith('/sentence-learning') and page.get_by_text('No phrases for this word.').count() == 0, page.url)
-        phrases = steps().get_by_label('Phrases: skipped', exact=True)
-        check('T9 Phrases is shown as skipped and cannot be opened; Chars and Word still can',
+        phrases = steps().get_by_text('Phrases: skipped', exact=True)
+        check('T9 Phrases is shown as skipped and cannot be opened; Characters and Word still can',
               phrases.count() == 1 and steps().get_by_role('button', name=re.compile('^Phrases')).count() == 0
-              and steps().get_by_role('button', name=re.compile('^(Chars|Word): skipped')).count() == 2)
+              and steps().get_by_role('button', name=re.compile('^(Characters|Word): skipped')).count() == 2)
         page.wait_for_timeout(1500)
         state = page.evaluate("JSON.stringify(Object.entries(localStorage).filter(([k]) => k.includes('ession')))")
         check('T9 the round is recorded as starting at Sentences, not Phrases',
