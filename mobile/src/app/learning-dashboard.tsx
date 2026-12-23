@@ -46,6 +46,7 @@ const TYPE_LABELS: Record<string, string> = {
   urgent_review: 'Urgent review',
   scheduled_review: 'Review due',
   new_learning: 'New word',
+  simple_recommendation: 'New word',
   all_caught_up: 'All caught up',
   system_default: 'Suggested',
 };
@@ -328,9 +329,9 @@ export default function LearningDashboard() {
                   {recommendation.reason ? <Text style={styles.reason}>{recommendation.reason}</Text> : null}
                   <Text style={styles.meta}>
                     {recommendation.type === 'new_learning'
-                      ? 'Starts with a self-check'
+                      ? 'Starts with a self\u2011check'
                       : `Starts at ${MODULE_LABELS[recommendation.recommended_module || recommendation.type] ?? 'Word'}`}
-                    {' · '}about {Math.max(1, Math.floor(recommendation.estimated_time / 60))}{'\u00a0'}min
+                    {`, about\u00a0${Math.max(1, Math.floor(recommendation.estimated_time / 60))}\u00a0min`}
                   </Text>
                 </View>
               </View>

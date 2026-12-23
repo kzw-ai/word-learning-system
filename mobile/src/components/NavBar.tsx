@@ -50,7 +50,7 @@ export function NavButton({
   const guard = useCarriedTapGuard();
   return (
     <Pressable
-      style={({ pressed }) => [styles.btn, pressed && styles.pressed]}
+      style={({ pressed }) => [styles.btn, direction === 'none' && styles.btnPlain, pressed && styles.pressed]}
       // 连点两下返回：第二下会落在上一层页面同一处的返回上，一路退到首页（练习 → 复习列表 → 首页）
       onPress={guard(() => onPress?.())}
       disabled={disabled}
@@ -84,6 +84,8 @@ const styles = StyleSheet.create({
   sideRight: { justifyContent: 'flex-end' },
   title: { ...textStyle.headline, color: ios.label, maxWidth: '46%' },
   btn: { minHeight: 44, flexDirection: 'row', alignItems: 'center', gap: 2, paddingHorizontal: spacing.xs, flexShrink: 1 },
+  // 没有箭头的文字按钮和右侧说明：离屏幕边 20，和下面卡片的边对齐（箭头图标自带留白，不用加）
+  btnPlain: { paddingHorizontal: spacing.sm },
   pressed: { opacity: 0.5 },
   btnText: { fontSize: 17, color: ios.label, flexShrink: 1 },
   btnTextDisabled: { color: ios.tertiaryLabel },
@@ -92,6 +94,6 @@ const styles = StyleSheet.create({
     fontWeight: '600',
     color: ios.secondaryLabel,
     fontVariant: ['tabular-nums'],
-    paddingHorizontal: spacing.xs,
+    paddingHorizontal: spacing.sm,
   },
 });
