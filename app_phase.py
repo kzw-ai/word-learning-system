@@ -3055,7 +3055,7 @@ def get_simple_recommendation(user_id, context):
         'priority': 'medium',
         'word_id': word.id,
         'word': hanzi or word.pinyin,
-        'reason': 'Keep going with a new word',
+        'reason': '',  # 看板的标题已经写着「New word」
         'recommended_module': study_module(word.id, vks_modules.get(vks_level, 'word')),
         'confidence': 0.5,
         'estimated_time': 300,

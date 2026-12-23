@@ -66,7 +66,7 @@ def stats_body(studied=3, reviewed=5):
 
 
 def recommendation(word_id, word):
-    return {'success': True, 'data': {'type': 'new_learning', 'priority': 'medium', 'word_id': word_id, 'word': word, 'reason': 'New',
+    return {'success': True, 'data': {'type': 'new_learning', 'priority': 'medium', 'word_id': word_id, 'word': word, 'reason': '',
                                       'recommended_module': 'word', 'confidence': 1, 'estimated_time': 300, 'recommendationId': None}}
 
 

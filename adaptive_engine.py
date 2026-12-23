@@ -121,7 +121,7 @@ class AdaptiveRecommendationEngine:
                     'priority': 'high',
                     'word_id': word_id,
                     'word': pinyin,
-                    'reason': f'Your mastery dropped to {mastery_level:.0%} — review it now',
+                    'reason': 'You missed this word last time',  # 不写掌握度的百分比：看着泄气，也不知道怎么办
                     'recommended_module': self.determine_review_module(user_id, word_id),
                     'confidence': 0.9,
                     'estimated_time': 300,  # 5分钟
@@ -168,7 +168,7 @@ class AdaptiveRecommendationEngine:
                     'priority': 'medium' if priority_score > 0.5 else 'low',
                     'word_id': word_id,
                     'word': pinyin,
-                    'reason': f'Time for a scheduled review (mastery {mastery_level:.0%})',
+                    'reason': '',  # 看板的标题已经写着「Review due」，不再说一遍
                     'recommended_module': self.determine_review_module(user_id, word_id),
                     'confidence': 0.8,
                     'estimated_time': 240,  # 4分钟
@@ -208,7 +208,7 @@ class AdaptiveRecommendationEngine:
                 'priority': 'medium',
                 'word_id': word_id,
                 'word': pinyin,
-                'reason': 'A new word to learn',
+                'reason': '',  # 看板的标题已经写着「New word」
                 'recommended_module': recommended_module,
                 'confidence': 0.7,
                 'estimated_time': self.estimate_learning_time(user_pattern, recommended_module),
@@ -656,7 +656,7 @@ class AdaptiveRecommendationEngine:
             'type': 'system_default',
             'priority': 'low',
             'word_id': word_id,
-            'reason': 'Suggested for you',
+            'reason': '',  # 看板的标题已经写着「Suggested」
             'recommended_module': 'word',
             'confidence': 0.3,
             'estimated_time': 300,
