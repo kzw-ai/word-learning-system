@@ -20,6 +20,7 @@ interface LearningScreenProps {
   module: string;
   entry?: string | null;
   skipCharacter?: boolean;
+  skipCollocation?: boolean;
   /** 复习模式下返回「‹ Review」回到待复习列表，普通学习返回「‹ Home」 */
   reviewMode?: boolean;
   onPrevious?: () => void;
@@ -36,6 +37,7 @@ export default function LearningScreen({
   module,
   entry,
   skipCharacter = false,
+  skipCollocation = false,
   reviewMode = false,
   onPrevious,
   onNext,
@@ -101,7 +103,7 @@ export default function LearningScreen({
       />
 
       <View style={styles.steps}>
-        <StepProgress current={module} entry={entry} skipCharacter={skipCharacter} onSelect={onStepSelect} />
+        <StepProgress current={module} entry={entry} skipCharacter={skipCharacter} skipCollocation={skipCollocation} onSelect={onStepSelect} />
       </View>
 
       <ScrollView style={styles.content} contentContainerStyle={styles.contentInner}>

@@ -71,6 +71,8 @@ export function FormSwitch({
         thumbColor="#ffffff"
         ios_backgroundColor="#c7c7cc"
         accessibilityLabel={label}
+        // iOS 的 Switch 自带 alignSelf: 'flex-start'，不跟着这一行居中，比文字高 3 个点
+        style={styles.switchControl}
       />
     </View>
   );
@@ -112,6 +114,7 @@ const styles = StyleSheet.create({
     paddingHorizontal: spacing.lg,
     paddingVertical: spacing.sm,
   },
+  switchControl: { alignSelf: 'center' },
   switchLabel: { ...textStyle.callout, color: ios.label, flex: 1 },
   errorRow: { flexDirection: 'row', alignItems: 'flex-start', gap: spacing.sm, paddingHorizontal: spacing.xs },
   errorText: { ...textStyle.subheadline, color: ios.red, flex: 1 },

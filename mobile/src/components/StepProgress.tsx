@@ -19,11 +19,15 @@ interface StepProgressProps {
   entry?: string | null;
   /** 单字词跳过字页 */
   skipCharacter?: boolean;
+  /** 没有搭配的词跳过搭配页 */
+  skipCollocation?: boolean;
   /** 点一格跳到那一步 */
   onSelect?: (key: string) => void;
 }
 
-export default function StepProgress({ current, entry, skipCharacter = false, onSelect }: StepProgressProps) {
+export default function StepProgress({ current, entry, skipCharacter = false, skipCollocation = false, onSelect }: StepProgressProps) {
+  // 这个词没有的那一页（单字词的 Chars、没有搭配的词的 Phrases）：显示为跳过，点不开
+  const absent = (key: string) => (skipCharacter && key === 'character') || (skipCollocation && key === 'collocation');
   const currentIndex = STEPS.findIndex(step => step.key === current);
   const entryIndex = Math.max(0, STEPS.findIndex(step => step.key === entry));
   const startIndex = Math.min(entryIndex, Math.max(currentIndex, 0));
@@ -31,7 +35,7 @@ export default function StepProgress({ current, entry, skipCharacter = false, on
   return (
     <View style={styles.row} accessibilityLabel="Learning steps">
       {STEPS.map((step, index) => {
-        const skipped = index < startIndex || (skipCharacter && step.key === 'character');
+        const skipped = index < startIndex || absent(step.key);
         const done = !skipped && index >= startIndex && index < currentIndex;
         const active = index === currentIndex;
         const state = active ? 'current' : done ? 'done' : skipped ? 'skipped' : 'not started';
@@ -56,7 +60,7 @@ export default function StepProgress({ current, entry, skipCharacter = false, on
           </>
         );
 
-        const selectable = onSelect && !active && !(skipCharacter && step.key === 'character');
+        const selectable = onSelect && !active && !absent(step.key);
         return (
           <View key={step.key} style={styles.step}>
             {selectable ? (

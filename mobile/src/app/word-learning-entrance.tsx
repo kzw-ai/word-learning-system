@@ -20,9 +20,9 @@ const DEFAULT_WORD_ID = 1;
 
 const learningOptions = [
   { value: 'A', module: 'character', path: '/character-learning', label: 'Characters', text: 'I have never seen this word.' },
-  { value: 'B', module: 'word', path: '/word-learning', label: 'Word', text: "I don't know what it means." },
+  { value: 'B', module: 'word', path: '/word-learning', label: 'Word', text: 'I don’t know what it means.' },
   { value: 'C', module: 'collocation', path: '/collocation-learning', label: 'Phrases', text: 'I know what it means, but not which words go with it.' },
-  { value: 'D', module: 'sentence', path: '/sentence-learning', label: 'Sentences', text: "I know which words go with it, but I can't use it in a sentence yet." },
+  { value: 'D', module: 'sentence', path: '/sentence-learning', label: 'Sentences', text: 'I know which words go with it, but I can’t use it in a sentence yet.' },
   { value: 'E', module: 'exercise', path: '/exercise', label: 'Practice', text: 'I can use it in a sentence.' },
 ];
 
@@ -238,7 +238,9 @@ export default function WordLearningEntrance() {
         recommendationId,
         userId: startUserId,
       });
-      tracking.updateConfig({ wordId: resolvedWordId, moduleType: resolvedModule });
+      // 不改追踪器的模块：这一节是自评，记成 entrance 到结束（目标页自己建会话）。以前改成下一步的模块，
+      // 自评会话第一次没建成、结束时重建，就被记成了字页、搭配页（同网页）
+      tracking.updateConfig({ wordId: resolvedWordId });
       sendRecommendationFeedback(startUserId, recommendationId, true, `${resolvedModule}:${resolvedWordId}`);
 
       updateSession({

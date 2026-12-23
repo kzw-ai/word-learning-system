@@ -9,7 +9,7 @@ import SectionHeader from '@/components/SectionHeader';
 import { useWordData } from '@/hooks/useWordData';
 import { useLearningContext } from '@/context/LearningContext';
 import { useLearningSession, useStudyingMark } from '@/context/LearningSessionContext';
-import { isSingleCharacter, useLearningNavigation } from '@/hooks/useLearningNavigation';
+import { hasNoPhrases, isSingleCharacter, useLearningNavigation } from '@/hooks/useLearningNavigation';
 import { useComprehensiveTracking } from '@/hooks/useTimeTracking';
 import { hanzi, ios, pinyinColor, spacing, textStyle } from '@/theme';
 import { definitionLine, definitionParts } from '@/lib/definition';
@@ -23,7 +23,9 @@ export default function WordLearning() {
   const singleChar = isSingleCharacter(word);
   // 词显示出来了、就是学习位置里的那个：登记「正在学」（服务器位置重试才到、又是另一个词时不打断）
   useStudyingMark(word && word.id === session.wordId ? word.id : null);
-  const { previous, next, goTo } = useLearningNavigation('word', { skipCharacter: singleChar });
+  // 没有搭配的词跳过搭配页（同网页）
+  const noPhrases = hasNoPhrases(word);
+  const { previous, next, goTo } = useLearningNavigation('word', { skipCharacter: singleChar, skipCollocation: noPhrases });
 
   const tracking = useComprehensiveTracking({
     userId,
@@ -57,7 +59,8 @@ export default function WordLearning() {
 
   const handleNavigate = (direction: 'previous' | 'next') => {
     const target = direction === 'previous' ? previous : next;
-    if (!target) return;
+    // 词还没取到时不翻页（同网页）：这时还不知道有没有字页、搭配页，会翻到没有的那一页再弹回来
+    if (!target || !word) return;
     tracking.trackEvent('module_navigate', 'word', { direction, to: target.key });
     goTo(target.key);
   };
@@ -121,6 +124,7 @@ export default function WordLearning() {
       module="word"
       entry={session.entryModule}
       skipCharacter={singleChar}
+      skipCollocation={noPhrases}
       reviewMode={Boolean(session.reviewMode)}
       // 词语页下面就是大字词头，顶栏不再重复这个词
       word={null}

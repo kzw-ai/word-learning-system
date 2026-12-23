@@ -218,7 +218,7 @@ export default function TodayReview() {
         )}
 
         {!error && reviews.length > 1 && (
-          <Text style={styles.hint}>{"Start at the top — these are the words you're most likely to forget."}</Text>
+          <Text style={styles.hint}>Start at the top — these are the words you’re most likely to forget.</Text>
         )}
 
         {/* 每个到期的词一张卡，整张可点（右边「›」）：词和拼音、复习进度、掌握度 */}

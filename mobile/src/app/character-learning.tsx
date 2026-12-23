@@ -10,7 +10,7 @@ import NoWordNotice from '@/components/NoWordNotice';
 import { useWordData } from '@/hooks/useWordData';
 import { useLearningContext } from '@/context/LearningContext';
 import { useFollowingAway, useLearningSession, useStudyingMark } from '@/context/LearningSessionContext';
-import { isSingleCharacter, useLearningNavigation } from '@/hooks/useLearningNavigation';
+import { hasNoPhrases, isSingleCharacter, useLearningNavigation } from '@/hooks/useLearningNavigation';
 import { useComprehensiveTracking } from '@/hooks/useTimeTracking';
 import { ios, pinyinColor, spacing, textStyle } from '@/theme';
 import { definitionLine } from '@/lib/definition';
@@ -25,7 +25,9 @@ export default function CharacterLearning() {
   const singleChar = Boolean(word && word.id === session.wordId && isSingleCharacter(word));
   // 词显示出来了、就是学习位置里的那个（单字词要转去词页，不算在这里学）：登记「正在学」
   useStudyingMark(word && word.id === session.wordId && !singleChar ? word.id : null);
-  const { previous, next, goTo } = useLearningNavigation('character', { skipCharacter: singleChar });
+  // 没有搭配的词跳过搭配页（同网页）
+  const noPhrases = hasNoPhrases(word);
+  const { previous, next, goTo } = useLearningNavigation('character', { skipCharacter: singleChar, skipCollocation: noPhrases });
   // 多字词的笔顺动画依次播放：播完第 1 个字再触发第 2 个字
   const [playUpTo, setPlayUpTo] = useState(0);
 
@@ -66,7 +68,8 @@ export default function CharacterLearning() {
 
   const handleNavigate = (direction: 'previous' | 'next') => {
     const target = direction === 'previous' ? previous : next;
-    if (!target) return;
+    // 词还没取到时不翻页（同网页）：这时还不知道有没有字页、搭配页，会翻到没有的那一页再弹回来
+    if (!target || !word) return;
     tracking.trackEvent('module_navigate', 'character', { direction, to: target.key });
     goTo(target.key);
   };
@@ -115,6 +118,7 @@ export default function CharacterLearning() {
       module="character"
       entry={session.entryModule}
       skipCharacter={singleChar}
+      skipCollocation={noPhrases}
       reviewMode={Boolean(session.reviewMode)}
       word={word ? { hanzi: word.hanzi || session.word, pinyin: word.pinyin, audio: word.audio } : null}
       onPrevious={() => handleNavigate('previous')}

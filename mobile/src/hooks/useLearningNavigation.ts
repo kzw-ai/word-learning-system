@@ -51,20 +51,31 @@ export const resolveModuleLabel = (module?: string | null) => {
 export const isSingleCharacter = (word?: { characters?: unknown[] } | null) =>
   (word?.characters?.length ?? 0) === 1;
 
+/** 没有搭配的词（一百多个，多是连词、副词）：搭配页是空的，跳过，从词页直接到例句页。词还没取到时不算（同网页） */
+export const hasNoPhrases = (word?: { collocations?: unknown[] } | null) =>
+  Boolean(word) && (word?.collocations?.length ?? 0) === 0;
+
+export interface NavigationOptions {
+  /** 跳过字页（单字词） */
+  skipCharacter?: boolean;
+  /** 跳过搭配页（没有搭配的词） */
+  skipCollocation?: boolean;
+}
+
 export interface NavigationTarget {
   key: string;
   label: string;
   path: string;
 }
 
-export const useLearningNavigation = (currentModule: string, { skipCharacter = false }: { skipCharacter?: boolean } = {}) => {
+export const useLearningNavigation = (currentModule: string, { skipCharacter = false, skipCollocation = false }: NavigationOptions = {}) => {
   const router = useRouter();
   const { session, serverStateLoaded, updateSession, noteUserActivity } = useLearningSession();
 
   const canonical = normaliseModule(currentModule);
   const order: readonly string[] = useMemo(
-    () => (skipCharacter ? moduleOrder.filter(key => key !== 'character') : moduleOrder),
-    [skipCharacter]
+    () => moduleOrder.filter(key => !(skipCharacter && key === 'character') && !(skipCollocation && key === 'collocation')),
+    [skipCharacter, skipCollocation]
   );
 
   const { previous, next } = useMemo(() => {
