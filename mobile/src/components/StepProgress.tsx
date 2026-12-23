@@ -4,12 +4,13 @@ import { Pressable, StyleSheet, Text, View } from 'react-native';
 import { fontSize, ios } from '@/theme';
 import { hapticSelection } from '@/lib/haptics';
 
+// flex：五格等宽时小屏（iPhone SE）上「Sentences」比格子宽，会缩得比旁边的字小；长的名字格子宽一点，比例同网页
 const STEPS = [
-  { key: 'character', label: 'Chars' },
-  { key: 'word', label: 'Word' },
-  { key: 'collocation', label: 'Phrases' },
-  { key: 'sentence', label: 'Sentences' },
-  { key: 'exercise', label: 'Practice' },
+  { key: 'character', label: 'Chars', flex: 1 },
+  { key: 'word', label: 'Word', flex: 1 },
+  { key: 'collocation', label: 'Phrases', flex: 1.05 },
+  { key: 'sentence', label: 'Sentences', flex: 1.25 },
+  { key: 'exercise', label: 'Practice', flex: 1.05 },
 ] as const;
 
 interface StepProgressProps {
@@ -47,7 +48,7 @@ export default function StepProgress({ current, entry, skipCharacter = false, sk
 
         const content = (
           <>
-            {/* 当前一步是粗体，小屏（iPhone SE）上「Sentence」会折成两行：限一行，放不下时略缩小 */}
+            {/* 限一行；更窄的屏幕或系统字号调大、仍放不下时才略缩小 */}
             <Text
               style={[styles.label, { color: labelColor, fontWeight: labelWeight }]}
               numberOfLines={1}
@@ -62,7 +63,7 @@ export default function StepProgress({ current, entry, skipCharacter = false, sk
 
         const selectable = onSelect && !active && !absent(step.key);
         return (
-          <View key={step.key} style={styles.step}>
+          <View key={step.key} style={{ flex: step.flex }}>
             {selectable ? (
               <Pressable
                 style={styles.stepBox}
@@ -88,7 +89,6 @@ export default function StepProgress({ current, entry, skipCharacter = false, sk
 
 const styles = StyleSheet.create({
   row: { flexDirection: 'row', gap: 4 },
-  step: { flex: 1 },
   stepBox: {
     minHeight: 36,
     flexDirection: 'column',
