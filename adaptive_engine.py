@@ -14,6 +14,18 @@ from datetime import datetime, timedelta
 from typing import Dict, List, Optional, Tuple
 import numpy as np
 
+# 到期的词最多看多少个再排先后（同今日复习一次取的条数）
+DUE_POOL = 200
+
+
+def due_priority(mastery_level, next_review, consecutive_incorrect):
+    """到期词的先后：近期正确率低的、逾期久的、连着答错的排前面。返回 (分数, 逾期几天)。
+    旧行的掌握度、连错次数可能是 NULL，按 0 处理"""
+    days_overdue = max(0, (datetime.utcnow() - datetime.fromisoformat(next_review)).days)  # 卡在到期那一秒时不是 -1
+    score = (1 - (mastery_level or 0)) * (1 + days_overdue * 0.1) * (1 + (consecutive_incorrect or 0) * 0.2)
+    return score, days_overdue
+
+
 class AdaptiveRecommendationEngine:
     """自适应推荐引擎主类"""
     
@@ -71,117 +83,66 @@ class AdaptiveRecommendationEngine:
             # 自评页只问新词（context.new_only）：有到期复习时也不能把学过的词当新词再自评一次。
             # 先复习还是学新词由自评页让学习者选
             if not (context or {}).get('new_only'):
-                # 1. 检查是否有紧急复习需求
-                review_rec = self.check_urgent_review(user_id)
-                if review_rec:
-                    return review_rec
-
-                # 2. 检查常规复习需求
-                review_rec = self.check_regular_review(user_id)
+                # 1. 有到期的先复习
+                review_rec = self.check_due_review(user_id)
                 if review_rec:
                     return review_rec
             
-            # 3. 基于用户状态推荐新内容
+            # 2. 基于用户状态推荐新内容
             learning_rec = self.recommend_learning_content(user_id, context)
             if learning_rec:
                 return learning_rec
             
-            # 4. 默认推荐
+            # 3. 默认推荐
             return self.get_default_recommendation(user_id)
             
         except Exception:
             print(f"推荐引擎错误: {traceback.format_exc()}")
             return self.get_fallback_recommendation(user_id)
     
-    def check_urgent_review(self, user_id: str) -> Optional[Dict]:
-        """检查紧急复习需求"""
+    def check_due_review(self, user_id: str) -> Optional[Dict]:
+        """到期复习里最该先复习的那个。和今日复习列表的第一个是同一个词（同一批、同一个排法，见 due_priority）：
+        以前看板另按一套条件挑，两页说的「先复习哪个」不一样"""
         conn = self.get_connection()
         cursor = conn.cursor()
-        
+
         try:
-            # 查找掌握程度下降的词汇
             cursor.execute("""
-                SELECT up.word_id, up.mastery_level, up.last_studied, w.pinyin
-                FROM user_progress up
-                JOIN word w ON up.word_id = w.id
-                WHERE up.user_id = ?
-                AND up.mastery_level BETWEEN 0.3 AND 0.7
-                AND up.last_studied < datetime('now', '-7 days')
-                AND up.consecutive_incorrect >= 2
-                ORDER BY up.mastery_level ASC, up.last_studied ASC
-                LIMIT 1
-            """, (user_id,))
-            
-            result = cursor.fetchone()
-            if result:
-                word_id, mastery_level, last_studied, pinyin = result
-                
-                return {
-                    'type': 'urgent_review',
-                    'priority': 'high',
-                    'word_id': word_id,
-                    'word': pinyin,
-                    'reason': 'You missed this word last time',  # 不写掌握度的百分比：看着泄气，也不知道怎么办
-                    'recommended_module': self.determine_review_module(user_id, word_id),
-                    'confidence': 0.9,
-                    'estimated_time': 300,  # 5分钟
-                    'algorithm_version': self.algorithm_version
-                }
-        
-        finally:
-            conn.close()
-        
-        return None
-    
-    def check_regular_review(self, user_id: str) -> Optional[Dict]:
-        """检查常规复习需求"""
-        conn = self.get_connection()
-        cursor = conn.cursor()
-        
-        try:
-            # 查找到期复习的词汇
-            cursor.execute("""
-                SELECT up.word_id, up.mastery_level, up.next_review_suggested, 
-                       w.pinyin, up.review_count
+                SELECT up.word_id, up.mastery_level, up.next_review_suggested,
+                       w.pinyin, up.review_count, up.consecutive_incorrect
                 FROM user_progress up
                 JOIN word w ON up.word_id = w.id
                 WHERE up.user_id = ?
                 AND datetime(up.next_review_suggested) <= datetime('now')
                 ORDER BY up.next_review_suggested ASC, up.mastery_level ASC
-                LIMIT 1
-            """, (user_id,))
-            # 不再按掌握度过滤：到期与否由复习日程决定。论文表 4.2 要求第一次就全对的词
-            # 也按档位复习 2–5 次，此前掌握度 1.0 的词到期了也不会被推荐
-            
-            result = cursor.fetchone()
-            if result:
-                word_id, mastery_level, next_review, pinyin, review_count = result
-                # 旧行的掌握度可能是 NULL，按 0 处理（不再按掌握度过滤后，这类行也会被选中）
-                mastery_level = mastery_level or 0
-                
-                # 计算复习优先级
-                days_overdue = max(0, (datetime.utcnow() - datetime.fromisoformat(next_review)).days)  # 卡在到期那一秒时不是 -1
-                priority_score = (1 - mastery_level) * (1 + days_overdue * 0.1)
-                
-                return {
-                    'type': 'scheduled_review',
-                    'priority': 'medium' if priority_score > 0.5 else 'low',
-                    'word_id': word_id,
-                    'word': pinyin,
-                    'reason': '',  # 看板的标题已经写着「Review due」，不再说一遍
-                    'recommended_module': self.determine_review_module(user_id, word_id),
-                    'confidence': 0.8,
-                    'estimated_time': 240,  # 4分钟
-                    'days_overdue': days_overdue,
-                    'review_count': review_count,
-                    'algorithm_version': self.algorithm_version
-                }
-        
+                LIMIT ?
+            """, (user_id, DUE_POOL))
+            # 不按掌握度过滤：到期与否由复习日程决定。论文表 4.2 要求第一次就全对的词也按档位复习 2–5 次
+            rows = cursor.fetchall()
         finally:
             conn.close()
-        
-        return None
-    
+
+        if not rows:
+            return None
+        ranked = [(due_priority(mastery, next_review, wrong), word_id, next_review, pinyin, review_count, wrong or 0)
+                  for word_id, mastery, next_review, pinyin, review_count, wrong in rows]
+        (priority_score, days_overdue), word_id, _, pinyin, review_count, wrong = max(ranked, key=lambda row: row[0][0])
+        return {
+            # 连着答错两次以上的算急
+            'type': 'urgent_review' if wrong >= 2 else 'scheduled_review',
+            'priority': 'high' if wrong >= 2 else 'medium' if priority_score > 0.5 else 'low',
+            'word_id': word_id,
+            'word': pinyin,
+            # 看板的标题已经写着「Review due」，不再说一遍；也不写掌握度的百分比：看着泄气，也不知道怎么办
+            'reason': 'You missed this word last time' if wrong else '',
+            'recommended_module': self.determine_review_module(user_id, word_id),
+            'confidence': 0.9 if wrong >= 2 else 0.8,
+            'estimated_time': 300 if wrong >= 2 else 240,
+            'days_overdue': days_overdue,
+            'review_count': review_count,
+            'algorithm_version': self.algorithm_version
+        }
+
     def recommend_learning_content(self, user_id: str, context: Optional[Dict] = None) -> Optional[Dict]:
         """推荐新的学习内容"""
         conn = self.get_connection()
@@ -815,9 +776,7 @@ class SpacedRepetitionAlgorithm:
                 mastery_level = mastery_level or 0
                 consecutive_incorrect = consecutive_incorrect or 0
 
-                # 计算优先级
-                days_overdue = max(0, (datetime.utcnow() - datetime.fromisoformat(next_review)).days)  # 卡在到期那一秒时不是 -1
-                priority = (1 - mastery_level) * (1 + days_overdue * 0.1) * (1 + consecutive_incorrect * 0.2)
+                priority, days_overdue = due_priority(mastery_level, next_review, consecutive_incorrect)
 
                 hanzi = hanzi_by_word.get(word_id, '')
 
@@ -829,6 +788,8 @@ class SpacedRepetitionAlgorithm:
                     'days_overdue': days_overdue,
                     'review_count': review_count,
                     'priority_score': priority,
+                    # 上次最后一题答错了：列表里写「Missed last time」，不写「Mastered」（同看板的 reason）
+                    'missed_last_time': consecutive_incorrect > 0,
                     'recommended_module': self.engine.review_module_from_stats(result[6:]),
                 }
                 reviews.append(review)

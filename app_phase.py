@@ -23,6 +23,7 @@ import threading
 from collections import Counter
 from sqlalchemy import and_, case, func, not_, or_, text
 from sqlalchemy.exc import IntegrityError
+from sqlalchemy.orm import aliased
 from werkzeug.exceptions import HTTPException
 
 # 导入自适应引擎
@@ -175,7 +176,7 @@ class UserProfile(db.Model):
     user_id = db.Column(db.String(50), unique=True, nullable=False)
     username = db.Column(db.String(100))
     language_level = db.Column(db.String(20))
-    native_language = db.Column(db.String(50), default='English')
+    native_language = db.Column(db.String(50))  # 2026-12-23 起不再问；以前的账号留着填过的
     # 持久化学习状态（跨设备恢复）
     current_word_id = db.Column(db.Integer)
     current_word = db.Column(db.String(50))
@@ -1364,6 +1365,11 @@ def home():
         ]
     })
 
+# 单字词里另有一个常用读音的（得 děi / de，还 huán / hái）：自评页只给字的话，学习者会按更熟的那个读音自评，
+# 说「会用」，接着第一题就错，入口和复习次数从这里就定错了。这些字自评时带上拼音
+AMBIGUOUS_READINGS = frozenset('得还地为过长发差教种角当干倒行重转假空脏省场')
+
+
 @app.route('/word/<int:id>', methods=['GET'])
 def get_word(id):
     word = Word.query.get_or_404(id)
@@ -1378,6 +1384,7 @@ def get_word(id):
         'pinyin': word.pinyin,
         'definition': word.definition,
         'hanzi': hanzi,
+        'ambiguousReading': hanzi in AMBIGUOUS_READINGS,
         'audio': word.audio or '',
         'examples': [
             {
@@ -1439,6 +1446,20 @@ def answer_audio(audio, options, word):
     if word.audio and hanzi in options:
         audio = dict(audio, **{hanzi: word.audio})
     return audio
+
+
+_OPTION_NOTE = re.compile(r'（[^（）]*词）$')
+
+
+def shown_options(options, correct_answer, audio):
+    """给学习者看的选项和它们的发音。
+    去掉「花（动词）」这类词性括注：那是命题时分清多音字、兼类词用的，出现在选项里像漏出来的备注，
+    只有干扰项带着，学习者还能据此排除。去掉以后会和别的选项重名的、正确答案自己带着的照原样留着。
+    每次打乱顺序：题库里的顺序是固定的，同一道题复习几遍，记住「第四个」就能答对"""
+    plain = [_OPTION_NOTE.sub('', o) if isinstance(o, str) else o for o in options]
+    named = [(p if o != correct_answer and plain.count(p) == 1 else o, o) for o, p in zip(options, plain)]
+    random.shuffle(named)
+    return [name for name, _ in named], {name: audio[o] for name, o in named if isinstance(o, str) and o in audio}
 
 
 _LEVEL_NOTE = re.compile(r'（[^）]*）')
@@ -2108,13 +2129,17 @@ def get_word_exercises(word_id):
         questions = []
         for index, item in enumerate(selected, start=1):
             options = json.loads(item.options_json) if item.options_json else []
+            audio = answer_audio(option_audio(options), options, word)
+            # 填词题的 options 是另一种也对的写法，不是选项
+            if item.question_type != 'fill_word':
+                options, audio = shown_options(options, item.correct_answer, audio)
             question = {
                 'id': f'authored-{item.id}',
                 'type': item.question_type,
                 'question': (hide_answer(item.stem, item.correct_answer)
                              if item.question_type == 'definition' else item.stem),
                 'options': options,
-                'optionAudio': answer_audio(option_audio(options), options, word),
+                'optionAudio': audio,
                 'correctAnswer': item.correct_answer,
                 'feedback': f"正确答案：{item.correct_answer}（选自{item.source_deck}）"
             }
@@ -2730,7 +2755,7 @@ def get_adaptive_recommendation(user_id, current_user_id=None, **kwargs):
         
         # 使用推荐引擎获取推荐
         if recommendation_engine:
-            recommendation = recommendation_engine.get_next_recommendation(user_id, context)
+            recommendation = resume_unfinished(user_id, recommendation_engine.get_next_recommendation(user_id, context))
             
             # 引擎返回的 word 字段是 pinyin 列，展示时换成汉字
             if recommendation.get('word_id'):
@@ -2769,7 +2794,7 @@ def get_adaptive_recommendation(user_id, current_user_id=None, **kwargs):
                                                   if recommendation.get('word_id') else None)
         else:
             # 简化版推荐
-            recommendation = get_simple_recommendation(user_id, context)
+            recommendation = resume_unfinished(user_id, get_simple_recommendation(user_id, context))
         
         return jsonify({
             'success': True,
@@ -2823,6 +2848,106 @@ def record_recommendation_feedback(current_user_id=None, **kwargs):
         return _internal_error('adaptive/feedback', e)
     return jsonify({'success': True, 'updated': bool(updated)})
 
+def next_review_after_now(user_id):
+    """还没到期的词里最早的复习时间（'YYYY-MM-DD HH:MM:SS'，UTC）；没有则为 None"""
+    return db.session.execute(text(
+        "SELECT MIN(datetime(next_review_suggested)) FROM user_progress "
+        "WHERE user_id = :user_id AND datetime(next_review_suggested) > datetime('now')"
+    ), {'user_id': user_id}).scalar()
+
+
+def first_round_done(user_id, word_id):
+    """这个词出得了的每种题型都做过第一次练习了没有（见 review_state 的 pending）。出不了题的词没有练习可做，算做完"""
+    state = review_state(user_id, word_id)
+    if state is None:
+        return not question_requirements(word_id)
+    return not state['pending']
+
+
+# 学到一半的词：多久以前打开过的还提醒接着学；往回最多看几节会话、几个词。复习一次要打开好几个词，
+# 只看十来个的话，复习完一批到期的，之前学到一半的就看不到了
+UNFINISHED_DAYS = 14
+UNFINISHED_LOOKBACK_SESSIONS = 3000
+UNFINISHED_LOOKBACK_WORDS = 200
+
+
+def taught_at_level(level):
+    """（查 Word 用的条件）选了这一级的学习者会学到的新词：这一级的、不在三四级词表里的，
+    还有这一级目标词的易混淆词（推荐引擎排在目标词之后带出来，四级词配的多是三级词，见 next_new_word）"""
+    target = aliased(Word)
+    return or_(
+        Word.hsk_level.is_(None), Word.hsk_level == level, ~Word.hsk_level.in_(HSK_LEVELS),
+        Word.id.in_(db.session.query(ConfusablePair.word2_id)
+                    .join(target, target.id == ConfusablePair.word1_id)
+                    .filter(target.hsk_level == level)))
+
+
+def recently_opened_steps(user_id):
+    """最近打开过学习步骤的词 → 它的会话 (步骤, 自评档位, 推荐)，新的在前；词的先后按最近一次打开。
+    选了别的等级以后，不算另一级的词"""
+    S = LearningSession
+    rows = (db.session.query(S.word_id, S.module_type, S.initial_level, S.recommendation_id)
+            .join(Word, Word.id == S.word_id)
+            .filter(S.user_id == user_id, S.module_type.in_(MODULE_ORDER),
+                    S.created_at >= datetime.utcnow() - timedelta(days=UNFINISHED_DAYS),
+                    taught_at_level(user_hsk_level(user_id)))
+            .order_by(S.id.desc()).limit(UNFINISHED_LOOKBACK_SESSIONS).all())
+    steps = {}
+    for word_id, *row in rows:
+        steps.setdefault(word_id, []).append(row)
+    return {word_id: steps[word_id] for word_id in list(steps)[:UNFINISHED_LOOKBACK_WORDS]}
+
+
+def nothing_to_resume(user_id, word_id):
+    """学习位置上的这个词不用再接着学了：第一轮练完了；或者和 unfinished_word 一样，
+    换了等级以后不是这一级要学的，或者太久没打开过了（一节会话都没有的，是刚选好还没传到，照样接着学）"""
+    if first_round_done(user_id, word_id):
+        return True
+    if not db.session.query(Word.id).filter(Word.id == word_id, taught_at_level(user_hsk_level(user_id))).first():
+        return True
+    last_opened = (db.session.query(func.max(LearningSession.created_at))
+                   .filter(LearningSession.user_id == user_id, LearningSession.word_id == word_id,
+                           LearningSession.module_type.in_(MODULE_ORDER)).scalar())
+    return last_opened is not None and last_opened < datetime.utcnow() - timedelta(days=UNFINISHED_DAYS)
+
+
+def unfinished_word(user_id, steps=None):
+    """最近学到一半的新词：打开过字、词、搭配、例句、练习里的某一步，第一轮练习还没做完；没有时为 None。
+    从学习会话推出，不看客户端的学习位置：位置只有一个，中间去复习别的词、点开另一个新词、换设备就被盖掉了，
+    首页说的「先复习，再回到这个词」会回不去。
+    返回回到原处要用的：停在哪一步、这一轮从哪一步进来的、自评档位、照哪条推荐开始的。
+    steps：已经取好的 recently_opened_steps（到期列表和别的词一起预取，见 prefetch_review_inputs）"""
+    for word_id, opened in (recently_opened_steps(user_id) if steps is None else steps).items():
+        if first_round_done(user_id, word_id):
+            continue
+        hanzi = get_word_hanzi(word_id)
+        if not hanzi:
+            continue
+        return {
+            'wordId': word_id,
+            'word': hanzi,
+            'module': study_module(word_id, opened[0][0]),
+            'entryModule': study_module(word_id, min((module for module, *_ in opened), key=MODULE_ORDER.index)),
+            'vksLevel': next((vks for _, vks, _ in opened if vks), None),
+            'recommendationId': next((rec for *_, rec in opened if rec), None),
+        }
+    return None
+
+
+def resume_unfinished(user_id, recommendation):
+    """该学新词时，有学到一半的先接着学它，不另推一个。推荐里都带上它（unfinished）：推的是到期复习时，
+    看板下面那行写「Continue」而不是「Learn a new word」"""
+    steps = recently_opened_steps(user_id)
+    # 逐词要查的一次查齐。推荐接口之后只写推荐记录，不写会话和作答，缓存不会旧
+    prefetch_review_inputs(user_id, list(steps))
+    unfinished = unfinished_word(user_id, steps)
+    if unfinished and recommendation.get('type') not in ('urgent_review', 'scheduled_review'):
+        recommendation.update(type='new_learning', word_id=unfinished['wordId'], word=unfinished['word'],
+                              reason='', recommended_module=unfinished['module'])
+    recommendation['unfinished'] = unfinished
+    return recommendation
+
+
 @app.route('/api/review/user/<user_id>/due', methods=['GET'])
 @require_authentication(allow_url_param=True)
 def get_due_reviews(user_id, current_user_id=None, **kwargs):
@@ -2850,7 +2975,8 @@ def get_due_reviews(user_id, current_user_id=None, **kwargs):
 
         # 有复习计划的词按论文规则：上一节答错的题型先看对应学习材料，并带上还剩几次。
         # 逐词要查的数据先一次查齐（prefetch_review_inputs），结果与逐词查询相同
-        prefetch_review_inputs(user_id, [review['word_id'] for review in reviews])
+        steps = recently_opened_steps(user_id)
+        prefetch_review_inputs(user_id, [review['word_id'] for review in reviews] + list(steps))
         for review in reviews:
             state = review_state(user_id, review['word_id'])
             if state is None:
@@ -2858,11 +2984,21 @@ def get_due_reviews(user_id, current_user_id=None, **kwargs):
                 continue
             review['recommended_module'] = review_entry_module(user_id, review['word_id'], state)
             review.update(review_summary(state))
-        
-        return jsonify({
+
+        payload = {
             'success': True,
-            'data': reviews
-        })
+            'data': reviews,
+            # 还没到期的词里最早的那个什么时候到（UTC）；一个都没有时为空。没有到期词时告诉学习者下次什么时候来
+            'nextReviewAt': next_review_after_now(user_id),
+            # 学到一半的词：复习完（或换了设备）从这里接着学
+            'unfinished': unfinished_word(user_id, steps),
+        }
+        # 首页带上正在学的词：这个词第一轮练完了没有。没练完的，首页给「接着学」，不让他从自评重来；
+        # 不用再接着学的（换了等级、放了两个多星期）也按练完了算，和 unfinished 一个口径
+        current = request.args.get('current', type=int)
+        if current is not None:
+            payload['current'] = {'wordId': current, 'practiced': nothing_to_resume(user_id, current)}
+        return jsonify(payload)
         
     except Exception as e:
         return _internal_error('review/due', e)
@@ -3186,19 +3322,24 @@ def generate_dashboard_data(user_id, time_range, tz_offset_minutes=0):
         
         # 学习时长用有效时长（切到后台、停着不动的时间不算，追踪器单独记了）；早期会话没有这一列时退回总时长。
         # 今日统计。学过的词不算 VKS 自评页的会话：自评页曾经一律记在默认的 1 号词上，
-        # 学一个新词会多算一个「发生」
+        # 学一个新词会多算一个「发生」。辨析页的会话记在那一对的第一个词上，只是看了讲解，也不算学过它
+        # 练过题才算学过，和下面「HSK n words studied」同一个口径：只翻了两页就走的词，
+        # 以前「今天学过 1 个」和「一共学过 0 个」会同时出现在看板上
         cursor.execute("""
             SELECT 
                 COUNT(*) as sessions,
                 SUM(COALESCE(active_time_seconds, duration_seconds)) as study_time,
-                COUNT(DISTINCT CASE WHEN module_type != 'entrance' THEN word_id END) as words_studied
+                COUNT(DISTINCT CASE WHEN module_type NOT IN ('entrance', 'contrast')
+                    AND word_id IN (SELECT word_id FROM user_progress WHERE user_id = ?) THEN word_id END) as words_studied
             FROM learning_session
             WHERE user_id = ? AND DATE(start_time, ?) = DATE('now', ?)
-        """, (user_id, local_shift, local_shift))
+        """, (user_id, user_id, local_shift, local_shift))
         
         today = cursor.fetchone()
         
-        # 今日练习统计
+        # 今日练习统计：做了几道题、第一次就答对的占多少。同一节里同一道题只算第一次作答，和掌握度（recent_accuracy）、
+        # 做完一个词的小结（Right on the first try）同一个口径：答错以后再练的那几次也算进来的话，刚学完第一个词的人
+        # 会在看板上看到「今天 50%、最近 33%」
         cursor.execute("""
             SELECT 
                 COUNT(*) as exercises,
@@ -3206,6 +3347,8 @@ def generate_dashboard_data(user_id, time_range, tz_offset_minutes=0):
             FROM exercise_record er
             JOIN learning_session ls ON er.session_id = ls.session_id
             WHERE ls.user_id = ? AND DATE(COALESCE(er.answered_at, er.created_at), ?) = DATE('now', ?)
+              AND er.id = (SELECT MIN(e2.id) FROM exercise_record e2
+                           WHERE e2.session_id = er.session_id AND e2.question_id = er.question_id)
         """, (user_id, local_shift, local_shift))
         
         today_exercises = cursor.fetchone()
@@ -3291,6 +3434,8 @@ def generate_dashboard_data(user_id, time_range, tz_offset_minutes=0):
             },
             'dueReviews': len(due_word_ids),
             'dueWordIds': due_word_ids,
+            # 还没到期的词里最早的那个什么时候到（UTC）：没有到期词时告诉学习者下次什么时候来（同到期列表接口）
+            'nextReviewAt': next_review_after_now(user_id),
             'recommendations': [],
             'strengths': [],
             'weaknesses': []
@@ -3445,7 +3590,7 @@ def register():
     """用户注册"""
     try:
         if not AuthManager:
-            return jsonify({'success': False, 'error': 'Accounts are not available'}), 503
+            return jsonify({'success': False, 'error': 'Sign-in isn’t working right now. You can keep studying without an account.'}), 503
 
         auth_manager = AuthManager()
         data = request.get_json(silent=True)
@@ -3457,9 +3602,10 @@ def register():
             return jsonify({'success': False, 'error': 'Please enter a username and password'}), 400
         username = (raw_username or '').strip()
         email = (raw_email or '').strip() or None
-        native_language = data.get('native_language', 'English')
+        # 母语：现在的注册页不问了（没有功能用到它），旧版 App 还会带。没带就空着，不替学习者填 English
+        native_language = data.get('native_language')
         if not isinstance(native_language, str) or not native_language.strip() or len(native_language) > 50:
-            native_language = 'English'
+            native_language = None
         
         # 验证必填字段
         if not username or not password:
@@ -3541,7 +3687,7 @@ def login():
     """用户登录"""
     try:
         if not AuthManager:
-            return jsonify({'success': False, 'error': 'Accounts are not available'}), 503
+            return jsonify({'success': False, 'error': 'Sign-in isn’t working right now. You can keep studying without an account.'}), 503
         
         auth_manager = AuthManager()
         data = request.get_json(silent=True)
@@ -3636,7 +3782,7 @@ def logout():
     """用户登出"""
     try:
         if not AuthManager:
-            return jsonify({'success': False, 'error': 'Accounts are not available'}), 503
+            return jsonify({'success': False, 'error': 'Sign-in isn’t working right now. You can keep studying without an account.'}), 503
         
         auth_manager = AuthManager()
         # 从header或cookie获取session token
@@ -3674,7 +3820,7 @@ def delete_account():
     """删除账号：删除该账号及其全部学习记录。仅登录用户可调用（访客没有账号）。"""
     try:
         if not AuthManager:
-            return jsonify({'success': False, 'error': 'Accounts are not available'}), 503
+            return jsonify({'success': False, 'error': 'Sign-in isn’t working right now. You can keep studying without an account.'}), 503
 
         auth_manager = AuthManager()
         # 只认请求头里的 token，不认 cookie：别的网站（包括同一主域下的其他子域）用表单发来的 POST
@@ -3748,7 +3894,7 @@ def delete_account():
         raise
     except Exception as e:
         print(f"❌ 删除账号失败: {_error_summary(e)}")
-        return jsonify({'success': False, 'error': 'Could not delete the account'}), 500
+        return jsonify({'success': False, 'error': 'Couldn’t delete the account. Please try again.'}), 500
 
 
 @app.route('/api/auth/me', methods=['GET'])
@@ -3756,7 +3902,7 @@ def get_current_user():
     """获取当前登录用户信息"""
     try:
         if not AuthManager:
-            return jsonify({'success': False, 'error': 'Accounts are not available'}), 503
+            return jsonify({'success': False, 'error': 'Sign-in isn’t working right now. You can keep studying without an account.'}), 503
         
         auth_manager = AuthManager()
         # 从header或cookie获取session token
