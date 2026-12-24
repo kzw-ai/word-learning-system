@@ -13,6 +13,7 @@ import { FollowServerMove } from '@/src/hooks/useLearningNavigation';
 import { registerServiceWorker } from '@/src/lib/serviceWorker';
 import { useViewportHeight } from '@/src/hooks/useMobileOptimization';
 import { startInAppHistory } from '@/src/lib/inAppHistory';
+import { unlockAutoPlayOnFirstTap } from '@/src/lib/autoPlay';
 
 // 浏览器标签页、收藏、历史记录里显示的名字；换页时读屏器也念它。不写的话标签页上只有网址
 const PAGE_TITLES: Record<string, string> = {
@@ -61,6 +62,8 @@ function MyApp({ Component, pageProps, router }: AppProps) {
       }
     });
   }, []);
+
+  useEffect(unlockAutoPlayOnFirstTap, []);
 
   return (
     <LearningProvider>

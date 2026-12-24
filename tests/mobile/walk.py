@@ -43,6 +43,20 @@ COUNT_EVENTS_JS = """() => { window.__tracked = [];
   console.log = (...a) => { if (a[0] === '📊 Event tracked:') window.__tracked.push([a[1], a[3] && a[3].pageName]); log(...a); };
 }"""
 TRACKED_JS = """(type, page) => window.__tracked.filter(e => e[0] === type && (!page || e[1] === page)).length"""
+# 记下哪一页真的响了哪条录音（playing 事件，不是只请求了文件），有没有退回到浏览器朗读。
+# 页面切换是客户端路由，进学习页之前装上一直有效
+PROBE_JS = """() => {
+  window.__heard = []; window.__spoke = false;
+  const play = HTMLMediaElement.prototype.play;
+  HTMLMediaElement.prototype.play = function () {
+    this.addEventListener('playing', () => { window.__heard.push([location.pathname, this.currentSrc || this.src]); }, {once: true});
+    return play.apply(this, arguments);
+  };
+  if (window.speechSynthesis) {
+    const speak = speechSynthesis.speak.bind(speechSynthesis);
+    speechSynthesis.speak = (u) => { window.__spoke = true; return speak(u); };
+  }
+}"""
 # 答对了：反馈卡标题的三种写法（连对三题才是 Excellent!）
 RIGHT_JS = """() => [...document.querySelectorAll('h2')].some(h => /^(Correct|Excellent!|That’s it!)$/.test(h.innerText.trim()))"""
 ONBOARDING_JS = """() => { const b = [...document.querySelectorAll('button')]
@@ -88,27 +102,24 @@ class Walk:
         self.d.swipe(a, h * 0.55, b, h * 0.55)
         time.sleep(1.8)
 
+    def heard(self, path):
+        """这一页响过的录音（不算解开自动播放用的那一小段无声）"""
+        return [src for page, src in self.d.eval('() => window.__heard') if page == path and '/api/audio/' in src]
+
+    def reads_itself(self, path, timeout=4):
+        """进这一页没有点喇叭，录音自己响了（iPhone 的 Safari 不让没点过的播放器出声，见 src/lib/autoPlay.ts）"""
+        end = time.time() + timeout
+        while time.time() < end and not self.heard(path):
+            time.sleep(0.4)
+        return bool(self.heard(path)), str(self.heard(path)[:1])
+
     def audio_played(self, css):
-        """点 css 指的播放按钮，看音频文件是不是真的开始播放（playing 事件），没有退回到浏览器朗读。
+        """点 css 指的播放按钮，看音频文件是不是真的开始播放，没有退回到浏览器朗读。
         以前只看有没有请求音频文件：文件取到了不等于放出声来，退回朗读时 iPhone 静音也不出声"""
-        self.d.eval("""() => {
-          window.__played = null; window.__spoke = false;
-          if (!window.__probe) {
-            window.__probe = true;
-            const play = HTMLMediaElement.prototype.play;
-            HTMLMediaElement.prototype.play = function () {
-              this.addEventListener('playing', () => { window.__played = this.currentSrc || this.src; }, {once: true});
-              return play.apply(this, arguments);
-            };
-            if (window.speechSynthesis) {
-              const speak = speechSynthesis.speak.bind(speechSynthesis);
-              speechSynthesis.speak = (u) => { window.__spoke = true; return speak(u); };
-            }
-          }
-        }""")
+        self.d.eval('() => { window.__heard = []; window.__spoke = false; }')
         self.tap('css', css, 2.5)
-        result = self.d.eval('() => ({played: window.__played, spoke: window.__spoke})')
-        return bool(result['played'] and '/api/audio/' in result['played'] and not result['spoke']), str(result)
+        played, spoke = self.heard(self.path()), self.d.eval('() => window.__spoke')
+        return bool(played and not spoke), f'played={played[:1]} spoke={spoke}'
 
     def run(self):
         d = self.d
@@ -125,6 +136,7 @@ class Walk:
 
         d.goto('/learning-dashboard')
         self.locate('text', r'^Start now$')
+        d.eval(PROBE_JS)
         self.shot('02-dashboard')
         self.tap('text', r'^Start now$', 2.5)
         word_id = d.eval("() => new URLSearchParams(location.search).get('wordId')")
@@ -149,6 +161,8 @@ class Walk:
                 break
             self.swipe('left')
         self.check('swipe left through to sentences', self.path() == '/sentence-learning', self.path())
+        self.check('word page reads the word by itself', *self.reads_itself('/word-learning', 0))
+        self.check('sentence page reads the sentence by itself', *self.reads_itself('/sentence-learning'))
         self.shot('05-sentences')
 
         self.check('example audio plays', *self.audio_played('main button[title^="Play sentence"]'))

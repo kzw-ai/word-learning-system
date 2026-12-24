@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState } from 'react';
 import { todayReviewKey } from '@/src/context/LearningSessionContext';
+import { reviewMillis } from '@/src/lib/reviewTime';
 
 /** 切到别的标签页、别的应用多久再回来就重取（到期数、推荐、看板）：短暂切出去看一眼不必重取（同 App） */
 export const FOREGROUND_REFRESH_AFTER_MS = 3 * 60 * 1000;
@@ -7,6 +8,8 @@ export const FOREGROUND_REFRESH_AFTER_MS = 3 * 60 * 1000;
 const DAY_CHECK_MS = 60 * 1000;
 /** 刚要求重取过：这么久以内不因为日期再要求一次（新数据还在路上，页面记的还是旧日期） */
 const REFRESH_GAP_MS = 30 * 1000;
+/** 下一个词到期以后再等这么久才重取：设备时钟比服务器快一点时，去早了取回来还是没到期 */
+const DUE_GRACE_MS = 60 * 1000;
 
 /** 屏幕上的数据是哪天（本机日期）取的。null：上次没取到，回到页面时接着取；undefined：正在取，短暂离开再回来不用再取一遍 */
 export type ShownDay = string | null | undefined;
@@ -26,16 +29,25 @@ export const shownDay = (day: string | null, state: FetchState): ShownDay => {
 /**
  * 判断要不要重取（纯函数，便于测试）。两种情况：
  * - 离开（页面看不见了）够久，或者离开过、回来时屏幕上的数已经不是今天取的；
- * - 一直没离开，但日期换了：昨天取的到期列表不含今天到期的，「今天」的统计也不是今天的。没取到的不因为日期反复重取
+ * - 一直没离开，但日期换了：昨天取的到期列表不含今天到期的，「今天」的统计也不是今天的。没取到的不因为日期反复重取。
+ *   下一个词到期的时间（nextDueOf）过了也一样：词大多排在当地清早 4 点到期，午夜那次重取时还没到。同一个时间只为它取一次
  */
 export function createForegroundWatcher(
   shownDayOf: () => ShownDay,
-  { minAwayMs = FOREGROUND_REFRESH_AFTER_MS, now = Date.now, dayKey = todayReviewKey, startsHidden = false }: {
-    minAwayMs?: number; now?: () => number; dayKey?: () => string; startsHidden?: boolean;
+  { minAwayMs = FOREGROUND_REFRESH_AFTER_MS, now = Date.now, dayKey = todayReviewKey, startsHidden = false, nextDueOf = () => null }: {
+    minAwayMs?: number; now?: () => number; dayKey?: () => string; startsHidden?: boolean; nextDueOf?: () => number | null;
   } = {}
 ) {
   let awayAt: number | null = startsHidden ? now() : null;
   let askedAt = -Infinity;
+  let askedFor: number | null = null;
+  /** 下一个词已经到期，还没为它取过 */
+  const nextIsDue = () => {
+    const at = nextDueOf();
+    if (at === null || at === askedFor || now() < at + DUE_GRACE_MS) return false;
+    askedFor = at;
+    return true;
+  };
   const ask = () => {
     askedAt = now();
     return true;
@@ -48,33 +60,36 @@ export function createForegroundWatcher(
     shown(): boolean {
       const shown = shownDayOf();
       const outdated = shown !== undefined && shown !== dayKey();
-      const due = awayAt !== null && (now() - awayAt >= minAwayMs || outdated);
+      const due = awayAt !== null && (now() - awayAt >= minAwayMs || outdated || (shown !== undefined && nextIsDue()));
       awayAt = null;
       return due && ask();
     },
-    /** 页面一直看得见（窗口重新得到焦点、每分钟一次）：日期换了没有 */
+    /** 页面一直看得见（窗口重新得到焦点、每分钟一次）：日期换了没有、下一个词到期了没有 */
     dayChanged(): boolean {
       if (awayAt !== null) return false;
       const shown = shownDayOf();
       // 时钟往回调过（askedAt 在将来）也算过了间隔，不会一直不核对
       const sinceAsked = now() - askedAt;
-      if (typeof shown !== 'string' || shown === dayKey() || (sinceAsked >= 0 && sinceAsked < REFRESH_GAP_MS)) return false;
-      return ask();
+      if (typeof shown !== 'string' || (sinceAsked >= 0 && sinceAsked < REFRESH_GAP_MS)) return false;
+      return (shown !== dayKey() || nextIsDue()) && ask();
     }
   };
 }
 
 /**
  * 首页、今日复习、看板只在打开时取数：页面开着过夜，第二天看到的还是昨天的到期数和推荐（App 同名 hook 的网页版）。
- * 返回一个计数，该重取时加一；放进取数 effect 的依赖，或者监听它重取。shownDayOf 每次渲染可以传新的函数，按最近一次的算
+ * 返回一个计数，该重取时加一；放进取数 effect 的依赖，或者监听它重取。shownDayOf 每次渲染可以传新的函数，按最近一次的算。
+ * nextReviewAt：下一个词什么时候到期（服务器给的 UTC 字符串），页面开着过了这个时间也重取
  */
-export function useForegroundRefresh(shownDayOf: () => ShownDay): number {
+export function useForegroundRefresh(shownDayOf: () => ShownDay, nextReviewAt?: string | null): number {
   const [key, setKey] = useState(0);
   const shownDayOfRef = useRef(shownDayOf);
   shownDayOfRef.current = shownDayOf;
+  const nextDueRef = useRef<number | null>(null);
+  nextDueRef.current = reviewMillis(nextReviewAt);
   useEffect(() => {
     const watcher = createForegroundWatcher(() => shownDayOfRef.current(),
-      { startsHidden: document.visibilityState === 'hidden' });
+      { startsHidden: document.visibilityState === 'hidden', nextDueOf: () => nextDueRef.current });
     const refreshIf = (due: boolean) => {
       if (due) setKey(k => k + 1);
     };

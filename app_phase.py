@@ -7,7 +7,7 @@
 from flask import Flask, g, has_request_context, jsonify, request, make_response, send_from_directory
 from flask_cors import CORS
 from flask_sqlalchemy import SQLAlchemy
-from datetime import datetime, timedelta, timezone
+from datetime import datetime, time as clock_time, timedelta, timezone
 import os
 import sys
 import unicodedata
@@ -263,6 +263,9 @@ class ExerciseRecord(db.Model):
     # 学习者答完这道题的时间（服务器时钟，见 answered_at_value）：补传、乱序到达的作答按它排先后、算到期。
     # 客户端没报发送时间（旧版网页、旧版 App）时为空，按 created_at（服务器收到的时间）
     answered_at = db.Column(db.DateTime)
+    # 作答时学习者当地和 UTC 差几分钟（getTimezoneOffset()：UTC 减本地，北京是 -480）：下次复习按当地的日期排
+    # （见 review_due_at）。旧版客户端没报时为空，按整天数排
+    tz_offset = db.Column(db.Integer)
 
 class UserProgress(db.Model):
     __tablename__ = 'user_progress'
@@ -569,6 +572,8 @@ CONSOLIDATION_FAILED, CONSOLIDATION_RELEARNING = -2, -1
 RELEARNING_INTERVAL_DAYS = 3
 # 重学台阶上的一节隔这么久才算（3 天留 4 小时余量）：只要求 20 小时的话，隔天主动加练一遍就跳过了 3 天
 RELEARNING_MIN_GAP = timedelta(days=RELEARNING_INTERVAL_DAYS) - timedelta(hours=4)
+# 复习排到学习者当地那一天的清早几点（见 review_due_at）。不用零点：半夜前刚学完的词，过几分钟就算第二天了
+REVIEW_DAY_START = clock_time(4)
 # 吃力的通过（见 session_struggled）在同一台阶最多停留几次：再吃力也升一档，习惯性改选的学习者不会一直卡住
 MAX_STRUGGLE_HOLDS = 1
 # 选择题平均每题改选几次算犹豫多；每题最多按 3 次算，免得一道题来回切换就决定整节。
@@ -587,6 +592,20 @@ DUE_LIST_MAX_LIMIT = 200
 # 复习前要看的学习材料：答错的题型对应的学习页
 REVIEW_MATERIAL_MODULE = {'definition': 'word', 'collocation': 'collocation', 'fill_word': 'sentence'}
 MODULE_ORDER = ('character', 'word', 'collocation', 'sentence', 'exercise')
+
+
+def review_due_at(base, days, tz_offset):
+    """从 base（UTC）起第 days 天的复习什么时候到：学习者当地那一天的清早（REVIEW_DAY_START），最晚不过整 days 天。
+
+    按整天数排的话，晚上 11 点学的词第二天要到晚上 11 点才能复习，白天打开看到「没有要复习的」；
+    只按清早排的话，凌晨一点学的词第二天凌晨一点来又还没到。两个时间取早的，两种习惯都不用等。
+    tz_offset 是作答时的 getTimezoneOffset()（分钟，UTC 减本地）；旧作答没有，按整天数排。
+    排日程（planned_review）和判断这次复习算不算数（review_state）都用它，两边不会对不上"""
+    exact = base + timedelta(days=days)
+    if tz_offset is None:
+        return exact
+    shift = timedelta(minutes=tz_offset)
+    return min(exact, datetime.combine((base - shift).date() + timedelta(days=days), REVIEW_DAY_START) + shift)
 
 
 def review_target(question_type, all_correct, vks_level):
@@ -661,7 +680,7 @@ def prefetch_review_inputs(user_id, word_ids):
                              ExerciseRecord.question_id,
                              ExerciseRecord.question_type, ExerciseRecord.is_correct, answer_time_column(),
                              ExerciseRecord.hesitation_count, ExerciseRecord.response_time_seconds,
-                             ExerciseRecord.confidence_level)
+                             ExerciseRecord.confidence_level, ExerciseRecord.tz_offset)
             .join(ExerciseRecord, ExerciseRecord.session_id == LearningSession.session_id)
             .filter(LearningSession.user_id == user_id, LearningSession.word_id.in_(chunk))
             .order_by(LearningSession.id, ExerciseRecord.id)
@@ -715,6 +734,7 @@ def review_state(user_id, word_id):
       一节里没有任何还需复习的题型时不算一次复习。
     - 学习期的复习要等到期：上一次进度有变化（定了次数或减了次数）的那节练习，最后一次作答之后
       过了 LEARNING_PHASE_INTERVALS 的间隔，这节练习才算一次复习（与 schedule_review_from_session 排的日程一致）。
+      间隔按学习者当地的日期算（review_due_at）：到了那天清早就算到期。
       没到期就另开一节练习（同一天连做几节）不减次数，免得一天把两周的复习做完。
     - 每种出得了的题型都定过次数、且都复习完，才算达标。
     - 会话的先后、到期没有、隔够没有，都按作答时间（answered_at：学习者真正答完的时间，见 answered_at_value；
@@ -732,7 +752,7 @@ def review_state(user_id, word_id):
             db.session.query(LearningSession.id, ExerciseRecord.id, ExerciseRecord.question_id,
                              ExerciseRecord.question_type, ExerciseRecord.is_correct, answer_time_column(),
                              ExerciseRecord.hesitation_count, ExerciseRecord.response_time_seconds,
-                             ExerciseRecord.confidence_level)
+                             ExerciseRecord.confidence_level, ExerciseRecord.tz_offset)
             .join(ExerciseRecord, ExerciseRecord.session_id == LearningSession.session_id)
             .filter(LearningSession.user_id == user_id, LearningSession.word_id == word_id)
             .order_by(LearningSession.id, ExerciseRecord.id)
@@ -747,8 +767,9 @@ def review_state(user_id, word_id):
     # 所有会话每题第一次作答的 (作答时间, 题号, 记录 id, 会话 id, 对错)：掌握度、连对连错按作答时间算；
     # 时间相同（旧数据、秒级截断）的按题号，不按到达顺序（同 recent_accuracy、history_first_answers）
     firsts = []
-    for session_pk, record_id, question_id, question_type, is_correct, answered, hesitation, seconds, confidence \
-            in rows:
+    zones = {}  # 会话 id → 每题第一次作答的 (作答时间, 时差)；下次复习按当地日期排用（见 review_due_at）
+    for session_pk, record_id, question_id, question_type, is_correct, answered, hesitation, seconds, confidence, \
+            tz_offset in rows:
         answers = sessions.setdefault(session_pk, {})
         times.setdefault(session_pk, [])
         if question_id in answers:
@@ -762,8 +783,11 @@ def review_state(user_id, word_id):
         firsts.append((answered or datetime.min, question_id, record_id, session_pk, bool(is_correct)))
         if answered is not None:
             times[session_pk].append(answered)
+            zones.setdefault(session_pk, []).append((answered, tz_offset))
     # 会话 id → (第一次作答时间, 最后一次作答时间)
     answered_at = {pk: (min(ts), max(ts)) if ts else (None, None) for pk, ts in times.items()}
+    # 会话 id → 最后一次作答时的时差
+    last_zone = {pk: max(seen, key=lambda item: item[0])[1] for pk, seen in zones.items()}
     # 会话的先后按第一次作答的作答时间排（相同时按会话编号），不按会话编号：补传时才建的会话编号靠后，
     # 乱序到达（App 的本机队列补传、两台设备）的作答也要排回它真正答的位置。日程跟着这个先后排
     # （见 planned_review），两处一致
@@ -795,14 +819,15 @@ def review_state(user_id, word_id):
     consolidation_level = 0
     held = 0  # 在当前台阶因吃力已经停留的次数
     last_change_session, last_change_at, last_change_struggled = None, None, False
+    last_change_zone = None  # last_change_at 那次作答的时差
     # 复习次数（列表里显示）也由历史推出
     review_count = 0
 
     def mark_change(session_pk, last_answer, struggled):
-        nonlocal last_change_session, last_change_at, last_change_struggled
+        nonlocal last_change_session, last_change_at, last_change_struggled, last_change_zone
         # 日程从这节最后一次作答排；会话时间交叉（两台设备）时不往回退到更早的变化之前
         if last_change_at is None or (last_answer is not None and last_answer > last_change_at):
-            last_change_at = last_answer
+            last_change_at, last_change_zone = last_answer, last_zone.get(session_pk)
         last_change_session, last_change_struggled = session_pk, struggled
 
     for index, (session_pk, answers) in enumerate(sessions.items()):
@@ -813,12 +838,15 @@ def review_state(user_id, word_id):
             [(kind, ok, hesitations[session_pk][question_id]) for question_id, (kind, ok) in answers.items()])
         if completed:
             after_completion += 1
-            min_gap = RELEARNING_MIN_GAP if consolidation_level == CONSOLIDATION_RELEARNING else CONSOLIDATION_MIN_GAP
+            min_gap, gap_days = ((RELEARNING_MIN_GAP, RELEARNING_INTERVAL_DAYS)
+                                 if consolidation_level == CONSOLIDATION_RELEARNING else (CONSOLIDATION_MIN_GAP, 1))
             if not passed:
                 consolidation_level, held = CONSOLIDATION_FAILED, 0
             elif (all(sum(1 for t, _ in answers.values() if t == kind) >= required.get(kind, 1) for kind in available)
                   and (last_change_at is None or first_answer is None
-                       or first_answer >= last_change_at + min_gap)):
+                       # 按当地日期排到那天清早的（见 review_due_at），到了就算，不用再等满 min_gap
+                       or first_answer >= min(last_change_at + min_gap,
+                                              review_due_at(last_change_at, gap_days, last_change_zone)))):
                 if consolidation_level == CONSOLIDATION_FAILED:
                     consolidation_level, held = CONSOLIDATION_RELEARNING, 0  # 没通过之后的通过：吃力与否都先重学
                 elif struggled and held < MAX_STRUGGLE_HOLDS:
@@ -832,8 +860,9 @@ def review_state(user_id, word_id):
             continue
         due_at = None
         if last_change_at is not None:
-            due_at = last_change_at + timedelta(
-                days=LEARNING_PHASE_INTERVALS[min(reviews_done, len(LEARNING_PHASE_INTERVALS) - 1)])
+            due_at = review_due_at(
+                last_change_at, LEARNING_PHASE_INTERVALS[min(reviews_done, len(LEARNING_PHASE_INTERVALS) - 1)],
+                last_change_zone)
         on_schedule = due_at is None or first_answer is None or first_answer >= due_at
         by_type = {}
         for question_type, is_correct in answers.values():
@@ -909,6 +938,7 @@ def review_state(user_id, word_id):
         # 最后一节让进度有变化的练习（LearningSession.id）和它最后一次作答的时间，复习日程从这里排
         'last_change_session': last_change_session,
         'last_change_at': last_change_at,
+        'last_change_zone': last_change_zone,
         # 那节练习通过了、但吃力（见 session_struggled）：排期不拿「答得快」的加成，间隔有上限
         'struggled': last_change_struggled,
         # 那节练习结束时的引擎输入（掌握度、连对连错、这节的正确率用时等），没有这节时为 None
@@ -1094,6 +1124,12 @@ def answered_at_value(end_time, sent_at, received_at):
     return received_at - delay
 
 
+def tz_offset_value(value):
+    """客户端报的 getTimezoneOffset()（分钟，UTC 减本地）：-840 到 840 之间的整数，别的当没报（None）"""
+    number = finite_number(value)
+    return int(number) if number is not None and number == int(number) and abs(number) <= 840 else None
+
+
 def comparable_seconds(question_type, seconds):
     """一道题的用时折算成选择题的口径（填词题乘 FILL_WORD_TIME_SCALE）；没报、负数、不是数的返回 None"""
     number = seconds_value(seconds)
@@ -1189,28 +1225,29 @@ def planned_review(state, current=None):
     """
     now = datetime.utcnow()
     count = state['review_count']
-    base = state['last_change_at']
+    base, zone = state['last_change_at'], state['last_change_zone']
     if state['last_change_session'] is None or base is None:
         return (current if current is not None and current <= now else now), count
     if not state['completed']:
         if state['pending']:
             return base, count
-        return base + timedelta(days=LEARNING_PHASE_INTERVALS[
-            min(state['reviews_done'], len(LEARNING_PHASE_INTERVALS) - 1)]), count
+        return review_due_at(base, LEARNING_PHASE_INTERVALS[
+            min(state['reviews_done'], len(LEARNING_PHASE_INTERVALS) - 1)], zone), count
     if state['relearning']:
-        return base + timedelta(days=RELEARNING_INTERVAL_DAYS), count
+        return review_due_at(base, RELEARNING_INTERVAL_DAYS, zone), count
     if spaced_repetition is None:
         # 引擎没加载（线上不该出现，见 /api/stats）：排到现在（已经是过去的不动），到期列表里看得见，加载以后再交作答就排回来
         return (current if current is not None and current <= now else now), count
     inputs = state['engine_inputs']
-    return spaced_repetition.engine.next_review_from(
+    planned = spaced_repetition.engine.next_review_from(
         inputs['mastery_level'],
         2 + state['consolidation_level'],
         inputs['consecutive_correct'],
         inputs['consecutive_incorrect'],
         {**inputs['result'], 'struggled': state['struggled']},
         base_time=base,
-    ), count
+    )
+    return review_due_at(base, (planned - base).days, zone), count
 
 
 def reschedule_word(user_id, word_id, progress):
@@ -1398,6 +1435,7 @@ def get_word(id):
         'collocations': [
             {
                 'collocation': col.collocation,
+                'pinyin': collocation_pinyin(col.collocation),
                 'translation': col.translation,
                 'audio': col.audio
             }
@@ -1423,20 +1461,34 @@ AUDIO_NAME = re.compile(r'^[0-9a-f]{16}\.mp3$')
 # 按修改时间缓存，换了清单不用重启
 OPTION_AUDIO_MANIFEST = os.path.join(AUDIO_DIR, '选项.json')
 _option_audio_cache = {'mtime': None, 'options': {}}
+# 搭配的拼音（第 6g 步：{去掉注释和空格的搭配: 拼音行}），同样按修改时间缓存，换了清单不用重启
+COLLOCATION_PINYIN_MANIFEST = os.path.join(basedir, 'data', 'learning_materials', '搭配拼音.json')
+_collocation_pinyin_cache = {'mtime': None, 'collocations': {}}
+
+
+def _manifest(path, key, cache):
+    """清单文件的内容，文件改了才重新读。不在或读不了时为空"""
+    try:
+        mtime = os.path.getmtime(path)
+        if mtime != cache['mtime']:
+            with open(path, encoding='utf-8') as f:
+                cache[key] = json.load(f).get(key, {})
+            cache['mtime'] = mtime
+    except (OSError, ValueError):
+        return {}
+    return cache[key]
 
 
 def option_audio(options):
     """选项里有发音的那些：{选项原文: 地址}。清单不在或读不了时为空，前端改用浏览器朗读"""
-    try:
-        mtime = os.path.getmtime(OPTION_AUDIO_MANIFEST)
-        if mtime != _option_audio_cache['mtime']:
-            with open(OPTION_AUDIO_MANIFEST, encoding='utf-8') as f:
-                _option_audio_cache['options'] = json.load(f).get('options', {})
-            _option_audio_cache['mtime'] = mtime
-    except (OSError, ValueError):
-        return {}
-    known = _option_audio_cache['options']
+    known = _manifest(OPTION_AUDIO_MANIFEST, 'options', _option_audio_cache)
     return {o: known[o] for o in options if isinstance(o, str) and o in known}
+
+
+def collocation_pinyin(text):
+    """一条搭配的拼音行（「改变/gǎibiàn 不/bu 了/liǎo」，写法同例句）；没有时为空，页面不显示"""
+    known = _manifest(COLLOCATION_PINYIN_MANIFEST, 'collocations', _collocation_pinyin_cache)
+    return known.get(re.sub(r'（[^）]*）|\s+', '', text or ''), '')
 
 
 def answer_audio(audio, options, word):
@@ -1872,6 +1924,7 @@ def record_exercise_result(current_user_id=None, **kwargs):
             created_at=received_at,
             # 补传、乱序到达的作答按它排先后、算到期（见 review_state）；客户端没报发送时间时为空
             answered_at=answered_at_value(data.get('endTime'), data.get('sentAt'), received_at),
+            tz_offset=tz_offset_value(data.get('tzOffset')),
         )
         exercise = ExerciseRecord(**record_fields)
         
@@ -4065,7 +4118,7 @@ def ensure_user_profile_columns(db_path=None):
 
 LEARNING_SESSION_COLUMNS = (('recommendation_id', 'INTEGER'), ('prior_next_review', 'DATETIME'),
                             ('prior_review_count', 'INTEGER'))
-EXERCISE_RECORD_COLUMNS = (('attempt_id', 'VARCHAR(64)'), ('answered_at', 'DATETIME'))
+EXERCISE_RECORD_COLUMNS = (('attempt_id', 'VARCHAR(64)'), ('answered_at', 'DATETIME'), ('tz_offset', 'INTEGER'))
 # learning_session、exercise_record 的列齐不齐（见 ensure_learning_session_columns、ensure_exercise_record_columns）：
 # /api/stats 的 learningSessionSchema 报两者都齐，部署时和两个引擎一起核对。
 # 默认不就绪：启动时前面的步骤出错、没走到复查时不能报「齐了」
@@ -4163,7 +4216,7 @@ def _index_condition(sql):
 
 
 def ensure_exercise_record_columns(db_path=None):
-    """给老库的 exercise_record 补 attempt_id、answered_at 列和 (session_id, attempt_id) 唯一索引。
+    """给老库的 exercise_record 补 attempt_id、answered_at、tz_offset 列和 (session_id, attempt_id) 唯一索引。
     没带编号的旧客户端（attempt_id 为 NULL）不受索引约束，照旧逐条记录。
     列不齐时 EXERCISE_RECORD_SCHEMA_READY 为假（交作答会出错；/api/stats 的 learningSessionSchema 为假）"""
     global EXERCISE_RECORD_SCHEMA_READY

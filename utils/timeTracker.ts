@@ -66,6 +66,8 @@ export interface ExerciseData {
   isCorrect: boolean;
   startTime: Date;
   endTime: Date;
+  /** 答题那一刻当地和 UTC 差几分钟（endTime.getTimezoneOffset()）。答的时候就记下：没发出去、换了时区再重传时，现算的是新地方的 */
+  tzOffset: number;
   /** 用时（秒），只算页面在前台的时间；没给时按结束减开始 */
   responseTimeSeconds?: number;
   hesitationCount?: number;
@@ -488,6 +490,8 @@ export class TimeTracker {
           attemptCount: exerciseData.attemptCount ?? 1,
           isFirstAttempt: (exerciseData.attemptCount ?? 1) === 1,
           attemptId: exerciseData.attemptId,
+          // 服务器据此把下次复习排到学习者当地那一天的清早
+          tzOffset: exerciseData.tzOffset,
           // 发出这次请求时的设备时间（重传每次都是新的）：服务器用它校正设备时钟，算出真正答完的时间
           sentAt: new Date().toISOString()
         })

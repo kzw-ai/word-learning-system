@@ -1,6 +1,6 @@
 import React, { useEffect, useReducer, useRef, useState } from 'react';
 import { useRouter } from 'next/router';
-import { BarChart2, BookText, Calendar, ChevronRight, GraduationCap, History, ListChecks, LogOut, Trash2 } from 'lucide-react';
+import { BarChart2, BookText, Calendar, ChevronRight, GraduationCap, History, ListChecks, LogOut, SlidersHorizontal, Trash2 } from 'lucide-react';
 import Screen from '@/components/app/Screen';
 import WordTile from '@/components/app/WordTile';
 import { NavButton } from '@/components/app/NavBar';
@@ -8,6 +8,8 @@ import { PrimaryButton } from '@/components/app/PillButton';
 import { NoticeLine } from '@/components/app/icons';
 import { Key, KeyHint } from '@/components/app/KeyHint';
 import { Card, ListRow, Section } from '@/components/app/Section';
+import { FormSwitch } from '@/components/app/Form';
+import { autoPlayOn, setAutoPlay } from '@/src/lib/autoPlay';
 import { fetchJson, fetchWord, saveHskLevel } from '@/src/lib/apiClient';
 import { isIdentityCurrent, useLearningContext } from '@/src/context/LearningContext';
 import { definitionPlain } from '@/src/lib/definition';
@@ -223,7 +225,7 @@ const HomeBody = () => {
   // 这次重取只因为换了等级：到期的词不变（只是学到一半的词按新等级算），点主按钮不用先去复习页
   const levelRefetchRef = useRef(false);
   // 离开久了再回来、页面开着过了夜：到期数、本级进度重取（各看各的：一样没取到时，回来只补那一样）
-  const dueRefresh = useForegroundRefresh(() => dueDayRef.current);
+  const dueRefresh = useForegroundRefresh(() => dueDayRef.current, nextReviewAt);
   const statsDayRef = useRef<string | null>(null);
   const statsStateRef = useRef<FetchState>('pending');
   const statsRefresh = useForegroundRefresh(() => shownDay(statsDayRef.current, statsStateRef.current));
@@ -317,6 +319,7 @@ const HomeBody = () => {
   // 新用户引导：既没看过引导、也还没有学习记录时自动弹出一次。要等服务器上的学习状态
   // 和到期列表都成功取回：老用户换设备登录时本地是空的，学习位置要从服务器取回才知道
   const [showOnboarding, setShowOnboarding] = useState(false);
+  const [autoPlay, setAutoPlayShown] = useState(autoPlayOn);
   const [autoOpened, setAutoOpened] = useState(false);
   // 也要看学过几个词：在别的设备上把到期的都复习完了、这里又没有学习位置的老用户，到期列表也是空的
   const isNewLearner = serverStateLoaded && dueLoaded && !session.wordId && (dueIds?.length ?? 0) === 0 && stats?.studiedWords === 0;
@@ -594,7 +597,8 @@ const HomeBody = () => {
   // 单选一组只占一个 Tab 位，左右、上下键换（两格，往哪边都是另一格）
   const levelTabStop = levelKnown ? LEVELS.findIndex(l => l.level === level) : 0;
   const levelSection = (
-    <Section title="Your level" icon={GraduationCap}>
+    // 学过的人：这一组也放自动发音的开关，不单开一栏，首页不用滚
+    <Section title={returning ? 'Settings' : 'Your level'} icon={returning ? SlidersHorizontal : GraduationCap}>
       <div role="radiogroup" aria-label="Your level" className="grid grid-cols-2 gap-[3px] p-[3px] rounded-xl desk:rounded-2xl bg-ios-fill">
         {LEVELS.map(({ level: l, words }, i) => (
           <button
@@ -624,6 +628,7 @@ const HomeBody = () => {
       </div>
       {/* 新版 HSK（3.0）已经开考，词表不同：备考的人要知道这里是哪一版 */}
       <p className="px-4 desk:px-5 text-[15px] desk:text-base leading-snug text-ios-secondary">New words at each level, from the HSK&nbsp;2.0 list</p>
+      {returning && <FormSwitch id="auto-play" label="Play words automatically" checked={autoPlay} onChange={on => { setAutoPlay(on); setAutoPlayShown(on); }} />}
     </Section>
   );
   const todaySection = (
@@ -703,7 +708,7 @@ const HomeBody = () => {
         )}
       >
         {hydrated && (
-          <main className="flex flex-col gap-6 short:gap-4 desk:gap-7 laptop:gap-4">
+          <main className="flex flex-col gap-6 short:gap-4 desk:gap-7 snug:gap-3">
             <div>
               <h1 className="text-[34px] short:text-[28px] desk:text-[42px] laptop:text-4xl font-bold leading-tight tracking-[0.01em] text-balance">
                 {returning ? 'Welcome back' : `Learn HSK\u00a0${level} words`}

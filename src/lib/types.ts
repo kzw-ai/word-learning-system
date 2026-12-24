@@ -7,6 +7,8 @@ export interface WordCharacter {
 
 export interface WordCollocation {
   collocation: string;
+  /** 拼音行，写法同例句（「改变/gǎibiàn 不/bu 了/liǎo」）；没有时为空 */
+  pinyin?: string;
   translation: string;
   audio: string;
 }

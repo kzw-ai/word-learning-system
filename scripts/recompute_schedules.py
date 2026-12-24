@@ -70,7 +70,8 @@ def history_fingerprint(conn, user_id, word_id):
     digest = hashlib.sha256()
     for row in conn.execute("""
         SELECT ls.id, ls.session_id, ls.initial_level, er.id, er.question_id, er.question_type, er.is_correct,
-               er.answered_at, er.created_at, er.hesitation_count, er.response_time_seconds, er.confidence_level
+               er.answered_at, er.created_at, er.hesitation_count, er.response_time_seconds, er.confidence_level,
+               er.tz_offset
         FROM learning_session ls LEFT JOIN exercise_record er ON er.session_id = ls.session_id
         WHERE ls.user_id = ? AND ls.word_id = ? ORDER BY ls.id, er.id
     """, (user_id, word_id)):
@@ -96,8 +97,8 @@ def main(argv):
             src.backup(dst)
         # 拷贝时每行的原值和历史指纹（导入 app_phase 之前读）：写回原库时用来判断改没改过
         with closing(sqlite3.connect(copy)) as conn:
-            if 'answered_at' not in {row[1] for row in conn.execute('PRAGMA table_info(exercise_record)')}:
-                print('这个库还没补作答时间列（answered_at）：先部署新代码、重启后端，再运行', file=sys.stderr)
+            if not {'answered_at', 'tz_offset'} <= {row[1] for row in conn.execute('PRAGMA table_info(exercise_record)')}:
+                print('这个库还没补作答时间、时差列（answered_at、tz_offset）：先部署新代码、重启后端，再运行', file=sys.stderr)
                 return 3
             guards = {row[0]: row[1:] for row in conn.execute(
                 f"SELECT id, {', '.join(GUARD_COLUMNS)} FROM user_progress")}

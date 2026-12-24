@@ -60,6 +60,7 @@ export default function TimeTrackingDemo() {
       isCorrect: true,
       startTime: new Date(Date.now() - 5000), // 5秒前开始
       endTime: new Date(),
+      tzOffset: new Date().getTimezoneOffset(),
       hesitationCount: 0,
       confidenceLevel: 5
     };
