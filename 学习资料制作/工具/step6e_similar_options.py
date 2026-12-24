@@ -5,7 +5,9 @@
 
 干扰项原来是随机抽的（论文附录 AD），不认识答案也能排除。重挑的结果在 3_审核/干扰项重选.json（三级在 3_审核/三级/；不提交）：
 {"batches": {"第01批": {"原因": [{"stem": "知道 ( )", "correct_answer": "原因", "old": ["…"], "options": ["…"]}]}}}
-old 是第 6c 步复查以后的选项，options 是现在用的；题干也改了的加 new_stem（释义题里有意放了易混淆词，英文要写到分得开）。写回 data/learning_materials/hsk4/<批>.json 和 3_审核/<批>/素材.json；
+old 是第 6c 步复查以后的选项，options 是现在用的；题干也改了的加 new_stem（释义题里有意放了易混淆词，英文要写到分得开）；
+搭配本身也换掉的（「笨 学生」）加 swap：{"old": "笨 学生（一级）", "collocation": …, "translation": …, "source": …, "mutual_information": …}，
+素材里那条搭配一起换，换完要重跑第 8 步配音。写回 data/learning_materials/hsk4/<批>.json 和 3_审核/<批>/素材.json；
 第 7 步重新生成时先用第 6c 步的结果、再用这一份。选项和 old 对不上（素材重做过）就不换，提醒重新挑。
 拼音的写法在 scripts/pinyin_style.py，论文词库的例句由 scripts/clean_materials.py 用同一份规则改。
 """
@@ -25,12 +27,30 @@ def load(batch, review):
     return json.loads(path.read_text(encoding='utf-8'))['batches'].get(batch, {}) if path.exists() else {}
 
 
+def swap_collocation(word, swap):
+    """把这个词的一条搭配换成另一条（就地修改）。返回换了没有；新旧都找不到时返回 None"""
+    lists = [word.get('collocations', [])] + [s.get('collocations', []) for s in word.get('senses', [])]
+    new = {k: v for k, v in swap.items() if k != 'old'}
+    found, changed = False, False
+    for rows in lists:
+        for i, c in enumerate(rows):
+            if c['collocation'] == swap['old']:
+                rows[i], found, changed = dict(new), True, True
+            found = found or c['collocation'] == new['collocation']
+    return changed if found else None
+
+
 def apply_options(picks, words):
-    """picks：{词: [{stem, correct_answer, old, options}]}；words：这批素材的 words（就地修改）。返回 (换了几道, 提醒)"""
+    """picks：{词: [{stem, correct_answer, old, options}]}；words：这批素材的 words（就地修改）。返回 (换了几处, 提醒)"""
     changed, notes = 0, []
     by_word = {w['hanzi']: w for w in words}
     for word, rows in picks.items():
         for r in rows:
+            if 'swap' in r and word in by_word:
+                swapped = swap_collocation(by_word[word], r['swap'])
+                if swapped is None:
+                    notes.append(f"⚠ 「{word}」没有要换掉的搭配「{r['swap']['old']}」")
+                changed += bool(swapped)
             done = (r.get('new_stem', r['stem']), r['options'])
             q = next((q for q in by_word.get(word, {}).get('exercises', [])
                       if q['stem'] in (r['stem'], done[0]) and q['correct_answer'] == r['correct_answer']), None)
@@ -66,7 +86,7 @@ def main(apply=False):
             pinyin = tidy_pinyin(doc['words'])
             total, stale = total + options + pinyin, stale + len(notes)
             if options or pinyin or notes:
-                print(f"{p.relative_to(common.W.parent)}：{'改了' if apply else '会改'}选择题 {options} 道、拼音 {pinyin} 处")
+                print(f"{p.relative_to(common.W.parent)}：{'改了' if apply else '会改'}选择题和搭配 {options} 处、拼音 {pinyin} 处")
             for n in notes:
                 print('  ' + n)
             if apply and (options or pinyin):

@@ -314,6 +314,20 @@ class TestSimilarOptions:
         assert words[0]['exercises'][1]['options'] == ['理解', '山', '水', '火']
         assert len(s6e.apply_options(self.PICKS, [])[1]) == 2
 
+    def test_collocation_swapped_together_with_its_question(self):
+        swap = {'old': '笨 学生（一级）', 'collocation': '很（一级） 笨', 'translation': 'very stupid'}
+        picks = {'笨': [{'stem': '( ) 学生', 'new_stem': '很 ( )', 'correct_answer': '笨', 'old': ['笨', '九'], 'options': ['坏', '笨'], 'swap': swap}]}
+        words = [{'hanzi': '笨', 'exercises': [{'stem': '( ) 学生', 'options': ['笨', '九'], 'correct_answer': '笨'}],
+                  'collocations': [{'collocation': '笨 学生（一级）', 'translation': 'stupid student', 'audio': '/a.mp3'}],
+                  'senses': [{'collocations': [{'collocation': '笨 学生（一级）', 'translation': 'stupid student'}]}]}]
+        assert s6e.apply_options(picks, words) == (2, [])
+        new = [{'collocation': '很（一级） 笨', 'translation': 'very stupid'}]
+        assert words[0]['collocations'] == new == words[0]['senses'][0]['collocations'], '旧录音的地址不留'
+        assert words[0]['exercises'] == [{'stem': '很 ( )', 'options': ['坏', '笨'], 'correct_answer': '笨'}]
+        assert s6e.apply_options(picks, words) == (0, [])
+        words[0]['collocations'], words[0]['senses'] = [], []
+        assert len(s6e.apply_options(picks, words)[1]) == 1
+
     def test_pinyin_of_entries_and_examples(self):
         words = self.material() + [{'hanzi': '不过', 'pinyin': 'bùguò', 'examples': []}]
         assert s6e.tidy_pinyin(words) == 2
