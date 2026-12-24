@@ -523,10 +523,17 @@ export default function ConfusableWordsPage() {
     if (!quizLeft) setAtQuiz(false);
     else if (resultFor === null) lookForQuiz();
   }, [quizLeft, answered, resultFor, lookForQuiz]);
-  // 结果升起来、又长高（没存上的说明、最后的总数）以后内容区矮了一截：刚答的那道别被挡住
+  // 结果升起来、又长高（没存上的说明、最后的总数）以后内容区矮了一截：刚答的那道别被挡住。
+  // 等原生的滚动视图也变矮了再滚（安卓上马上滚的话，跟着来的排版会把它停下）
+  const keepTimer = useRef<ReturnType<typeof setTimeout>>(undefined);
+  useEffect(() => () => clearTimeout(keepTimer.current), []);
   const keepInView = () => {
     if (resultFor === null) return;
-    const question = quizRef.current?.question(resultFor);
+    clearTimeout(keepTimer.current);
+    keepTimer.current = setTimeout(() => showAnswered(resultFor), 120);
+  };
+  const showAnswered = (index: number) => {
+    const question = quizRef.current?.question(index);
     const { y, height } = view.current;
     if (!question || height === 0) return;
     if (question.bottom + spacing.lg > y + height) scrollRef.current?.scrollTo({ y: Math.min(question.top, question.bottom + spacing.lg - height), animated: true });

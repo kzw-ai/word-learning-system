@@ -270,7 +270,7 @@ export function WordPanels({ words, target, firstWord }: { words: ConfusableWord
   const pinyin = [styles.panelPinyin, { fontSize: pinyinSize, lineHeight: Math.round(19 * 1.4 * Math.max(1, pinyinSize / 19)) }];
   const sense = { fontSize: senseSize, lineHeight: Math.round(senseSize * 1.375) };
   // 一行放得下的一条意思整条不拆开，放不下的整条换到下一行；比一栏还长的那条才在里面折
-  const meanings = (text: string) => text.split('; ').map(meaning => meaning.replace(/[ \u00a0]/g, latinWidth(meaning) * senseSize < inner - 6 ? '\u00a0' : ' ')).join('; ');
+  const meanings = (text: string) => glueWords(text, []).split('; ').map(meaning => meaning.replace(/[ \u00a0]/g, latinWidth(meaning) * senseSize < inner - 6 ? '\u00a0' : ' ')).join('; ');
   return (
     <View style={[styles.panels, short && styles.panelsShort, stacked && styles.panelsStacked]}>
       {words.map((word, i) => {
