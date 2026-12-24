@@ -1,11 +1,13 @@
 import React, { useState, useRef, useEffect, useCallback } from 'react';
 import { AlertCircle, Loader2, Square } from 'lucide-react';
 import { SpeakerIcon } from '@/components/app/icons';
+import { autoPlayElement, isAutoPlayElement } from '@/src/lib/autoPlay';
 
 interface AudioPlayerProps {
   text: string;
   audioUrl?: string;
   language?: string;
+  /** 出现时自动播一遍录音。浏览器不让（刚打开、刷新后还没点过）、没有录音、取不到时不出声也不报错，照常可以点 */
   autoPlay?: boolean;
   showButton?: boolean;
   /** plain：行尾的小喇叭，36px 点按区；circle：单词大字旁边的浅蓝圆钮，48px */
@@ -19,6 +21,11 @@ interface AudioPlayerProps {
 
 // 同一时间只有一个按钮在响：点另一个按钮时先停掉正在响（或还在加载）的那个，不叠在一起（同 App）
 let stopCurrentPlayer: (() => void) | null = null;
+
+const release = (audio: HTMLAudioElement) => {
+  audio.oncanplay = audio.onplay = audio.onended = audio.onerror = null;
+  audio.pause();
+};
 
 /**
  * 通用音频播放器组件
@@ -50,12 +57,22 @@ export default function AudioPlayer({
   const fellBackRef = useRef(-1);
   const mountedRef = useRef(true);
 
+  // 自动播放用的是全站共用的播放器：播完、停掉、浏览器不让放，都马上还回去。留着的话，学习者的第一下点按会给它换上
+  // 一小段无声（见 autoPlay.ts），这个喇叭以后放的就都是无声
+  const giveBackShared = useCallback(() => {
+    const audio = audioRef.current;
+    if (!audio || !isAutoPlayElement(audio)) return;
+    release(audio);
+    audioRef.current = null;
+  }, []);
+
   // 停掉这个按钮的播放（正在响、还在加载、已经改用朗读都算），按钮回到没点过的样子
   const stopSelf = useCallback(() => {
     attemptRef.current += 1;
     if (audioRef.current) {
       audioRef.current.pause();
       audioRef.current.currentTime = 0;
+      giveBackShared();
     }
     if (synthRef.current && window.speechSynthesis) {
       synthRef.current = null;
@@ -65,12 +82,11 @@ export default function AudioPlayer({
     if (!mountedRef.current) return;
     setIsPlaying(false);
     setIsLoading(false);
-  }, []);
+  }, [giveBackShared]);
 
   useEffect(() => {
-    if (autoPlay) {
-      handlePlay();
-    }
+    if (autoPlay && audioUrl && document.visibilityState !== 'hidden') handlePlay(true);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [autoPlay, text]);
 
   // 同一个按钮换了地址（换题后同一位置的选项）：丢掉旧的音频，下次播放按新地址重建。
@@ -80,9 +96,7 @@ export default function AudioPlayer({
     return () => {
       attemptRef.current += 1;
       if (audioRef.current) {
-        const audio = audioRef.current;
-        audio.oncanplay = audio.onplay = audio.onended = audio.onerror = null;
-        audio.pause();
+        release(audioRef.current);
         audioRef.current = null;
       }
       if (synthRef.current && window.speechSynthesis) {
@@ -107,9 +121,7 @@ export default function AudioPlayer({
         window.speechSynthesis.cancel();
       }
       if (audioRef.current) {
-        const audio = audioRef.current;
-        audio.oncanplay = audio.onplay = audio.onended = audio.onerror = null;
-        audio.pause();
+        release(audioRef.current);
         audioRef.current = null;
       }
     };
@@ -169,14 +181,16 @@ export default function AudioPlayer({
     window.speechSynthesis.speak(utterance);
   };
 
-  const playWithAudioFile = () => {
+  /** auto：自动播的。学习者没有点，放不出来就回到没点过的样子，不标红、不改用朗读 */
+  const playWithAudioFile = (auto: boolean) => {
     if (!audioUrl) {
       throw new Error('No audio URL provided');
     }
 
     const attempt = attemptRef.current;
     if (!audioRef.current) {
-      const created = new Audio(audioUrl);
+      const created = auto ? autoPlayElement() : new Audio();
+      created.src = audioUrl;
       audioRef.current = created;
 
       created.oncanplay = () => {
@@ -195,6 +209,7 @@ export default function AudioPlayer({
 
       created.onended = () => {
         if (stopCurrentPlayer === stopSelf) stopCurrentPlayer = null;
+        giveBackShared();
         setIsPlaying(false);
         onEnd?.();
       };
@@ -203,6 +218,10 @@ export default function AudioPlayer({
     // 每次播放重新绑定，记住这是哪一次播放、哪个元素：旧元素迟到的错误不能清掉新元素、再回退一次
     const audio = audioRef.current;
     audio.onerror = () => {
+      if (auto) {
+        if (attempt === attemptRef.current) stopSelf();
+        return;
+      }
       if (audioRef.current === audio) audioRef.current = null;
       fallBackToSpeech(attempt, new Error('Failed to load audio'));
     };
@@ -213,6 +232,10 @@ export default function AudioPlayer({
       if (!mountedRef.current || attempt !== attemptRef.current) return;
       // 用户主动打断播放（又点了一次）不算失败
       if (error?.name === 'AbortError') return;
+      if (auto) {
+        stopSelf();
+        return;
+      }
       if (error?.name === 'NotSupportedError') {
         if (audioRef.current === audio) audioRef.current = null;
         fallBackToSpeech(attempt, error);
@@ -240,7 +263,7 @@ export default function AudioPlayer({
     }
   };
 
-  const handlePlay = async () => {
+  const handlePlay = async (auto = false) => {
     if (isLoading) return;
     if (isPlaying) {
       stopSelf();
@@ -256,7 +279,7 @@ export default function AudioPlayer({
     try {
       if (audioUrl) {
         // 优先使用音频文件
-        playWithAudioFile();
+        playWithAudioFile(auto);
       } else {
         // 使用Web Speech API
         playWithWebSpeech();
@@ -279,7 +302,7 @@ export default function AudioPlayer({
   return (
     <button
       type="button"
-      onClick={handlePlay}
+      onClick={() => handlePlay()}
       // 加载时不用 disabled：按钮一禁用焦点就掉了，接着按回车（想停下）会变成点页面的主按钮、跳到下一题
       aria-disabled={isLoading || undefined}
       aria-busy={isLoading || undefined}

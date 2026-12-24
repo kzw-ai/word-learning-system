@@ -2987,17 +2987,18 @@ class TestSessionReviewScheduling:
                      "word_id INTEGER, initial_level TEXT)")
         conn.execute("CREATE TABLE exercise_record (id INTEGER PRIMARY KEY, session_id TEXT, question_id TEXT, "
                      "question_type TEXT, is_correct INTEGER, answered_at TEXT, created_at TEXT, hesitation_count INTEGER, "
-                     "response_time_seconds REAL, confidence_level INTEGER, feedback_shown INTEGER)")
+                     "response_time_seconds REAL, confidence_level INTEGER, feedback_shown INTEGER, tz_offset INTEGER)")
         conn.execute("INSERT INTO learning_session VALUES (1, 's1', 'u', 7, 'C')")
         conn.execute("INSERT INTO exercise_record VALUES (1, 's1', 'q1', 'definition', 1, '2026-12-20 10:00:00.000000', "
-                     "'2026-12-20 10:00:05.000000', 0, 4.5, 5, 0)")
+                     "'2026-12-20 10:00:05.000000', 0, 4.5, 5, 0, -480)")
         base = rs.history_fingerprint(conn, 'u', 7)
         for table, column, value in (
                 ('exercise_record', 'question_id', 'q2'), ('exercise_record', 'question_type', 'collocation'),
                 ('exercise_record', 'is_correct', 0), ('exercise_record', 'answered_at', '2026-12-19 10:00:00.000000'),
                 ('exercise_record', 'created_at', '2026-12-19 10:00:05.000000'),
                 ('exercise_record', 'hesitation_count', 2), ('exercise_record', 'response_time_seconds', 9.0),
-                ('exercise_record', 'confidence_level', 2), ('learning_session', 'initial_level', 'A')):
+                ('exercise_record', 'confidence_level', 2), ('exercise_record', 'tz_offset', 300),
+                ('learning_session', 'initial_level', 'A')):
             original = conn.execute(f"SELECT {column} FROM {table} WHERE id = 1").fetchone()[0]
             conn.execute(f"UPDATE {table} SET {column} = ? WHERE id = 1", (value,))
             assert rs.history_fingerprint(conn, 'u', 7) != base, column
@@ -3827,6 +3828,120 @@ class TestRecommendationFeedback:
 # ================================================
 # 论文表 4.2：复习内容与次数
 # ================================================
+
+class TestReviewOnLocalDay:
+    """下次复习排到学习者当地那一天的清早（review_due_at）；到没到期、这节算不算一次复习用的是同一个时间"""
+
+    BEIJING, NEW_YORK = -480, 300
+
+    @pytest.fixture(autouse=True)
+    def _engine(self):
+        import app_phase as mod
+        if mod.spaced_repetition is None:
+            pytest.skip('自适应引擎未加载')
+
+    @pytest.mark.parametrize('base, days, tz, due', [
+        # 北京晚上 11:50 学完：第二天清早 4 点就到，不用等到晚上 11:50
+        ('2026-12-20 15:50', 1, -480, '2026-12-20 20:00'),
+        # 北京凌晨 0:30 学完：按当天的日期，第二天 0:30 到（不推到 4 点）
+        ('2026-12-20 16:30', 1, -480, '2026-12-21 16:30'),
+        # 北京上午 9 点学完：第二天清早到
+        ('2026-12-20 01:00', 1, -480, '2026-12-20 20:00'),
+        # 隔几天也一样：当地第 3 天的清早
+        ('2026-12-20 15:50', 3, -480, '2026-12-22 20:00'),
+        # 纽约晚上 9 点（UTC 已经是第二天）：按纽约的日期
+        ('2026-12-21 02:00', 1, 300, '2026-12-21 09:00'),
+        # 旧作答没报时差：照旧按整天数
+        ('2026-12-20 15:50', 1, None, '2026-12-21 15:50'),
+    ])
+    def test_due_at_the_start_of_the_local_day(self, base, days, tz, due):
+        import app_phase as mod
+        from datetime import datetime
+        assert mod.review_due_at(datetime.fromisoformat(base), days, tz) == datetime.fromisoformat(due)
+
+    @pytest.mark.parametrize('value, kept', [
+        (-480, -480), (0, 0), (300.0, 300), (840, 840), (None, None), (True, None), ('-480', None),
+        (841, None), (-900, None), (1.5, None), (float('nan'), None), ([], None)])
+    def test_only_real_offsets_are_kept(self, value, kept):
+        import app_phase as mod
+        assert mod.tz_offset_value(value) == kept
+
+    def _practise(self, app, client, learner, session_id, answered, tz, wrong=(), level='E'):
+        """一节练习，作答时间定在 answered（UTC）；作答接口按现在算的日程，挪完时间再按历史重排"""
+        import app_phase as mod
+        from sqlalchemy import text
+        client.post('/api/learning/session/start', json={
+            'sessionId': session_id, 'wordId': 1, 'sessionType': 'exercise', 'moduleType': 'exercise',
+            'startTime': '2026-01-01T10:00:00', 'initialLevel': level}, headers=guest_headers(learner))
+        questions = client.get('/api/learning/word/1/exercises?limit=10', headers=guest_headers(learner)
+                               ).get_json()['data']['questions']
+        for q in questions:
+            extra = {} if tz is None else {'tzOffset': tz}
+            resp = client.post('/api/learning/exercise/record', json=_answer_body(
+                session_id, q, q['type'] not in wrong, **extra), headers=guest_headers(learner))
+            assert resp.get_json()['success'] is True, resp.get_json()
+        with app.app_context():
+            mod.db.session.execute(text("UPDATE exercise_record SET answered_at = :at WHERE session_id = :sid"),
+                                   {'at': answered + ':00.000000', 'sid': session_id})
+            mod.db.session.commit()
+            stored = {r.tz_offset for r in mod.ExerciseRecord.query.filter_by(session_id=session_id)}
+            assert stored == {tz}
+            mod.reschedule_existing(learner, 1)
+            mod.db.session.commit()
+            state = mod.review_state(learner, 1)
+            progress = mod.UserProgress.query.filter_by(user_id=learner, word_id=1).one()
+            return state, progress.next_review_suggested.strftime('%Y-%m-%d %H:%M')
+
+    def test_evening_word_can_be_reviewed_next_morning(self, app, anon_client):
+        learner = _learner('localdaymorning')
+        state, due = self._practise(app, anon_client, learner, 's-ld-1', '2026-12-20 15:50', self.BEIJING)
+        assert (state['reviews_done'], due) == (0, '2026-12-20 20:00')
+        state, due = self._practise(app, anon_client, learner, 's-ld-2', '2026-12-21 00:30', self.BEIJING)
+        assert state['reviews_done'] == 1, '第二天早上 8:30 复习，算一次'
+        assert due == '2026-12-22 20:00', '下一次隔两天，也在清早'
+
+    def test_right_after_midnight_is_not_yet_the_next_day(self, app, anon_client):
+        learner = _learner('localdaymidnight')
+        self._practise(app, anon_client, learner, 's-lm-1', '2026-12-20 15:50', self.BEIJING)
+        state, due = self._practise(app, anon_client, learner, 's-lm-2', '2026-12-20 16:10', self.BEIJING)
+        assert (state['reviews_done'], due) == (0, '2026-12-20 20:00'), '20 分钟以后再练一遍，不算复习'
+
+    def test_answers_without_an_offset_keep_whole_days(self, app, anon_client):
+        learner = _learner('localdayolder')
+        state, due = self._practise(app, anon_client, learner, 's-lo-1', '2026-12-20 15:50', None)
+        assert due == '2026-12-21 15:50'
+        state, due = self._practise(app, anon_client, learner, 's-lo-2', '2026-12-21 00:30', self.BEIJING)
+        assert (state['reviews_done'], due) == (0, '2026-12-21 15:50'), '那时显示的是晚上到期，早上练的不算'
+
+    def test_failed_word_counts_the_next_morning(self, app, anon_client):
+        """巩固期没通过的排到明天：第二天清早显示到期，早上通过就要算数，不能还要求隔满 20 小时"""
+        learner = _learner('localdayfailed')
+        self._practise(app, anon_client, learner, 's-lf-1', '2026-12-10 01:00', self.BEIJING)
+        self._practise(app, anon_client, learner, 's-lf-2', '2026-12-12 01:00', self.BEIJING)
+        state, due = self._practise(app, anon_client, learner, 's-lf-3', '2026-12-20 15:50', self.BEIJING,
+                                    wrong=('collocation', 'fill_word'))
+        assert state['completed'] and due == '2026-12-20 20:00', '（前提）达标的那节没通过，排到明天'
+        state, due = self._practise(app, anon_client, learner, 's-lf-4', '2026-12-21 00:30', self.BEIJING)
+        assert state['relearning'] and due == '2026-12-23 20:00', '早上通过算数：3 天后的清早再复习'
+        state, due = self._practise(app, anon_client, learner, 's-lf-5', '2026-12-23 21:00', self.BEIJING)
+        assert not state['relearning'] and state['consolidation_level'] == 0, '那天清早复习也算'
+        assert due.endswith('20:00') and due > '2026-12-26'
+
+    def test_older_database_gets_the_column(self, tmp_path):
+        import sqlite3
+        import app_phase as mod
+        path = str(tmp_path / 'old.db')
+        with sqlite3.connect(path) as conn:
+            conn.execute('CREATE TABLE exercise_record (id INTEGER PRIMARY KEY, session_id TEXT, created_at DATETIME)')
+        ready = mod.EXERCISE_RECORD_SCHEMA_READY
+        try:
+            mod.ensure_exercise_record_columns(path)
+            assert mod.EXERCISE_RECORD_SCHEMA_READY
+        finally:
+            mod.EXERCISE_RECORD_SCHEMA_READY = ready
+        with sqlite3.connect(path) as conn:
+            assert 'tz_offset' in {row[1] for row in conn.execute('PRAGMA table_info(exercise_record)')}
+
 
 class TestThesisReviewPlan:
     """次数在第一节练习定下；之后每节练习算一次复习，只出还需复习的题型"""
@@ -5742,6 +5857,24 @@ class TestAudio:
         # 选项每次打乱顺序，还是那几个
         assert sorted(q['options']) == sorted(before['options'])
         assert q['optionAudio'] == {voiced: self._url(7)}
+
+    def test_collocations_carry_pinyin(self, app, client, tmp_path, monkeypatch):
+        """搭配按清单（第 6g 步）带上拼音：等级说明和空格不影响查找；清单不在、清单里没有时为空"""
+        import json
+        import os
+        import app_phase as mod
+        path = tmp_path / '搭配拼音.json'
+        monkeypatch.setattr(mod, 'COLLOCATION_PINYIN_MANIFEST', str(path))
+        monkeypatch.setattr(mod, '_collocation_pinyin_cache', {'mtime': None, 'collocations': {}})
+        with app.app_context():
+            word_id = mod.Collocation.query.filter_by(collocation='容易（三级）发生').first().word_id
+        shown = lambda: {c['collocation']: c['pinyin'] for c in client.get(f'/word/{word_id}').get_json()['collocations']}
+        assert set(shown().values()) == {''}, '没有清单'
+        path.write_text(json.dumps({'collocations': {'容易发生': '容易/róngyì 发生/fāshēng'}}), encoding='utf-8')
+        assert shown() == {'容易（三级）发生': '容易/róngyì 发生/fāshēng', '事情（二级）发生': ''}
+        path.write_text('{坏的', encoding='utf-8')
+        os.utime(path, (1, 1))
+        assert set(shown().values()) == {''}, '清单读不了'
 
     def test_words_without_authored_questions_get_similar_options(self, app, client):
         """「以为、因为、所以」没有现成练习题：选项用挑好的同类词，不随机抽"""

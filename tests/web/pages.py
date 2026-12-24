@@ -77,7 +77,7 @@ def serve_word(page, examples):
     page.route(re.compile(r'.*/word/1(\?.*)?$'), lambda route: route.fulfill(**OK, body=json.dumps({
         'id': 1, 'pinyin': 'fāshēng', 'definition': 'x', 'hanzi': '发生', 'audio': '/api/audio/test0.mp3',
         # 要有搭配：没有搭配的词跳过搭配页，查不到那一页
-        'collocations': [{'collocation': '发生 变化', 'translation': 'x', 'audio': '/api/audio/test0.mp3'}],
+        'collocations': [{'collocation': '发生 变化', 'pinyin': '发生/fāshēng 变化/biànhuà', 'translation': 'x', 'audio': '/api/audio/test0.mp3'}],
         'characters': [char('发'), char('生')], 'examples': examples})))
 
 
@@ -252,6 +252,27 @@ def t_home_level_unknown_no_last_word(browser):
     ctx.close()
 
 
+def t_home_intro_large_text(browser):
+    """浏览器默认字号调大、屏幕又窄：引导里的小图不能把标题和正文撑出屏幕"""
+    for width, size in ((390, '200%'), (360, '150%'), (320, '125%')):
+        ctx = browser.new_context(viewport={'width': width, 'height': 844})
+        page = ctx.new_page()
+        due(page, [])
+        stats(page, studied=0, reviewed=0)
+        page.goto(BASE + '/')
+        page.get_by_role('button', name='Skip').wait_for()
+        page.evaluate('size => { document.documentElement.style.fontSize = size; }', size)
+        inside = []
+        for step in range(3):
+            page.wait_for_timeout(200)
+            box = page.locator('#onboarding-body').bounding_box()
+            inside.append(box['x'] >= 0 and box['x'] + box['width'] <= width)
+            if step < 2:
+                page.get_by_role('button', name='Next').click()
+        ok(f'home: the intro stays on a {width}px screen with {size} text', inside == [True] * 3)
+        ctx.close()
+
+
 def t_home_known_learner_new_device(browser):
     """换了设备、到期的都复习完了、没有学习位置：学过词的人不弹新手引导"""
     ctx = browser.new_context(viewport={'width': 390, 'height': 844})
@@ -282,6 +303,61 @@ def t_review_after_midnight(browser):
     page.get_by_role('button', name='Start reviewing').click()
     page.wait_for_url('**/word-learning', timeout=15000)
     ok('review: the second tap starts today\'s first word', local(page, guest)['wordId'] == 6)
+    ctx.close()
+
+
+def t_review_left_open_until_due(browser):
+    """页面开着过了下一个词到期的时间（多是清早 4 点，日期没换）：自己重取一次，不用离开再回来"""
+    for path, before, after in (('/today-review', 'Nothing to review yet', '发现'), ('/', 'Next at', '1 due')):
+        ctx, page, _ = ready(browser)
+        stats(page)
+        answers = due(page, [])
+        page.clock.pause_at(page.evaluate("new Date(new Date().getFullYear() + 1, 5, 10, 3, 58).getTime() / 1000"))
+        four = page.evaluate("new Date(new Date().setHours(4, 0, 0, 0)).toISOString().slice(0, 19).replace('T', ' ')")
+        answers['now'] = {'success': True, 'data': [], 'nextReviewAt': four}
+        page.goto(BASE + path)
+        page.clock.resume()
+        shown = wait_until(page, lambda: text(page, before))
+        page.wait_for_timeout(300)
+        asked = answers['count']
+        page.clock.fast_forward(90 * 1000)
+        page.wait_for_timeout(300)
+        ok(f'{path}: not asked again before it is due', shown and answers['count'] == asked)
+        # 服务器的钟慢，取回来还是没到：同一个时间不再反复取
+        page.clock.fast_forward(100 * 1000)
+        ok(f'{path}: asked once after it is due', wait_until(page, lambda: answers['count'] == asked + 1))
+        page.clock.fast_forward(3 * 60 * 1000)
+        page.wait_for_timeout(300)
+        ok(f'{path}: and not over and over', answers['count'] == asked + 1)
+        ctx.close()
+
+        ctx, page, _ = ready(browser)
+        stats(page)
+        answers = due(page, [])
+        page.clock.pause_at(page.evaluate("new Date(new Date().getFullYear() + 1, 5, 10, 3, 58).getTime() / 1000"))
+        answers['now'] = {'success': True, 'data': [], 'nextReviewAt': four}
+        page.goto(BASE + path)
+        page.clock.resume()
+        wait_until(page, lambda: text(page, before))
+        answers['now'] = {'success': True, 'data': [review(6, '发现')]}
+        page.clock.fast_forward(4 * 60 * 1000)
+        ok(f'{path}: the word shows up by itself', wait_until(page, lambda: text(page, after)))
+        ctx.close()
+
+    # 看板：下面的「1 due」和上面的「Up next」一起换，不能一个还是新词
+    ctx, page, _ = ready(browser)
+    numbers = stats(page)
+    rec = serve(page, '**/api/adaptive/recommendation/*', {'now': recommendation(3, '变化')})
+    page.clock.pause_at(page.evaluate("new Date(new Date().getFullYear() + 1, 5, 10, 3, 58).getTime() / 1000"))
+    numbers['now']['data']['nextReviewAt'] = four
+    page.goto(BASE + '/learning-dashboard')
+    page.clock.resume()
+    wait_until(page, lambda: text(page, 'Words studied') and text(page, '变化'))
+    rec['now'] = recommendation(6, '发现')
+    numbers['now'] = stats_body()
+    numbers['now']['data']['dueReviews'] = 1
+    page.clock.fast_forward(4 * 60 * 1000)
+    ok('/learning-dashboard: due words and the next word change together', wait_until(page, lambda: text(page, '1 due') and text(page, '发现')))
     ctx.close()
 
 
@@ -721,12 +797,11 @@ def t_quiz_locked_during_full_page_load(browser):
 
 # ---------- 发音 ----------
 
-def t_audio_one_at_a_time(browser):
-    ctx, page, guest = ready(browser, clock=False)
-    # 只看按钮的行为：每次播放都当作一段很长的录音（不真的出声），记下哪些还在响
-    page.add_init_script("""
+# 每次播放都当作一段很长的录音（不真的出声），记下哪些还在响；__refuse：浏览器不让自动出声
+FAKE_PLAY = """
         window.__playing = new Set();
         HTMLMediaElement.prototype.play = function () {
+            if (window.__refuse) return Promise.reject(new DOMException('no gesture yet', 'NotAllowedError'));
             window.__playing.add(this);
             // 浏览器在 play() 时就排上这个事件，马上又停掉也照样发
             setTimeout(() => this.dispatchEvent(new Event('play')), window.__playDelay || 30);
@@ -734,7 +809,14 @@ def t_audio_one_at_a_time(browser):
         };
         Object.defineProperty(HTMLMediaElement.prototype, 'paused', { get() { return !window.__playing.has(this); } });
         HTMLMediaElement.prototype.pause = function () { window.__playing.delete(this); };
-    """)
+    """
+
+
+def t_audio_one_at_a_time(browser):
+    ctx, page, guest = ready(browser, clock=False)
+    # 只看按钮的行为
+    page.add_init_script(FAKE_PLAY)
+    page.evaluate("localStorage.setItem('learningSystem.autoPlay', '0')")
     seed(page, guest, 1, '发生', 'sentence')
     serve_word(page, [{'sentence': f'例句{n}。', 'translation': 'x', 'pinyin': 'x', 'audio': f'/api/audio/test{n}.mp3'} for n in (1, 2)])
     page.goto(BASE + '/sentence-learning')
@@ -759,6 +841,81 @@ def t_audio_one_at_a_time(browser):
     page.wait_for_timeout(1000)
     ok('audio: two quick taps: only the second one shows as playing',
        buttons.nth(0).get_attribute('title').startswith('Play') and buttons.nth(1).get_attribute('title') == 'Stop')
+    ctx.close()
+
+
+def t_audio_autoplay(browser):
+    """进单词页、例句页自动读一遍；首页可以关；浏览器不让出声时不报错"""
+    ctx, page, guest = ready(browser, clock=False)
+    page.add_init_script(FAKE_PLAY)
+    playing = lambda: page.evaluate("[...window.__playing].map(a => a.src.split('/').pop())")
+    examples = [{'sentence': f'例句{n}。', 'translation': 'x', 'pinyin': 'x', 'audio': f'/api/audio/test{n}.mp3'} for n in (1, 2)]
+    serve_word(page, examples)
+    speakers = page.locator('main button[title^="Play"], main button[title="Stop"]')
+
+    seed(page, guest, 1, '发生', 'sentence')
+    page.goto(BASE + '/sentence-learning')
+    ok('autoplay: the first sentence reads itself, the second waits',
+       wait_until(page, lambda: page.locator('main button[title="Stop"]').count() == 1) and playing() == ['test1.mp3']
+       and speakers.nth(0).get_attribute('title') == 'Stop')
+    page.locator('main button[title="Stop"]').click()
+    page.wait_for_timeout(200)
+    ok('autoplay: one tap stops it', playing() == [])
+
+    seed(page, guest, 1, '发生', 'word')
+    page.goto(BASE + '/word-learning')
+    ok('autoplay: the word page reads the word', wait_until(page, lambda: playing() == ['test0.mp3']))
+    page.keyboard.press('Enter')
+    page.wait_for_url(BASE + '/collocation-learning')
+    page.locator('main button[title^="Play"]').first.wait_for()
+    page.wait_for_timeout(300)
+    ok('autoplay: leaving the page stops it, and phrases don’t read themselves', playing() == [])
+
+    page.add_init_script('window.__refuse = true')
+    page.goto(BASE + '/word-learning')
+    page.locator('main button[title^="Play"]').first.wait_for()
+    page.wait_for_timeout(400)
+    ok('autoplay: a browser that refuses leaves an ordinary speaker, no error',
+       playing() == [] and page.locator('main button[title="Stop"]').count() == 0 and page.locator('main button[title^="Play"]').count() >= 1
+       and not text(page, 'Try again'))
+    # 刷新后的第一下就点在喇叭上：解锁自动播放用的无声片段不能占了它
+    page.evaluate('window.__refuse = false')
+    speaker = page.locator('main button[title^="Play"], main button[title="Stop"]').first
+    speaker.click()
+    ok('autoplay: refused, then the speaker plays the word when tapped', wait_until(page, lambda: 'test0.mp3' in playing()))
+    ctx.close()
+
+    ctx, page, guest = ready(browser, clock=False)
+    page.add_init_script(FAKE_PLAY)
+    serve_word(page, examples)
+    seed(page, guest, 1, '发生', 'word')
+    page.goto(BASE + '/word-learning')
+    wait_until(page, lambda: playing() == ['test0.mp3'])
+    page.evaluate("[...window.__playing].forEach(a => { window.__playing.delete(a); a.dispatchEvent(new Event('ended')); })")
+    page.locator('main h2').first.click()
+    page.wait_for_timeout(200)
+    page.locator('main button[title^="Play"], main button[title="Stop"]').first.click()
+    ok('autoplay: read once, then the speaker reads the word again when tapped', wait_until(page, lambda: 'test0.mp3' in playing()))
+    ctx.close()
+
+    ctx, page, guest = ready(browser, clock=False)
+    page.add_init_script(FAKE_PLAY)
+    serve_word(page, examples)
+    due(page, [])
+    stats(page)
+    page.goto(BASE + '/')
+    switch = page.get_by_role('switch', name='Play words automatically')
+    switch.wait_for()
+    ok('autoplay: on by default', switch.is_checked())
+    page.locator('label', has=page.locator('#auto-play')).click()
+    ok('autoplay: the switch turns it off', not switch.is_checked())
+    page.reload()
+    switch.wait_for()
+    ok('autoplay: still off after a reload', not switch.is_checked())
+    page.goto(BASE + '/word-learning')
+    page.locator('main button[title^="Play"]').first.wait_for()
+    page.wait_for_timeout(400)
+    ok('autoplay: off means the word page stays quiet', page.evaluate('window.__playing.size') == 0)
     ctx.close()
 
 
@@ -974,6 +1131,16 @@ def t_selfcheck_events_after_end(browser):
 
 
 # ---------- 例句拼音 ----------
+
+def t_pinyin_phrase(browser):
+    """搭配下面的拼音：只留拼音，不是句子，句首不大写"""
+    ctx, page, guest = ready(browser, clock=False)
+    seed(page, guest, 1, '发生', 'collocation')
+    serve_word(page, [])
+    page.goto(BASE + '/collocation-learning')
+    ok('phrase: pinyin under the phrase, in lower case', wait_until(page, lambda: text(page, 'fāshēng biànhuà')))
+    ctx.close()
+
 
 def t_pinyin_line(browser):
     ctx, page, guest = ready(browser, clock=False)

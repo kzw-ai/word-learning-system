@@ -132,7 +132,7 @@ const TodayReview = () => {
   };
 
   // 离开久了再回来、页面开着过了夜：到期列表重取
-  const refreshKey = useForegroundRefresh(() => shownDay(loadedDayRef.current, fetchStateRef.current));
+  const refreshKey = useForegroundRefresh(() => shownDay(loadedDayRef.current, fetchStateRef.current), nextReviewAt);
   useEffect(() => {
     void fetchDueReviews();
     // eslint-disable-next-line react-hooks/exhaustive-deps

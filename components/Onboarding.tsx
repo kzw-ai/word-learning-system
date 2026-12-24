@@ -1,7 +1,7 @@
 import React, { useCallback, useEffect, useRef, useState } from 'react';
-import { ClipboardCheck, Layers, CalendarClock } from 'lucide-react';
 import { NavButton } from '@/components/app/NavBar';
 import { PrimaryButton } from '@/components/app/PillButton';
+import { ReviewArt, SelfCheckArt, StepsArt } from '@/components/OnboardingArt';
 import { safeGetItem, safeSetItem } from '@/src/lib/guestIdentity';
 
 /**
@@ -13,17 +13,17 @@ const SEEN_KEY = 'learningSystem.onboardingSeen';
 
 const STEPS = [
   {
-    icon: ClipboardCheck,
+    art: SelfCheckArt,
     title: 'Start with a quick self\u2011check',
     body: 'Each new word begins with one question: how well do you know it? Your answer decides where you start, so you never redo what you already know.',
   },
   {
-    icon: Layers,
+    art: StepsArt,
     title: 'Learn it step by step',
     body: 'Characters\u00a0→ word\u00a0→ phrases\u00a0→ example\u00a0sentences\u00a0→ practice. You see the parts first, then use the whole word.',
   },
   {
-    icon: CalendarClock,
+    art: ReviewArt,
     title: 'Come back to review',
     body: 'Each word comes back a few times over the next two weeks, then less often. Today’s review shows what\u00a0is\u00a0due.',
   },
@@ -133,12 +133,11 @@ export function Onboarding({ open, onClose }: { open: boolean; onClose: () => vo
         </div>
 
         {/* 三页叠在同一格里，高度按最长的一页：翻页时弹层不忽高忽低，按钮不动 */}
-        <div className="grid mb-6">
-          {STEPS.map(({ icon: Icon, title, body }, i) => (
+        <div className="grid grid-cols-[minmax(0,1fr)] mb-6">
+          {STEPS.map(({ art: Art, title, body }, i) => (
             <div key={title} className={`[grid-area:1/1] ${i === index ? '' : 'invisible'}`} aria-hidden={i !== index}>
-              <div className="w-14 h-14 rounded-2xl bg-ios-fill text-ios-secondary [@media(max-height:500px)]:hidden flex items-center justify-center mb-4">
-                <Icon size={28} aria-hidden="true" />
-              </div>
+              {/* 横过来的手机放不下图 */}
+              <div className="[@media(max-height:500px)]:hidden" aria-hidden="true"><Art /></div>
               <h2 id={i === index ? 'onboarding-title' : undefined} className="text-2xl font-bold leading-tight text-balance mb-2">{title}</h2>
               <p id={i === index ? 'onboarding-body' : undefined} className="text-[17px] text-ios-secondary leading-relaxed text-tidy">{body}</p>
             </div>

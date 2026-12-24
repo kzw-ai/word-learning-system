@@ -34,19 +34,16 @@ const ProgressRow = ({ label, value, ratio }: { label: string; value: React.Reac
 /** 数字还没取到时占着同样大小的位置：下面的行不会等数字到了再往下跳，正要点就跑掉 */
 const Blank = ({ className }: { className: string }) => <span className={`block rounded-md bg-ios-fill ${className}`} aria-hidden="true" />;
 
-/** 这个词从哪一步开始、大约多久 */
-const planLine = (module: string | null, minutes: number) => {
-  const time = `About\u00a0${minutes}\u00a0min`;
-  const start: Record<string, string> = {
-    entrance: ', starting with a\u00a0self\u2011check',
-    character: ', starting with characters',
-    word: ', starting with the\u00a0word\u00a0itself',
-    collocation: ', starting with phrases',
-    sentence: ', starting with sentences',
-    exercise: ' for\u00a0this\u00a0word'
-  };
-  return `${time}${start[module ?? ''] ?? ''}`;
+/** 这个词从哪一步开始。不写要几分钟：后端的时长是固定的估计，和学习者实际用的对不上 */
+const PLAN: Record<string, string> = {
+  entrance: 'Starts with a\u00a0self\u2011check',
+  character: 'Starts with characters',
+  word: 'Starts with the\u00a0word\u00a0itself',
+  collocation: 'Starts with phrases',
+  sentence: 'Starts with sentences',
+  exercise: 'Straight to practice'
 };
+const planLine = (module: string | null) => PLAN[module ?? ''] ?? '';
 
 interface Recommendation {
   type: string;
@@ -188,8 +185,8 @@ const LearningDashboardBody = () => {
 
   // 离开久了再回来、页面开着过了夜：重取。统计、推荐各看各的：统计一直取不到时，短暂切出去再回来只补统计，
   // 不跟着重新要推荐（推荐接口每调一次就多记一条推荐）
-  const statsRefresh = useForegroundRefresh(() => shownDay(statsDayRef.current, fetchStateRef.current.stats));
-  const recommendationRefresh = useForegroundRefresh(() => shownDay(recommendationDayRef.current, fetchStateRef.current.recommendation));
+  const statsRefresh = useForegroundRefresh(() => shownDay(statsDayRef.current, fetchStateRef.current.stats), dashboardData?.nextReviewAt);
+  const recommendationRefresh = useForegroundRefresh(() => shownDay(recommendationDayRef.current, fetchStateRef.current.recommendation), dashboardData?.nextReviewAt);
   useEffect(() => {
     if (userId) void fetchDashboardData();
     // eslint-disable-next-line react-hooks/exhaustive-deps
@@ -354,7 +351,7 @@ const LearningDashboardBody = () => {
                       <p className="text-[17px] desk:text-xl font-semibold text-ios-label">{partway ? 'Partway through' : getTypeLabel(recommendation.type)}</p>
                       {!partway && recommendation.reason && <p className="text-balance">{recommendation.reason}</p>}
                       {/* 新词先做 VKS 自评，从哪一步学由自评决定 */}
-                      <p className="text-balance">{partway ? 'Pick up where you left off' : planLine(recommendation.type === 'new_learning' ? 'entrance' : recommendation.recommended_module, Math.max(1, Math.floor(recommendation.estimated_time / 60)))}</p>
+                      <p className="text-balance">{partway ? 'Pick up where you left off' : planLine(recommendation.type === 'new_learning' ? 'entrance' : recommendation.recommended_module)}</p>
                     </>
                   ) : (
                     <>

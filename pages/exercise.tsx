@@ -181,7 +181,7 @@ const PracticeSummary = ({ summary, word, pinyin, definition, audio, audioRef, p
     summary.firstTry > 0
       ? ['Right on the first try', `${summary.firstTry} of ${summary.total}`]
       : ['Practiced', `${summary.total} ${summary.total === 1 ? 'question' : 'questions'}`],
-    // 单独一行显示：句子里用的「on Dec 24 at 4:00 PM」「tomorrow」去掉 on、改成大写开头
+    // 单独一行显示：句子里用的「on Dec 24」「tomorrow」去掉 on、改成大写开头
     ...(nextReview ? [['Next review', nextReview.replace(/^on /, '').replace(/^./, c => c.toUpperCase())]] : []),
     ...(reviewing && summary.dueLeft ? [['Still due today', `${summary.dueLeft} ${summary.dueLeft === 1 ? 'word' : 'words'}`]] : []),
     ...(summary.level && !reviewing ? [[`HSK ${summary.level.hskLevel} words studied`, `${summary.level.studied} of ${summary.level.words}`]] : [])
@@ -859,6 +859,7 @@ const Exercise = () => {
       isCorrect: correct,
       startTime: questionStartTime,
       endTime,
+      tzOffset: endTime.getTimezoneOffset(),
       responseTimeSeconds: activeSeconds,
       hesitationCount: currentHesitations,
       confidenceLevel,

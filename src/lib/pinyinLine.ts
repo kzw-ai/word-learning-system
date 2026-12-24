@@ -18,14 +18,16 @@ export const toneMarks = (raw: string): string =>
  * 汉字上一行已经有了，只留斜杠后面的拼音，词之间的空格保留分词。拼音按西文排版：中文标点换成西文标点，
  * 贴住前一个音节；引号、书名号贴住里面的词。只换中文全角标点：半角的「.」「:」可能在数字里（20.5、8:30）。
  * App 的 mobile/src/lib/pinyinLine.ts 是同一份，改动两边要一起改
+ * phrase：搭配不是句子，句首不大写
  */
-export const pinyinLine = (raw: string): string =>
-  raw
+export const pinyinLine = (raw: string, phrase = false): string => {
+  const line = raw
     .replace(/[^\s/，、。！？；：“”‘’《》（）]+\//g, '')
     .replace(/\s*([，、。！？；：])\s*/g, (_, mark: string) => `${PUNCTUATION[mark]} `)
     .replace(/\s+([”’》）])/g, '$1')
     .replace(/([“‘《（])\s+/g, '$1')
     .replace(/\s+/g, ' ')
-    .trim()
-    // 每句开头大写，同教材的拼音课文
-    .replace(/(^|[.!?][”’]? )([“‘《]?)([a-zà-ǜ])/g, (_, before: string, quote: string, letter: string) => before + quote + letter.toUpperCase());
+    .trim();
+  // 每句开头大写，同教材的拼音课文
+  return phrase ? line : line.replace(/(^|[.!?][”’]? )([“‘《]?)([a-zà-ǜ])/g, (_, before: string, quote: string, letter: string) => before + quote + letter.toUpperCase());
+};

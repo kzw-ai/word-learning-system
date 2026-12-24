@@ -10,6 +10,7 @@ pytest.importorskip('openpyxl')
 pytest.importorskip('xlrd')
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent / '学习资料制作' / '工具'))
 
+import step6g_collocation_pinyin as phrases  # noqa: E402  # pyrefly: ignore
 import step8_audio  # noqa: E402  # pyrefly: ignore
 import step8c_check_audio as check_audio  # noqa: E402  # pyrefly: ignore
 import tts  # noqa: E402  # pyrefly: ignore
@@ -120,3 +121,38 @@ class TestCheckAudio:
         assert check('拾', 'shi', 'shi 2') == [] and check('切', 'qiè', 'qie 4') == []
         assert check('匙', 'shi', 'chi 2') == [('匙', 'shi 5', '另一个音')]
         assert check('切', 'qiè', 'qie 1') == [('切', 'qie 4', '另一个音')]
+
+
+class TestCollocationPinyin:
+    """第 6g 步：搭配的拼音行"""
+    ENTRIES = {'发生': 'fā shēng', '只': 'zhǐ / zhī', '还': 'huán', '不': 'bù', '一样': 'yíyàng'}
+    EXAMPLES = {'容易': {'róngyì': 3}, '只': {'zhǐ': 5}, '上': {'shang': 9, 'shàng': 1}, '厕所': {'cèsuǒ': 1}, '关': {'guān': 2}, '对': {'duì': 4}}
+
+    def line(self, text):
+        import collections
+        return phrases.pinyin_line(text, self.ENTRIES, {w: collections.Counter(c) for w, c in self.EXAMPLES.items()})
+
+    def test_readings_come_from_entries_then_examples(self):
+        assert self.line('容易（三级）发生') == ('容易/róngyì 发生/fāshēng', [])
+        assert self.line('不（一级） 对') == ('不/bú 对/duì', []), '变调和例句一样'
+
+    def test_readings_that_differ_inside_a_phrase(self):
+        assert self.line('只（三级） 老虎')[0].startswith('只/zhī '), '量词'
+        assert self.line('还（二级） 以为')[0].startswith('还/hái ')
+        assert self.line('还 书')[0].startswith('还/huán ')
+        assert self.line('改变 不（一级） 了')[0] == '改变/gǎibiàn 不/bu 了/liǎo'
+        assert self.line('上（一级） 厕所')[0] == '上/shàng 厕所/cèsuǒ'
+        assert self.line('关 上（一级）')[0] == '关/guān 上/shang'
+
+    def test_placeholders_and_unspaced_text(self):
+        assert self.line('因为 X，所以（二级） X')[0] == '因为/yīnwèi X ， 所以/suǒyǐ X'
+        assert self.line('读一（一级） 遍')[0] == '读/dú 一/yí 遍/biàn'
+
+    def test_words_without_a_settled_reading_are_listed(self):
+        assert self.line('上（一级） 网站')[1] == ['网站 wǎngzhàn'], '哪里都没有的词要看一眼'
+
+    def test_fixes_match_their_phrases(self):
+        for text, fix in phrases.FIXES.items():
+            words = {t.rsplit('/', 1)[0]: t for t in fix.split()} if isinstance(fix, str) else fix
+            assert all(w in text for w in words), text
+            assert not isinstance(fix, str) or ''.join(words) == text
