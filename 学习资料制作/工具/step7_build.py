@@ -251,7 +251,7 @@ def main(batch, source=None):
         # 第 6e 步重挑的同类干扰项，按第 6d 步改过的题干对应，所以放在它后面
         picks = step6e_similar_options.load(batch, common.REVIEW).get(word, [])
         changed, stale = step6e_similar_options.apply_options({word: picks}, [material])
-        notes += ([f'{changed} 道选择题按第 6e 步换了同类的干扰项'] if changed else []) + stale
+        notes += ([f'按第 6e 步换了 {changed} 处（选择题的干扰项、搭配）'] if changed else []) + stale
         step6e_similar_options.tidy_pinyin([material])
         materials.append(material)
         md += checklist_entry(material, sel, notes)
