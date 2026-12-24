@@ -1,4 +1,4 @@
-// 源文件：hooks/useWordData.ts（网页版）。RN 版：去掉 localStorage 兜底。
+// 网页版 hooks/useWordData.ts 的移植，改动两边要一起改
 import { useCallback, useEffect, useState } from 'react';
 import { fetchWord } from '@/lib/apiClient';
 import type { WordCharacter, WordResponse } from '@/lib/types';
@@ -19,75 +19,93 @@ const normaliseWord = (raw: WordResponse): WordData => ({
   hanzi: raw.hanzi ?? deriveHanzi(raw.characters),
 });
 
+// 这次打开 App 以来取过的词：字、词、搭配、例句四步是四个页面，用的是同一份数据。换一步先用手里这份，
+// 不清空整页等它再取一遍；后台照样重取，拿到新的就换上。只留最近几个
+const recentWords = new Map<number, WordData>();
+const RECENT_LIMIT = 8;
+const remember = (word: WordData) => {
+  recentWords.delete(word.id);
+  recentWords.set(word.id, word);
+  if (recentWords.size > RECENT_LIMIT) recentWords.delete(recentWords.keys().next().value as number);
+};
+
+/** 先取着：混合复习一轮几个词，答完一道题马上要用下一个词的拼音、搭配；途中断网也还有得用 */
+export const prefetchWord = async (wordId: number): Promise<void> => {
+  if (recentWords.has(wordId)) return;
+  await fetchWord(wordId).then(raw => remember(normaliseWord(raw))).catch(() => undefined);
+};
+
 export interface UseWordDataOptions {
   initialWordId?: number | null;
 }
 
 export const useWordData = (options: UseWordDataOptions = {}) => {
-  const initialId = options.initialWordId ?? null;
-  const [wordId, setWordIdState] = useState<number | null>(initialId);
-  const [word, setWord] = useState<WordData | null>(null);
-  // 已有目标 wordId 时首帧即视为 loading，避免在 useEffect 启动前短暂闪出红字报错
-  const [loading, setLoading] = useState<boolean>(initialId !== null);
-  const [error, setError] = useState<string | null>(null);
+  // 要取的词。各页传的是学习会话里的 wordId，跟着变；一直是空的就是没有学习词，不取、也不拿别的词顶上（各页显示 NoWordNotice）
+  const wordId = options.initialWordId ?? null;
+  const [word, setWord] = useState<WordData | null>(() => (wordId === null ? null : recentWords.get(wordId) ?? null));
+  const [loading, setLoading] = useState<boolean>(false);
+  // 连同是哪个词的一起记：换到另一个词的那一帧，上一个词的报错不算（同下面的 word）
+  const [failure, setFailure] = useState<{ wordId: number; message: string } | null>(null);
   const [requestToken, setRequestToken] = useState(0);
 
-  // 跟随调用方传入的词。各页传的是学习会话里的 wordId；切到无学习位置的新用户（变为 null）时同步清空旧词，避免跨账号残影。
-  const requestedId = options.initialWordId ?? null;
   useEffect(() => {
-    if (requestedId === null) {
-      setWordIdState(null);
+    if (wordId === null) {
+      // 从有词变成没有（登录失效退回访客、换到没有学习位置的身份）：上一个身份的词、报错不留
       setWord(null);
-      setError(null);
+      setFailure(null);
       setLoading(false);
       return;
     }
-    setWordIdState(current => {
-      if (current === requestedId) return current;
-      setLoading(true);
-      setWord(null);
-      setError(null);
-      return requestedId;
-    });
-  }, [requestedId]);
 
-  useEffect(() => {
-    if (wordId === null) return;
     let isCancelled = false;
 
     const run = async () => {
-      setLoading(true);
-      setError(null);
+      const known = recentWords.get(wordId) ?? null;
+      if (known) setWord(known);
+      setLoading(!known);
+      setFailure(null);
       try {
         const result = await fetchWord(wordId);
         if (isCancelled) return;
-        setWord(normaliseWord(result));
+        const next = normaliseWord(result);
+        remember(next);
+        setWord(next);
       } catch (err) {
         if (isCancelled) return;
-        setError(err instanceof Error ? err.message : String(err));
+        // 手里有这个词的数据，只是重取没成功：接着用，不拿报错盖掉
+        if (known) return;
+        setFailure({ wordId, message: err instanceof Error ? err.message : String(err) });
         setWord(null);
       } finally {
         if (!isCancelled) setLoading(false);
       }
     };
 
-    run();
+    void run();
 
     return () => {
       isCancelled = true;
     };
   }, [wordId, requestToken]);
 
-  const setWordId = useCallback((id: number) => {
-    setWordIdState(id);
-    setRequestToken(token => token + 1);
-  }, []);
-
   const refresh = useCallback(() => {
+    if (wordId !== null) recentWords.delete(wordId);
     setRequestToken(token => token + 1);
-  }, []);
+  }, [wordId]);
 
-  return { wordId, setWordId, word, loading, error, refresh };
+  // 换到另一个词、新词的数据还没取到时，手上的还是上一个词的：不交出去（练习页的反馈会把新词配上旧词的拼音和例句），
+  // 这段时间算作加载中
+  const current = word !== null && word.id !== wordId ? null : word;
+  const error = failure && failure.wordId === wordId ? failure.message : null;
+
+  return {
+    wordId,
+    word: current,
+    // 有要取的词、还没有取到也没有报错，就是还在取（首次渲染时取词的 effect 还没跑）：算加载中，各页不会先闪出加载失败的红字
+    loading: wordId !== null && (loading || (current === null && error === null)),
+    error,
+    refresh,
+  };
 };
 
 export type UseWordDataValue = ReturnType<typeof useWordData>;

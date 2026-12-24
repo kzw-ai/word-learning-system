@@ -20,8 +20,9 @@ import { fetchWord } from '@/lib/apiClient';
 import { getLocal, setLocal } from '@/lib/storage';
 import { isRealWordForm } from '@/lib/wordForm';
 import { useLearningContext } from '@/context/LearningContext';
-import { reviewedToday, todayReviewKey, useLearningSession } from '@/context/LearningSessionContext';
+import { todayReviewKey, useLearningSession } from '@/context/LearningSessionContext';
 import { moduleRouteMap } from '@/hooks/useLearningNavigation';
+import { questionsLeftText, useRoundProgress } from '@/hooks/useRoundProgress';
 import { useComprehensiveTracking } from '@/hooks/useTimeTracking';
 import { ios, MAX_SCALE, radius, textStyle, tidyText, useScale, useScreenClass, warm, zhFont } from '@/theme';
 import { addBackListener } from '@/lib/expiredPrompt';
@@ -64,8 +65,12 @@ export default function WordLearningEntrance() {
   const [caughtUp, setCaughtUp] = useState<{ nextReviewAt: string | null } | null>(null);
   // 今天到期的词；null = 还没取到。全部存着、显示时再去掉今天复习过的（同首页）
   const [allDue, setAllDue] = useState<{ word_id: number; word: string }[] | null>(null);
-  const reviewedIds = reviewedToday(session);
-  const due = allDue === null ? null : allDue.filter(({ word_id: id }) => !reviewedIds.includes(id));
+  // 没做完的一轮里剩下的词也算（答过题的已经不在服务器的列表上），同首页
+  const { openRound, stillDue } = useRoundProgress(userId, session);
+  const due = allDue === null ? null : stillDue(allDue.map(({ word_id: id }) => id)).map(id => ({
+    word_id: id,
+    word: openRound?.words.find(({ wordId }) => wordId === id)?.word ?? allDue.find(({ word_id: wordId }) => wordId === id)?.word ?? '',
+  }));
   const dueCount = due === null ? null : due.length;
   // 往后要复习的日子（UTC 时间，同一个接口给的），都学完了的时候画在日历上
   const [upcoming, setUpcoming] = useState<string[]>([]);
@@ -347,7 +352,7 @@ export default function WordLearningEntrance() {
     && !(selected !== '' && pickedForRef.current === askedWordId);
   // 到期数还没回来：先不给「Continue」，不然马上又换成「先复习还是接着学」，手快的点到的就是另一个按钮（同网页）
   const resumeWaiting = resuming && !session.reviewMode && (reviewChoiceMade === null || (!reviewChoiceMade && dueCount === null && !dueFailed));
-  const leaveTo = (path: '/' | '/today-review' | '/learning-dashboard') => {
+  const leaveTo = (path: '/' | '/review' | '/today-review' | '/learning-dashboard') => {
     leavingRef.current = true;
     router.replace(path);
   };
@@ -358,15 +363,10 @@ export default function WordLearningEntrance() {
     updateSession(resumePosition(resume));
     router.replace(moduleRouteMap[resume.module] as any);
   };
-  // 直接开始第一个到期的词，不用在列表上再点一次（同首页的「Review 3 words」）
-  const startReviews = () => {
-    leavingRef.current = true;
-    router.replace({ pathname: '/today-review', params: { next: '1' } });
-  };
   const chooseReviewFirst = (choice: 'review' | 'new') => {
     tracking.trackEvent('review_first_choice', 'entrance', { choice, dueCount });
     if (choice === 'review') {
-      startReviews();
+      leaveTo('/review');
       return;
     }
     void setLocal(REVIEW_FIRST_SKIPPED_KEY, todayReviewKey());
@@ -416,7 +416,7 @@ export default function WordLearningEntrance() {
         center={plain}
         style={checking && styles.fill}
         footer={checking ? undefined : count > 0 || dueFailed ? (
-          <PrimaryButton title={count > 0 ? `Review ${dueWords}` : 'Go to today’s review'} onPress={count > 0 ? startReviews : () => leaveTo('/today-review')} />
+          <PrimaryButton title={openRound ? 'Continue your review' : count > 0 ? `Review ${dueWords}` : 'Go to today’s review'} onPress={() => leaveTo(count > 0 ? '/review' : '/today-review')} />
         ) : (
           // 不能停在这里没路走：去看板看进度
           <PrimaryButton title="See my progress" onPress={() => leaveTo('/learning-dashboard')} />
@@ -459,12 +459,12 @@ export default function WordLearningEntrance() {
         nav={nav}
         footer={
           <View style={styles.actions}>
-            <PrimaryButton title="Review first" onPress={() => chooseReviewFirst('review')} />
+            <PrimaryButton title={openRound ? 'Continue your review' : 'Review first'} onPress={() => chooseReviewFirst('review')} />
             <SecondaryButton title={resuming ? `Continue ${resume.word}` : 'Learn a new word'} onPress={() => chooseReviewFirst('new')} />
           </View>
         }
       >
-        <PageTitle sub={`Now is the best time to review ${dueCount === 1 ? 'it' : 'them'}, just before you’d forget.`}>
+        <PageTitle sub={openRound ? questionsLeftText(openRound) : `Now is the best time to review ${dueCount === 1 ? 'it' : 'them'}, just before you’d forget.`}>
           {`${dueWords} ${dueCount === 1 ? 'is' : 'are'} due for review`}
         </PageTitle>
         <DueWords words={dueForms} />

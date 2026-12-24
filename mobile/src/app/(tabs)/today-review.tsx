@@ -1,7 +1,8 @@
 // 源文件：pages/today-review.tsx（网页版）。RN 版：跳转用 router.replace。
 import { router, useLocalSearchParams } from 'expo-router';
 import { useEffect, useRef, useState } from 'react';
-import { Platform, StyleSheet, View } from 'react-native';
+import { StyleSheet, View } from 'react-native';
+import BigCount from '@/components/BigCount';
 import Calendar, { weeksTo } from '@/components/Calendar';
 import Icon from '@/components/Icon';
 import ListRow, { ListCard } from '@/components/ListRow';
@@ -16,12 +17,13 @@ import Text from '@/components/Text';
 import { authenticatedFetch } from '@/lib/authClient';
 import { useForegroundRefresh } from '@/hooks/useForegroundRefresh';
 import { moduleRouteMap } from '@/hooks/useLearningNavigation';
+import { questionsLeftText, useRoundProgress } from '@/hooks/useRoundProgress';
 import { partwayWord, resumePosition, type UnfinishedWord } from '@/lib/resume';
 import { formatReviewTime, laterToday, reviewMillis } from '@/lib/reviewTime';
 import { calendarDates, type StudyCalendar } from '@/lib/studyCalendar';
 import type { ReviewItem } from '@/lib/types';
 import { useLearningContext } from '@/context/LearningContext';
-import { reviewedToday, todayReviewKey, useLearningSession, useNotStudyingPage } from '@/context/LearningSessionContext';
+import { todayReviewKey, useLearningSession, useNotStudyingPage } from '@/context/LearningSessionContext';
 import { ios, MAX_SCALE, textStyle, tidyText, useScreenClass, warm } from '@/theme';
 import { addBackListener } from '@/lib/expiredPrompt';
 
@@ -44,6 +46,11 @@ const reviewNote = ({ reviews_remaining: remaining, missed_last_time: missed }: 
 /** 今天学一个词，第几天回来复习：同后端的 LEARNING_PHASE_INTERVALS 和开头说明的图。次数按自评和第一次练习定，2 到 6 次 */
 const PLAN_DAYS = [1, 3, 5, 8, 11, 14];
 
+/**
+ * 今天要复习的词（同网页）。复习在 /review 做，几个词一轮（见 app/review.tsx）；进不了混合轮的词（第一次练习还没做完、
+ * 混合复习关着、服务器还没有这个接口）由那边带着 word=<词号> 送回来，从这里进学习页、练习页逐词做，做完再接着下一个
+ * （学习位置里的 reviewMode）
+ */
 function TodayReview() {
   const { userId } = useLearningContext();
   const { session, hydrated, updateSession } = useLearningSession();
@@ -69,9 +76,13 @@ function TodayReview() {
   currentUserRef.current = userId;
   // 点了开始复习、正在跳走：不能在跳走前据列表判定「复习做完了」而清掉复习模式
   const leavingRef = useRef(false);
-  // 隐藏今天已经复习完的词（当天有效；中途退出的词不隐藏）
-  const reviewed = reviewedToday(session);
-  const reviews = dueReviews.filter(r => !reviewed.includes(r.word_id));
+  // 今天已经复习完的词不再列出；没做完的那一轮里剩下的排在最前（答过题的已经不在服务器的到期列表上）
+  const { openRound, reviewed, stillDue } = useRoundProgress(userId, session);
+  const reviews = stillDue(dueReviews.map(({ word_id: id }) => id)).map(id => {
+    const started = openRound?.words.find(({ wordId }) => wordId === id);
+    const item = dueReviews.find(({ word_id: wordId }) => wordId === id);
+    return { id, word: started?.word ?? item?.word ?? '', note: started ? 'Started' : item && reviewNote(item) };
+  });
   // 正在静默重取（回到前台）：显示的还是上次的列表。上次是空的（「复习完了」）时，新词按钮等它回来再放开：
   // 第二天回来，上次的空列表是昨天的，直接去学新词会跳过今天到期的复习
   const [refreshing, setRefreshing] = useState(false);
@@ -197,13 +208,20 @@ function TodayReview() {
     // calendar 每次重取列表都是新的：列表重取了，个数也重取
   }, [userId, nothingDue, scheduled, calendar]);
 
-  const startReview = (review: ReviewItem) => {
+  /** 去混合复习：不给词就从到期的里挑一轮，有没做完的一轮就接着做；点了单个词只复习它 */
+  const startRound = (wordId?: number) => {
     // 列表不是今天（或不是这个身份）取的：一直停在这页过了午夜，昨天的列表里可能有昨天复习过的词（今天的过滤不再藏它们）、
     // 也没有今天新到期的。先照常重取，学习者看到今天的列表再点
     if (loadedFor !== userId || loadedDayRef.current !== todayReviewKey()) {
       void fetchDueReviews();
       return;
     }
+    leavingRef.current = true;
+    router.replace(wordId === undefined ? '/review' : { pathname: '/review', params: { words: String(wordId) } });
+  };
+
+  /** 逐词复习这一个：从该看的那一步开始 */
+  const startOneByOne = (review: ReviewItem) => {
     leavingRef.current = true;
     updateSession({
       wordId: review.word_id,
@@ -224,30 +242,38 @@ function TodayReview() {
   const later = laterToday(nextReviewAt);
   const { short, narrow } = useScreenClass();
 
-  // 首页的「Review 3 words」、小结的「Continue reviewing」带着 next=1 过来：取到列表就直接开始第一个，
-  // 不用每个词都在列表上再点一次。只在进来的这一次；没有到期的就停在这页
+  // 从别处直接过来的，都只在进来的这一次；列表上没有这个词就停在列表上。
+  // word=12：/review 送回来逐词复习的词，取到列表就开始；next=1：逐词做完一个词，接着复习（下一个能不能进混合轮由 /review 看）。
   // 进来时看一次就从地址里去掉：标签栏的页面地址一直留着，不去掉的话之后点「Review」标签又会自己开始
-  const params = useLocalSearchParams<{ next?: string }>();
-  const [wantsNext] = useState(params.next === '1');
+  const params = useLocalSearchParams<{ next?: string; word?: string }>();
+  const [wanted] = useState(() => ({ next: params.next === '1', word: Number(params.word) || null }));
   useEffect(() => {
-    if (params.next) router.setParams({ next: undefined });
-  }, [params.next]);
+    if (params.next || params.word) router.setParams({ next: undefined, word: undefined });
+  }, [params.next, params.word]);
   const autoStartRef = useRef(false);
   const [autoStartOver, setAutoStartOver] = useState(false);
   const listReady = !loading && loadedFor === userId && !error;
-  const starting = wantsNext && !autoStartOver && (!listReady || reviews.length > 0) && !error;
+  const starting = (wanted.next || wanted.word !== null) && !autoStartOver && !error;
   useEffect(() => {
-    if (!wantsNext || !listReady || !hydrated || autoStartRef.current) return;
-    if (reviews.length === 0) {
+    if (!starting || !hydrated || autoStartRef.current) return;
+    if (wanted.word === null) {
       autoStartRef.current = true;
-      setAutoStartOver(true);
+      leavingRef.current = true;
+      router.replace('/review');
       return;
     }
-    // 列表刚取到就过了午夜：startReview 只是去重取，等新的一份回来再开始。先记成「已经开始过」的话，会一直停在加载中
-    autoStartRef.current = loadedDayRef.current === todayReviewKey();
-    startReview(reviews[0]);
+    if (!listReady) return;
+    // 列表刚取到就过了午夜：重取，等新的一份回来再开始
+    if (loadedDayRef.current !== todayReviewKey()) {
+      void fetchDueReviews();
+      return;
+    }
+    autoStartRef.current = true;
+    const review = dueReviews.find(item => item.word_id === wanted.word);
+    if (review) startOneByOne(review);
+    else setAutoStartOver(true);
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [wantsNext, listReady, hydrated, reviews.length]);
+  }, [starting, wanted, listReady, hydrated]);
 
   if (loading || starting) {
     return (
@@ -260,7 +286,7 @@ function TodayReview() {
   const today = new Date();
   const tomorrow = new Date(today.getFullYear(), today.getMonth(), today.getDate() + 1);
   // 今天复习过、答错了的词服务器排在现在，今天不再出现：下一次见到它是明天（同看板）
-  const backTomorrow = dueReviews.length > reviews.length;
+  const backTomorrow = dueReviews.some(item => reviewed.includes(item.word_id));
   const comingUp = [...(backTomorrow ? [tomorrow] : []), ...calendarDates(calendar).next.filter(day => day >= tomorrow)];
   const comingUpNames = Array.from(new Set(comingUp.map(day => day.toLocaleDateString('en-US', { month: 'short', day: 'numeric' }))));
   // 有到期的词时画两周，要不要第三周看最晚的在哪；没有时画三周。最早的在三周以后，就画到看得见它为止
@@ -303,11 +329,7 @@ function TodayReview() {
   );
 
   const footer = reviews.length > 0 ? (
-    // 底部只留一个主按钮：从第一个到期词开始
-    <PrimaryButton
-      title={session.reviewMode ? 'Continue reviewing' : 'Start reviewing'}
-      onPress={() => reviews[0] && startReview(reviews[0])}
-    />
+    <PrimaryButton title={openRound ? 'Continue your review' : 'Start reviewing'} onPress={() => startRound()} />
   ) : !error ? (
     <PrimaryButton
       title={partway ? `Continue ${partway.word}` : 'Learn a new word'}
@@ -331,11 +353,9 @@ function TodayReview() {
 
   const below = { marginTop: short ? 12 : 20 };
   const dueText = reviews.length === 1 ? 'word is due' : 'words are due';
-  const dueNote = reviews.length < 2 ? null : reviews.length === 2 ? 'Hardest one first.' : 'Hardest ones first.';
+  const dueNote = openRound ? questionsLeftText(openRound) : reviews.length < 2 ? null : reviews.length === 2 ? 'Hardest one first.' : 'Hardest ones first.';
   // 三位数放不下这么大的字
   const count = reviews.length > 99 ? 52 : narrow ? 60 : short ? 68 : 84;
-  // 数字只占行高的七成，多出来的用负边距收掉；它在行里偏上还是偏下，两个平台不一样，补到和右边的字居中对齐
-  const raise = Platform.OS === 'android' ? -0.135 : 0.015;
   // 两句话各占一行，放不下时从句号后面换行
   const comesBack = 'Words you learn come back here.';
 
@@ -357,23 +377,23 @@ function TodayReview() {
             accessible
             accessibilityLabel={[`${reviews.length} ${dueText}.`, dueNote].filter(Boolean).join(' ')}
           >
-            <Text style={[styles.count, { fontSize: count, lineHeight: count, marginTop: count * raise, marginBottom: -count * (0.2 + raise) }]} maxFontSizeMultiplier={1.15}>{reviews.length}</Text>
+            <BigCount size={count}>{reviews.length}</BigCount>
             <View style={styles.dueText}>
               <Text style={styles.dueTitle} maxFontSizeMultiplier={MAX_SCALE.button}>{dueText}</Text>
-              {dueNote && <Text style={styles.dueNote}>{dueNote}</Text>}
+              {dueNote && <Text style={styles.dueNote} {...tidyText}>{dueNote}</Text>}
             </View>
           </Panel>
           {/* 每个到期的词一行，整行可点。不写掌握度和逾期几天：看着泄气，也不影响要做什么 */}
           <View style={styles.list}>
             <ListCard>
-              {reviews.map((review, index) => (
+              {reviews.map(review => (
                 <ListRow
-                  key={`${review.word_id}-${index}`}
+                  key={review.id}
                   label={review.word}
                   labelStyle={[styles.word, narrow && styles.wordNarrow]}
-                  detail={reviewNote(review)}
-                  accessibilityLabel={[`Review ${review.word}`, reviewNote(review)].filter(Boolean).join(', ')}
-                  onPress={() => startReview(review)}
+                  detail={review.note}
+                  accessibilityLabel={[`Review ${review.word}`, review.note].filter(Boolean).join(', ')}
+                  onPress={() => startRound(review.id)}
                 />
               ))}
             </ListCard>
@@ -430,7 +450,6 @@ const styles = StyleSheet.create({
   due: { marginTop: 16, paddingHorizontal: 24, paddingVertical: 24, flexDirection: 'row', alignItems: 'center', gap: 16 },
   dueShort: { marginTop: 12, paddingVertical: 20 },
   dueNarrow: { paddingHorizontal: 20, gap: 12 },
-  count: { fontWeight: '700', letterSpacing: -2, color: ios.surface },
   dueText: { flex: 1, minWidth: 0 },
   dueTitle: { ...textStyle.headline, color: ios.surface },
   dueNote: { ...textStyle.note, color: ios.surface, marginTop: 2 },

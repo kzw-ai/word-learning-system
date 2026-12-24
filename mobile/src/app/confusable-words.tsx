@@ -410,6 +410,10 @@ export default function ConfusableWordsPage() {
   const [error, setError] = useState<string | null>(null);
   const [showAnswer, setShowAnswer] = useState(false);
   const fromExercise = fromParam === 'exercise';
+  // 从混合复习的小结进来：看完回小结
+  const fromReview = fromParam === 'review';
+  // 两种都只看带来的这一对
+  const single = fromExercise || fromReview;
   const revisit = revisitParam === '1';
   const loadSeq = useRef(0);
 
@@ -434,13 +438,13 @@ export default function ConfusableWordsPage() {
         let list: ConfusablePair[] = data.pairs;
         if (pairId && !list.some(p => p.id === pairId)) {
           const resp = await authenticatedFetch(`/api/confusable/pair/${pairId}`);
-          const single = await resp.json().catch(() => null);
+          const found = await resp.json().catch(() => null);
           if (stale()) return;
-          if (!resp.ok || !single?.success) {
+          if (!resp.ok || !found?.success) {
             setError('Couldn’t load this word pair');
             return;
           }
-          list = [single.pair, ...list];
+          list = [found.pair, ...list];
         }
         setError(null);
         // 列表和定位一起设（同一次渲染）：先渲染列表首项的话，停留时长会给没看的那一对记一个会话
@@ -546,7 +550,7 @@ export default function ConfusableWordsPage() {
     wordId: currentPair?.word1.id ?? 0,
     sessionKey: currentPair?.id,
     moduleType: 'contrast',
-    sessionType: session.reviewMode ? 'review' : 'learning',
+    sessionType: session.reviewMode || fromReview ? 'review' : 'learning',
     idleCapSeconds: CONTRAST_IDLE_CAP_SECONDS,
     ready: !!currentPair && !loading && !error && loadedFor === userId,
   });
@@ -591,24 +595,26 @@ export default function ConfusableWordsPage() {
     });
   }, [confirmLeave, session.reviewMode, updateSession]);
 
-  // 复习中：直接开始下一个到期的词，都复习完了停在那一页（同小结）
+  // 混合复习回小结。逐词复习中：接着复习，都复习完了停在那一页（同练习页的小结）
   const leaveToNextStep = useCallback(() => {
     confirmLeave(() => {
       if (leftRef.current) return;
       leftRef.current = true;
-      router.replace(session.reviewMode ? { pathname: '/today-review', params: { next: '1' } } : '/learning-dashboard');
+      if (fromReview) router.replace({ pathname: '/review', params: { summary: '1' } });
+      else router.replace(session.reviewMode ? { pathname: '/today-review', params: { next: '1' } } : '/learning-dashboard');
     });
-  }, [confirmLeave, session.reviewMode]);
+  }, [confirmLeave, fromReview, session.reviewMode]);
+  const leave = fromReview ? leaveToNextStep : leaveToHome;
 
-  // 安卓返回键回上一页（学习流程中回主页并清掉复习态）
+  // 安卓返回键同左上角：回主页并清掉复习态；从混合复习的小结进来的回小结
   useFocusEffect(
     useCallback(() => {
       const sub = addBackListener(() => {
-        leaveToHome();
+        leave();
         return true;
       });
       return () => sub.remove();
-    }, [leaveToHome])
+    }, [leave])
   );
 
   // 展开以后滚到「The difference」：不滚的话展开的内容在屏幕下面，看着像没反应。读屏焦点也移过去
@@ -653,10 +659,10 @@ export default function ConfusableWordsPage() {
     }
   };
 
-  const home = <NavIconButton kind="close" label="Back to home" onPress={leaveToHome} />;
+  const home = <NavIconButton kind="close" label={fromReview ? 'Back to your results' : 'Back to home'} onPress={leave} />;
   const done = showAnswer && !quizLeft && !loading && !error;
-  // 从练习流程进来时只专注当前这一对，不显示上一对、下一对，免得把学习者带离主线
-  const browsing = !fromExercise && pairs.length > 1;
+  // 从练习、复习进来时只专注当前这一对，不显示上一对、下一对，免得把学习者带离主线
+  const browsing = !single && pairs.length > 1;
   const isLast = currentIndex === pairs.length - 1;
   // Skip 放在右上角：放在主按钮下面的话，做完以后它一消失，主按钮就往下跳一截。加载中、没取到时也要能跳过，不然走不下去
   const skip = fromExercise && !done ? (
@@ -701,15 +707,15 @@ export default function ConfusableWordsPage() {
   // 主按钮和各页在同一处。没展开时看两个词的区别；展开后带去小测、一道道往下；做完了接着看下一对，看完最后一对回首页，
   // 从练习进来的接着学。一对对看的时候，两边的圆形箭头换一对；主按钮就是「下一对」时右边的箭头收起来。
   // key 带上词对编号：换了一对就是新按钮，连点「Next pair」的第二下不会落在上面
-  const actions = (!showAnswer || fromExercise || browsing) ? (
+  const actions = (!showAnswer || single || browsing) ? (
     <View style={styles.actions}>
       {browsing && currentIndex > 0 && <PageButton direction="back" label="Previous pair" onPress={handlePrevious} />}
       {!showAnswer ? (
         <PrimaryButton key={`expand-${currentPair.id}`} title="See the difference" onPress={showComparison} style={styles.flex} />
       ) : quizLeft ? (
         <PrimaryButton key={`quiz-${currentPair.id}`} title={answered === 0 ? 'Quick check' : 'Next question'} onPress={settle(goToQuestion)} style={styles.flex} />
-      ) : fromExercise ? (
-        <PrimaryButton key="done" title={session.reviewMode ? 'Continue reviewing' : 'See my progress'} onPress={finished(leaveToNextStep)} style={styles.flex} />
+      ) : single ? (
+        <PrimaryButton key="done" title={fromReview ? 'Back to your results' : session.reviewMode ? 'Continue reviewing' : 'See my progress'} onPress={finished(leaveToNextStep)} style={styles.flex} />
       ) : isLast ? (
         <PrimaryButton key="home" title="Back to home" onPress={finished(leaveToHome)} style={styles.flex} />
       ) : (

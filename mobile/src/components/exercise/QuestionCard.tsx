@@ -43,7 +43,7 @@ function DefinitionStem({ definition }: { definition: string }) {
  * 揭晓（revealed）以后空位里放正确答案，答对答错都一样：错的只在选项上标红，学习者最后看到、听到的是对的那条。
  * 只管显示，选了什么、揭晓没有都由外面传进来
  */
-export default function QuestionCard({ question, word, mode, revealed, selected, copying = false, sentence, children }: {
+export default function QuestionCard({ question, word, mode, revealed, selected, copying = false, sentence, onPlaySentence, prompt, children }: {
   question: ExerciseQuestionPayload;
   /** 正在练的词。空位是词里的一个字时，折行不拆开这个词 */
   word: string;
@@ -56,10 +56,13 @@ export default function QuestionCard({ question, word, mode, revealed, selected,
   copying?: boolean;
   /** 填好的整句（answerSentence）。填字题揭晓以后给英文和发音：答题前不给，不然不用想就知道缺哪个字；它的分词只用来折行 */
   sentence?: AnswerText | null;
+  onPlaySentence?: () => void;
+  /** 换掉说明和题干：混合复习的听音选词、看词选意思（见 components/review/），版式照选择题 */
+  prompt?: { title: string; stem: ReactNode };
   children?: ReactNode;
 }) {
   const { short, narrow } = useScreenClass();
-  const title = questionTitle(question.type, mode);
+  const title = prompt?.title ?? questionTitle(question.type, mode);
 
   if (question.type === 'fill_word') {
     const { stem, hint, initialOnly } = parseFillHint(question.question);
@@ -93,7 +96,7 @@ export default function QuestionCard({ question, word, mode, revealed, selected,
           {revealed && sentence ? (
             <View style={base.sentence}>
               <Text style={base.translation} {...tidyText}>{curly(sentence.translation)}</Text>
-              <AudioPlayer text={sentence.text} audioUrl={sentence.audio} language="zh-CN" variant="soft" label="Play the sentence" />
+              <AudioPlayer text={sentence.text} audioUrl={sentence.audio} language="zh-CN" variant="soft" label="Play the sentence" onPlay={onPlaySentence} />
             </View>
           ) : null}
           {children}
@@ -114,7 +117,7 @@ export default function QuestionCard({ question, word, mode, revealed, selected,
       <Instruction>{title}</Instruction>
       <Panel style={[isDefinition ? base.definition : base.panel, base.choice, short && (isDefinition ? base.definitionShort : base.choiceShort), { minHeight }]}>
         {/* 释义题的题干是英文释义，学习者自己读；不给朗读 */}
-        {isDefinition ? <DefinitionStem definition={question.question} />
+        {prompt ? prompt.stem : isDefinition ? <DefinitionStem definition={question.question} />
           : tiles ? <PhraseStem stem={question.question} options={question.options} slot={filled ? { state: tone, word: filled } : { state: 'empty' }} />
             : (
               <Text

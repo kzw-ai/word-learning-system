@@ -3,6 +3,7 @@ import { StyleSheet, View } from 'react-native';
 import AudioPlayer from '@/components/AudioPlayer';
 import NoticeLine from '@/components/NoticeLine';
 import OptionTile, { type OptionState } from '@/components/OptionTile';
+import { OptionNote, spokenNote, type WrongOption } from '@/components/exercise/OptionNote';
 import { hasLongOptions, isHanzi, plainOption } from '@/lib/exercise/questions';
 import { spokenOption } from '@/lib/spokenOption';
 import { useScale, useScreenClass } from '@/theme';
@@ -23,14 +24,18 @@ const VERDICT: Partial<Record<OptionState, string>> = { right: 'The correct answ
  * 选择题的选项（同网页 OptionGrid）：两列大方块，有英文或四个字以上的排成一列。第一次选错先不揭晓，划掉那一项（eliminated）再选一次；
  * 揭晓（revealed）以后几个选项都留着，标出正确的和选错的
  */
-export default function OptionGrid({ options, answer, selected, eliminated, revealed, optionAudio, onChoose, ref }: {
+export default function OptionGrid({ options, answer, selected, eliminated, revealed, optionAudio, wrongOf, onChoose, onPlay, ref }: {
   options: string[];
   answer: string;
   selected: string;
   eliminated: string[];
   revealed: boolean;
   optionAudio?: Record<string, string>;
+  /** 选错的那一项是什么词、什么意思，写在「再选一个」下面 */
+  wrongOf: (option: string) => WrongOption | null;
   onChoose: (option: string) => void;
+  /** 放了第几个选项的发音（记行为事件用） */
+  onPlay?: (index: number) => void;
   /** 几个选项外面那层：结果面板不盖住它（见 AnswerSheet 的 clearOf） */
   ref?: Ref<ComponentRef<typeof View>>;
 }) {
@@ -39,6 +44,7 @@ export default function OptionGrid({ options, answer, selected, eliminated, reve
   // 系统字号调大时，三个字的词和左边的喇叭在半宽的方块里放不下，也排成一列
   const big = useScale() > 1.15;
   const long = hasLongOptions(options) || (big && options.some(option => Array.from(option).length > 2));
+  const wrong = eliminated.length > 0 && !revealed ? wrongOf(eliminated[eliminated.length - 1]) : null;
   const stateOf = (option: string): OptionState => {
     if (revealed && option === answer) return 'right';
     if (revealed && option === selected) return 'wrong';
@@ -82,6 +88,7 @@ export default function OptionGrid({ options, answer, selected, eliminated, reve
                         audioUrl={optionAudio?.[option]}
                         language="zh-CN"
                         label={state === 'right' ? 'Play the correct answer' : 'Play your answer'}
+                        onPlay={() => onPlay?.(r * columns + i)}
                       />
                     </View>
                   )}
@@ -92,7 +99,9 @@ export default function OptionGrid({ options, answer, selected, eliminated, reve
           </View>
         ))}
       </View>
-      {eliminated.length > 0 && !revealed && <NoticeLine style={styles.notice}>Not quite. Try another one.</NoticeLine>}
+      {eliminated.length > 0 && !revealed && (
+        <NoticeLine style={styles.notice} detail={wrong && <OptionNote option={wrong} />} detailLabel={wrong ? spokenNote(wrong) : undefined}>Not quite. Try another one.</NoticeLine>
+      )}
     </View>
   );
 }

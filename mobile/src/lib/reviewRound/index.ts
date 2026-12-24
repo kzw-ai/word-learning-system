@@ -113,6 +113,9 @@ export const deliverReviewAnswers = (userId: string): void => {
   void outboxFor(userId).flush();
 };
 
+/** 等本机存着的读完；存储卡住时不一直等，不然退出、注册会停在那里 */
+const loadWithin = () => Promise.race([store.load(), wait(LOCAL_STEP_TIMEOUT_MS)]);
+
 /** 补交，最多等 waitMs。返回还有几个词的作答没交上 */
 const deliverWithin = async (userId: string, waitMs: number): Promise<number> => {
   const outbox = outboxFor(userId);
@@ -125,7 +128,7 @@ const deliverWithin = async (userId: string, waitMs: number): Promise<number> =>
  * 和网页不同：退出以后没交上的仍留在本机，下次用这个账号登录时补交，不会丢
  */
 export const reviewAnswersLeft = async (userId: string): Promise<number> => {
-  await store.load();
+  await loadWithin();
   // 只剩时长没报上的，不值得让人等
   return deliverWithin(userId, outboxFor(userId).pending() > 0 ? 4_000 : 1_000);
 };
@@ -135,7 +138,9 @@ export const reviewAnswersLeft = async (userId: string): Promise<number> => {
  * 这期间不再按访客交；没交完返回 null，先不注册
  */
 export const holdReviewAnswers = async (guestId: string, waitMs = 15_000): Promise<(() => void) | null> => {
-  await store.load();
+  await loadWithin();
+  // 读不出来就不知道有没有没交的
+  if (!store.loaded) return null;
   if (outboxFor(guestId).pending() > 0 && await deliverWithin(guestId, waitMs) > 0) return null;
   handovers.add(guestId);
   return () => {
@@ -151,6 +156,6 @@ export const moveReviewData = async (from: string, to: string): Promise<void> =>
 
 /** 删账号时调 */
 export const forgetReviewData = async (userId: string): Promise<void> => {
-  await store.load();
+  await loadWithin();
   forgetStored(store, userId);
 };

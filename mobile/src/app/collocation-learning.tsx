@@ -1,21 +1,12 @@
 import { router } from 'expo-router';
 import { useEffect } from 'react';
-import { StyleSheet, View } from 'react-native';
-import AudioPlayer from '@/components/AudioPlayer';
-import { cleanCollocation } from '@/components/CollocationText';
 import LearningScreen from '@/components/LearningScreen';
-import Panel from '@/components/Panel';
-import PhraseTiles from '@/components/PhraseTiles';
-import Text from '@/components/Text';
-import WordReminder from '@/components/WordReminder';
-import { useWordData, type WordData } from '@/hooks/useWordData';
+import { CollocationList } from '@/components/WordBlocks';
+import { useWordData } from '@/hooks/useWordData';
 import { useLearningContext } from '@/context/LearningContext';
 import { useFollowingAway, useLearningSession, useStudyingMark } from '@/context/LearningSessionContext';
 import { hasNoPhrases, isSingleCharacter, useLearningNavigation } from '@/hooks/useLearningNavigation';
 import { useComprehensiveTracking } from '@/hooks/useTimeTracking';
-import { curly } from '@/lib/definition';
-import { pinyinLine } from '@/lib/pinyinLine';
-import { FEW, GUTTER, ios, pinyinStyle, textStyle, tidyText, useScreenClass } from '@/theme';
 import { isRealWordForm } from '@/lib/wordForm';
 
 export default function CollocationLearning() {
@@ -91,57 +82,3 @@ export default function CollocationLearning() {
     </LearningScreen>
   );
 }
-
-/** 四分之三的词只有一两条搭配：每条一块画板，词块放大；更多条的排成一块画板里的列表（同网页 WordBlocks 的 CollocationList） */
-function CollocationList({ word }: { word: WordData }) {
-  const { short, roomy, width } = useScreenClass();
-  const { collocations } = word;
-  if (collocations.length === 0) return <Text style={styles.empty}>No phrases for this word.</Text>;
-  const few = collocations.length <= FEW;
-  const pad = short ? 16 : few && roomy ? 24 : 20;
-  const line = few ? (roomy ? styles.lineRoomy : styles.line) : textStyle.body;
-  const items = collocations.map((item, i) => {
-    const body = (
-      <>
-        <PhraseTiles
-          text={item.collocation}
-          target={word.hanzi || word.pinyin}
-          beside={collocations.map(other => other.collocation)}
-          size={few ? 'large' : 'small'}
-          room={width - GUTTER * 2 - pad * 2}
-        />
-        <View style={styles.below}>
-          <View style={styles.text}>
-            {item.pinyin ? <Text style={[line, pinyinStyle]} {...tidyText}>{pinyinLine(item.pinyin, true)}</Text> : null}
-            {item.translation ? <Text style={[line, styles.meaning]} {...tidyText}>{curly(item.translation)}</Text> : null}
-          </View>
-          <AudioPlayer text={cleanCollocation(item.collocation)} audioUrl={item.audio || undefined} language="zh-CN" variant="soft" label={`Play phrase ${i + 1}`} />
-        </View>
-      </>
-    );
-    return few
-      ? <Panel key={i} style={{ padding: pad, gap: short ? 12 : roomy ? 24 : 20 }}>{body}</Panel>
-      : <View key={i} style={[styles.row, short && styles.rowShort, i > 0 && styles.divider]}>{body}</View>;
-  });
-  if (!few) return <Panel style={[styles.list, { paddingHorizontal: pad }]}>{items}</Panel>;
-  return (
-    <>
-      {items}
-      {roomy && <WordReminder word={word} />}
-    </>
-  );
-}
-
-const styles = StyleSheet.create({
-  empty: { ...textStyle.body, color: ios.secondary },
-  list: { paddingVertical: 4 },
-  row: { paddingVertical: 16, gap: 12 },
-  rowShort: { paddingVertical: 12, gap: 8 },
-  divider: { borderTopWidth: 1, borderTopColor: ios.line },
-  // 喇叭在画板右边，和最后一行字对齐
-  below: { flexDirection: 'row', alignItems: 'flex-end', gap: 12 },
-  text: { flex: 1, minWidth: 0 },
-  line: textStyle.lead,
-  lineRoomy: { ...textStyle.lead, fontSize: 21, lineHeight: 29 },
-  meaning: { fontWeight: '600', marginTop: 2 },
-});

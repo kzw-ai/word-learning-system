@@ -4,6 +4,7 @@ import Animated, { SlideInDown, ZoomIn } from 'react-native-reanimated';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import Icon from './Icon';
 import Text from './Text';
+import { Gloss } from './exercise/Gloss';
 import { keepWords } from '@/lib/zhText';
 import { GUTTER, ios, textStyle, tidyText, useScreenClass, zhFont } from '@/theme';
 
@@ -46,7 +47,8 @@ export default function ResultSheet({ correct, title, badge, children, action, r
 
 /**
  * 面板里的正确答案：整条搭配（词、句子）单独一行，再是拼音、意思，右边一个喇叭（AudioPlayer variant="onSheet"）。
- * 整句比一条搭配长得多，字小一号。segmented：例句的拼音素材（带分词），折行时不拆开词
+ * 整句比一条搭配长得多，字小一号。segmented：例句的拼音素材（带分词），折行时不拆开词。
+ * meaningLines：意思最多几行（见 Gloss），整句的翻译不限
  */
 export function ResultLine({ zh, segmented, pinyin, meaning, meaningLines, audio }: { zh: string; segmented?: string; pinyin?: string | null; meaning?: string | null; meaningLines?: number; audio?: ReactNode }) {
   const { short } = useScreenClass();
@@ -55,7 +57,7 @@ export function ResultLine({ zh, segmented, pinyin, meaning, meaningLines, audio
       <View style={styles.lineText}>
         <Text style={[styles.zh, Array.from(zh).length > 10 ? styles.zhLong : short && styles.zhShort]} accessibilityLanguage="zh-CN" accessibilityLabel={zh}>{keepWords(zh, segmented)}</Text>
         {pinyin ? <Text style={styles.pinyin} {...tidyText}>{pinyin}</Text> : null}
-        {meaning ? <Text style={styles.meaning} numberOfLines={meaningLines} {...tidyText}>{meaning}</Text> : null}
+        {meaning ? (meaningLines ? <Gloss text={meaning} lines={meaningLines} style={styles.meaning} /> : <Text style={styles.meaning} {...tidyText}>{meaning}</Text>) : null}
       </View>
       {audio}
     </View>

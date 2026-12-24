@@ -12,14 +12,14 @@ import Screen from '@/components/Screen';
 import SecondaryButton from '@/components/SecondaryButton';
 import Text from '@/components/Text';
 import WordTiles from '@/components/WordTiles';
+import MissedRow from '@/components/exercise/MissedRow';
 import type { WordData } from '@/hooks/useWordData';
-import { curly, definitionPlain } from '@/lib/definition';
-import { answerPhrase, answerSentence, firstSense } from '@/lib/exercise/questions';
+import { definitionPlain } from '@/lib/definition';
+import { firstSense } from '@/lib/exercise/questions';
 import { formatHiddenReviewTime, formatReviewTime, reviewMillis } from '@/lib/reviewTime';
 import type { ExerciseQuestionPayload } from '@/lib/types';
-import { keepWords } from '@/lib/zhText';
 import { useTapSettle } from '@/hooks/useTapSettle';
-import { GUTTER, ios, textStyle, tidyText, useScale, useScreenClass, zhFont } from '@/theme';
+import { GUTTER, ios, textStyle, tidyText, useScale, useScreenClass } from '@/theme';
 
 /** 做完一个词的小结要显示的数据 */
 export interface PracticeResult {
@@ -55,24 +55,6 @@ const nextReview = (at: string | null, hiddenToday: boolean, today: Date) => {
     ? { when: formatHiddenReviewTime(at), day: new Date(Math.max(millis, midnight(today, 1).getTime())) }
     : { when: formatReviewTime(at), day: new Date(Math.max(millis, midnight(today).getTime())) };
 };
-
-const KIND: Record<ExerciseQuestionPayload['type'], string> = { definition: 'Meaning', collocation: 'Phrase', choose_word: 'Sentence', fill_word: 'Writing' };
-
-/** 一道第一次就答错的题：中文，和考的是什么 */
-function MissedRow({ question, word, wordLabel, definition, first }: { question: ExerciseQuestionPayload; word: WordData | null | undefined; wordLabel: string; definition: string; first: boolean }) {
-  // 系统字号调大时不截断
-  const big = useScale() > 1.2;
-  const answer = answerPhrase(question, word) ?? answerSentence(question, word) ?? { text: wordLabel, translation: definition, segmented: undefined };
-  return (
-    <View style={[styles.missed, !first && styles.missedDivider]} accessible>
-      <View style={styles.missedText}>
-        <Text style={styles.missedZh} accessibilityLanguage="zh-CN">{keepWords(answer.text, answer.segmented)}</Text>
-        {answer.translation ? <Text style={styles.missedMeaning} numberOfLines={big ? undefined : 2}>{curly(answer.translation)}</Text> : null}
-      </View>
-      <Text style={styles.missedKind}>{KIND[question.type]}</Text>
-    </View>
-  );
-}
 
 /**
  * 做完一个词的小结（同网页 PracticeSummary）：标题写这个词什么时候再来，下面是这个词、日历上的那一天、几道一次答对、哪些题错了，
@@ -220,10 +202,4 @@ const styles = StyleSheet.create({
   statsShort: { marginTop: 16 },
   missedList: { marginTop: 28 },
   missedListShort: { marginTop: 20 },
-  missed: { marginLeft: 16, paddingRight: 16, minHeight: 56, paddingVertical: 10, flexDirection: 'row', alignItems: 'center', gap: 12 },
-  missedDivider: { borderTopWidth: 1, borderTopColor: ios.separator },
-  missedText: { flex: 1, minWidth: 0 },
-  missedZh: { ...zhFont(500), fontSize: 18, lineHeight: 25 },
-  missedMeaning: { ...textStyle.note, color: ios.secondary },
-  missedKind: { ...textStyle.note, color: ios.secondary },
 });
