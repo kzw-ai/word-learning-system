@@ -5,7 +5,7 @@ import sys
 import pytest
 
 sys.path.insert(0, os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), 'scripts'))
-from pinyin_style import syllables, tidy_line, tidy_word, tone  # noqa: E402
+from pinyin_style import fill_punctuation, syllables, tidy_line, tidy_word, tone  # noqa: E402
 
 
 def test_syllables_and_tones():
@@ -45,6 +45,7 @@ def test_syllables_and_tones():
     ('2/2 月/yuè', '2/èr 月/yuè'),
     # 分开写的姓名
     ('小/xiǎo 王/wáng ， 李/lǐ 老师/lǎoshī', '小/Xiǎo 王/Wáng ， 李/Lǐ 老师/lǎoshī'),
+    ('小/xiǎo 刚/gāng 刚/gāng 走/zǒu', '小/Xiǎo 刚/Gāng 刚/gāng 走/zǒu'),
     # 专名大写、数字写读法、粘着的标点分开
     ('他/tā 在/zài 北京/běijīng 。', '他/tā 在/zài 北京/Běijīng 。'),
     ('5/5 分钟/fēnzhōng', '5/wǔ 分钟/fēnzhōng'),
@@ -67,3 +68,18 @@ def test_empty_and_unknown_tokens_stay():
 ])
 def test_tidy_word(word, pinyin, expected):
     assert tidy_word(word, pinyin) == expected == tidy_word(word, expected)
+
+
+@pytest.mark.parametrize('sentence, line, expected', [
+    ('小王：真棒。李老师：是我孙子。', '小/Xiǎo 王/Wáng 真/zhēn 棒/bàng 李/Lǐ 老师/lǎoshī 是/shì 我/wǒ 孙子/sūnzi',
+     '小/Xiǎo 王/Wáng ： 真/zhēn 棒/bàng 。 李/Lǐ 老师/lǎoshī ： 是/shì 我/wǒ 孙子/sūnzi 。'),
+    ('他说：“好。”', '他/tā 说/shuō 好/hǎo', '他/tā 说/shuō ：“ 好/hǎo 。”'),
+    ('他来了。', '他/tā 来/lái 了/le 。', '他/tā 来/lái 了/le 。'),
+    # 拼音行缺字、和例句对不上的不动
+    ('他昨天来了。', '他/tā 来/lái 了/le', '他/tā 来/lái 了/le'),
+    ('他来了吗？', '他/tā 来/lái 了/le', '他/tā 来/lái 了/le'),
+    ('他来了。', '', ''),
+])
+def test_fill_punctuation(sentence, line, expected):
+    assert fill_punctuation(sentence, line) == expected
+    assert fill_punctuation(sentence, expected) == expected, '再跑一遍不变'

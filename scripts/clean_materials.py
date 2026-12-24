@@ -34,7 +34,7 @@ import_learning_materials.py 只插入不更新，修好它的解析器并不能
    14 条搭配的英文不通或漏译，7 个字的释义读不懂、不对或多了空格；「他们约会过我，我没去。」是病句（约会不能带宾语），
    换成「他们约会过几次。」，旧录音的地址清空，由音频清单填上新录的。同样只在仍是旧值时改。
 10. 例句拼音的写法不统一（2026-12-24）：「一」「不」有的写变调有的写原调、同一个词有的写轻声有的不写、
-   「北京」有的大写有的小写。按 pinyin_style.py 的规则改成同一种写法，四级、三级批次的素材在流水线里用的是同一份规则。
+   「北京」有的大写有的小写，23 条整句没有标点。按 pinyin_style.py 的规则改成同一种写法，四级、三级批次的素材在流水线里用的是同一份规则。
 
 归属批次的词（hsk4_batch_owner，三级、四级流水线的素材）以上各条一律不动：它们由流水线校对，
 后端每次启动都按批次素材同步，字、搭配、例句和素材不一致就整组删掉重插。这里改了，同一次启动
@@ -63,7 +63,7 @@ from import_learning_materials import (  # noqa: E402
     split_word_pinyin,
     strip_tones,
 )
-from pinyin_style import tidy_line  # noqa: E402
+from pinyin_style import fill_punctuation, tidy_line  # noqa: E402
 
 # 7. 论文课件素材的拼音勘误：(词, 错误拼音) → 正确拼音；(词, 字, 错误拼音) → 正确拼音
 WORD_PINYIN_FIXES = {('当时', 'dàngshí'): 'dāngshí', ('地方', 'dìfāng'): 'dìfang', ('暖和', 'nuǎn huo'): 'nuǎnhuo'}
@@ -230,7 +230,7 @@ def fixed_example_pinyin(sentence: str, pinyin: str | None) -> str:
         line = full
     for bad, good in EXAMPLE_TOKEN_FIXES.get(sentence, []):
         line = re.sub(f'(?<!\\S){re.escape(bad)}(?!\\S)', good, line)
-    return tidy_line(line)
+    return tidy_line(fill_punctuation(sentence, line))
 
 
 def fixed_example(sentence: str, pinyin: str | None, translation: str | None) -> tuple[str, str, str]:

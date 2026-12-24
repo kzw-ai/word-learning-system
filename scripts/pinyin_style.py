@@ -9,6 +9,7 @@
    词典里轻读重读两可的（关系、看法、困难、态度、知道）各取一种，和词条的拼音一致。
 3. 人名、地名、语言名首字母大写。
 4. 数字写出读法（5 分钟 → wǔ）。
+5. 标点和例句一样（fill_punctuation）：23 条论文例句的拼音行整句没有标点，照例句补上。
 
 scripts/clean_materials.py 对论文词库的例句用它，学习资料制作/工具/step7_build.py 对批次素材用它。重复跑结果不变。
 """
@@ -42,6 +43,7 @@ PROPER = set((
 ).split())
 # 分开写的称呼「小 王」「李 老师」：姓和「小」都大写
 _SURNAMES = {'王', '李', '夏', '高', '周'}
+_AFTER_XIAO = _SURNAMES | {'刚', '明'}  # 「小 刚」「小 明」
 _TITLES = {'老师', '经理', '先生', '小姐'}
 NUMBERS = {
     '1': 'yī', '2': 'liǎng', '3': 'sān', '5': 'wǔ', '6': 'liù', '8': 'bā', '9': 'jiǔ', '10': 'shí', '12': "shí'èr", '13': 'shísān',
@@ -61,6 +63,7 @@ _GUO_VERBS = {'见', '看', '吃', '住', '做', '去', '到', '听', '说', '�
 
 _SYLLABLE = re.compile(r"(?:zh|ch|sh|[bpmfdtnlgkhjqxzcsryw])?[aeiouü\u0300-\u0304\u0301\u030c]+(?:ngr?(?![aeiouü])|nr?(?![aeiouü])|r(?![aeiouü]))?", re.I)
 _HANZI = re.compile('[\u4e00-\u9fff]')
+_WORD = re.compile('[0-9A-Za-z%\u4e00-\u9fff]')
 _PAUSE = re.compile('[，。！？；：、“”（）…《》,.!?;:]')
 _TONES = {'\u0304': 1, '\u0301': 2, '\u030c': 3, '\u0300': 4}
 
@@ -149,7 +152,7 @@ def tidy_line(line):
             pinyin = 'shang'
         elif word == '过' and before in _GUO_VERBS:
             pinyin = 'guo'
-        elif (word in _SURNAMES and (after in _TITLES or before == '小')) or (word == '小' and after in _SURNAMES):
+        elif (word in _SURNAMES and after in _TITLES) or (word in _AFTER_XIAO and before == '小') or (word == '小' and after in _AFTER_XIAO):
             pinyin = _capital(pinyin)
         fixed.append((word, pinyin))
 
@@ -180,6 +183,23 @@ def tidy_line(line):
             pinyin = _capital(pinyin)
         out.append(f'{word}/{pinyin}')
     return ' '.join(out)
+
+
+def fill_punctuation(sentence, line):
+    """拼音行里缺的标点照例句补上；有字对不上时原样返回"""
+    text = re.sub(r'\s', '', sentence)
+    out, at = [], 0
+    for token in (line or '').split():
+        word = token.rsplit('/', 1)[0] if '/' in token else token
+        found = text.find(word, at)
+        if found < 0 or _WORD.search(text[at:found]):
+            return line or ''
+        out += [text[at:found], token] if found > at else [token]
+        at = found + len(word)
+    rest = text[at:]
+    if not out or _WORD.search(rest):
+        return line or ''
+    return ' '.join(out + [rest] if rest else out)
 
 
 # 词条拼音里一起改的：「一」「不」的变调、专名大写，和这几个。写着两个读音的（「只 zhǐ / zhī」）不动
