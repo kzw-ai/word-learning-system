@@ -1,14 +1,18 @@
-import type { ReactNode } from 'react';
-import { StyleSheet, View, type StyleProp, type ViewStyle } from 'react-native';
+import { Children, type ReactNode } from 'react';
+import { Platform, StyleSheet, View, type StyleProp, type ViewStyle } from 'react-native';
 import Text from './Text';
-import { ios, textStyle, tidyText, useScreenClass } from '@/theme';
+import { hasHanzi, ios, textStyle, tidyText, useScreenClass } from '@/theme';
+
+/** 安卓上夹了汉字的那一行要更高：行高不够时上下各收一截，最后一行 g、y 的尾巴会被切掉（partway through 顺利） */
+const ROOM = 4;
 
 /** 每页开头的大标题：左对齐，下面可以跟一句灰字说明。一页只有一个。里面夹的汉字不用另外处理（见 Text） */
 export default function PageTitle({ children, sub, style }: { children: ReactNode; sub?: ReactNode; style?: StyleProp<ViewStyle> }) {
   const { short } = useScreenClass();
+  const mixed = Platform.OS === 'android' && Children.toArray(children).some(child => typeof child === 'string' && hasHanzi(child));
   return (
     <View style={style}>
-      <Text style={[styles.title, short && styles.titleShort]} accessibilityRole="header" {...tidyText}>{children}</Text>
+      <Text style={[styles.title, short && styles.titleShort, mixed && { lineHeight: (short ? 30 : 34) + ROOM }]} accessibilityRole="header" {...tidyText}>{children}</Text>
       {sub ? <Text style={[styles.sub, short && styles.subShort]} {...tidyText}>{sub}</Text> : null}
     </View>
   );

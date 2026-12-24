@@ -1,19 +1,21 @@
 import { router } from 'expo-router';
 import { useEffect } from 'react';
 import { StyleSheet, View } from 'react-native';
-import Text from '@/components/Text';
-import LearningScreen from '@/components/LearningScreen';
 import AudioPlayer from '@/components/AudioPlayer';
-import CollocationText, { cleanCollocation } from '@/components/CollocationText';
-import FocusCard, { useFocusSizes } from '@/components/FocusCard';
-import { useWordData } from '@/hooks/useWordData';
+import { cleanCollocation } from '@/components/CollocationText';
+import LearningScreen from '@/components/LearningScreen';
+import Panel from '@/components/Panel';
+import PhraseTiles from '@/components/PhraseTiles';
+import Text from '@/components/Text';
+import WordReminder from '@/components/WordReminder';
+import { useWordData, type WordData } from '@/hooks/useWordData';
 import { useLearningContext } from '@/context/LearningContext';
 import { useFollowingAway, useLearningSession, useStudyingMark } from '@/context/LearningSessionContext';
 import { hasNoPhrases, isSingleCharacter, useLearningNavigation } from '@/hooks/useLearningNavigation';
 import { useComprehensiveTracking } from '@/hooks/useTimeTracking';
 import { curly } from '@/lib/definition';
 import { pinyinLine } from '@/lib/pinyinLine';
-import { FEW, ios, MAX_SCALE, spacing, textStyle, tidyText } from '@/theme';
+import { FEW, GUTTER, ios, pinyinStyle, textStyle, tidyText, useScreenClass } from '@/theme';
 import { isRealWordForm } from '@/lib/wordForm';
 
 export default function CollocationLearning() {
@@ -25,8 +27,6 @@ export default function CollocationLearning() {
   const noPhrases = Boolean(word && word.id === session.wordId && hasNoPhrases(word));
   // 词显示出来了、就是学习位置里的那个（没有搭配的要转去例句页，不算在这里学）：登记「正在学」
   useStudyingMark(word && word.id === session.wordId && !noPhrases ? word.id : null);
-  const sizes = useFocusSizes();
-  const big = (word?.collocations.length ?? 0) <= FEW;
   const { previous, next, goTo } = useLearningNavigation('collocation', { skipCharacter: singleChar, skipCollocation: noPhrases });
 
   const tracking = useComprehensiveTracking({
@@ -67,12 +67,9 @@ export default function CollocationLearning() {
     goTo(target.key);
   };
 
-  // 两张卡的大字一样大：按长的那条定
-  const longest = (word?.collocations ?? []).map(c => cleanCollocation(c.collocation)).reduce((a, b) => (Array.from(b).length > Array.from(a).length ? b : a), '');
-
   return (
     <LearningScreen
-      title={word?.hanzi ? `Phrases with ${word.hanzi}` : undefined}
+      title={word && isRealWordForm(word.hanzi) ? `Phrases with ${word.hanzi}` : 'Phrases'}
       module="collocation"
       entry={session.entryModule}
       skipCharacter={singleChar}
@@ -90,52 +87,61 @@ export default function CollocationLearning() {
         goTo(key);
       }}
     >
-      {/* 只有一两条时每条一张大卡，大字居中（同网页）；更多条的是一组白底列表（同 iOS 分组列表），行间是缩进的细分隔线 */}
-      {big ? word?.collocations.map((c, i) => {
-        const size = sizes.phrase(longest);
-        return (
-          <FocusCard key={i} only={word.collocations.length === 1}>
-            <CollocationText
-              text={c.collocation}
-              target={word.hanzi || word.pinyin}
-              style={[styles.collocation, styles.centered, { fontSize: size, lineHeight: Math.round(size * 1.3) }]}
-              maxScale={MAX_SCALE.hero}
-            />
-            {c.pinyin ? <Text style={[styles.pinyin, styles.pinyinBig]} {...tidyText}>{pinyinLine(c.pinyin, true)}</Text> : null}
-            {c.translation ? <Text style={[styles.translation, styles.translationBig]} {...tidyText}>{curly(c.translation)}</Text> : null}
-            <View style={styles.audioBelow}>
-              <AudioPlayer text={cleanCollocation(c.collocation)} audioUrl={c.audio || undefined} language="zh-CN" variant="circle" label={`Play phrase ${i + 1}`} />
-            </View>
-          </FocusCard>
-        );
-      }) : (
-        <View style={styles.group}>
-          {word?.collocations.map((c, i) => (
-            <View key={i} style={[styles.row, i > 0 && styles.rowDivider]}>
-              <View style={styles.rowText}>
-                <CollocationText text={c.collocation} target={word.hanzi || word.pinyin} style={styles.collocation} />
-                {c.pinyin ? <Text style={styles.pinyin} {...tidyText}>{pinyinLine(c.pinyin, true)}</Text> : null}
-                {c.translation ? <Text style={styles.translation} {...tidyText}>{curly(c.translation)}</Text> : null}
-              </View>
-              <AudioPlayer text={cleanCollocation(c.collocation)} audioUrl={c.audio || undefined} language="zh-CN" label={`Play phrase ${i + 1}`} />
-            </View>
-          ))}
-        </View>
-      )}
+      {word && <CollocationList word={word} />}
     </LearningScreen>
   );
 }
 
+/** 四分之三的词只有一两条搭配：每条一块画板，词块放大；更多条的排成一块画板里的列表（同网页 WordBlocks 的 CollocationList） */
+function CollocationList({ word }: { word: WordData }) {
+  const { short, roomy, width } = useScreenClass();
+  const { collocations } = word;
+  if (collocations.length === 0) return <Text style={styles.empty}>No phrases for this word.</Text>;
+  const few = collocations.length <= FEW;
+  const pad = short ? 16 : few && roomy ? 24 : 20;
+  const line = few ? (roomy ? styles.lineRoomy : styles.line) : textStyle.body;
+  const items = collocations.map((item, i) => {
+    const body = (
+      <>
+        <PhraseTiles
+          text={item.collocation}
+          target={word.hanzi || word.pinyin}
+          beside={collocations.map(other => other.collocation)}
+          size={few ? 'large' : 'small'}
+          room={width - GUTTER * 2 - pad * 2}
+        />
+        <View style={styles.below}>
+          <View style={styles.text}>
+            {item.pinyin ? <Text style={[line, pinyinStyle]} {...tidyText}>{pinyinLine(item.pinyin, true)}</Text> : null}
+            {item.translation ? <Text style={[line, styles.meaning]} {...tidyText}>{curly(item.translation)}</Text> : null}
+          </View>
+          <AudioPlayer text={cleanCollocation(item.collocation)} audioUrl={item.audio || undefined} language="zh-CN" variant="soft" label={`Play phrase ${i + 1}`} />
+        </View>
+      </>
+    );
+    return few
+      ? <Panel key={i} style={{ padding: pad, gap: short ? 12 : roomy ? 24 : 20 }}>{body}</Panel>
+      : <View key={i} style={[styles.row, short && styles.rowShort, i > 0 && styles.divider]}>{body}</View>;
+  });
+  if (!few) return <Panel style={[styles.list, { paddingHorizontal: pad }]}>{items}</Panel>;
+  return (
+    <>
+      {items}
+      {roomy && <WordReminder word={word} />}
+    </>
+  );
+}
+
 const styles = StyleSheet.create({
-  group: { backgroundColor: ios.bg, borderRadius: 16, paddingLeft: spacing.lg },
-  row: { flexDirection: 'row', alignItems: 'center', gap: spacing.md, paddingVertical: spacing.md + 2, paddingRight: spacing.md },
-  rowDivider: { borderTopWidth: StyleSheet.hairlineWidth, borderTopColor: ios.separator },
-  rowText: { flex: 1, gap: 4 },
-  collocation: { fontSize: 20, fontWeight: '500', color: ios.label, lineHeight: 28 },
-  centered: { textAlign: 'center' },
-  pinyin: { ...textStyle.note, color: ios.pinyin },
-  pinyinBig: { fontSize: 19, lineHeight: 26, textAlign: 'center' },
-  translation: { ...textStyle.note, color: ios.secondary },
-  translationBig: { ...textStyle.body, textAlign: 'center' },
-  audioBelow: { marginTop: spacing.sm },
+  empty: { ...textStyle.body, color: ios.secondary },
+  list: { paddingVertical: 4 },
+  row: { paddingVertical: 16, gap: 12 },
+  rowShort: { paddingVertical: 12, gap: 8 },
+  divider: { borderTopWidth: 1, borderTopColor: ios.line },
+  // 喇叭在画板右边，和最后一行字对齐
+  below: { flexDirection: 'row', alignItems: 'flex-end', gap: 12 },
+  text: { flex: 1, minWidth: 0 },
+  line: textStyle.lead,
+  lineRoomy: { ...textStyle.lead, fontSize: 21, lineHeight: 29 },
+  meaning: { fontWeight: '600', marginTop: 2 },
 });

@@ -1,12 +1,12 @@
 import type { ReactNode } from 'react';
-import { Pressable, StyleSheet, View, type PressableProps } from 'react-native';
+import { Pressable, StyleSheet, View, type PressableProps, type StyleProp, type TextStyle, type ViewStyle } from 'react-native';
 import Animated, { ZoomIn } from 'react-native-reanimated';
 import Icon from './Icon';
 import { RIGHT, TARGET, WRONG } from './PhraseTiles';
 import Text from './Text';
 import { useNoteUserActivity } from '@/context/LearningSessionContext';
 import { hapticSelection } from '@/lib/haptics';
-import { hasHanzi, ios, radius, textStyle, useScreenClass } from '@/theme';
+import { hasHanzi, ios, radius, textStyle, tidyText, useScreenClass } from '@/theme';
 
 /** tried：选择题第一次选错的那一项，不能再选，正确答案还没揭晓；dimmed：揭晓以后没选的那几项 */
 export type OptionState = 'idle' | 'picked' | 'right' | 'wrong' | 'tried' | 'dimmed';
@@ -30,7 +30,7 @@ const EDGE = 3;
  * 默认是两列的大方块，中文黑体大字；long：选项是英文意思或四个字以上的中文时用一列的长条，字小一号。
  * 每两块之间留 12（厚底边画在外面，不占位置）。用在单选里；onPress 里只管记下选了什么，触感、「用户动了」这里已经做了
  */
-export default function OptionTile({ children, state = 'idle', long = false, minHeight, selected = state === 'picked', disabled = false, trailing, onPress, style, ...props }: Omit<PressableProps, 'children' | 'onPress' | 'disabled' | 'style'> & {
+export default function OptionTile({ children, state = 'idle', long = false, minHeight, selected = state === 'picked', disabled = false, trailing, onPress, style, faceStyle, textStyle: ownText, ...props }: Omit<PressableProps, 'children' | 'onPress' | 'disabled' | 'style'> & {
   children: string;
   state?: OptionState;
   long?: boolean;
@@ -41,7 +41,10 @@ export default function OptionTile({ children, state = 'idle', long = false, min
   /** 答完以后放在字右边的（发音按钮） */
   trailing?: ReactNode;
   onPress: () => void;
-  style?: { flex?: number; width?: number | `${number}%` };
+  style?: StyleProp<ViewStyle>;
+  /** 白底那一块、里面的字另外写样式：自评的五个选项是整句话，字小、上下留白少 */
+  faceStyle?: StyleProp<ViewStyle>;
+  textStyle?: StyleProp<TextStyle>;
 }) {
   const { short } = useScreenClass();
   const noteUserActivity = useNoteUserActivity();
@@ -67,11 +70,13 @@ export default function OptionTile({ children, state = 'idle', long = false, min
       {({ pressed }) => (
         <>
           {state === 'idle' && <View style={styles.edge} />}
-          <View style={[styles.face, long ? styles.long : styles.tile, { minHeight: height }, LOOK[state], live && pressed && styles.down]}>
+          <View style={[styles.face, long ? styles.long : styles.tile, { minHeight: height }, faceStyle, LOOK[state], live && pressed && styles.down]}>
             <Text
+              {...(long && !zh ? tidyText : null)}
               style={[
                 long ? styles.longText : styles.tileText,
                 zh && (long ? styles.zhLong : short ? styles.zhTileShort : styles.zhTile),
+                ownText,
                 state === 'tried' && styles.tried,
                 state === 'dimmed' && styles.dimmed,
               ]}

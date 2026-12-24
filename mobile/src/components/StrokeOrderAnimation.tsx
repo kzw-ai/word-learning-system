@@ -15,14 +15,20 @@ const AnimatedPath = Animated.createAnimatedComponent(Path);
 const COORD = 1024;
 // hanzi-writer-data 的 medians 和 strokes 都是 y 轴朝上（基线 900），SVG 是 y 轴朝下。
 // 不要单独翻转 medians，而是把两者放进同一个 transform 里统一翻转。
-const FLIP = 'translate(0, 900) scale(1, -1)';
+// 四周留一点白，和网页（hanzi-writer 的 padding 10 / 240）一样大
+const PAD = (COORD * 10) / 240;
+const FIT = 1 - (2 * PAD) / COORD;
+const FLIP = `translate(${PAD}, ${PAD + 900 * FIT}) scale(${FIT}, ${-FIT})`;
 // 中线宽度：遮罩可见区域的粗细（够宽才能遮住字形轮廓的笔划）
 const STROKE_WIDTH = 130;
 // 一笔接一笔地写：长笔画多花一点时间（同网页的 hanzi-writer，略慢），两笔之间停一下，看得清先后
 const strokeDuration = (points: Point[]) => (polylineLen(points) + 600) / 3;
 const STROKE_PAUSE = 120;
-// 中性浅灰田字格（与手写框统一）
-const GRID = ios.grid;
+// 田字格虚线、还没写到的笔画：和正在学的词的格子（WordTiles）一样
+const FAINT = ios.grid;
+/** 虚线不顶到格子边，同 WordTiles */
+const INSET = COORD * 0.09;
+const GRID = { stroke: FAINT, strokeWidth: 9, strokeDasharray: '30 30' };
 
 const toPolyline = (points: Point[]): string =>
   points.map(([x, y], i) => `${i === 0 ? 'M' : 'L'}${x.toFixed(1)} ${y.toFixed(1)}`).join(' ');
@@ -38,8 +44,12 @@ interface StrokeOrderAnimationProps {
   size?: number;
   /** 是否自动播放；多字词依次播放时，后面的字先等前一个播完再置 true */
   autoPlay?: boolean;
-  /** 一轮自动播放完成后回调（用于依次触发下一个字） */
+  /** 一轮自动播放完成后回调（用于依次触发下一个字）。每个 round 只通知一次 */
   onComplete?: () => void;
+  /** 不放 Replay 按钮，点字格重播；页面另外放一个总的「Watch again」时用。取不到笔画时照样有 Try again */
+  bare?: boolean;
+  /** 页面上的「Watch again」每点一次加一：擦掉写好的字，轮到它（autoPlay）时重新播；没取到的字顺便再取一次 */
+  round?: number;
 }
 
 export default function StrokeOrderAnimation({
@@ -47,6 +57,8 @@ export default function StrokeOrderAnimation({
   size = 110,
   autoPlay = true,
   onComplete,
+  bare = false,
+  round = 0,
 }: StrokeOrderAnimationProps) {
   const [data, setData] = useState<CharacterData | null>(null);
   const noteUserActivity = useNoteUserActivity();
@@ -70,6 +82,7 @@ export default function StrokeOrderAnimation({
   // 但「播过」要复位：取到了就自动播一遍（通知那一步见 play，通知过的不再通知）
   const [reloadKey, setReloadKey] = useState(0);
   const loadedCharRef = useRef<string | null>(null);
+  const shownRoundRef = useRef(round);
 
   useEffect(() => {
     let cancelled = false;
@@ -137,6 +150,18 @@ export default function StrokeOrderAnimation({
 
   // autoPlay 为 true 且 data + progress 都就绪后自动播放一次；若该字加载失败也通知完成，不卡住多字词后续字。
   useEffect(() => {
+    if (shownRoundRef.current !== round) {
+      shownRoundRef.current = round;
+      playedRef.current = false;
+      completedNotifiedRef.current = false;
+      if (loadFailed) {
+        setReloadKey(k => k + 1);
+        return;
+      }
+      animRef.current?.stop();
+      animRef.current = null;
+      progress.forEach(p => p.setValue(0));
+    }
     if (!autoPlay || playedRef.current) return;
     if (loadFailed) {
       playedRef.current = true;
@@ -148,6 +173,11 @@ export default function StrokeOrderAnimation({
     }
     if (data && progress.length === data.medians.length) {
       playedRef.current = true;
+      // 点了「Watch again」是自己要看的：开着「减弱动态效果」也播
+      if (round > 0) {
+        play(true);
+        return;
+      }
       // 开着「减弱动态效果」：直接显示写好的字，照常通知完成（后面的字接着显示）；点 Replay 才播
       void AccessibilityInfo.isReduceMotionEnabled().catch(() => false).then(reduce => {
         if (!mountedRef.current) return;
@@ -162,7 +192,7 @@ export default function StrokeOrderAnimation({
         }
       });
     }
-  }, [autoPlay, data, loadFailed, progress, play]);
+  }, [autoPlay, data, loadFailed, progress, play, round]);
 
   if (!data && loadFailed) {
     // 笔画数据取不到（新增字、备选字没打包又断网）：字学习卡不另印汉字，空格子就看不到字形。
@@ -199,11 +229,11 @@ export default function StrokeOrderAnimation({
     return (
       <View style={styles.wrap}>
         <View style={[styles.frame, styles.fallback, { width: size, height: size }]} accessible accessibilityLabel={character}>
-          <Text allowFontScaling={false} style={[styles.fallbackChar, styles.loadingChar, { fontSize: Math.round(size * 0.68), lineHeight: Math.round(size * 0.9) }]}>
+          <Text allowFontScaling={false} style={[styles.fallbackChar, styles.loadingChar, { fontSize: Math.round(size * 0.84), lineHeight: Math.round(size * 0.94) }]}>
             {character}
           </Text>
         </View>
-        <View style={styles.replay} />
+        {!bare && <View style={styles.replay} />}
       </View>
     );
   }
@@ -222,14 +252,14 @@ export default function StrokeOrderAnimation({
               </ClipPath>
             ))}
           </Defs>
-          {/* 中性灰田字格，帮助看清汉字四象限重心 */}
-          <Line x1={COORD / 2} y1={0} x2={COORD / 2} y2={COORD} stroke={GRID} strokeWidth={7} strokeDasharray="24 24" />
-          <Line x1={0} y1={COORD / 2} x2={COORD} y2={COORD / 2} stroke={GRID} strokeWidth={7} strokeDasharray="24 24" />
+          {/* 田字格，帮助看清汉字四象限重心 */}
+          <Line x1={COORD / 2} y1={INSET} x2={COORD / 2} y2={COORD - INSET} {...GRID} />
+          <Line x1={INSET} y1={COORD / 2} x2={COORD - INSET} y2={COORD / 2} {...GRID} />
           {/* ClipPath 复刻 hanzi-writer：浅灰字形轮廓做背景，每笔中线用 strokeDashoffset 动画，
               再裁到该笔的字形轮廓内，逐笔填满字形、不溢出轮廓 */}
           <G transform={FLIP}>
             {data.strokes.map((d, i) => (
-              <Path key={`outline-${i}`} d={d} fill="#d9dfee" />
+              <Path key={`outline-${i}`} d={d} fill={FAINT} />
             ))}
             {medians.map((points, i) => {
               const len = polylineLen(points) || 1;
@@ -268,8 +298,8 @@ export default function StrokeOrderAnimation({
           </G>
         </Svg>
       </Pressable>
-      {/* 能点的学习内容用靛蓝（theme.ts 的颜色规则），带重播图标，看得出是按钮 */}
-      <Pressable
+      {/* 能点的用主色，带重播图标，看得出是按钮 */}
+      {!bare && <Pressable
         style={({ pressed }) => [styles.replay, pressed && styles.replayPressed]}
         onPress={handleManualReplay}
         hitSlop={{ top: 4, bottom: 4 }}
@@ -278,14 +308,14 @@ export default function StrokeOrderAnimation({
       >
         <Icon name="replay" size={14} color={ios.tint} />
         <Text style={styles.replayText}>Replay</Text>
-      </Pressable>
+      </Pressable>}
     </View>
   );
 }
 
 const styles = StyleSheet.create({
   wrap: { alignItems: 'center', gap: 4 },
-  // 浅灰方块当字格（同单词页的字块），不加边框
+  // 白底字格，放在浅灰画板上
   frame: {
     backgroundColor: ios.surface,
     borderRadius: radius.tile,
@@ -303,6 +333,6 @@ const styles = StyleSheet.create({
   fallback: { alignItems: 'center', justifyContent: 'center' },
   fallbackChar: { ...hanzi, color: ios.label, textAlign: 'center' },
   // 同动画底层的字形轮廓
-  loadingChar: { color: '#d9dfee' },
+  loadingChar: { color: FAINT },
   replayText: { fontSize: 15, fontWeight: '600', color: ios.tint },
 });

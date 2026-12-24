@@ -1,18 +1,21 @@
 import { router } from 'expo-router';
 import { useEffect, useState } from 'react';
 import { StyleSheet, View } from 'react-native';
-import Text from '@/components/Text';
-import LearningScreen from '@/components/LearningScreen';
-import StrokeOrderAnimation from '@/components/StrokeOrderAnimation';
 import AudioPlayer from '@/components/AudioPlayer';
-import { Senses } from '@/components/Senses';
+import LearningScreen from '@/components/LearningScreen';
+import Panel from '@/components/Panel';
+import { StackedSenses } from '@/components/Senses';
+import StrokeOrderAnimation from '@/components/StrokeOrderAnimation';
+import Text from '@/components/Text';
+import WatchAgain from '@/components/WatchAgain';
 import { useWordData } from '@/hooks/useWordData';
 import { useLearningContext } from '@/context/LearningContext';
 import { useFollowingAway, useLearningSession, useStudyingMark } from '@/context/LearningSessionContext';
 import { hasNoPhrases, isSingleCharacter, useLearningNavigation } from '@/hooks/useLearningNavigation';
 import { useComprehensiveTracking } from '@/hooks/useTimeTracking';
-import { ios, spacing, textStyle, tidyText } from '@/theme';
+import { GUTTER, ios, textStyle, useScale, useScreenClass } from '@/theme';
 import { toneMarks } from '@/lib/pinyinLine';
+import type { WordCharacter } from '@/lib/types';
 import { isRealWordForm } from '@/lib/wordForm';
 
 export default function CharacterLearning() {
@@ -26,13 +29,6 @@ export default function CharacterLearning() {
   // 没有搭配的词跳过搭配页（同网页）
   const noPhrases = hasNoPhrases(word);
   const { previous, next, goTo } = useLearningNavigation('character', { skipCharacter: singleChar, skipCollocation: noPhrases });
-  // 多字词的笔顺动画依次播放：播完第 1 个字再触发第 2 个字
-  const [playUpTo, setPlayUpTo] = useState(0);
-
-  useEffect(() => {
-    setPlayUpTo(0);
-  }, [word?.id]);
-
   const tracking = useComprehensiveTracking({
     userId,
     wordId: session.wordId ?? 1,
@@ -74,7 +70,8 @@ export default function CharacterLearning() {
 
   return (
     <LearningScreen
-      title={word?.hanzi ? `Characters in ${word.hanzi}` : undefined}
+      title={word && isRealWordForm(word.hanzi) ? `Characters in ${word.hanzi}` : 'Characters'}
+      sub={word?.characters.length ? 'Watch how each one is written.' : undefined}
       module="character"
       entry={session.entryModule}
       skipCharacter={singleChar}
@@ -92,48 +89,64 @@ export default function CharacterLearning() {
         goTo(key);
       }}
     >
-      {/* 每个字一张卡：笔顺动画是主角，下面拼音、发音和释义。
-          动画的字形来自楷体笔画数据，系统字体是黑体，所以动画下面不再印一遍这个字，免得两种字形挨着；
-          读屏时由拼音这一行读出汉字 */}
-      {word?.characters.map((c, i) => (
-        <View key={`${word.id}-${i}`} style={styles.card}>
-          <StrokeOrderAnimation
-            character={c.character}
-            size={156}
-            autoPlay={i <= playUpTo}
-            onComplete={() => setPlayUpTo(prev => Math.max(prev, i + 1))}
-          />
-          {/* 左边留出和喇叭一样宽的空：拼音和上面的字在同一条中线上 */}
-          <View style={styles.pinyinRow}>
-            <View style={styles.pinyinAudio} />
-            <Text style={styles.charPinyin} accessibilityLabel={`${c.character}, ${toneMarks(c.pinyin)}`}>
-              {toneMarks(c.pinyin)}
-            </Text>
-            <View style={styles.pinyinAudio}>
-              <AudioPlayer text={c.character} audioUrl={c.audio || undefined} language="zh-CN" label={`Play character ${i + 1}`} />
-            </View>
-          </View>
-          <Senses definition={c.definition} style={styles.charDef} />
-        </View>
-      ))}
-      {word?.characters.length === 0 && <Text style={styles.muted} {...tidyText}>No character breakdown for this word.</Text>}
+      {word && <CharacterCards key={word.id} characters={word.characters} />}
     </LearningScreen>
   );
 }
 
+/**
+ * 一个字一块画板，左边田字格写给你看，中间拼音、释义，右边发音（几块画板的喇叭在一条竖线上）。
+ * 几个字依次写，写完一个再写下一个。换了词要从头播：用的地方给 key={word.id}（同网页 WordBlocks 的 CharacterCards）
+ */
+function CharacterCards({ characters }: { characters: WordCharacter[] }) {
+  const { width, usable, short, narrow } = useScreenClass();
+  const scale = useScale();
+  const [playUpTo, setPlayUpTo] = useState(0);
+  const [round, setRound] = useState(0);
+  if (characters.length === 0) return <Text style={styles.empty}>No character breakdown for this word.</Text>;
+  const pad = narrow || characters.length > 2 ? 12 : 16;
+  // 田字格的边长：屏幕剩下的高度几块平分（292、272 是顶栏、标题、按钮占掉的），再给右边的文字和喇叭留出宽度
+  // （词库里最长的单词放得下，不从中间断开；系统字号调大时跟着多留）
+  const rowHeight = (usable - (short ? 272 : 292)) / characters.length - 12 - 2 * pad;
+  const column = width - 2 * GUTTER - 2 * pad - ((narrow ? 60 : 64) + 114 * scale);
+  const size = Math.round(Math.max(80, Math.min(rowHeight, column, 168)));
+  return (
+    <View>
+      <View style={styles.cards}>
+        {characters.map((item, i) => (
+          <Panel key={i} style={[styles.card, { padding: pad }]}>
+            <StrokeOrderAnimation
+              character={item.character}
+              size={size}
+              bare
+              autoPlay={i <= playUpTo}
+              onComplete={() => setPlayUpTo(prev => Math.max(prev, i + 1))}
+              round={round}
+            />
+            <View style={[styles.text, narrow && styles.textNarrow]}>
+              {/* 读屏时由拼音这一行读出是哪个汉字 */}
+              <Text style={[styles.pinyin, narrow && styles.pinyinNarrow]} accessibilityLabel={`${item.character}, ${toneMarks(item.pinyin)}`}>{toneMarks(item.pinyin)}</Text>
+              {/* 十四个字母以上的单词（accomplishment）只有两个字的释义里有，小一号才放得下 */}
+              <StackedSenses definition={item.definition} style={/[a-z]{14}/i.test(item.definition) ? styles.meaningSmall : styles.meaning} />
+            </View>
+            <AudioPlayer text={item.character} audioUrl={item.audio || undefined} language="zh-CN" variant="soft" label={`Play character ${i + 1}`} />
+          </Panel>
+        ))}
+      </View>
+      <WatchAgain style={styles.again} onPress={() => { setPlayUpTo(0); setRound(n => n + 1); }} />
+    </View>
+  );
+}
+
 const styles = StyleSheet.create({
-  muted: { ...textStyle.note, color: ios.secondary, textAlign: 'center', marginTop: spacing['2xl'] },
-  card: {
-    backgroundColor: ios.bg,
-    borderRadius: 22,
-    paddingTop: spacing.xl,
-    paddingBottom: spacing.xl,
-    paddingHorizontal: spacing.xl,
-    alignItems: 'center',
-    gap: spacing.sm,
-  },
-  pinyinRow: { flexDirection: 'row', alignItems: 'center' },
-  pinyinAudio: { width: 44, alignItems: 'center' },
-  charPinyin: { fontSize: 22, fontWeight: '500', color: ios.pinyin },
-  charDef: { ...textStyle.body, color: ios.secondary, textAlign: 'center' },
+  empty: { ...textStyle.body, color: ios.secondary },
+  cards: { gap: 12 },
+  card: { flexDirection: 'row', alignItems: 'center' },
+  text: { flex: 1, minWidth: 0, marginLeft: 14, marginRight: 6 },
+  textNarrow: { marginLeft: 12, marginRight: 4 },
+  pinyin: { fontSize: 26, lineHeight: 33, fontWeight: '700', marginBottom: 4 },
+  pinyinNarrow: { fontSize: 22, lineHeight: 28 },
+  meaning: textStyle.note,
+  meaningSmall: { ...textStyle.cap, lineHeight: 18 },
+  again: { alignSelf: 'center', marginTop: 12 },
 });
