@@ -155,15 +155,15 @@ export function HowToWrite({ character }: { character: string }) {
   );
 }
 
-/** 词页的主角：深蓝画板里一个字一格田字格，下面拼音和发音。横屏的手机上拼音和喇叭排成一行，整块一屏放得下 */
+/** 词页的主角：深蓝画板里一个字一格田字格，下面拼音和发音。矮屏和横屏上拼音和喇叭排成一行，省出的高度给释义；拼音太长时喇叭才换到下一行 */
 export function WordHero({ word, audio }: { word: WordData; audio?: AudioRef }) {
   return (
     <Panel tone="brand" className="px-5 py-7 short:pt-5 short:pb-4 flat:py-4 flat:sticky flat:top-3 flat:self-start flex flex-col items-center">
       <h2 className="w-full text-center">
         {/* 没有字表的词拿不到汉字，词形是占位的英文，不拆进田字格 */}
-        {isRealWordForm(word.hanzi) ? <WordTiles word={word.hanzi} className="short:max-w-[240px] mx-auto" /> : <span className="text-display">{word.hanzi}</span>}
+        {isRealWordForm(word.hanzi) ? <WordTiles word={word.hanzi} className={`${Array.from(word.hanzi).length === 1 ? 'short:max-w-[124px]' : 'short:max-w-[240px]'} mx-auto`} /> : <span className="text-display">{word.hanzi}</span>}
       </h2>
-      <div className="mt-6 short:mt-4 flex flex-col flat:flex-row items-center gap-6 short:gap-4">
+      <div className="mt-6 short:mt-3 flex flex-col short:flex-row short:flex-wrap justify-center items-center gap-6 short:gap-x-4 short:gap-y-3">
         <p className="text-[32px] short:text-[27px] leading-tight font-semibold tracking-normal text-center">{word.pinyin}</p>
         <span ref={audio} className="inline-flex">
           <AudioPlayer text={word.hanzi} audioUrl={word.audio || undefined} language="zh-CN" variant="onBrand" label="Play the word" autoPlay={autoPlayOn()} />
