@@ -285,8 +285,8 @@ function ContrastQuiz({ ref, pair, content, shown, onShow, onResult, onReload, o
       {correct === questions.length && !anyLocked && <Icon name="done" size={20} color={warm.icon} />}
       <Text style={[textStyle.note, styles.flex]} {...proseText}>
         <Text style={styles.bold}>{correct} of {questions.length} correct.</Text>
-        {anyLocked ? ' Just for practice: your answers count once you’ve finished reviewing both words.'
-          : correct < questions.length ? ' This pair will come back next time you practice these words.' : ' Well done!'}
+        {anyLocked ? ' Just for practice: your answers count once you’ve finished reviewing both\u00a0words.'
+          : correct < questions.length ? ' This pair will come back next time you practice these\u00a0words.' : ' Well done!'}
       </Text>
     </View>
   ) : null;

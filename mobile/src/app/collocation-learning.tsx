@@ -99,7 +99,8 @@ function CollocationList({ word }: { word: WordData }) {
   if (collocations.length === 0) return <Text style={styles.empty}>No phrases for this word.</Text>;
   const few = collocations.length <= FEW;
   const pad = short ? 16 : few && roomy ? 24 : 20;
-  const line = few ? (roomy ? styles.lineRoomy : styles.line) : textStyle.body;
+  // 6.1 英寸的 iPhone（402 宽）上用小一号的：大的一号英文多折一行，把下面的词义挤到主按钮后面
+  const line = few ? (roomy && width >= 410 ? styles.lineRoomy : styles.line) : textStyle.body;
   const items = collocations.map((item, i) => {
     const body = (
       <>

@@ -2,6 +2,7 @@ import type { ComponentRef, ReactNode, Ref } from 'react';
 import { ScrollView, StyleSheet, View } from 'react-native';
 import Animated, { SlideInDown, ZoomIn } from 'react-native-reanimated';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
+import BriefMeaning from './BriefMeaning';
 import Icon from './Icon';
 import Text from './Text';
 import { keepWords } from '@/lib/zhText';
@@ -55,7 +56,7 @@ export function ResultLine({ zh, segmented, pinyin, meaning, meaningLines, audio
       <View style={styles.lineText}>
         <Text style={[styles.zh, Array.from(zh).length > 10 ? styles.zhLong : short && styles.zhShort]} accessibilityLanguage="zh-CN" accessibilityLabel={zh}>{keepWords(zh, segmented)}</Text>
         {pinyin ? <Text style={styles.pinyin} {...tidyText}>{pinyin}</Text> : null}
-        {meaning ? <Text style={styles.meaning} numberOfLines={meaningLines} {...tidyText}>{meaning}</Text> : null}
+        {meaning ? <BriefMeaning style={styles.meaning} lines={meaningLines}>{meaning}</BriefMeaning> : null}
       </View>
       {audio}
     </View>

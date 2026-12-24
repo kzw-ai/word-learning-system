@@ -830,7 +830,7 @@ export default function Exercise() {
   // 学习位置还没恢复完（含身份刚切换）也显示加载中：不显示上一个身份的题，也不抢先显示「没有要练的词」。
   // 弱网下可能要等很久：加载中也能离开（iOS 关了边缘右滑返回）
   if (loading || !hydrated || !restored || !stateIsCurrent) {
-    return <Screen nav={exitNav}><Loading>Loading the exercises…</Loading></Screen>;
+    return <Screen nav={exitNav} style={{ flexGrow: 1 }}><Loading>Loading the exercises…</Loading></Screen>;
   }
 
   if (error) {

@@ -1,5 +1,6 @@
 import { StyleSheet, View } from 'react-native';
 import AudioPlayer from '@/components/AudioPlayer';
+import BriefMeaning from '@/components/BriefMeaning';
 import Calendar, { weeksTo } from '@/components/Calendar';
 import { Stat } from '@/components/Meter';
 import NavBar, { NavIconButton } from '@/components/NavBar';
@@ -19,7 +20,7 @@ import { formatHiddenReviewTime, formatReviewTime, reviewMillis } from '@/lib/re
 import type { ExerciseQuestionPayload } from '@/lib/types';
 import { keepWords } from '@/lib/zhText';
 import { useTapSettle } from '@/hooks/useTapSettle';
-import { GUTTER, ios, textStyle, tidyText, useScale, useScreenClass, zhFont } from '@/theme';
+import { GUTTER, ios, textStyle, useScale, useScreenClass, zhFont } from '@/theme';
 
 /** 做完一个词的小结要显示的数据 */
 export interface PracticeResult {
@@ -154,7 +155,7 @@ export default function PracticeSummary({ result, wordLabel, word, definition, r
         <View style={beside ? [styles.wordText, styles.flex] : styles.wordText}>
           <View style={styles.flex}>
             {word?.pinyin ? <Text style={styles.wordPinyin}>{word.pinyin}</Text> : null}
-            {brief ? <Text style={styles.wordMeaning} numberOfLines={scale > 1.2 ? undefined : 2} {...tidyText}>{brief}</Text> : null}
+            {brief ? <BriefMeaning style={styles.wordMeaning} lines={scale > 1.2 ? undefined : 2}>{brief}</BriefMeaning> : null}
           </View>
           <AudioPlayer text={wordLabel} audioUrl={word?.audio || undefined} language="zh-CN" variant="onSheet" label="Play the word" />
         </View>

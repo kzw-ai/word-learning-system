@@ -28,6 +28,7 @@ const styles = StyleSheet.create({
   panel: { backgroundColor: ios.bg, borderRadius: radius.panel },
   brand: { backgroundColor: ios.tint },
   section: { gap: 10 },
-  head: { flexDirection: 'row', alignItems: 'baseline', justifyContent: 'space-between', gap: 12 },
+  // 系统字号调大、一行放不下时 action 换到下一行，不把小标题挤成两行
+  head: { flexDirection: 'row', flexWrap: 'wrap', alignItems: 'baseline', justifyContent: 'space-between', columnGap: 12 },
   title: { ...textStyle.lead, fontWeight: '700', flexShrink: 1 },
 });

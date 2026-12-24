@@ -30,8 +30,8 @@ const HANZI_RUN = /([\u3400-\u9fff…\u2060]*[\u3400-\u9fff][\u3400-\u9fff…\u2
 export const spokenMarks = (text: string) =>
   ellipsis(text).replace(/\s*([✓✔✗✘])/g, (_, mark: string) => (/[✓✔]/.test(mark) ? ' (right)' : ' (wrong)'));
 
-/** 最后两个词连着：安卓的折行不管最后一行是不是只剩一个词（iOS 由 proseText 管） */
-const keepLast = (text: string) => (Platform.OS === 'android' ? text.replace(/ ([^\s\u3400-\u9fff]{1,10})$/, '\u00a0$1') : text);
+/** 最后两个词连着：系统的折行（proseText）两个平台都会让最后一行只剩一个词 */
+const keepLast = (text: string) => text.replace(/ ([^\s\u3400-\u9fff]{1,10})$/, '\u00a0$1');
 
 /** 行内的对错图标。安卓上行内的方块底边落在基线上，要往下挪一点才和字居中（同 Stem） */
 const InlineMark = ({ right }: { right: boolean }) => {
@@ -50,7 +50,9 @@ const InlineMark = ({ right }: { right: boolean }) => {
 export function Explained({ text, style }: { text: string; style?: StyleProp<TextStyle> }) {
   const { words } = useContext(PairWords);
   // 很短的括号不拆开：「(to / you)」
-  const shown = glueWords(keepLast(ellipsis(text)).replace(/\([^()\u3400-\u9fff]{1,10}\)/g, note => note.replace(/ /g, '\u00a0')), words);
+  const shown = glueWords(keepLast(ellipsis(text)).replace(/\([^()\u3400-\u9fff]{1,10}\)/g, note => note.replace(/ /g, '\u00a0'))
+    // 「use 对」也不拆开：结论不能单独掉到下一行
+    .replace(/\b(use) (?=[\u3400-\u9fff]{1,4}(?![\u3400-\u9fff…]))/gi, '$1\u00a0'), words);
   return (
     <Text style={style} accessibilityLabel={spokenMarks(text)} {...proseText}>
       {shown.split(/(\s*[✓✔✗✘])/).map((part, i) => {

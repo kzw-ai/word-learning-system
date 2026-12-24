@@ -6,6 +6,7 @@ import NavBar, { NavIconButton } from '@/components/NavBar';
 import PageTitle from '@/components/PageTitle';
 import Screen from '@/components/Screen';
 import { textStyle, tidyText, useScreenClass } from '@/theme';
+import { keepLastWords } from '@/lib/balanceText';
 import { addBackListener } from '@/lib/expiredPrompt';
 
 /** 正文和网页的隐私政策（网页仓库 pages/privacy.tsx）同一份，只把存储方式、权限、删号入口写成 App 的实际情况。改了要两边一起改 */
@@ -96,7 +97,7 @@ export default function PrivacyPolicy() {
             return (
               <Text key={i} style={[styles.body, i === 0 && styles.first]} {...tidyText}>
                 {lead ? <Text style={styles.lead}>{lead}</Text> : null}
-                {rest ?? paragraph}
+                {keepLastWords(rest ?? paragraph)}
               </Text>
             );
           })}

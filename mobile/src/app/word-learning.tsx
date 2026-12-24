@@ -187,10 +187,11 @@ function CharacterBreakdown({ characters }: { characters: WordCharacter[] }) {
 const styles = {
   ...StyleSheet.create({
     flex: { flex: 1, minWidth: 0 },
-    hero: { paddingHorizontal: 20, paddingVertical: 28, gap: 22, alignItems: 'center' },
+    // 6.1 英寸的 iPhone 上，单字词的笔顺不用滚动就整块看得到
+    hero: { paddingHorizontal: 20, paddingVertical: 24, gap: 18, alignItems: 'center' },
     heroShort: { paddingTop: 20, paddingBottom: 16, gap: 14 },
     noForm: { ...textStyle.display, color: ios.surface, textAlign: 'center' },
-    heroSound: { alignItems: 'center', gap: 22 },
+    heroSound: { alignItems: 'center', gap: 18 },
     // 拼音太长、一行放不下时喇叭换到下一行
     heroSoundShort: { flexDirection: 'row', flexWrap: 'wrap', justifyContent: 'center', columnGap: 16, rowGap: 12 },
     heroPinyin: { fontSize: 32, lineHeight: 40, fontWeight: '600', color: ios.surface, textAlign: 'center' },

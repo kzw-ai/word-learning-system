@@ -1,6 +1,7 @@
 import { useLayoutEffect, useRef, useState, type ComponentRef, type ReactNode, type RefObject } from 'react';
 import { Platform, StyleSheet, View } from 'react-native';
 import AudioPlayer from '@/components/AudioPlayer';
+import BriefMeaning from '@/components/BriefMeaning';
 import { HandwritingThumb } from '@/components/HandwritingPad';
 import Icon from '@/components/Icon';
 import ResultSheet, { ResultLine } from '@/components/ResultSheet';
@@ -146,7 +147,7 @@ export default function AnswerSheet({ question, wordLabel, word, definition, cor
         )}
         {fill && (
           <>
-            {!correct && fill.hint ? <Text style={styles.hint}>{fill.hint}</Text> : null}
+            {!correct && fill.hint ? <Text style={styles.hint} {...tidyText}>{fill.hint}</Text> : null}
             {/* 另一种也对的写法（options），对错都告诉学习者 */}
             {question.options.length > 0 ? <Text style={[styles.hint, styles.hintMixed]}>Also accepted: {question.options.join('、')}</Text> : null}
             <View style={styles.pair}>
@@ -160,7 +161,7 @@ export default function AnswerSheet({ question, wordLabel, word, definition, cor
               <View style={[styles.pairText, below && styles.pairTextBelow]}>
                 <Text style={styles.pairWord} accessibilityLanguage="zh-CN">{wordLabel}</Text>
                 {word?.pinyin ? <Text style={styles.pairPinyin}>{word.pinyin}</Text> : null}
-                <Text style={styles.pairMeaning} numberOfLines={scale > 1.2 ? undefined : narrow ? 2 : 3}>{firstSense(definition, true)}</Text>
+                <BriefMeaning style={styles.pairMeaning} lines={scale > 1.2 ? undefined : narrow ? 2 : 3}>{firstSense(definition, true)}</BriefMeaning>
               </View>
             </View>
           </>

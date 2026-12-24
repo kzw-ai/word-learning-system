@@ -1,5 +1,6 @@
 import { useState, type ComponentRef, type Ref } from 'react';
 import { Platform, Pressable, StyleSheet, Switch, TextInput, View, type TextInputProps } from 'react-native';
+import Animated, { useAnimatedStyle, withTiming } from 'react-native-reanimated';
 import NoticeLine from './NoticeLine';
 import Text from './Text';
 import { useCarriedTapGuard } from '@/hooks/useTapSettle';
@@ -67,8 +68,18 @@ export function FormField({
   );
 }
 
+/** 安卓的开关自己画，和网页一个样子：系统给的是旧版的小开关，关着的时候白圆钮在浅灰底上几乎看不见 */
+function AndroidSwitch({ value, disabled }: { value: boolean; disabled: boolean }) {
+  const thumb = useAnimatedStyle(() => ({ transform: [{ translateX: withTiming(value ? 20 : 0, { duration: 160 }) }] }));
+  return (
+    <View style={[styles.track, value && styles.trackOn, disabled && styles.trackDisabled]}>
+      <Animated.View style={[styles.thumb, thumb]} />
+    </View>
+  );
+}
+
 /**
- * 开关一行：文字在左、开关在右，浅灰底。整行都能点。开关用系统的（iOS 是玻璃滑块，安卓是 Material 的）。
+ * 开关一行：文字在左、开关在右，浅灰底。整行都能点。iOS 用系统的玻璃滑块，安卓见 AndroidSwitch。
  * panel：和列表画板（ListCard）放在同一页时用一样的圆角和高度；默认的和输入框一样
  */
 export function FormSwitch({
@@ -84,6 +95,21 @@ export function FormSwitch({
   disabled?: boolean;
   panel?: boolean;
 }) {
+  if (Platform.OS === 'android') {
+    return (
+      <Pressable
+        style={[styles.switchRow, panel && styles.switchPanel]}
+        onPress={() => onValueChange(!value)}
+        disabled={disabled}
+        accessibilityRole="switch"
+        accessibilityLabel={label}
+        accessibilityState={{ checked: value, disabled }}
+      >
+        <Text style={styles.switchLabel}>{label}</Text>
+        <AndroidSwitch value={value} disabled={disabled} />
+      </Pressable>
+    );
+  }
   return (
     <Pressable style={[styles.switchRow, panel && styles.switchPanel]} onPress={() => onValueChange(!value)} disabled={disabled} accessible={false}>
       <Text style={styles.switchLabel}>{label}</Text>
@@ -91,9 +117,8 @@ export function FormSwitch({
         value={value}
         onValueChange={onValueChange}
         disabled={disabled}
-        // 安卓的圆钮比轨道大、有一半露在外面：打开时用安卓惯用的主色钮配浅色轨道
-        trackColor={{ true: Platform.OS === 'android' ? ios.tintSoft : ios.tint, false: ios.tertiary }}
-        thumbColor={Platform.OS === 'android' && value ? ios.tint : ios.surface}
+        trackColor={{ true: ios.tint, false: ios.tertiary }}
+        thumbColor={ios.surface}
         ios_backgroundColor={ios.tertiary}
         accessibilityLabel={label}
         // iOS 的 Switch 自带 alignSelf: 'flex-start'，不跟着这一行居中，比文字高 3 个点
@@ -149,15 +174,21 @@ const styles = StyleSheet.create({
   switchRow: {
     flexDirection: 'row',
     alignItems: 'center',
-    gap: 12,
+    // iOS 26 的开关比以前宽：右边少留一点，「Keep me signed in for 7 days」在小屏手机上才放得进一行
+    gap: 8,
     minHeight: 54,
-    paddingHorizontal: 16,
+    paddingLeft: 16,
+    paddingRight: 12,
     paddingVertical: 8,
     borderRadius: radius.chip,
     backgroundColor: ios.bg,
   },
   switchPanel: { minHeight: 56, borderRadius: radius.panel },
   switchLabel: { ...textStyle.body, flex: 1 },
+  track: { width: 52, height: 32, borderRadius: 16, padding: 3, backgroundColor: ios.tertiary },
+  trackOn: { backgroundColor: ios.tint },
+  trackDisabled: { opacity: 0.5 },
+  thumb: { width: 26, height: 26, borderRadius: 13, backgroundColor: ios.surface },
   switchControl: { alignSelf: 'center' },
   link: { alignSelf: 'center', minHeight: 44, justifyContent: 'center', paddingHorizontal: 16 },
   linkText: { ...textStyle.note, color: ios.secondary, textAlign: 'center' },
