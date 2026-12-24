@@ -4,7 +4,9 @@ export const curly = (text: string): string =>
     .replace(/(^|[\s([\u2014/])'/g, '$1‘')
     .replace(/'/g, '’')
     .replace(/(^|[\s([\u2014/])"/g, '$1“')
-    .replace(/"/g, '”');
+    .replace(/"/g, '”')
+    // 词尾（-ly、-est）前面的连字符换成不断行的，不然窄屏上会断成「-」和「ly」
+    .replace(/(^|[\s([\u2014/])-(?=[a-z])/gi, '$1\u2011');
 
 /**
  * 释义的显示。素材里有两种词典记号学习者看不懂：

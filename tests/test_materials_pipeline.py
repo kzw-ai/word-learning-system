@@ -393,3 +393,11 @@ class TestContentFixes:
     def test_unknown_field(self):
         with pytest.raises(ValueError):
             s6f.apply_fixes({'场': {'pinyin': {'old': 'a', 'new': 'b'}}}, self.material())
+
+
+def test_answer_in_definition_stem_is_reported():
+    shown = {'question_type': 'definition', 'stem': 'shopping (the activity, e.g. 网上购物)', 'correct_answer': '购物'}
+    fine = {'question_type': 'definition', 'stem': 'two (spoken short form of 两个)', 'correct_answer': '俩'}
+    phrase = {'question_type': 'collocation', 'stem': '( ) 中心', 'correct_answer': '购物'}
+    notes = s7.answer_in_stem([shown, fine, phrase])
+    assert len(notes) == 1 and '购物' in notes[0]
