@@ -26,6 +26,7 @@ RERECORDED = {
     '/api/audio/77eff7363af1a754.mp3': '/api/audio/3bc1f5d7ca204770.mp3',  # 对，我得努力改变自己。「得」读成了 dé，应为 děi
     '/api/audio/2823b1f7c0f86507.mp3': '/api/audio/24b1067b3da8c43e.mp3',  # 我和妹妹和着泪挨过了……「挨」应为 ái
     '/api/audio/d44464159e664f9f.mp3': '/api/audio/b351d102b251b40c.mp3',  # 我不知道还有谁会有我这种感觉。「谁」统一读 shéi
+    '/api/audio/c2425f623590e20c.mp3': '/api/audio/6e1dd1e1207f8823.mp3',  # 「经济」的「济」单字读成了 jǐ，应为 jì
 }
 
 
