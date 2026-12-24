@@ -2,6 +2,7 @@
 import { router, useFocusEffect } from 'expo-router';
 import { useCallback, useEffect, useRef, useState, type ComponentRef } from 'react';
 import { KeyboardAvoidingView, StyleSheet, View, type TextInput } from 'react-native';
+import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import Text from '@/components/Text';
 import { FormField, FormLink } from '@/components/Form';
 import Icon from '@/components/Icon';
@@ -36,6 +37,7 @@ const fieldOf = (message: string): Field | null =>
 export default function Register() {
   const { setUserId } = useLearningContext();
   const { short } = useScreenClass();
+  const insets = useSafeAreaInsets();
   const signIn = useSignIn();
   const [username, setUsername] = useState('');
   const [email, setEmail] = useState('');
@@ -283,8 +285,8 @@ export default function Register() {
   };
 
   return (
-    // 键盘出来时整页让出它的高度，按钮停在键盘上面
-    <KeyboardAvoidingView style={styles.page} behavior="padding">
+    // 键盘出来时整页让出它的高度，按钮停在键盘上面。底栏让开屏幕底部横条的那一截藏到键盘后面，不然按钮离键盘空一大块
+    <KeyboardAvoidingView style={styles.page} behavior="padding" keyboardVerticalOffset={-insets.bottom}>
       <Screen
         nav={<NavBar left={<NavIconButton kind="back" label="Back to settings" disabled={loading} onPress={() => leaveTo('/settings')} />} />}
         // 四格填下来，矮屏上跟在表单后面的按钮要滚很远才看到：固定在屏幕底部，出错的话也写在它上面
@@ -357,7 +359,7 @@ export default function Register() {
             onSubmitEditing={handleSubmit}
           />
           {/* 现在没有找回密码：填的时候就说，不等忘了才知道 */}
-          <Text style={[styles.note, short && styles.noteShort]} {...tidyText}>{'Keep your password safe. It\u00a0can’t\u00a0be\u00a0reset\u00a0yet.'}</Text>
+          <Text style={[styles.note, short && styles.noteShort]} {...tidyText}>{'Keep\u00a0your\u00a0password\u00a0safe. It\u00a0can’t\u00a0be\u00a0reset\u00a0yet.'}</Text>
         </View>
 
         <View>

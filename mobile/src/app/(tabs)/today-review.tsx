@@ -1,7 +1,7 @@
 // 源文件：pages/today-review.tsx（网页版）。RN 版：跳转用 router.replace。
 import { router, useLocalSearchParams } from 'expo-router';
 import { useEffect, useRef, useState } from 'react';
-import { StyleSheet, View } from 'react-native';
+import { Platform, StyleSheet, View } from 'react-native';
 import Calendar, { weeksTo } from '@/components/Calendar';
 import Icon from '@/components/Icon';
 import ListRow, { ListCard } from '@/components/ListRow';
@@ -334,6 +334,8 @@ function TodayReview() {
   const dueNote = reviews.length < 2 ? null : reviews.length === 2 ? 'Hardest one first.' : 'Hardest ones first.';
   // 三位数放不下这么大的字
   const count = reviews.length > 99 ? 52 : narrow ? 60 : short ? 68 : 84;
+  // 数字只占行高的七成，多出来的用负边距收掉；它在行里偏上还是偏下，两个平台不一样，补到和右边的字居中对齐
+  const raise = Platform.OS === 'android' ? -0.135 : 0.015;
   // 两句话各占一行，放不下时从句号后面换行
   const comesBack = 'Words you learn come back here.';
 
@@ -355,8 +357,7 @@ function TodayReview() {
             accessible
             accessibilityLabel={[`${reviews.length} ${dueText}.`, dueNote].filter(Boolean).join(' ')}
           >
-            {/* 行高比数字高、数字又偏上：多出来的用负边距收掉，数字才和右边的字居中对齐 */}
-            <Text style={[styles.count, { fontSize: count, lineHeight: count, marginTop: count * 0.015, marginBottom: -count * 0.215 }]} maxFontSizeMultiplier={1.15}>{reviews.length}</Text>
+            <Text style={[styles.count, { fontSize: count, lineHeight: count, marginTop: count * raise, marginBottom: -count * (0.2 + raise) }]} maxFontSizeMultiplier={1.15}>{reviews.length}</Text>
             <View style={styles.dueText}>
               <Text style={styles.dueTitle} maxFontSizeMultiplier={MAX_SCALE.button}>{dueText}</Text>
               {dueNote && <Text style={styles.dueNote}>{dueNote}</Text>}
