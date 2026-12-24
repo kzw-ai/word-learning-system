@@ -16,6 +16,7 @@ import step6_check_tasks as s6  # noqa: E402  # pyrefly: ignore
 import step7_build as s7  # noqa: E402  # pyrefly: ignore
 import step6b_fill_from_example as s6b  # noqa: E402  # pyrefly: ignore
 import step6d_pair_recheck as s6d  # noqa: E402  # pyrefly: ignore
+import step6e_similar_options as s6e  # noqa: E402  # pyrefly: ignore
 
 SPEAKERS = {'王静', '朋友', '售货员'}
 
@@ -283,3 +284,38 @@ class TestPairRecheck:
             s6d.apply_fixes({'pairs': [{**base, 'old': {'word2_level': 4}, 'new': {'word2_level': 3}}]}, words, pairs)
         with pytest.raises(ValueError):
             s6d.apply_fixes({'pairs': [{**base, 'old': {'reason': 'old'}, 'new': {'tips': 'x'}}]}, words, pairs)
+
+
+class TestSimilarOptions:
+    """第 6e 步：选择题换上同类的干扰项，例句拼音统一写法"""
+    PICKS = {'理解': [
+        {'stem': 'to understand', 'new_stem': 'to understand (why or how)', 'correct_answer': '理解',
+         'old': ['苹果', '理解', '了解', '九'], 'options': ['相信', '理解', '了解', '记得']},
+        {'stem': '难 ( )', 'correct_answer': '理解', 'old': ['理解', '船', '呢', '九'], 'options': ['理解', '回答', '选择', '忘记']}]}
+
+    def material(self):
+        return [{'hanzi': '理解', 'pinyin': 'lǐjiě', 'examples': [{'sentence': '不难理解。', 'pinyin': '不/bù 难/nán 理解/lǐjiě 。'},
+                                                                 {'sentence': '一样难理解。', 'pinyin': '一样/yīyàng 难/nán 理解/lǐjiě 。'}],
+                 'exercises': [{'question_type': 'definition', 'stem': 'to understand', 'options': ['苹果', '理解', '了解', '九'], 'correct_answer': '理解'},
+                               {'question_type': 'collocation', 'stem': '难 ( )', 'options': ['理解', '船', '呢', '九'], 'correct_answer': '理解'}]}]
+
+    def test_swaps_options_and_stem_once(self):
+        words = self.material()
+        assert s6e.apply_options(self.PICKS, words) == (2, [])
+        assert [(q['stem'], q['options']) for q in words[0]['exercises']] == [
+            ('to understand (why or how)', ['相信', '理解', '了解', '记得']), ('难 ( )', ['理解', '回答', '选择', '忘记'])]
+        assert s6e.apply_options(self.PICKS, words) == (0, [])
+
+    def test_regenerated_questions_are_reported_not_overwritten(self):
+        words = self.material()
+        words[0]['exercises'][1]['options'] = ['理解', '山', '水', '火']
+        changed, notes = s6e.apply_options(self.PICKS, words)
+        assert changed == 1 and len(notes) == 1 and '难 ( )' in notes[0]
+        assert words[0]['exercises'][1]['options'] == ['理解', '山', '水', '火']
+        assert len(s6e.apply_options(self.PICKS, [])[1]) == 2
+
+    def test_pinyin_of_entries_and_examples(self):
+        words = self.material() + [{'hanzi': '不过', 'pinyin': 'bùguò', 'examples': []}]
+        assert s6e.tidy_pinyin(words) == 2
+        assert words[0]['examples'][1]['pinyin'] == '一样/yíyàng 难/nán 理解/lǐjiě 。' and words[1]['pinyin'] == 'búguò'
+        assert s6e.tidy_pinyin(words) == 0

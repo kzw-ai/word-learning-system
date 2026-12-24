@@ -129,11 +129,11 @@ class TestCleanMaterials:
         assert conn.execute('SELECT pinyin FROM word WHERE id = 11').fetchone()[0] == 'dāngshí'
         assert [r[0] for r in conn.execute('SELECT pinyin FROM character WHERE id IN (21, 23) ORDER BY id')] == ['dāng', 'tōng']
         line = dict(conn.execute('SELECT id, pinyin FROM example WHERE id >= 31'))
-        assert '王/wáng' in line[31] and '脏/zāng' in line[31] and 'wàng' not in line[31]
+        assert '王/Wáng' in line[31] and '脏/zāng' in line[31] and 'Wàng' not in line[31]
         assert line[32].endswith('成/chéng 了/le 。'), '缺的句尾补上'
-        assert line[34].startswith('对/duì  ， 我/wǒ 得/děi 努力/nǔlì')
+        assert line[34].startswith('对/duì ， 我/wǒ 得/děi 努力/nǔlì')
         assert line[35].count('地方/dìfang') == 2 and 'dìfāng' not in line[35]
-        assert line[33].endswith('出现/chūxiàn 了/le 。') and 'shìqíng' in line[33], '本来完整的一行不动'
+        assert line[33].endswith('出现/chūxiàn 了/le 。') and 'shìqing' in line[33], '本来完整的一行不动'
         conn.close()
         assert clean_materials.clean_database(db) == 0
 

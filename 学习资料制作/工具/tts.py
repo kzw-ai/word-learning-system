@@ -100,10 +100,11 @@ def marked(tokens):
     out = []
     for text, py in tokens:
         syllables = split_syllables(text, py) if py else None
-        if not syllables:
+        defaults = lazy_pinyin(text, style=Style.TONE)  # 按词给的默认读法（pypinyin 的词典考虑了词内上下文）
+        # 数字（「47/47」）不是一个字一个音节，整个照原文读：逐个配对会只剩第一位，47 分钟录成了 4 分钟
+        if not syllables or not len(text) == len(syllables) == len(defaults):
             out.append(html.escape(text))
             continue
-        defaults = lazy_pinyin(text, style=Style.TONE)  # 按词给的默认读法（pypinyin 的词典考虑了词内上下文）
         for ch, mine, default in zip(text, syllables, defaults):
             if needs_mark(ch, mine, default):
                 out.append(f'<phoneme alphabet="sapi" ph="{to_sapi(mine)}">{html.escape(ch)}</phoneme>')
@@ -133,7 +134,7 @@ def synthesize(doc, path):
     req = urllib.request.Request(
         f'https://{region}.tts.speech.microsoft.com/cognitiveservices/v1', data=doc.encode('utf-8'), method='POST',
         headers={'Ocp-Apim-Subscription-Key': key, 'Content-Type': 'application/ssml+xml',
-                 'X-Microsoft-OutputFormat': FORMAT, 'User-Agent': 'learnchinese-materials'})
+                 'X-Microsoft-OutputFormat': FORMAT, 'User-Agent': 'tts-client'})
     try:
         with urllib.request.urlopen(req, timeout=60) as r:
             data = r.read()

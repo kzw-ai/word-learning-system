@@ -1,8 +1,7 @@
 #!/usr/bin/env python3
 """把论文 6 套答案课件里的人工命题解析入库。
 
-这些题是作者按教学设计手工出的——干扰项经过挑选（形近、义近、同音），
-填词题挖的是词中一个字。系统此前完全没用它们，练习题改由程序随机抽词拼凑，
+这些题是作者按教学设计手工出的，填词题挖的是词中一个字。系统此前完全没用它们，练习题改由程序随机抽词拼凑，
 干扰项与被考词毫无关系，测量效度远低于原始命题。
 
 数据源是 data/learning_materials/the answer*.json（课件已解析成 JSON，
@@ -49,12 +48,9 @@ RE_SENTENCE_END = re.compile(r'(?<=[。？！?!])')
 
 BLANK = ' ( ) '
 
-# 作者审核后改的干扰项：课件原文（the answer*.json）不动，导入时替换。
-# 键是 (课件, 幻灯片序号, 题干)，值是 {原选项: 新选项}
-OPTION_FIXES = {
-    # 2026-11-05：搭配题显示英文意思 living together 以后，「一起过」也是这个意思，有两个答案
-    ('the answer of the third time of learning', 11, '一起 ( )'): {'过': '桌子'},
-}
+# 选择题重挑的干扰项（2026-12-24）：课件里的多是随机抽的词（「正式」配 船、觉得、种），不认识答案也能排除，
+# 换成和答案同类、意思不同的。课件原文（the answer*.json）不动，导入时整组换上
+OPTIONS_PATH = os.path.join(os.path.dirname(DATA_DIR), 'answer_deck_options.json')
 
 
 # 作者 2026-12-24 看过对照表后改的题干、答案，同样只在导入时替换。
@@ -64,6 +60,8 @@ ITEM_FIXES = {
     ('the answer of the first time of learning', 6, '他们约 ( ) 过我，我没去。'): {'stem': '他们约 ( ) 过几次。'},
     # 学的是「变化」，课件把答案写成「好」，填「化」反而判错
     ('the answer of the second time of learning', 9, '小明：看来只有爱，才能让人有变 ( ) 。'): {'correct_answer': '化'},
+    # 选项里有「重要」，只写 key 两个都说得通
+    ('the answer of the fourth time of learning', 9, 'key'): {'stem': 'key; the most important part'},
 }
 
 
@@ -259,8 +257,15 @@ def parse_slide(text, deck, slide_index):
     return items, problems, target_word
 
 
+def load_options():
+    """{(课件, 幻灯片序号, 题型, 课件里的题干): {correct_answer, options}}"""
+    with io.open(OPTIONS_PATH, encoding='utf-8') as f:
+        return {(r['deck'], r['slide'], r['question_type'], r['stem']): r for r in json.load(f)['items']}
+
+
 def parse_all():
     all_slides, problems = [], []
+    options = load_options()
     for path in sorted(glob.glob(os.path.join(DATA_DIR, 'the answer*.json'))):
         deck = os.path.basename(path).replace('.json', '')
         data = json.load(io.open(path, encoding='utf-8'))
@@ -275,9 +280,9 @@ def parse_all():
                 problems.append(f'{deck} slide{idx}: 无法确定目标词，整组跳过')
                 continue
             for item in items:
-                fix = OPTION_FIXES.get((deck, idx, item['stem']))
-                if fix:
-                    item['options'] = [fix.get(o, o) for o in item['options']]
+                pick = options.get((deck, idx, item['question_type'], item['stem']))
+                if pick and pick['correct_answer'] == item['correct_answer']:
+                    item['options'] = list(pick['options'])
                 item.update(ITEM_FIXES.get((deck, idx, item['stem']), {}))
             all_slides.append({'deck': deck, 'slide': idx, 'word': target, 'items': items})
     return all_slides, problems

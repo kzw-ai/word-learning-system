@@ -5743,6 +5743,31 @@ class TestAudio:
         assert sorted(q['options']) == sorted(before['options'])
         assert q['optionAudio'] == {voiced: self._url(7)}
 
+    def test_words_without_authored_questions_get_similar_options(self, app, client):
+        """「以为、因为、所以」没有现成练习题：选项用挑好的同类词，不随机抽"""
+        import app_phase as mod
+        with app.app_context():
+            word = mod.Word(pinyin='yǐwéi', definition='think (mistakenly); assume')
+            mod.db.session.add(word)
+            mod.db.session.flush()
+            mod.db.session.add_all([mod.Character(character=c, pinyin=p, definition='x', audio='', word_id=word.id) for c, p in (('以', 'yǐ'), ('为', 'wéi'))])
+            mod.db.session.add(mod.Collocation(collocation='一直（三级） 以为', translation='had always (wrongly) thought', audio='', word_id=word.id))
+            mod.db.session.commit()
+            wid = word.id
+        try:
+            questions = client.get(f'/api/learning/word/{wid}/exercises?limit=10').get_json()['data']['questions']
+            assert [q['type'] for q in questions] == ['definition', 'collocation']
+            assert all(sorted(q['options']) == sorted(['以为', '知道', '记得', '担心']) for q in questions)
+            assert len(client.get(f'/api/learning/word/{wid}/exercises?options=3').get_json()['data']['questions'][0]['options']) == 3
+        finally:
+            with app.app_context():
+                mod.Collocation.query.filter_by(word_id=wid).delete()
+                mod.Character.query.filter_by(word_id=wid).delete()
+                mod.Word.query.filter_by(id=wid).delete()
+                mod.db.session.commit()
+        for answer, others in mod.FIXED_DISTRACTORS.items():
+            assert len(set(others)) == 3 and answer not in others
+
     def test_options_are_shuffled_without_notes(self, monkeypatch):
         """选项去掉「（动词）」这类命题备注，发音跟着换名字；去掉以后重名的、本身就是答案的照原样；顺序每次打乱"""
         import app_phase as mod

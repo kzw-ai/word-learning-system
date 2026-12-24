@@ -4,7 +4,7 @@
 import_learning_materials.py 只插入不更新，修好它的解析器并不能改正已经入库的
 数据，所以由这个脚本按同样的规则修一遍。后端每次启动时也会调用 clean_database。
 
-修复的九类问题：
+修复的十类问题：
 1. 种子脚本 setup_confusable_data.py（已删除）早期写入的词拼音没有声调（yinwei、suoyi……），
    辨析页直接显示成这样。这些是项目自己的种子数据，没有课件可推，按对照表改正。
 2. 课件里单字的拼音和词性释义挤在一行（'hòu NOUN climate'），整行被当成了释义：
@@ -31,8 +31,10 @@ import_learning_materials.py 只插入不更新，修好它的解析器并不能
    课件里本来就没写译文的两条补上。和第 7 条一样，只改论文词库的词，而且只在仍是旧值时改。
 9. 论文课件素材的例句译文、搭配译文、字释义和一条例句（2026-12-24，作者看过对照表同意）：9 条例句的译文
    只剩句尾（'le  。'：课件里拼音行的末尾被当成了译文，和第 7 条缺句尾的是同一批例句），9 条译错或漏译，
-   14 条搭配的英文不通或漏译，6 个字的释义读不懂或不对；「他们约会过我，我没去。」是病句（约会不能带宾语），
+   14 条搭配的英文不通或漏译，7 个字的释义读不懂、不对或多了空格；「他们约会过我，我没去。」是病句（约会不能带宾语），
    换成「他们约会过几次。」，旧录音的地址清空，由音频清单填上新录的。同样只在仍是旧值时改。
+10. 例句拼音的写法不统一（2026-12-24）：「一」「不」有的写变调有的写原调、同一个词有的写轻声有的不写、
+   「北京」有的大写有的小写，23 条整句没有标点。按 pinyin_style.py 的规则改成同一种写法，四级、三级批次的素材在流水线里用的是同一份规则。
 
 归属批次的词（hsk4_batch_owner，三级、四级流水线的素材）以上各条一律不动：它们由流水线校对，
 后端每次启动都按批次素材同步，字、搭配、例句和素材不一致就整组删掉重插。这里改了，同一次启动
@@ -61,9 +63,10 @@ from import_learning_materials import (  # noqa: E402
     split_word_pinyin,
     strip_tones,
 )
+from pinyin_style import fill_punctuation, tidy_line  # noqa: E402
 
 # 7. 论文课件素材的拼音勘误：(词, 错误拼音) → 正确拼音；(词, 字, 错误拼音) → 正确拼音
-WORD_PINYIN_FIXES = {('当时', 'dàngshí'): 'dāngshí', ('地方', 'dìfāng'): 'dìfang'}
+WORD_PINYIN_FIXES = {('当时', 'dàngshí'): 'dāngshí', ('地方', 'dìfāng'): 'dìfang', ('暖和', 'nuǎn huo'): 'nuǎnhuo'}
 CHAR_PINYIN_FIXES = {('当时', '当', 'dàng'): 'dāng', ('通过', '通', 'tòng'): 'tōng', ('地方', '方', 'fāng'): 'fang'}
 # 例句里个别词的读音：例句 → [(错误的「词/拼音」, 正确的)]
 EXAMPLE_TOKEN_FIXES = {
@@ -74,6 +77,8 @@ EXAMPLE_TOKEN_FIXES = {
     '对，我得努力改变自己。': [('得/de', '得/děi')],
     '一路上经过了很多地方，每个地方都不一样。': [('地方/dìfāng', '地方/dìfang')],
     '记者：我知道那是个风景优美的地方。': [('地方/dìfāng', '地方/dìfang')],
+    '我和妹妹和着泪挨过了断断续续的两个学期。': [('挨/āi', '挨/ái')],
+    '但是，从另外一个方面看，如果没钱，也很难过得幸福。': [('难过/nánguò', '难/nán 过/guò')],  # 很难｜过得幸福，不是「难过」
 }
 # 拼音行缺了句尾的例句：拼音行里的字还和例句对不上时，整行换成补全的
 EXAMPLE_PINYIN_LINES = {
@@ -115,6 +120,7 @@ CHAR_DEFINITION_FIXES = {
     ('景色', '景', 'n. view; scenary ; scene'): 'n. view; scenery; scene',
     ('景色', '色', 'n. scene; scenary'): 'n. scene; scenery',
     # 以下属第 9 类
+    ('难受', '受', 'v. stand ; endure; bear'): 'v. to stand; to endure; to bear',
     ('发生', '发', 'come or bring into existence; generate'): 'to send out; to happen; to develop',
     ('发生', '生', 'bear; generate'): 'to be born; to grow; to arise',
     ('所有', '所', 'aux.'): 'part. (before a verb) that which; all that',
@@ -218,20 +224,21 @@ def _pinyin_line_hanzi(line: str | None) -> str:
 
 
 def fixed_example_pinyin(sentence: str, pinyin: str | None) -> str:
-    """第 7 类勘误后的例句拼音行；没有要改的就原样返回"""
+    """第 7、10 类勘误后的例句拼音行；没有要改的就原样返回"""
     line = pinyin or ''
     full = EXAMPLE_PINYIN_LINES.get(sentence)
     if full and _pinyin_line_hanzi(line) != ''.join(_HANZI.findall(sentence)):
         line = full
     for bad, good in EXAMPLE_TOKEN_FIXES.get(sentence, []):
         line = re.sub(f'(?<!\\S){re.escape(bad)}(?!\\S)', good, line)
-    return line
+    return tidy_line(fill_punctuation(sentence, line))
 
 
 def fixed_example(sentence: str, pinyin: str | None, translation: str | None) -> tuple[str, str, str]:
-    """第 7、9 类勘误后的 (例句, 拼音行, 译文)；没有要改的就原样返回"""
+    """第 7、9、10 类勘误后的 (例句, 拼音行, 译文)；没有要改的就原样返回"""
     if sentence in EXAMPLE_REPLACEMENTS:
-        return EXAMPLE_REPLACEMENTS[sentence]
+        new, line, english = EXAMPLE_REPLACEMENTS[sentence]
+        return new, tidy_line(line), english
     old, new = EXAMPLE_TRANSLATION_FIXES.get(sentence, ('', ''))
     return sentence, fixed_example_pinyin(sentence, pinyin), new if old and translation == old else (translation or '')
 
@@ -339,7 +346,7 @@ def plan_fixes(conn: sqlite3.Connection) -> list[tuple[str, str, tuple]]:
                 ).fetchone()[0]
                 if has_material:
                     continue
-                # 补入时就套用第 7 到 9 类勘误：同一轮里那几类看不到这些新行，否则要到下次启动才改
+                # 补入时就套用第 7 到 10 类勘误：同一轮里那几类看不到这些新行，否则要到下次启动才改
                 for col in source['collocations']:
                     fixes.append((f'词 {wid}（{hanzi}）补搭配 {col["collocation"]!r}',
                                   'INSERT INTO collocation (collocation, translation, audio, word_id) VALUES (?, ?, ?, ?)',
@@ -371,7 +378,7 @@ def plan_fixes(conn: sqlite3.Connection) -> list[tuple[str, str, tuple]]:
                               'DELETE FROM adaptive_recommendation WHERE target_word_id = ?', (wid,)))
         fixes.append((f'删除孤立词 {wid}（{pinyin}）', 'DELETE FROM word WHERE id = ?', (wid,)))
 
-    # 7、9. 论文课件素材的拼音和例句勘误，只改论文词库的词。字按 id 顺序拼成词（与页面显示一致）
+    # 7、9、10. 论文课件素材的拼音和例句勘误，只改论文词库的词。字按 id 顺序拼成词（与页面显示一致）
     word_chars: dict[int, list[tuple[int, str, str]]] = {}
     for cid, wid, char, pinyin in conn.execute('SELECT id, word_id, character, pinyin FROM character ORDER BY word_id, id'):
         if wid not in batch_words:
