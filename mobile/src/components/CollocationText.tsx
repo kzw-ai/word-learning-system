@@ -18,18 +18,20 @@ export function cleanCollocation(text: string) {
 const Target = ({ children }: { children: string }) => <Text style={styles.target}>{glue(children)}</Text>;
 
 /** 一段中文，里面的目标词标出来；没有目标词就只显示原文。segmentedPinyin：例句的拼音素材，折行时不拆开词（见 zhText） */
-export function TextWithTarget({ text, target, segmentedPinyin, style }: {
+export function TextWithTarget({ text, target, segmentedPinyin, style, maxScale }: {
   text: string;
   target?: string | null;
   segmentedPinyin?: string | null;
   style?: StyleProp<TextStyle>;
+  /** 系统字号调大时最多放大几倍；不传不限 */
+  maxScale?: number;
 }) {
   const shown = keepWords(text, segmentedPinyin);
   // 分词把目标词拆在别的词里、或没给分词时，按原文的字找；粘过的词里字与字之间有零宽字符
   const mark = !target ? null : shown.includes(glue(target)) ? glue(target) : target;
   const chunks = mark && shown.includes(mark) ? shown.split(mark) : [shown];
   return (
-    <Text style={style} accessibilityLanguage="zh-CN" accessibilityLabel={text}>
+    <Text style={style} maxFontSizeMultiplier={maxScale} accessibilityLanguage="zh-CN" accessibilityLabel={text}>
       {chunks.map((chunk, i) => (
         <Fragment key={i}>
           {i > 0 && target && <Target>{target}</Target>}
@@ -41,9 +43,9 @@ export function TextWithTarget({ text, target, segmentedPinyin, style }: {
 }
 
 /** 渲染一条搭配。少数搭配的原文里不含目标词，补在末尾 */
-export default function CollocationText({ text, target, style }: { text: string; target: string; style?: StyleProp<TextStyle> }) {
+export default function CollocationText({ text, target, style, maxScale }: { text: string; target: string; style?: StyleProp<TextStyle>; maxScale?: number }) {
   const clean = cleanCollocation(text);
-  return <TextWithTarget text={target && !clean.includes(target) ? clean + target : clean} target={target} style={style} />;
+  return <TextWithTarget text={target && !clean.includes(target) ? clean + target : clean} target={target} style={style} maxScale={maxScale} />;
 }
 
 const styles = StyleSheet.create({

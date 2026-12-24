@@ -259,6 +259,8 @@ export class TimeTracker {
       attemptCount: exerciseData.attemptCount ?? 1,
       isFirstAttempt: (exerciseData.attemptCount ?? 1) === 1,
       attemptId: exerciseData.attemptId,
+      // 答题那一刻当地和 UTC 差几分钟（补传时也用当时的）：服务器把下次复习排到学习者当地那一天的清早
+      tzOffset: exerciseData.endTime.getTimezoneOffset(),
     };
   }
 

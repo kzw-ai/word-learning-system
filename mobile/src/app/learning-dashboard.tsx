@@ -35,19 +35,16 @@ const MODULE_ROUTES: Record<string, string> = {
   new_learning: '/word-learning',
 };
 
-/** 这个词从哪一步开始、大约多久（同网页） */
-const planLine = (module: string | null, minutes: number) => {
-  const time = `About\u00a0${minutes}\u00a0min`;
-  const start: Record<string, string> = {
-    entrance: ', starting with a\u00a0self\u2011check',
-    character: ', starting with characters',
-    word: ', starting with the\u00a0word\u00a0itself',
-    collocation: ', starting with phrases',
-    sentence: ', starting with sentences',
-    exercise: ' for\u00a0this\u00a0word',
-  };
-  return `${time}${start[module ?? ''] ?? ''}`;
+/** 这个词从哪一步开始（同网页）。不写要几分钟：后端的时长是固定的估计，和学习者实际用的对不上 */
+const PLAN: Record<string, string> = {
+  entrance: 'Starts with a\u00a0self\u2011check',
+  character: 'Starts with characters',
+  word: 'Starts with the\u00a0word\u00a0itself',
+  collocation: 'Starts with phrases',
+  sentence: 'Starts with sentences',
+  exercise: 'Straight to practice',
 };
+const planLine = (module: string | null) => PLAN[module ?? ''] ?? '';
 
 const TYPE_LABELS: Record<string, string> = {
   urgent_review: 'Review this first',
@@ -357,10 +354,7 @@ export default function LearningDashboard() {
                       {!partway && recommendation.reason ? <Text style={styles.reason} {...tidyText}>{recommendation.reason}</Text> : null}
                       {/* 新词先做 VKS 自评，从哪一步学由自评决定 */}
                       <Text style={styles.reason} {...tidyText}>
-                        {partway ? 'Pick up where you left off' : planLine(
-                          recommendation.type === 'new_learning' ? 'entrance' : recommendation.recommended_module,
-                          Math.max(1, Math.floor(recommendation.estimated_time / 60))
-                        )}
+                        {partway ? 'Pick up where you left off' : planLine(recommendation.type === 'new_learning' ? 'entrance' : recommendation.recommended_module)}
                       </Text>
                     </>
                   ) : (

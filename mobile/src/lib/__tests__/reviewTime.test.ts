@@ -12,11 +12,11 @@ describe('复习时间', () => {
     jest.useRealTimers();
   });
 
-  it('按学习者当地的今天、明天写', () => {
+  it('按学习者当地的今天、明天写，今天以后的不写几点', () => {
     expect(formatReviewTime(at(22, 14))).toBe('now');
     expect(formatReviewTime(at(22, 20))).toMatch(/^today at\s8:00/);
-    expect(formatReviewTime(at(23, 16))).toMatch(/^tomorrow at\s4:00/);
-    expect(formatReviewTime(at(24, 16))).toMatch(/^on Dec 24 at\s4:00/);
+    expect(formatReviewTime(at(23, 16))).toBe('tomorrow');
+    expect(formatReviewTime(at(24, 16))).toBe('on Dec 24');
   });
 
   it('时刻和 PM 之间用不换行空格，写错的时间不显示 Invalid Date', () => {
@@ -27,7 +27,7 @@ describe('复习时间', () => {
   it('今天复习过的词今天不再出现：现在、今天晚些时候的都写明天', () => {
     expect(formatHiddenReviewTime(at(22, 14))).toBe('tomorrow');
     expect(formatHiddenReviewTime(at(22, 23, 59))).toBe('tomorrow');
-    expect(formatHiddenReviewTime(at(23, 0, 0))).toMatch(/^tomorrow at\s12:00/);
+    expect(formatHiddenReviewTime(at(23, 0, 0))).toBe('tomorrow');
   });
 
   it('今天晚些时候才到期的说几点；到了的、别的日子的、没有的不说', () => {

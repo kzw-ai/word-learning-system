@@ -1,17 +1,20 @@
 import { useEffect } from 'react';
-import { StyleSheet, Text, useWindowDimensions, View } from 'react-native';
+import { StyleSheet, Text, View } from 'react-native';
 import LearningScreen from '@/components/LearningScreen';
 import AudioPlayer from '@/components/AudioPlayer';
 import { TextWithTarget } from '@/components/CollocationText';
+import FocusCard, { useFocusSizes, WordReminder } from '@/components/FocusCard';
 import { useWordData } from '@/hooks/useWordData';
 import { useLearningContext } from '@/context/LearningContext';
 import { useLearningSession, useStudyingMark } from '@/context/LearningSessionContext';
 import { hasNoPhrases, isSingleCharacter, useLearningNavigation } from '@/hooks/useLearningNavigation';
 import { useComprehensiveTracking } from '@/hooks/useTimeTracking';
 import { FEW, ios, pinyinColor, spacing, textStyle, tidyText } from '@/theme';
+import { autoPlayOn } from '@/lib/autoPlay';
 import { curly } from '@/lib/definition';
 import { isRealWordForm } from '@/lib/wordForm';
 import { pinyinLine } from '@/lib/pinyinLine';
+import type { WordExample } from '@/lib/types';
 
 export default function SentenceLearning() {
   const { userId } = useLearningContext();
@@ -22,7 +25,7 @@ export default function SentenceLearning() {
   useStudyingMark(word && word.id === session.wordId ? word.id : null);
   // 没有搭配的词跳过搭配页（同网页）
   const noPhrases = hasNoPhrases(word);
-  const compact = useWindowDimensions().height < 700;
+  const sizes = useFocusSizes();
   const big = (word?.examples.length ?? 0) <= FEW;
   const { previous, next, goTo } = useLearningNavigation('sentence', { skipCharacter: singleChar, skipCollocation: noPhrases });
 
@@ -60,6 +63,17 @@ export default function SentenceLearning() {
     goTo(target.key);
   };
 
+  const audio = (e: WordExample, i: number) => (
+    <AudioPlayer
+      text={e.sentence}
+      audioUrl={e.audio || undefined}
+      language="zh-CN"
+      variant={big ? 'circle' : 'plain'}
+      label={`Play sentence ${i + 1}`}
+      autoPlay={i === 0 && autoPlayOn()}
+    />
+  );
+
   return (
     <LearningScreen
       title="Sentences"
@@ -82,38 +96,43 @@ export default function SentenceLearning() {
       }}
     >
       {word?.examples.length === 0 && <Text style={styles.muted}>No example sentences for this word.</Text>}
-      {word && word.examples.length > 0 && (
-        <View style={styles.group}>
+      {word && word.examples.length > 0 && (big ? (
+        // 只有一两条时每条一张大卡，大字居中（同网页）；进来先读第一句
+        <>
           {word.examples.map((e, i) => {
-            const audio = (
-              <AudioPlayer
-                text={e.sentence}
-                audioUrl={e.audio || undefined}
-                language="zh-CN"
-                variant={big ? 'circle' : 'plain'}
-                label={`Play sentence ${i + 1}`}
-              />
-            );
+            const only = word.examples.length === 1;
+            const size = sizes.sentence(e.sentence, only);
             return (
-              <View key={i} style={[styles.row, big && (compact ? styles.rowBigCompact : styles.rowBig), i > 0 && styles.rowDivider]}>
-                <View style={[styles.rowText, big && styles.rowTextBig]}>
-                  <TextWithTarget
-                    text={e.sentence}
-                    target={word.hanzi || session.word}
-                    segmentedPinyin={e.pinyin}
-                    style={[styles.sentence, big && (compact ? styles.sentenceBigCompact : styles.sentenceBig)]}
-                  />
-                  {/* 素材里的拼音是「对/duì 我/wǒ」，汉字上一行已经有了，只留拼音；词之间的空格保留分词（同网页版 WordBlocks） */}
-                  {e.pinyin ? <Text style={[styles.pinyin, big && styles.lineBig]} {...tidyText}>{pinyinLine(e.pinyin)}</Text> : null}
-                  {e.translation ? <Text style={[styles.translation, big && styles.lineBig]} {...tidyText}>{curly(e.translation)}</Text> : null}
-                  {big && <View style={styles.audioBelow}>{audio}</View>}
-                </View>
-                {!big && audio}
-              </View>
+              <FocusCard key={i} only={only}>
+                <TextWithTarget
+                  text={e.sentence}
+                  target={word.hanzi || session.word}
+                  segmentedPinyin={e.pinyin}
+                  style={[styles.sentence, styles.centered, { fontSize: size, lineHeight: Math.round(size * 1.42) }]}
+                />
+                {/* 素材里的拼音是「对/duì 我/wǒ」，汉字上一行已经有了，只留拼音；词之间的空格保留分词（同网页版 WordBlocks） */}
+                {e.pinyin ? <Text style={[styles.pinyin, styles.lineBig, styles.pinyinBig]} {...tidyText}>{pinyinLine(e.pinyin)}</Text> : null}
+                {e.translation ? <Text style={[styles.translation, styles.lineBig]} {...tidyText}>{curly(e.translation)}</Text> : null}
+                <View style={styles.audioBelow}>{audio(e, i)}</View>
+              </FocusCard>
             );
           })}
+          {word.examples.length === 1 && <WordReminder word={word} />}
+        </>
+      ) : (
+        <View style={styles.group}>
+          {word.examples.map((e, i) => (
+            <View key={i} style={[styles.row, i > 0 && styles.rowDivider]}>
+              <View style={styles.rowText}>
+                <TextWithTarget text={e.sentence} target={word.hanzi || session.word} segmentedPinyin={e.pinyin} style={styles.sentence} />
+                {e.pinyin ? <Text style={styles.pinyin} {...tidyText}>{pinyinLine(e.pinyin)}</Text> : null}
+                {e.translation ? <Text style={styles.translation} {...tidyText}>{curly(e.translation)}</Text> : null}
+              </View>
+              {audio(e, i)}
+            </View>
+          ))}
         </View>
-      )}
+      ))}
     </LearningScreen>
   );
 }
@@ -124,15 +143,12 @@ const styles = StyleSheet.create({
   // 发音按钮和句子第一行对齐（句子可能折几行）
   row: { flexDirection: 'row', alignItems: 'flex-start', gap: spacing.md, paddingVertical: spacing.lg, paddingRight: spacing.md },
   rowDivider: { borderTopWidth: StyleSheet.hairlineWidth, borderTopColor: ios.separator },
-  rowBig: { paddingVertical: spacing['2xl'] },
-  rowBigCompact: { paddingVertical: spacing.xl },
   rowText: { flex: 1, gap: 6 },
-  rowTextBig: { gap: 10 },
-  audioBelow: { alignSelf: 'flex-start', marginTop: spacing.sm },
+  audioBelow: { marginTop: spacing.sm },
   sentence: { fontSize: 19, color: ios.label, lineHeight: 30 },
-  sentenceBig: { fontSize: 26, lineHeight: 38 },
-  sentenceBigCompact: { fontSize: 22, lineHeight: 32 },
+  centered: { textAlign: 'center' },
   pinyin: { ...textStyle.subheadline, color: pinyinColor },
-  lineBig: { fontSize: 17, lineHeight: 24 },
+  pinyinBig: { fontSize: 18, lineHeight: 26 },
+  lineBig: { fontSize: 17, lineHeight: 24, textAlign: 'center' },
   translation: { ...textStyle.subheadline, color: ios.secondaryLabel },
 });

@@ -10,6 +10,7 @@ import { useLearningSession, useStudyingMark } from '@/context/LearningSessionCo
 import { hasNoPhrases, isSingleCharacter, useLearningNavigation } from '@/hooks/useLearningNavigation';
 import { useComprehensiveTracking } from '@/hooks/useTimeTracking';
 import { hanzi, ios, MAX_SCALE, pinyinColor, spacing, textStyle } from '@/theme';
+import { autoPlayOn } from '@/lib/autoPlay';
 import { toneMarks } from '@/lib/pinyinLine';
 import { isRealWordForm } from '@/lib/wordForm';
 
@@ -102,7 +103,7 @@ export default function WordLearning() {
               {word.hanzi}
             </Text>
             <Text style={styles.heroPinyin}>{word.pinyin}</Text>
-            <AudioPlayer text={word.hanzi} audioUrl={word.audio || undefined} language="zh-CN" variant="circle" label="Play the word" />
+            <AudioPlayer text={word.hanzi} audioUrl={word.audio || undefined} language="zh-CN" variant="circle" label="Play the word" autoPlay={autoPlayOn()} />
           </View>
 
           <View style={styles.section}>

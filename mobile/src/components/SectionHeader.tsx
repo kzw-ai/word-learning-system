@@ -22,5 +22,6 @@ export default function SectionHeader({ title, icon, ref }: { title: string; ico
 const styles = StyleSheet.create({
   row: { flexDirection: 'row', alignItems: 'center', gap: spacing.sm, paddingHorizontal: spacing.lg },
   icon: { minWidth: 22, minHeight: 22, borderRadius: 6, backgroundColor: ios.fill, alignItems: 'center', justifyContent: 'center' },
-  title: { ...textStyle.subheadline, fontWeight: '600', color: ios.secondaryLabel, flexShrink: 1 },
+  // 占满这一行：按文字宽度收窄时，安卓量出来的宽度偶尔差一点，最后一个词换到第二行就看不见了（「Where you left off」少了 off）
+  title: { ...textStyle.subheadline, fontWeight: '600', color: ios.secondaryLabel, flex: 1 },
 });

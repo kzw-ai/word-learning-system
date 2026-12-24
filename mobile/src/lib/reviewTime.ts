@@ -29,14 +29,14 @@ export const formatHiddenReviewTime = (utc: string): string => {
 export const formatReviewTime = (utc: string): string => {
   const date = parseUtc(utc);
   if (Number.isNaN(date.getTime())) return 'soon';
-  const time = clockTime(date);
   const today = new Date();
   // 已经到期（刚答错的词排在现在）：写时刻看不出是现在就该复习
   if (date.getTime() <= today.getTime()) return 'now';
   const tomorrow = new Date(today.getFullYear(), today.getMonth(), today.getDate() + 1);
-  if (date.toDateString() === today.toDateString()) return `today at\u00a0${time}`;
-  if (date.toDateString() === tomorrow.toDateString()) return `tomorrow at\u00a0${time}`;
-  return `on ${date.toLocaleDateString('en-US', { month: 'short', day: 'numeric' })} at\u00a0${time}`;
+  if (date.toDateString() === today.toDateString()) return `today at\u00a0${clockTime(date)}`;
+  // 今天以后的只写哪一天：服务器排到当地那天清早（见后端 review_due_at），写成「tomorrow at 4:00 AM」像是要早起
+  if (date.toDateString() === tomorrow.toDateString()) return 'tomorrow';
+  return `on ${date.toLocaleDateString('en-US', { month: 'short', day: 'numeric' })}`;
 };
 
 /** 今天晚些时候：几点（「9:07 PM」）。已经到了、不是今天的、没有的为 null */

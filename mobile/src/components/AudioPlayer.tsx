@@ -18,6 +18,8 @@ interface AudioPlayerProps {
   variant?: 'plain' | 'circle';
   /** 读屏器念的名字，说清播的是什么（「Play phrase 2」）：一屏好几个喇叭，都叫「Play audio」分不出来 */
   label?: string;
+  /** 出现时自动播一遍录音。没有录音、取不到时不出声也不报错，照常可以点 */
+  autoPlay?: boolean;
   onPlay?: () => void;
   onEnd?: () => void;
   onError?: (error: Error) => void;
@@ -27,6 +29,13 @@ const FILE_LOAD_TIMEOUT_MS = 3000;
 
 // 同屏互斥：任意一个发音按钮开始播放时，自动停掉上一个正在播放的按钮，避免重叠串音。
 let stopCurrentPlayer: (() => void) | null = null;
+const claimPlayer = (stopSelf: () => void) => {
+  if (stopCurrentPlayer && stopCurrentPlayer !== stopSelf) stopCurrentPlayer();
+  stopCurrentPlayer = stopSelf;
+};
+const releasePlayer = (stopSelf: () => void) => {
+  if (stopCurrentPlayer === stopSelf) stopCurrentPlayer = null;
+};
 
 // 安卓的系统朗读引擎第一次用时要初始化：初始化完成前交给它的句子排在它自己的队列里，之后 Speech.stop() 清不掉，
 // 初始化完了照读（已经点了停止、换了一句、离开了页面也一样）。所以先等初始化：getAvailableVoicesAsync 在初始化
@@ -56,6 +65,7 @@ export default function AudioPlayer({
   language = 'zh-CN',
   variant = 'plain',
   label = 'Play audio',
+  autoPlay = false,
   onPlay,
   onEnd,
   onError,
@@ -67,6 +77,8 @@ export default function AudioPlayer({
   const [speechMode, setSpeechMode] = useState(false);
   const attemptRef = useRef(0);
   const fellBackRef = useRef(-1);
+  // 自动播的是哪一次
+  const autoAttemptRef = useRef(-1);
   const mountedRef = useRef(true);
   const onPlayFiredRef = useRef(false);
   const startedThisAttemptRef = useRef(false);
@@ -124,7 +136,7 @@ export default function AudioPlayer({
     mountedRef.current = true;
     return () => {
       mountedRef.current = false;
-      if (stopCurrentPlayer === stopSelfRef.current) stopCurrentPlayer = null;
+      releasePlayer(stopSelfRef.current);
       stopSelfRef.current();
     };
   }, []);
@@ -135,7 +147,7 @@ export default function AudioPlayer({
     const sub = AppState.addEventListener('change', state => {
       if (state !== 'background') return;
       if (stopCurrentPlayer !== stopSelfRef.current && !isSpeakingRef.current) return;
-      if (stopCurrentPlayer === stopSelfRef.current) stopCurrentPlayer = null;
+      releasePlayer(stopSelfRef.current);
       stopSelfRef.current();
     });
     return () => sub.remove();
@@ -160,7 +172,7 @@ export default function AudioPlayer({
         setIsLoading(false);
         setSpeechMode(false);
         setHasError(true);
-        if (stopCurrentPlayer === stopSelfRef.current) stopCurrentPlayer = null;
+        releasePlayer(stopSelfRef.current);
         onErrorRef.current?.(new Error('Speech synthesis failed'));
       };
       void (async () => {
@@ -210,7 +222,7 @@ export default function AudioPlayer({
             setIsPlaying(false);
             setIsLoading(false);
             setSpeechMode(false);
-            if (stopCurrentPlayer === stopSelfRef.current) stopCurrentPlayer = null;
+            releasePlayer(stopSelfRef.current);
             onEndRef.current?.();
           },
           onStopped: () => {
@@ -236,6 +248,12 @@ export default function AudioPlayer({
       if (!mountedRef.current || attempt !== attemptRef.current || fellBackRef.current === attempt) return;
       fellBackRef.current = attempt;
       clearLoadTimer();
+      // 自动播的没放成：回到没点过的样子，不改用系统朗读突然出声，也不标红
+      if (autoAttemptRef.current === attempt) {
+        releasePlayer(stopSelfRef.current);
+        stopSelfRef.current();
+        return;
+      }
       console.warn('Audio file unavailable, using speech synthesis instead:', cause);
       speak(attempt);
     },
@@ -262,13 +280,13 @@ export default function AudioPlayer({
       onPlayFiredRef.current = false;
       // 这次已经放完：播完后补发的「没在放」状态不再当成系统暂停
       startedThisAttemptRef.current = false;
-      if (stopCurrentPlayer === stopSelfRef.current) stopCurrentPlayer = null;
+      releasePlayer(stopSelfRef.current);
       onEndRef.current?.();
     } else if (startedThisAttemptRef.current && !status.isBuffering) {
       // 放着放着被系统暂停了（拔耳机、来电、切后台），没有播完的事件：当成停止，音源一并清掉。
       // 只把按钮改回播放图标不够：iOS 给系统暂停的播放器记着「回前台恢复」，用户以为已经停了，
       // 下次回到前台这句会自己从扬声器接着响。中途卡住等数据不算：iOS 这时 playing 也是 false（安卓保持 true）
-      if (stopCurrentPlayer === stopSelfRef.current) stopCurrentPlayer = null;
+      releasePlayer(stopSelfRef.current);
       stopSelfRef.current();
     }
   }, [clearLoadTimer, status.playing, status.didJustFinish, status.isBuffering, speechMode]);
@@ -298,20 +316,22 @@ export default function AudioPlayer({
     noteUserActivity();
     if (isPlaying || isLoading) {
       // 播放或加载中再点一下 = 停止
-      if (stopCurrentPlayer === stopSelfRef.current) stopCurrentPlayer = null;
+      releasePlayer(stopSelfRef.current);
       stopSelf();
       return;
     }
 
+    start();
+  };
+
+  const start = (auto = false) => {
     // 先停掉屏幕上其他正在发声的 AudioPlayer，避免串音
-    if (stopCurrentPlayer && stopCurrentPlayer !== stopSelfRef.current) {
-      stopCurrentPlayer();
-    }
-    stopCurrentPlayer = stopSelfRef.current;
+    claimPlayer(stopSelfRef.current);
 
     clearLoadTimer();
     attemptRef.current += 1;
     const attempt = attemptRef.current;
+    if (auto) autoAttemptRef.current = attempt;
     // 记住上一轮残留的 status.error，避免恢复网络后首次重试立刻误触发旧错误回退
     ignoredErrorRef.current = status.error ?? null;
     setIsLoading(true);
@@ -345,6 +365,15 @@ export default function AudioPlayer({
       speak(attempt);
     }
   };
+
+  const startRef = useRef(start);
+  useEffect(() => {
+    startRef.current = start;
+  });
+  // 放在「文本或音频地址变更时复位」那个 effect 后面：先复位再播。不算用户的操作，不记 noteUserActivity
+  useEffect(() => {
+    if (autoPlay && fileSource && AppState.currentState === 'active') startRef.current(true);
+  }, [autoPlay, fileSource, text]);
 
   const iconColor = hasError ? ios.red : ios.tint;
   const circle = variant === 'circle';

@@ -19,6 +19,11 @@ describe('pinyinLine', () => {
     expect(pinyinLine('你/nǐ 好/hǎo ！ 再见/zàijiàn 。')).toBe('Nǐ hǎo! Zàijiàn.');
   });
 
+  it('搭配不是句子，开头不大写', () => {
+    expect(pinyinLine('事情/shìqing 发生/fāshēng', true)).toBe('shìqing fāshēng');
+    expect(pinyinLine('因为/yīnwèi X ，所以/suǒyǐ X', true)).toBe('yīnwèi X, suǒyǐ X');
+  });
+
   it('半角标点是数字的一部分，不动', () => {
     expect(pinyinLine('8:30 见/jiàn')).toBe('8:30 jiàn');
   });

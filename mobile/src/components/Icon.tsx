@@ -30,6 +30,7 @@ const ICONS = {
   progress: { ios: 'chart.bar.fill', android: 'bar_chart' },
   person: { ios: 'person.crop.circle.fill', android: 'account_circle' },
   level: { ios: 'graduationcap.fill', android: 'school' },
+  settings: { ios: 'slider.horizontal.3', android: 'tune' },
   replay: { ios: 'arrow.counterclockwise', android: 'replay' },
   signOut: { ios: 'rectangle.portrait.and.arrow.right', android: 'logout' },
   remove: { ios: 'trash.fill', android: 'delete' },

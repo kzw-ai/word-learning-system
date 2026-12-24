@@ -1,16 +1,18 @@
 import { router } from 'expo-router';
 import { useEffect } from 'react';
-import { StyleSheet, Text, useWindowDimensions, View } from 'react-native';
+import { StyleSheet, Text, View } from 'react-native';
 import LearningScreen from '@/components/LearningScreen';
 import AudioPlayer from '@/components/AudioPlayer';
 import CollocationText, { cleanCollocation } from '@/components/CollocationText';
+import FocusCard, { useFocusSizes } from '@/components/FocusCard';
 import { useWordData } from '@/hooks/useWordData';
 import { useLearningContext } from '@/context/LearningContext';
 import { useFollowingAway, useLearningSession, useStudyingMark } from '@/context/LearningSessionContext';
 import { hasNoPhrases, isSingleCharacter, useLearningNavigation } from '@/hooks/useLearningNavigation';
 import { useComprehensiveTracking } from '@/hooks/useTimeTracking';
 import { curly } from '@/lib/definition';
-import { FEW, ios, spacing, textStyle, tidyText } from '@/theme';
+import { pinyinLine } from '@/lib/pinyinLine';
+import { FEW, ios, MAX_SCALE, pinyinColor, spacing, textStyle, tidyText } from '@/theme';
 import { isRealWordForm } from '@/lib/wordForm';
 
 export default function CollocationLearning() {
@@ -22,7 +24,7 @@ export default function CollocationLearning() {
   const noPhrases = Boolean(word && word.id === session.wordId && hasNoPhrases(word));
   // 词显示出来了、就是学习位置里的那个（没有搭配的要转去例句页，不算在这里学）：登记「正在学」
   useStudyingMark(word && word.id === session.wordId && !noPhrases ? word.id : null);
-  const compact = useWindowDimensions().height < 700;
+  const sizes = useFocusSizes();
   const big = (word?.collocations.length ?? 0) <= FEW;
   const { previous, next, goTo } = useLearningNavigation('collocation', { skipCharacter: singleChar, skipCollocation: noPhrases });
 
@@ -64,6 +66,9 @@ export default function CollocationLearning() {
     goTo(target.key);
   };
 
+  // 两张卡的大字一样大：按长的那条定
+  const longest = (word?.collocations ?? []).map(c => cleanCollocation(c.collocation)).reduce((a, b) => (Array.from(b).length > Array.from(a).length ? b : a), '');
+
   return (
     <LearningScreen
       title="Phrases"
@@ -85,22 +90,38 @@ export default function CollocationLearning() {
         goTo(key);
       }}
     >
-      {/* 一组白底列表（同 iOS 分组列表），一条搭配一行，行间是缩进的细分隔线 */}
-      <View style={styles.group}>
-        {word?.collocations.map((c, i) => (
-          <View key={i} style={[styles.row, big && (compact ? styles.rowBigCompact : styles.rowBig), i > 0 && styles.rowDivider]}>
-            <View style={[styles.rowText, big && styles.rowTextBig]}>
-              <CollocationText
-                text={c.collocation}
-                target={word.hanzi || word.pinyin}
-                style={[styles.collocation, big && (compact ? styles.collocationBigCompact : styles.collocationBig)]}
-              />
-              {c.translation ? <Text style={[styles.translation, big && styles.translationBig]} {...tidyText}>{curly(c.translation)}</Text> : null}
+      {/* 只有一两条时每条一张大卡，大字居中（同网页）；更多条的是一组白底列表（同 iOS 分组列表），行间是缩进的细分隔线 */}
+      {big ? word?.collocations.map((c, i) => {
+        const size = sizes.phrase(longest);
+        return (
+          <FocusCard key={i} only={word.collocations.length === 1}>
+            <CollocationText
+              text={c.collocation}
+              target={word.hanzi || word.pinyin}
+              style={[styles.collocation, styles.centered, { fontSize: size, lineHeight: Math.round(size * 1.3) }]}
+              maxScale={MAX_SCALE.hero}
+            />
+            {c.pinyin ? <Text style={[styles.pinyin, styles.pinyinBig]} {...tidyText}>{pinyinLine(c.pinyin, true)}</Text> : null}
+            {c.translation ? <Text style={[styles.translation, styles.translationBig]} {...tidyText}>{curly(c.translation)}</Text> : null}
+            <View style={styles.audioBelow}>
+              <AudioPlayer text={cleanCollocation(c.collocation)} audioUrl={c.audio || undefined} language="zh-CN" variant="circle" label={`Play phrase ${i + 1}`} />
             </View>
-            <AudioPlayer text={cleanCollocation(c.collocation)} audioUrl={c.audio || undefined} language="zh-CN" label={`Play phrase ${i + 1}`} />
-          </View>
-        ))}
-      </View>
+          </FocusCard>
+        );
+      }) : (
+        <View style={styles.group}>
+          {word?.collocations.map((c, i) => (
+            <View key={i} style={[styles.row, i > 0 && styles.rowDivider]}>
+              <View style={styles.rowText}>
+                <CollocationText text={c.collocation} target={word.hanzi || word.pinyin} style={styles.collocation} />
+                {c.pinyin ? <Text style={styles.pinyin} {...tidyText}>{pinyinLine(c.pinyin, true)}</Text> : null}
+                {c.translation ? <Text style={styles.translation} {...tidyText}>{curly(c.translation)}</Text> : null}
+              </View>
+              <AudioPlayer text={cleanCollocation(c.collocation)} audioUrl={c.audio || undefined} language="zh-CN" label={`Play phrase ${i + 1}`} />
+            </View>
+          ))}
+        </View>
+      )}
     </LearningScreen>
   );
 }
@@ -109,13 +130,12 @@ const styles = StyleSheet.create({
   group: { backgroundColor: ios.surface, borderRadius: 16, paddingLeft: spacing.lg },
   row: { flexDirection: 'row', alignItems: 'center', gap: spacing.md, paddingVertical: spacing.md + 2, paddingRight: spacing.md },
   rowDivider: { borderTopWidth: StyleSheet.hairlineWidth, borderTopColor: ios.separator },
-  rowBig: { paddingVertical: spacing['2xl'] },
-  rowBigCompact: { paddingVertical: spacing.xl },
   rowText: { flex: 1, gap: 4 },
-  rowTextBig: { gap: spacing.sm },
   collocation: { fontSize: 20, fontWeight: '500', color: ios.label, lineHeight: 28 },
-  collocationBig: { fontSize: 28, lineHeight: 36 },
-  collocationBigCompact: { fontSize: 24, lineHeight: 32 },
+  centered: { textAlign: 'center' },
+  pinyin: { ...textStyle.subheadline, color: pinyinColor },
+  pinyinBig: { fontSize: 19, lineHeight: 26, textAlign: 'center' },
   translation: { ...textStyle.subheadline, color: ios.secondaryLabel },
-  translationBig: { ...textStyle.body },
+  translationBig: { ...textStyle.body, textAlign: 'center' },
+  audioBelow: { marginTop: spacing.sm },
 });

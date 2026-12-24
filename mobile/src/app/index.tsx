@@ -1,6 +1,7 @@
 import { router, useFocusEffect } from 'expo-router';
 import { useCallback, useEffect, useRef, useState, useSyncExternalStore } from 'react';
 import { Pressable, StyleSheet, Text, useWindowDimensions, View } from 'react-native';
+import { FormSwitch } from '@/components/Form';
 import HowItWorks from '@/components/HowItWorks';
 import Icon from '@/components/Icon';
 import ListRow, { ListCard } from '@/components/ListRow';
@@ -12,6 +13,7 @@ import ScrollArea from '@/components/ScrollArea';
 import SectionHeader from '@/components/SectionHeader';
 import WordTile from '@/components/WordTile';
 import { fetchWord } from '@/lib/apiClient';
+import { autoPlaySetting, setAutoPlay, subscribeAutoPlay } from '@/lib/autoPlay';
 import {
   acknowledgeLevelFailure,
   beginLevelRead,
@@ -344,9 +346,11 @@ export default function HomeScreen() {
   // 词卡连点的第二下会落到下一页的按钮上：也要记（同主次按钮）
   const guard = useCarriedTapGuard();
   // 分段控件（同 iOS UISegmentedControl）：灰色底槽里白色滑块表示选中，不用颜色
+  const autoPlay = useSyncExternalStore(subscribeAutoPlay, autoPlaySetting, autoPlaySetting);
   const levelSection = (
     <View style={styles.section}>
-      <SectionHeader title="Your level" icon="level" />
+      {/* 学过的人：这一组也放自动发音的开关（同网页） */}
+      <SectionHeader title={returning ? 'Settings' : 'Your level'} icon={returning ? 'settings' : 'level'} />
       <View style={styles.segments} accessibilityRole="radiogroup">
         {LEVELS.map(({ level: l, words }) => {
           const active = levelKnown && level === l;
@@ -371,6 +375,7 @@ export default function HomeScreen() {
       </View>
       {/* 新版 HSK（3.0）已经开考，词表不同：备考的人要知道这里是哪一版 */}
       <Text style={styles.levelNote} {...tidyText}>New words at each level, from the HSK{'\u00a0'}2.0 list</Text>
+      {returning && <FormSwitch label="Play words automatically" value={autoPlay} onValueChange={setAutoPlay} />}
     </View>
   );
   // 学过的人：今天要复习几个、本级学了多少，点进去是复习页和看板
