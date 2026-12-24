@@ -31,6 +31,21 @@ TONE_MARKS = {'̄': 1, '́': 2, '̌': 3, '̀': 4}
 SANDHI = set('一不')
 # 不标注的字：「一」「不」的变调交给引擎；儿化的「儿」在 sapi 里要和前一个音节合写（「一会儿」hui r 4），不单独标
 NO_MARK = SANDHI | {'儿'}
+# pypinyin 的默认读法是对的、按规则不标，Azure 自己却读错的字（2026-12-24 用发音评测查全部录音查出来的）：
+# 单独一个字没有上下文，Azure 按它自己的常用音读，这些字的这个读音单独出现时也标
+MISREAD_ALONE = {
+    '差': ('chà',), '倒': ('dào',), '调': ('diào',), '济': ('jì',), '尽': ('jǐn',), '切': ('qiè',), '什': ('shén',),
+    '匙': ('shi',), '数': ('shù',), '相': ('xiāng',), '长': ('zhǎng',), '种': ('zhǒng',),
+}
+# 句子、搭配里读错的：这段文字里的第几个字（从 0 数）、应该读什么
+MISREAD_IN = {
+    '价格差很多': (2, 'chà'),
+    '还给它们照': (0, 'hái'),
+    '当成一种': (0, 'dàng'),
+    '流血': (1, 'xiě'),
+    '哪种水果': (1, 'zhóng'),  # 「水」也是三声，指定读音后引擎不再变调，直接给变调以后的二声
+    '^种(习惯|文化|爱好)$': (0, 'zhǒng'),
+}
 _last_request = [0.0]
 
 
@@ -42,7 +57,9 @@ def _key():
 
 
 def split_tone(syllable):
-    """带调拼音 → (不带调的拼音，ü 保留, 声调 1–5)；没有调号的是轻声 5"""
+    """带调拼音 → (不带调的拼音，ü 保留, 声调 1–5)；没有调号的是轻声 5。素材里有 20 来个字写成数字声调（xiang4），也认"""
+    if syllable[-1:] in tuple('12345'):
+        return syllable[:-1].lower(), int(syllable[-1])
     tone, base = 5, []
     for ch in unicodedata.normalize('NFD', syllable.lower()):
         if ch in TONE_MARKS:
@@ -95,21 +112,27 @@ def needs_mark(ch, mine, default):
     return a != b or (ta != tb and 5 not in (ta, tb))
 
 
+def forced_marks(tokens):
+    """Azure 会读错、要强制标注的字：在整段文字里的位置 → 读音（见 MISREAD_ALONE、MISREAD_IN）"""
+    text = ''.join(t for t, _ in tokens)
+    if len(text) == 1:
+        return {0: py for t, py in tokens if t and py in MISREAD_ALONE.get(t, ())}
+    return {m.start() + i: py for part, (i, py) in MISREAD_IN.items() for m in re.finditer(part, text)}
+
+
 def marked(tokens):
     """[(汉字串, 拼音或 None)] → SSML 正文：需要的字加 phoneme 标注，其余照原文（转义）"""
-    out = []
+    forced = forced_marks(tokens)
+    out, start = [], 0
     for text, py in tokens:
         syllables = split_syllables(text, py) if py else None
         defaults = lazy_pinyin(text, style=Style.TONE)  # 按词给的默认读法（pypinyin 的词典考虑了词内上下文）
         # 数字（「47/47」）不是一个字一个音节，整个照原文读：逐个配对会只剩第一位，47 分钟录成了 4 分钟
-        if not syllables or not len(text) == len(syllables) == len(defaults):
-            out.append(html.escape(text))
-            continue
-        for ch, mine, default in zip(text, syllables, defaults):
-            if needs_mark(ch, mine, default):
-                out.append(f'<phoneme alphabet="sapi" ph="{to_sapi(mine)}">{html.escape(ch)}</phoneme>')
-            else:
-                out.append(html.escape(ch))
+        paired = syllables and len(text) == len(syllables) == len(defaults)
+        for i, ch in enumerate(text):
+            mine = forced.get(start + i) or (syllables[i] if paired and needs_mark(ch, syllables[i], defaults[i]) else None)
+            out.append(f'<phoneme alphabet="sapi" ph="{to_sapi(mine)}">{html.escape(ch)}</phoneme>' if mine else html.escape(ch))
+        start += len(text)
     return ''.join(out)
 
 

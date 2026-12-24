@@ -3,3 +3,4 @@ jieba==0.42.1
 openpyxl==3.1.5
 xlrd==2.0.1
 pypinyin==0.53.0
+numpy==2.4.6  # 第 8c 步比较录音
