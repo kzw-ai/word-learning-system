@@ -9,12 +9,11 @@ import {
   Pressable,
   ScrollView,
   StyleSheet,
-  Text,
   TextInput,
   View,
   useWindowDimensions,
 } from 'react-native';
-import { SafeAreaView } from 'react-native-safe-area-context';
+import Text from '@/components/Text';
 import { fetchWordExercises } from '@/lib/apiClient';
 import { authenticatedFetch, authenticatedGet } from '@/lib/authClient';
 import { completeSentence, parseFillHint } from '@/lib/fillHint';
@@ -34,8 +33,10 @@ import HandwritingPad, { HandwritingThumb } from '@/components/HandwritingPad';
 import StrokeOrderAnimation from '@/components/StrokeOrderAnimation';
 import AudioPlayer from '@/components/AudioPlayer';
 import Icon from '@/components/Icon';
-import NavBar, { NavButton, NavNote } from '@/components/NavBar';
+import NavBar, { NavIconButton, NavNote } from '@/components/NavBar';
+import PracticeBar, { type QuestionState } from '@/components/PracticeBar';
 import PrimaryButton from '@/components/PrimaryButton';
+import SafeArea from '@/components/SafeArea';
 import Screen from '@/components/Screen';
 import ScrollArea from '@/components/ScrollArea';
 import SecondaryButton from '@/components/SecondaryButton';
@@ -50,7 +51,7 @@ import { reviewedToday, todayReviewKey, useFollowingAway, useLearningSession, us
 import { useComprehensiveTracking } from '@/hooks/useTimeTracking';
 import { useTapSettle } from '@/hooks/useTapSettle';
 import { useWordData } from '@/hooks/useWordData';
-import { caret, fontSize, hanzi, hasHanzi, ios, MAX_SCALE, pinyinColor, spacing, textStyle, tidyText, useScale, warm } from '@/theme';
+import { caret, hanzi, hasHanzi, ios, MAX_SCALE, spacing, textStyle, tidyText, useScale, warm, zhFont } from '@/theme';
 import { addBackListener, isExpiredPromptVisible } from '@/lib/expiredPrompt';
 import { flushOutbox, recordOutcome } from '@/lib/answerOutbox';
 
@@ -146,7 +147,6 @@ export default function Exercise() {
   const { word } = useWordData({ initialWordId: wordId });
 
   const exitRoute = session.reviewMode ? '/today-review' : '/';
-  const exitLabel = session.reviewMode ? 'Review' : 'Home';
   const leavingRef = useRef(false);
 
   const scrollRef = useRef<ComponentRef<typeof ScrollView>>(null);
@@ -940,16 +940,14 @@ export default function Exercise() {
   // 学习位置还没恢复完（含身份刚切换）也显示加载中：不显示上一个身份的题，也不抢先显示「没有要练的词」
   if (loading || !hydrated || !restored || !stateIsCurrent) {
     return (
-      <Screen>
+      <Screen bare>
         {/* 弱网下可能要等很久：加载中也能离开（iOS 关了边缘右滑返回） */}
         <NavBar
-          title="Practice"
           left={
-            <NavButton
-              label={exitLabel}
-              direction="back"
+            <NavIconButton
+              kind="close"
+              label={session.reviewMode ? 'Back to review list' : 'Back to home'}
               onPress={requestExit}
-              accessibilityLabel={session.reviewMode ? 'Back to review list' : 'Back to home'}
             />
           }
         />
@@ -962,15 +960,13 @@ export default function Exercise() {
 
   if (error) {
     return (
-      <Screen>
+      <Screen bare>
         <NavBar
-          title="Practice"
           left={
-            <NavButton
-              label={exitLabel}
-              direction="back"
+            <NavIconButton
+              kind="close"
+              label={session.reviewMode ? 'Back to review list' : 'Back to home'}
               onPress={requestExit}
-              accessibilityLabel={session.reviewMode ? 'Back to review list' : 'Back to home'}
             />
           }
         />
@@ -1000,15 +996,13 @@ export default function Exercise() {
       ...(summary.level ? [[`HSK ${summary.level.hskLevel} words studied`, `${summary.level.studied} of ${summary.level.words}`]] : []),
     ];
     return (
-      <Screen>
+      <Screen bare>
         <NavBar
-          title="Practice"
           left={
-            <NavButton
-              label={summary.reviewing ? 'Review' : 'Home'}
-              direction="back"
+            <NavIconButton
+              kind="close"
+              label={summary.reviewing ? 'Back to review list' : 'Back to home'}
               onPress={() => leaveSummary(() => router.replace(summary.reviewing ? '/today-review' : '/'))}
-              accessibilityLabel={summary.reviewing ? 'Back to review list' : 'Back to home'}
             />
           }
         />
@@ -1019,7 +1013,7 @@ export default function Exercise() {
               <Icon
                 name={summary.unsaved ? 'warning' : perfect ? 'done' : 'correct'}
                 size={44}
-                color={summary.unsaved ? ios.secondaryLabel : perfect ? warm.icon : ios.green}
+                color={summary.unsaved ? ios.secondary : perfect ? warm.icon : ios.green}
               />
             </Pop>
             <Text style={styles.summaryTitle} accessibilityRole="header">
@@ -1080,7 +1074,7 @@ export default function Exercise() {
 
   if (!wordId) {
     return (
-      <Screen center>
+      <Screen bare center>
         <View style={styles.wide}>
           <NoWordNotice />
         </View>
@@ -1090,8 +1084,8 @@ export default function Exercise() {
 
   if (!current) {
     return (
-      <Screen>
-        <NavBar title="Practice" left={<NavButton label="Home" direction="back" onPress={goHome} accessibilityLabel="Back to home" />} />
+      <Screen bare>
+        <NavBar left={<NavIconButton kind="close" label="Back to home" onPress={goHome} />} />
         <View style={styles.pane}>
           <LoadError title="Couldn’t load the exercises" onRetry={() => setReloadKey(k => k + 1)} />
         </View>
@@ -1101,6 +1095,9 @@ export default function Exercise() {
 
   // 进度条始终保持原轮题数（不跳变、不洗成黑条）：Once more 轮保留红/绿条，当前正在重做的那段红条加粗，答对后翻绿
   const totalBase = baseCount || questions.length;
+  const states = Array.from({ length: totalBase }, (_, i): QuestionState =>
+    i === current.originIndex && !showFeedback ? (isRepeat || eliminated.length > 0 ? 'again' : 'now')
+      : results[i] === true ? 'right' : results[i] === false ? 'wrong' : 'todo');
   const repeatTotal = Math.max(1, questions.length - baseCount);
   // 答完给出的整句、整条搭配：正好是这个词的例句、搭配就用那条录音，不是就用系统朗读
   const filledSentence = fillHint ? completeSentence(fillHint.stem, current.correctAnswer) : '';
@@ -1113,19 +1110,18 @@ export default function Exercise() {
 
   return (
     <View style={styles.root}>
-    <SafeAreaView style={styles.safe}>
+    <SafeArea style={styles.safe}>
       <NavBar
-        title="Practice"
         // 左上「‹ Home / ‹ Review」退出：iOS 关了边缘右滑返回，没有它练习页中途出不去。
         // 已经答过的题都已提交，照常算；中间不放词，免得提示答案
         left={
-          <NavButton
-            label={exitLabel}
-            direction="back"
+          <NavIconButton
+            kind="close"
+            label={session.reviewMode ? 'Back to review list' : 'Back to home'}
             onPress={requestExit}
-            accessibilityLabel={session.reviewMode ? 'Back to review list' : 'Back to home'}
           />
         }
+        center={<PracticeBar states={states} label={`Question ${index + 1} of ${questions.length}`} />}
         right={
           isRepeat ? (
             <View style={styles.repeatBadge} accessible accessibilityLabel={`Once more: ${index - baseCount + 1} of ${repeatTotal}`}>
@@ -1140,25 +1136,6 @@ export default function Exercise() {
           )
         }
       />
-      {/* 一题一段：答对绿、答错红；Once more 轮保持原段红绿颜色，当前正在重做的红段略加粗，答对即翻绿 */}
-      <View style={styles.progress} accessible={false}>
-        {Array.from({ length: totalBase }, (_, i) => {
-          const isActive = i === current.originIndex;
-          return (
-            <View
-              key={i}
-              style={[
-                styles.progressSeg,
-                results[i] === true && styles.progressSegRight,
-                results[i] === false && styles.progressSegWrong,
-                isActive && results[i] === undefined && styles.progressSegOn,
-                isRepeat && isActive && results[i] === false && styles.progressSegActiveRetry,
-              ]}
-            />
-          );
-        })}
-      </View>
-
       <ScrollArea
         ref={scrollRef}
         contentContainerStyle={[styles.contentInner, compact && styles.contentInnerCompact]}
@@ -1462,7 +1439,7 @@ export default function Exercise() {
           )}
         </View>
       </KeyboardAvoidingView>
-    </SafeAreaView>
+    </SafeArea>
     </View>
   );
 }
@@ -1527,27 +1504,20 @@ function AnswerLine({ text, audio, label, segmentedPinyin, translation }: {
 }
 
 const styles = StyleSheet.create({
-  root: { flex: 1, backgroundColor: ios.groupedBg },
+  root: { flex: 1, backgroundColor: ios.surface },
   safe: { flex: 1 },
-  // 同学习页的导航栏：标题居中，右侧是题号
-  progress: { flexDirection: 'row', alignItems: 'center', gap: 4, paddingHorizontal: spacing.xl, marginTop: spacing.xs, marginBottom: spacing.xs, height: 6 },
-  progressSeg: { flex: 1, height: 3, borderRadius: 999, backgroundColor: '#d1d1d6' },
-  progressSegOn: { backgroundColor: ios.label },
-  progressSegRight: { backgroundColor: ios.greenBar },
-  progressSegWrong: { backgroundColor: ios.amberBar },
-  progressSegActiveRetry: { height: 5 },
   contentInner: { paddingHorizontal: spacing.xl, paddingTop: spacing.xl, paddingBottom: spacing.xl, gap: spacing.lg },
   contentInnerCompact: { paddingTop: spacing.md, paddingBottom: spacing.md, gap: spacing.md },
-  card: { backgroundColor: ios.surface, borderRadius: 20, padding: spacing.xl, gap: spacing.sm },
+  card: { backgroundColor: ios.bg, borderRadius: 20, padding: spacing.xl, gap: spacing.sm },
   cardCompact: { paddingHorizontal: spacing.lg, paddingVertical: spacing.md, gap: spacing.xs },
-  questionTitle: { ...textStyle.subheadline, fontWeight: '500', color: ios.secondaryLabel },
+  questionTitle: { ...textStyle.note, fontWeight: '500', color: ios.secondary },
   questionStem: { fontSize: 22, fontWeight: '600', color: ios.label, lineHeight: 30 },
   stemRow: { flexDirection: 'row', alignItems: 'flex-start', gap: spacing.sm },
   // 喇叭和第一行字对齐，右边缘和学习页的列表一样（按钮四周有留白）
   lineAudio: { marginRight: -spacing.sm, marginVertical: -4 },
   stemAudio: { minWidth: 36, minHeight: 36 },
-  gloss: { ...textStyle.subheadline, color: ios.secondaryLabel },
-  hint: { ...textStyle.subheadline, color: ios.secondaryLabel },
+  gloss: { ...textStyle.note, color: ios.secondary },
+  hint: { ...textStyle.note, color: ios.secondary },
   hintStrong: { fontWeight: '700', color: ios.label },
   options: { gap: spacing.md },
   optionsCompact: { gap: spacing.sm },
@@ -1557,7 +1527,7 @@ const styles = StyleSheet.create({
     borderRadius: 16,
     borderWidth: 2,
     borderColor: 'transparent',
-    backgroundColor: ios.surface,
+    backgroundColor: ios.bg,
     paddingHorizontal: spacing.lg,
     paddingVertical: spacing.md,
     flexDirection: 'row',
@@ -1580,11 +1550,11 @@ const styles = StyleSheet.create({
   letterBadgeOnTint: { backgroundColor: '#ffffff' },
   optionLetterCorrect: { color: ios.green },
   optionLetterWrong: { color: ios.red },
-  optionTextFaded: { color: ios.tertiaryLabel },
-  optionLetter: { fontSize: 15, fontWeight: '700', color: ios.secondaryLabel },
+  optionTextFaded: { color: ios.tertiary },
+  optionLetter: { fontSize: 15, fontWeight: '700', color: ios.secondary },
   optionLetterOn: { color: '#ffffff' },
   optionText: { flex: 1, fontSize: 20, fontWeight: '500', color: ios.label },
-  optionTextEliminated: { color: ios.secondaryLabel },
+  optionTextEliminated: { color: ios.secondary },
   // 发音按钮比一行字高：不撑高这一行，揭晓时下面的选项不跳
   optionAudio: { marginVertical: -6, marginRight: -spacing.xs },
   notice: { paddingHorizontal: spacing.xs, paddingTop: 2 },
@@ -1606,7 +1576,7 @@ const styles = StyleSheet.create({
     borderTopWidth: StyleSheet.hairlineWidth,
     borderTopColor: ios.separator,
   },
-  copyPromptLabel: { ...textStyle.subheadline, fontWeight: '600', color: ios.secondaryLabel },
+  copyPromptLabel: { ...textStyle.note, fontWeight: '600', color: ios.secondary },
   copyPromptChar: { fontSize: 38, lineHeight: 46, color: ios.label, ...hanzi },
   writeArea: { alignItems: 'center', gap: spacing.md },
   writeTools: { flexDirection: 'row', gap: spacing.sm },
@@ -1622,7 +1592,7 @@ const styles = StyleSheet.create({
   toolText: { fontSize: 15, fontWeight: '600', color: ios.label },
   toolTextPrimary: { color: ios.tint },
   // 还没落笔时点不动，字变灰（同顶栏按钮的禁用色）
-  toolTextDisabled: { color: ios.tertiaryLabel },
+  toolTextDisabled: { color: ios.tertiary },
   fillInput: {
     minHeight: 64,
     minWidth: 200,
@@ -1631,39 +1601,39 @@ const styles = StyleSheet.create({
     borderRadius: 16,
     borderWidth: 2,
     borderColor: ios.separator,
-    backgroundColor: ios.surface,
+    backgroundColor: ios.bg,
     textAlign: 'center',
-    fontSize: fontSize['3xl'],
-    fontWeight: '600',
+    fontSize: 30,
+    ...zhFont(600),
     color: ios.label,
   },
   fillInputFocused: { borderColor: ios.tint },
   fillPlaceholder: { ...StyleSheet.absoluteFill, alignItems: 'center', justifyContent: 'center', pointerEvents: 'none' },
-  fillPlaceholderText: { ...textStyle.body, color: ios.secondaryLabel },
-  feedback: { backgroundColor: ios.surface, borderRadius: 20, padding: spacing.xl, gap: spacing.sm },
+  fillPlaceholderText: { ...textStyle.body, color: ios.secondary },
+  feedback: { backgroundColor: ios.bg, borderRadius: 20, padding: spacing.xl, gap: spacing.sm },
   feedbackHead: { flexDirection: 'row', alignItems: 'center', gap: spacing.sm },
   feedbackTitle: { fontSize: 22, fontWeight: '700', color: ios.label, flexShrink: 1 },
   streak: { marginLeft: 'auto', flexDirection: 'row', alignItems: 'center', gap: 4 },
-  streakText: { fontSize: 14, fontWeight: '600', color: ios.secondaryLabel, fontVariant: ['tabular-nums'] },
+  streakText: { fontSize: 14, fontWeight: '600', color: ios.secondary, fontVariant: ['tabular-nums'] },
   flex: { flex: 1 },
-  feedbackHint: { ...textStyle.subheadline, color: ios.secondaryLabel },
+  feedbackHint: { ...textStyle.note, color: ios.secondary },
   answerLine: { flexDirection: 'row', alignItems: 'flex-start', gap: spacing.sm },
   answerText: { flex: 1, gap: 4 },
-  answerPinyin: { ...textStyle.subheadline, color: pinyinColor },
-  feedbackWordInfo: { ...textStyle.callout, color: ios.label },
+  answerPinyin: { ...textStyle.note, color: ios.pinyin },
+  feedbackWordInfo: { ...textStyle.body, color: ios.label },
   feedbackWordLabel: { color: ios.label, fontWeight: '600' },
-  feedbackPinyin: { color: pinyinColor },
-  feedbackWordDef: { color: ios.secondaryLabel },
+  feedbackPinyin: { color: ios.pinyin },
+  feedbackWordDef: { color: ios.secondary },
   compareRow: { flexDirection: 'row', alignItems: 'flex-start', gap: spacing.lg, marginTop: spacing.sm },
   compareItem: { alignItems: 'center', gap: spacing.xs },
   // 行高同旁边的 Replay 按钮，两行字对齐
-  compareLabel: { ...textStyle.subheadline, lineHeight: 36, fontWeight: '500', color: ios.secondaryLabel },
+  compareLabel: { ...textStyle.note, lineHeight: 36, fontWeight: '500', color: ios.secondary },
   typedThumb: {
     width: 88,
     height: 88,
     borderRadius: 12,
     borderWidth: 2,
-    backgroundColor: ios.surface,
+    backgroundColor: ios.bg,
     alignItems: 'center',
     justifyContent: 'center',
     paddingHorizontal: 6,
@@ -1674,7 +1644,7 @@ const styles = StyleSheet.create({
   saveError: { marginBottom: spacing.md, paddingHorizontal: spacing.xs },
   summaryContent: { paddingHorizontal: spacing.xl, paddingTop: spacing.xl, paddingBottom: spacing.xl, gap: spacing.lg },
   summaryHero: {
-    backgroundColor: ios.surface,
+    backgroundColor: ios.bg,
     borderRadius: 22,
     paddingVertical: spacing['2xl'],
     paddingHorizontal: spacing.xl,
@@ -1682,13 +1652,13 @@ const styles = StyleSheet.create({
     gap: spacing.sm,
   },
   summaryHeroCompact: { paddingVertical: spacing.lg },
-  summaryTitle: { ...textStyle.subheadline, fontWeight: '600', color: ios.secondaryLabel, marginTop: spacing.xs },
+  summaryTitle: { ...textStyle.note, fontWeight: '600', color: ios.secondary, marginTop: spacing.xs },
   summaryWord: { fontSize: 48, lineHeight: 58, color: ios.label, ...hanzi },
   summaryPinyinRow: { flexDirection: 'row', alignItems: 'center', minHeight: 36 },
   summaryAudio: { width: 44, alignItems: 'center' },
-  summaryPinyin: { fontSize: 20, fontWeight: '500', color: pinyinColor },
-  summaryDef: { ...textStyle.subheadline, color: ios.secondaryLabel, textAlign: 'center', marginTop: 2 },
-  summaryList: { backgroundColor: ios.surface, borderRadius: 16, paddingLeft: spacing.lg },
+  summaryPinyin: { fontSize: 20, fontWeight: '500', color: ios.pinyin },
+  summaryDef: { ...textStyle.note, color: ios.secondary, textAlign: 'center', marginTop: 2 },
+  summaryList: { backgroundColor: ios.bg, borderRadius: 16, paddingLeft: spacing.lg },
   summaryRow: {
     flexDirection: 'row',
     alignItems: 'center',
@@ -1699,9 +1669,9 @@ const styles = StyleSheet.create({
     paddingRight: spacing.lg,
   },
   summaryRowDivider: { borderTopWidth: StyleSheet.hairlineWidth, borderTopColor: ios.separator },
-  summaryRowLabel: { ...textStyle.callout, color: ios.secondaryLabel, flexShrink: 1 },
-  summaryNote: { ...textStyle.subheadline, color: ios.secondaryLabel, textAlign: 'center', paddingHorizontal: spacing.lg },
-  summaryRowValue: { ...textStyle.callout, fontWeight: '600', color: ios.label, fontVariant: ['tabular-nums'], flexShrink: 1, textAlign: 'right' },
+  summaryRowLabel: { ...textStyle.body, color: ios.secondary, flexShrink: 1 },
+  summaryNote: { ...textStyle.note, color: ios.secondary, textAlign: 'center', paddingHorizontal: spacing.lg },
+  summaryRowValue: { ...textStyle.body, fontWeight: '600', color: ios.label, fontVariant: ['tabular-nums'], flexShrink: 1, textAlign: 'right' },
   summaryFooter: { paddingHorizontal: spacing.xl, paddingVertical: spacing.sm, gap: spacing.sm },
   wide: { alignSelf: 'stretch' },
   // 加载、出错：和有内容时同一个左右留白，卡片在顶栏下面

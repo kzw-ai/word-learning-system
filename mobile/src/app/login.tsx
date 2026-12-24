@@ -3,7 +3,8 @@ import { router, useFocusEffect } from 'expo-router';
 import { useCallback, useRef, useState, type ComponentRef } from 'react';
 import { KeyboardAvoidingView, StyleSheet, View, type TextInput } from 'react-native';
 import { FormField, FormLink, FormSwitch } from '@/components/Form';
-import NavBar, { NavButton } from '@/components/NavBar';
+import NavBar, { NavIconButton } from '@/components/NavBar';
+import PageTitle from '@/components/PageTitle';
 import NoticeLine from '@/components/NoticeLine';
 import PrimaryButton from '@/components/PrimaryButton';
 import Screen from '@/components/Screen';
@@ -29,7 +30,7 @@ export default function Login() {
   const focusedRef = useRef(false);
 
   /** 没登录就离开：先清空密码。带着填了一半的密码离开，系统会问要不要存密码，存下的是没验证过的 */
-  const leaveTo = (path: '/' | '/register') => {
+  const leaveTo = (path: '/settings' | '/register') => {
     setPassword('');
     router.replace(path);
   };
@@ -40,7 +41,7 @@ export default function Login() {
       const sub = addBackListener(() => {
         if (submittingRef.current) return true;
         setPassword('');
-        router.replace('/');
+        router.replace('/settings');
         return true;
       });
       return () => {
@@ -84,11 +85,12 @@ export default function Login() {
   };
 
   return (
-    <Screen>
-      <NavBar title="Sign in" left={<NavButton label="Home" direction="back" disabled={loading} onPress={() => leaveTo('/')} />} />
+    <Screen bare>
+      <NavBar left={<NavIconButton kind="back" label="Back to settings" disabled={loading} onPress={() => leaveTo('/settings')} />} />
 
       <KeyboardAvoidingView style={styles.flex} behavior="padding">
         <ScrollArea contentContainerStyle={styles.content} keyboardShouldPersistTaps="handled">
+          <PageTitle sub="Keep your progress on every device.">Sign in</PageTitle>
           <View style={styles.fields}>
             <FormField
               ref={usernameRef}

@@ -1,4 +1,5 @@
-import { Platform, StyleSheet, Text, View } from 'react-native';
+import { Platform, StyleSheet, View } from 'react-native';
+import Text from '@/components/Text';
 import { glue } from '@/lib/zhText';
 import { ios, useScale } from '@/theme';
 
@@ -51,5 +52,5 @@ export const stemLabel = (text: string, answer?: string | null) => text.replace(
 
 const styles = StyleSheet.create({
   answer: { color: ios.green, fontWeight: '700' },
-  blank: { backgroundColor: '#dcdce3' },
+  blank: { backgroundColor: ios.surface, borderWidth: 2, borderStyle: 'dashed', borderColor: '#b3bac9' },
 });

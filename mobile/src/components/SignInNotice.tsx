@@ -2,7 +2,8 @@
 // 一样是根布局上盖住全屏的一层普通视图：不和系统提示框互斥，跳到首页以后也还在，学习者点「OK」或按安卓返回键才关掉。
 // 登录失效提示层显示时这层先不出来（读屏、返回键都归它；提示还留着，那边处理完再出来，退回访客的会收起，见 LearningContext）
 import { useEffect } from 'react';
-import { BackHandler, Keyboard, ScrollView, StyleSheet, Text, View } from 'react-native';
+import { BackHandler, Keyboard, ScrollView, StyleSheet, View } from 'react-native';
+import Text from '@/components/Text';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { useExpiredPromptVisible } from '@/components/ExpiredSignInAlert';
 import PrimaryButton from '@/components/PrimaryButton';
@@ -72,7 +73,7 @@ const styles = StyleSheet.create({
     // 在登录失效提示层（1000）底下：两个都在时先处理失效
     zIndex: 999,
     elevation: 999,
-    backgroundColor: 'rgba(17, 17, 20, 0.45)',
+    backgroundColor: ios.scrim,
   },
   scroll: {
     flexGrow: 1,
@@ -81,14 +82,14 @@ const styles = StyleSheet.create({
   },
   card: {
     backgroundColor: ios.surface,
-    borderRadius: radius['2xl'],
+    borderRadius: radius.panel,
     padding: spacing['2xl'],
     gap: spacing.md,
     width: '100%',
     maxWidth: 400,
     alignSelf: 'center',
   },
-  title: { ...textStyle.headline, color: ios.label },
-  message: { ...textStyle.subheadline, color: ios.secondaryLabel },
+  title: textStyle.headline,
+  message: { ...textStyle.body, color: ios.secondary },
   actions: { gap: spacing.sm, marginTop: spacing.sm },
 });

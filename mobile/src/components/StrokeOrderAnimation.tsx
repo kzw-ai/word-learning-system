@@ -2,7 +2,8 @@
 // 底层画完整字形轮廓（strokes 实心填充），遮罩层按笔顺逐笔画出中线（medians 连线成粗线，
 // strokeDashoffset 动画从全长到 0），字形轮廓只在已画出的中线覆盖区域可见 → 逐笔显露。
 import React, { useCallback, useEffect, useRef, useState } from 'react';
-import { AccessibilityInfo, Animated, Pressable, StyleSheet, Text, View } from 'react-native';
+import { AccessibilityInfo, Animated, Pressable, StyleSheet, View } from 'react-native';
+import Text from '@/components/Text';
 import Svg, { ClipPath, Defs, G, Line, Path } from 'react-native-svg';
 import Icon from './Icon';
 import { loadCharacterData } from '@/lib/strokeData';
@@ -21,7 +22,7 @@ const STROKE_WIDTH = 130;
 const strokeDuration = (points: Point[]) => (polylineLen(points) + 600) / 3;
 const STROKE_PAUSE = 120;
 // 中性浅灰田字格（与手写框统一）
-const GRID = '#d8d8e0';
+const GRID = ios.grid;
 
 const toPolyline = (points: Point[]): string =>
   points.map(([x, y], i) => `${i === 0 ? 'M' : 'L'}${x.toFixed(1)} ${y.toFixed(1)}`).join(' ');
@@ -228,7 +229,7 @@ export default function StrokeOrderAnimation({
               再裁到该笔的字形轮廓内，逐笔填满字形、不溢出轮廓 */}
           <G transform={FLIP}>
             {data.strokes.map((d, i) => (
-              <Path key={`outline-${i}`} d={d} fill="#dcdce2" />
+              <Path key={`outline-${i}`} d={d} fill="#d9dfee" />
             ))}
             {medians.map((points, i) => {
               const len = polylineLen(points) || 1;
@@ -286,8 +287,8 @@ const styles = StyleSheet.create({
   wrap: { alignItems: 'center', gap: 4 },
   // 浅灰方块当字格（同单词页的字块），不加边框
   frame: {
-    backgroundColor: ios.groupedBg,
-    borderRadius: radius.xl,
+    backgroundColor: ios.surface,
+    borderRadius: radius.tile,
     overflow: 'hidden',
   },
   replay: {
@@ -302,6 +303,6 @@ const styles = StyleSheet.create({
   fallback: { alignItems: 'center', justifyContent: 'center' },
   fallbackChar: { ...hanzi, color: ios.label, textAlign: 'center' },
   // 同动画底层的字形轮廓
-  loadingChar: { color: '#dcdce2' },
+  loadingChar: { color: '#d9dfee' },
   replayText: { fontSize: 15, fontWeight: '600', color: ios.tint },
 });

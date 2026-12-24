@@ -38,11 +38,11 @@ export const definitionParts = (raw: string | null | undefined): string[] =>
   tidyDefinition(raw).split('|').map(part => part.trim()).filter(Boolean);
 
 /**
- * 一条意思（分号之间）折行时不拆开：「…; to / need to」断在 to 后面，读起来像两条。二十来个字母以内的整条连着，
- * 只在分号后面折行；长的照常折
+ * 一条意思（分号之间）折行时不拆开：「…; to / need to」断在 to 后面，读起来像两条。18 个字母以内的整条连着，
+ * 只在分号后面折行；长的照常折（再长的粘住，大字号、窄屏上一行放不下，会从单词中间断开）
  */
 export const keepMeanings = (text: string): string =>
-  text.split('; ').map(meaning => (meaning.length <= 22 ? meaning.replace(/ /g, '\u00a0') : meaning)).join('; ');
+  text.split('; ').map(meaning => (meaning.length <= 18 ? meaning.replace(/ /g, '\u00a0') : meaning)).join('; ');
 
 /** 词性写全称：「aux.」「m.」「part.」这些缩写，英文不是母语的学习者多半不认识 */
 const POS_NAMES: Record<string, string> = {
@@ -64,3 +64,19 @@ export const definitionSenses = (raw: string | null | undefined): { pos: string 
 
 /** 写成一行、不带词性：首页的词卡、小结这类只要认出是哪个词的地方 */
 export const definitionPlain = (raw: string | null | undefined): string => definitionSenses(raw).map(sense => sense.text).join('; ');
+
+/** 画板、列表里的释义只要认得出是哪个词：长的去掉括号里的说明，留开头几条完整的意思，不从半句话中间截断（全的在单词页） */
+export const briefMeaning = (meaning: string): string => {
+  if (meaning.length <= 60) return meaning;
+  // 名词、动词两段里重复的意思（standard; …; standard）只留一次；「one(s)」这种连着写的括号不去掉
+  const senses = Array.from(new Set(meaning.replace(/(^|\s+)\((?:[^()]|\([^()]*\))*\)/g, '').split('; ').map(sense => sense.trim()).filter(Boolean)));
+  // 整条都写在括号里的：照原样
+  if (senses.length === 0) return meaning;
+  let brief = senses[0];
+  for (const sense of senses.slice(1)) {
+    // 第一条太短（up）时，下一条再长也带上，不然认不出
+    if (brief.length > 12 && brief.length + sense.length > 58) break;
+    brief += `; ${sense}`;
+  }
+  return brief;
+};

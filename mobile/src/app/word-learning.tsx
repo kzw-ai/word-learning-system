@@ -1,17 +1,21 @@
 import { useEffect } from 'react';
-import { StyleSheet, Text, useWindowDimensions, View } from 'react-native';
-import LearningScreen from '@/components/LearningScreen';
+import { StyleSheet, View } from 'react-native';
 import AudioPlayer from '@/components/AudioPlayer';
-import { Senses, SenseRows } from '@/components/Senses';
-import SectionHeader from '@/components/SectionHeader';
-import { useWordData } from '@/hooks/useWordData';
+import LearningScreen from '@/components/LearningScreen';
+import Panel from '@/components/Panel';
+import { Senses } from '@/components/Senses';
+import Text from '@/components/Text';
+import WordTiles from '@/components/WordTiles';
+import { useWordData, type WordData } from '@/hooks/useWordData';
 import { useLearningContext } from '@/context/LearningContext';
 import { useLearningSession, useStudyingMark } from '@/context/LearningSessionContext';
 import { hasNoPhrases, isSingleCharacter, useLearningNavigation } from '@/hooks/useLearningNavigation';
 import { useComprehensiveTracking } from '@/hooks/useTimeTracking';
-import { hanzi, ios, MAX_SCALE, pinyinColor, spacing, textStyle } from '@/theme';
+import { ios, MAX_SCALE, radius, textStyle, tidyText, useScale, useScreenClass } from '@/theme';
 import { autoPlayOn } from '@/lib/autoPlay';
+import { definitionSenses } from '@/lib/definition';
 import { toneMarks } from '@/lib/pinyinLine';
+import type { WordCharacter } from '@/lib/types';
 import { isRealWordForm } from '@/lib/wordForm';
 
 export default function WordLearning() {
@@ -23,8 +27,6 @@ export default function WordLearning() {
   useStudyingMark(word && word.id === session.wordId ? word.id : null);
   // 没有搭配的词跳过搭配页（同网页）
   const noPhrases = hasNoPhrases(word);
-  // 小屏（iPhone SE）：词头收紧一档，下面的「Characters」露得出来，看得出还能往下滚
-  const compact = useWindowDimensions().height < 700;
   const { previous, next, goTo } = useLearningNavigation('word', { skipCharacter: singleChar, skipCollocation: noPhrases });
 
   const tracking = useComprehensiveTracking({
@@ -65,17 +67,16 @@ export default function WordLearning() {
     goTo(target.key);
   };
 
+  const { short } = useScreenClass();
+
   return (
     <LearningScreen
-      title="Word"
       module="word"
       entry={session.entryModule}
       skipCharacter={singleChar}
       skipCollocation={noPhrases}
       reviewMode={Boolean(session.reviewMode)}
       word={word}
-      // 词语页下面就是大字词头，顶栏不再重复这个词
-      wordInNav={false}
       status={!hydrated || loading || (!session.wordId && !restored) ? 'loading' : !session.wordId ? 'empty' : error || !word ? 'error' : 'ready'}
       loadingText="Loading the word…"
       errorTitle="Couldn’t load the word"
@@ -88,97 +89,123 @@ export default function WordLearning() {
       }}
     >
       {word && (
-        <>
-          {/* 汉字是这一页的主角：黑色大字居中，拼音（深灰）和发音紧跟在下面 */}
-          <View style={[styles.hero, compact && styles.heroCompact]}>
-            <Text
-              style={[styles.heroHanzi, compact && styles.heroHanziCompact]}
-              numberOfLines={1}
-              adjustsFontSizeToFit
-              minimumFontScale={0.5}
-              maxFontSizeMultiplier={MAX_SCALE.hero}
-              accessibilityRole="header"
-              accessibilityLanguage="zh-CN"
-            >
-              {word.hanzi}
-            </Text>
-            <Text style={styles.heroPinyin}>{word.pinyin}</Text>
-            <AudioPlayer text={word.hanzi} audioUrl={word.audio || undefined} language="zh-CN" variant="circle" label="Play the word" autoPlay={autoPlayOn()} />
-          </View>
-
-          <View style={styles.section}>
-            <SectionHeader title="Meaning" icon="meaning" />
-            <View style={styles.group}>
-              <SenseRows definition={word.definition} />
-            </View>
-          </View>
-
-          {!singleChar && word.characters.length > 0 && (
-            <View style={styles.section}>
-              <SectionHeader title="Characters" icon="characters" />
-              <View style={styles.groupList}>
-                {word.characters.map((c, i) => (
-                  <View key={i} style={styles.charRow}>
-                    <View style={styles.charTile}>
-                      <Text style={styles.charHanzi} maxFontSizeMultiplier={MAX_SCALE.hero} accessibilityLanguage="zh-CN">{c.character}</Text>
-                    </View>
-                    {/* 分隔线从字块右边开始 */}
-                    <View style={[styles.charBody, i > 0 && styles.charRowDivider]}>
-                      <View style={styles.charInfo}>
-                        <Text style={styles.charPinyin}>{toneMarks(c.pinyin)}</Text>
-                        <Senses definition={c.definition} style={styles.charDef} />
-                      </View>
-                      <AudioPlayer text={c.character} audioUrl={c.audio || undefined} language="zh-CN" label={`Play character ${i + 1}`} />
-                    </View>
-                  </View>
-                ))}
-              </View>
-            </View>
-          )}
-        </>
+        <View style={{ gap: short ? 16 : 24 }}>
+          <WordHero word={word} />
+          <DefinitionBlock definition={word.definition} />
+          {/* 单字词拆不出字，不重复显示 */}
+          {!singleChar && <CharacterBreakdown characters={word.characters} />}
+        </View>
       )}
     </LearningScreen>
   );
 }
 
-const styles = StyleSheet.create({
-  hero: {
-    backgroundColor: ios.surface,
-    borderRadius: 22,
-    paddingVertical: 32,
-    paddingHorizontal: spacing.xl,
-    alignItems: 'center',
-    gap: spacing.sm,
-  },
-  heroCompact: { paddingVertical: spacing.xl, gap: spacing.xs },
-  heroHanzi: { fontSize: 80, lineHeight: 96, color: ios.label, ...hanzi },
-  heroHanziCompact: { fontSize: 68, lineHeight: 80 },
-  heroPinyin: { fontSize: 24, fontWeight: '500', color: pinyinColor, marginBottom: spacing.sm, textAlign: 'center' },
-  section: { gap: spacing.sm },
-  group: { backgroundColor: ios.surface, borderRadius: 16, padding: spacing.lg },
-  groupList: { backgroundColor: ios.surface, borderRadius: 16, paddingLeft: spacing.lg },
-  charRow: { flexDirection: 'row', alignItems: 'center', gap: spacing.md },
-  charBody: {
-    flex: 1,
-    alignSelf: 'stretch',
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: spacing.md,
-    minHeight: 76,
-    paddingVertical: spacing.md,
-    paddingRight: spacing.md,
-  },
-  charRowDivider: { borderTopWidth: StyleSheet.hairlineWidth, borderTopColor: ios.separator },
-  charTile: {
-    minWidth: 52,
-    minHeight: 52,
-    borderRadius: 12,
-    backgroundColor: ios.groupedBg,
-    alignItems: 'center',
-    justifyContent: 'center',
-  },
-  charHanzi: { fontSize: 30, color: ios.label, ...hanzi },
-  charInfo: { flex: 1, gap: 2 },
-  charPinyin: { fontSize: 17, fontWeight: '600', color: pinyinColor },
-  charDef: { ...textStyle.subheadline, color: ios.secondaryLabel },
-});
+/** 词页的主角：深蓝画板里一个字一格田字格，下面拼音和发音 */
+function WordHero({ word }: { word: WordData }) {
+  const { short } = useScreenClass();
+  return (
+    <Panel tone="brand" style={[styles.hero, short && styles.heroShort]}>
+      {/* 没有字表的词拿不到汉字，词形是占位的英文，不拆进田字格 */}
+      {isRealWordForm(word.hanzi)
+        ? <View accessibilityRole="header"><WordTiles word={word.hanzi} /></View>
+        : <Text style={styles.noForm} accessibilityRole="header">{word.hanzi}</Text>}
+      <Text style={[styles.heroPinyin, short && styles.heroPinyinShort]}>{word.pinyin}</Text>
+      <AudioPlayer text={word.hanzi} audioUrl={word.audio || undefined} language="zh-CN" variant="onBrand" label="Play the word" autoPlay={autoPlayOn()} />
+    </Panel>
+  );
+}
+
+// 释义的字号：短的 30，长的降档，最长的（「被」一百六十多个字母）用正文，不排成一堵黑墙
+const SENSE_LIMITS = [40, 72, 110];
+const senseSize = (text: string, first: boolean) => {
+  const step = SENSE_LIMITS.findIndex(limit => text.length <= limit);
+  return Math.min(SENSE_LIMITS.length, (step < 0 ? SENSE_LIMITS.length : step) + (first ? 0 : 1));
+};
+
+/** 释义：一个词性一段，词性写全称、灰色小字放在上面，第一段最大 */
+function DefinitionBlock({ definition }: { definition: string }) {
+  const { short } = useScreenClass();
+  const senses = definitionSenses(definition);
+  if (senses.length === 0) return <Text style={styles.empty}>No definition yet.</Text>;
+  return (
+    <View style={{ gap: short ? 10 : 14 }}>
+      {senses.map((sense, i) => {
+        const size = senseSize(sense.text, i === 0);
+        return (
+          <View key={i} accessible>
+            {sense.pos && <Text style={styles.pos}>{sense.pos}</Text>}
+            <Text style={[styles.senses[size], size === 0 && short && styles.senseShort]} {...tidyText}>{sense.text}</Text>
+          </View>
+        );
+      })}
+    </View>
+  );
+}
+
+/** 逐字拆解：两个字、四个字一行两块，意思排在下面；三个字、窄屏、系统字号调大时一行一块，意思跟在拼音下面 */
+function CharacterBreakdown({ characters }: { characters: WordCharacter[] }) {
+  const { narrow } = useScreenClass();
+  const big = useScale() > 1.2;
+  if (characters.length === 0) return null;
+  const pairs = characters.length % 2 === 0 && !narrow && !big;
+  const rows = pairs ? characters.flatMap((_, i) => (i % 2 ? [] : [characters.slice(i, i + 2)])) : characters.map(item => [item]);
+  return (
+    <View style={styles.breakdown}>
+      {rows.map((row, r) => (
+        <View key={r} style={styles.breakdownRow}>
+          {row.map((item, i) => {
+            const audio = <AudioPlayer text={item.character} audioUrl={item.audio || undefined} language="zh-CN" label={`Play character ${r * (pairs ? 2 : 1) + i + 1}`} />;
+            const character = <Text style={styles.character} maxFontSizeMultiplier={MAX_SCALE.hero} accessibilityLanguage="zh-CN">{item.character}</Text>;
+            const pinyin = <Text style={styles.characterPinyin}>{toneMarks(item.pinyin)}</Text>;
+            const meaning = <Senses definition={item.definition} style={styles.characterMeaning} />;
+            return pairs ? (
+              <View key={i} style={styles.block}>
+                <View style={styles.blockHead}>
+                  {character}
+                  <View style={styles.flex}>{pinyin}</View>
+                  {audio}
+                </View>
+                <View style={styles.blockMeaning}>{meaning}</View>
+              </View>
+            ) : (
+              <View key={i} style={[styles.block, styles.blockHead]}>
+                {character}
+                <View style={[styles.flex, styles.blockText]}>{pinyin}{meaning}</View>
+                {audio}
+              </View>
+            );
+          })}
+        </View>
+      ))}
+    </View>
+  );
+}
+
+const styles = {
+  ...StyleSheet.create({
+    flex: { flex: 1, minWidth: 0 },
+    hero: { paddingHorizontal: 20, paddingVertical: 28, gap: 22, alignItems: 'center' },
+    heroShort: { paddingTop: 20, paddingBottom: 16, gap: 14 },
+    noForm: { ...textStyle.display, color: ios.surface, textAlign: 'center' },
+    heroPinyin: { fontSize: 32, lineHeight: 40, fontWeight: '600', color: ios.surface, textAlign: 'center' },
+    heroPinyinShort: { fontSize: 27, lineHeight: 34 },
+    empty: { ...textStyle.body, color: ios.secondary },
+    pos: { ...textStyle.note, fontWeight: '600', color: ios.secondary, marginBottom: 2 },
+    senseShort: { fontSize: 25, lineHeight: 30 },
+    breakdown: { gap: 10 },
+    breakdownRow: { flexDirection: 'row', gap: 10 },
+    block: { flex: 1, minWidth: 0, paddingLeft: 14, paddingRight: 8, paddingVertical: 8, borderRadius: radius.tile, backgroundColor: ios.bg },
+    blockHead: { flexDirection: 'row', alignItems: 'center', gap: 10 },
+    blockText: { paddingVertical: 4 },
+    blockMeaning: { paddingRight: 6, paddingBottom: 6 },
+    character: { fontSize: 30, lineHeight: 36, fontWeight: '500' },
+    characterPinyin: { ...textStyle.body, lineHeight: 23, letterSpacing: 0, fontWeight: '600' },
+    characterMeaning: { ...textStyle.note, lineHeight: 20 },
+  }),
+  senses: [
+    { fontSize: 30, lineHeight: 35, fontWeight: '700', letterSpacing: -0.45 },
+    textStyle.headline,
+    { ...textStyle.lead, fontWeight: '600' },
+    { ...textStyle.body, fontWeight: '500' },
+  ] as const,
+};

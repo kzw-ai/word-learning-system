@@ -1,6 +1,12 @@
 // 网页版 src/lib/reviewTime.ts 的移植，改动两边要一起改
 const parseUtc = (utc: string) => new Date(`${utc.trim().replace(' ', 'T')}Z`);
 
+/** 毫秒数；没有、读不懂的为 null */
+export const reviewMillis = (utc: string | null | undefined): number | null => {
+  const at = utc ? parseUtc(utc).getTime() : NaN;
+  return Number.isNaN(at) ? null : at;
+};
+
 /** 学习者自己的设备用 24 小时制还是 12 小时制 */
 const hourCycle = (): 'h23' | 'h12' => {
   try {

@@ -2,7 +2,7 @@ import { useState, type ComponentRef, type Ref } from 'react';
 import { ScrollView, StyleSheet, View, type ScrollViewProps } from 'react-native';
 import { ios } from '@/theme';
 
-const CLEAR = 'rgba(242, 242, 247, 0)'; // ios.groupedBg，全透明
+const CLEAR = 'rgba(255, 255, 255, 0)'; // ios.surface，全透明
 
 /**
  * 顶栏和底栏之间能滚动的内容。滚到顶栏、底栏时渐隐，不硬切一刀：看得出那边还有内容（同网页 Screen）。
@@ -11,7 +11,7 @@ const CLEAR = 'rgba(242, 242, 247, 0)'; // ios.groupedBg，全透明
 export default function ScrollArea({ style, onScroll, children, ref, ...props }: Omit<ScrollViewProps, 'ref'> & { ref?: Ref<ComponentRef<typeof ScrollView>> }) {
   const [scrolled, setScrolled] = useState(false);
   return (
-    <View style={[styles.flex, style]}>
+    <View style={[styles.flex, style]} collapsable={false}>
       <ScrollView
         ref={ref}
         style={styles.flex}
@@ -32,7 +32,7 @@ export default function ScrollArea({ style, onScroll, children, ref, ...props }:
 
 const styles = StyleSheet.create({
   flex: { flex: 1 },
-  fade: { position: 'absolute', left: 0, right: 0, height: 16, pointerEvents: 'none' },
-  top: { top: 0, backgroundImage: `linear-gradient(to bottom, ${ios.groupedBg}, ${CLEAR})` },
-  bottom: { bottom: 0, backgroundImage: `linear-gradient(to top, ${ios.groupedBg}, ${CLEAR})` },
+  fade: { position: 'absolute', left: 0, right: 0, height: 14, pointerEvents: 'none' },
+  top: { top: 0, backgroundImage: `linear-gradient(to bottom, ${ios.surface}, ${CLEAR})` },
+  bottom: { bottom: 0, backgroundImage: `linear-gradient(to top, ${ios.surface}, ${CLEAR})` },
 });

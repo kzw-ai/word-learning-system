@@ -1,6 +1,7 @@
-import { StyleSheet, Text, useWindowDimensions, View } from 'react-native';
+import { StyleSheet, useWindowDimensions, View } from 'react-native';
+import Text from '@/components/Text';
 import { definitionSenses } from '@/lib/definition';
-import { ios, pinyinColor, spacing, textStyle } from '@/theme';
+import { ios, spacing, textStyle } from '@/theme';
 
 /** 搭配页、例句页只有一两条时用的大卡（同网页 WordBlocks 的 FOCUS）：内容居中，一张占半屏，两张各占三成，内容更高时跟着长 */
 export default function FocusCard({ only, children }: { only: boolean; children: React.ReactNode }) {
@@ -42,7 +43,7 @@ export function WordReminder({ word }: { word: { hanzi: string; pinyin: string; 
 
 const styles = StyleSheet.create({
   card: {
-    backgroundColor: ios.surface,
+    backgroundColor: ios.bg,
     borderRadius: 22,
     paddingHorizontal: spacing.xl,
     paddingVertical: spacing['2xl'],
@@ -52,7 +53,7 @@ const styles = StyleSheet.create({
   },
   cardCompact: { paddingVertical: spacing.lg, gap: 6 },
   reminder: {
-    backgroundColor: ios.surface,
+    backgroundColor: ios.bg,
     borderRadius: 16,
     paddingHorizontal: spacing.lg,
     paddingVertical: spacing.md,
@@ -62,6 +63,6 @@ const styles = StyleSheet.create({
     columnGap: 10,
   },
   word: { fontSize: 19, fontWeight: '500', color: ios.label },
-  pinyin: { fontSize: 17, color: pinyinColor },
-  meaning: { ...textStyle.subheadline, color: ios.secondaryLabel, flexShrink: 1 },
+  pinyin: { fontSize: 17, color: ios.pinyin },
+  meaning: { ...textStyle.note, color: ios.secondary, flexShrink: 1 },
 });

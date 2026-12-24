@@ -58,13 +58,14 @@ npm run lint        # ESLint
 ## 目录
 
 ```text
-src/app/              页面（Expo Router）
-src/components/       界面组件
+src/app/              页面（Expo Router）。(tabs)/ 里是带底部标签栏的四页，其余是全屏任务
+src/components/       界面组件。文字一律用 Text.tsx（管英文字体和夹在里面的汉字），颜色、字号、圆角在 src/theme.ts
 src/context/          学习状态、身份
 src/hooks/            学习时长统计、步骤切换、取词数据等
 src/lib/              接口调用、身份与存储、手写判分、笔画数据等
+assets/fonts/         WordSans（英文、拼音，四个字重，授权见 OFL-WordSans.txt）和楷体，启动画面期间加载
 assets/hanzi-data/    打包进 App 的笔画数据
 scripts/              生成笔画数据子集
-plugins/              Expo config plugin（安卓 Gradle 设置）
+plugins/              Expo config plugin（安卓 Gradle 设置、安卓 15 的文字宽度算法）
 patches/              第三方库补丁（安卓端 expo-secure-store 改在 IO 线程读写，钥匙串卡住时不连带卡住网络请求）
 ```

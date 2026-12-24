@@ -1,5 +1,6 @@
 import { useEffect } from 'react';
-import { StyleSheet, Text, View } from 'react-native';
+import { StyleSheet, View } from 'react-native';
+import Text from '@/components/Text';
 import LearningScreen from '@/components/LearningScreen';
 import AudioPlayer from '@/components/AudioPlayer';
 import { TextWithTarget } from '@/components/CollocationText';
@@ -9,7 +10,7 @@ import { useLearningContext } from '@/context/LearningContext';
 import { useLearningSession, useStudyingMark } from '@/context/LearningSessionContext';
 import { hasNoPhrases, isSingleCharacter, useLearningNavigation } from '@/hooks/useLearningNavigation';
 import { useComprehensiveTracking } from '@/hooks/useTimeTracking';
-import { FEW, ios, pinyinColor, spacing, textStyle, tidyText } from '@/theme';
+import { FEW, ios, spacing, textStyle, tidyText } from '@/theme';
 import { autoPlayOn } from '@/lib/autoPlay';
 import { curly } from '@/lib/definition';
 import { isRealWordForm } from '@/lib/wordForm';
@@ -76,7 +77,7 @@ export default function SentenceLearning() {
 
   return (
     <LearningScreen
-      title="Sentences"
+      title={word?.hanzi ? `${word.hanzi} in a sentence` : undefined}
       module="sentence"
       entry={session.entryModule}
       skipCharacter={singleChar}
@@ -86,7 +87,7 @@ export default function SentenceLearning() {
       status={!hydrated || loading || (!session.wordId && !restored) ? 'loading' : !session.wordId ? 'empty' : error || !word ? 'error' : 'ready'}
       loadingText="Loading example sentences…"
       errorTitle="Couldn’t load the example sentences"
-      pendingWord={session.word}
+      continueLabel="Start practice"
       onRetry={refresh}
       onPrevious={() => handleNavigate('previous')}
       onNext={() => handleNavigate('next')}
@@ -138,8 +139,8 @@ export default function SentenceLearning() {
 }
 
 const styles = StyleSheet.create({
-  muted: { ...textStyle.subheadline, color: ios.secondaryLabel, textAlign: 'center', marginTop: spacing['2xl'] },
-  group: { backgroundColor: ios.surface, borderRadius: 16, paddingLeft: spacing.lg },
+  muted: { ...textStyle.note, color: ios.secondary, textAlign: 'center', marginTop: spacing['2xl'] },
+  group: { backgroundColor: ios.bg, borderRadius: 16, paddingLeft: spacing.lg },
   // 发音按钮和句子第一行对齐（句子可能折几行）
   row: { flexDirection: 'row', alignItems: 'flex-start', gap: spacing.md, paddingVertical: spacing.lg, paddingRight: spacing.md },
   rowDivider: { borderTopWidth: StyleSheet.hairlineWidth, borderTopColor: ios.separator },
@@ -147,8 +148,8 @@ const styles = StyleSheet.create({
   audioBelow: { marginTop: spacing.sm },
   sentence: { fontSize: 19, color: ios.label, lineHeight: 30 },
   centered: { textAlign: 'center' },
-  pinyin: { ...textStyle.subheadline, color: pinyinColor },
+  pinyin: { ...textStyle.note, color: ios.pinyin },
   pinyinBig: { fontSize: 18, lineHeight: 26 },
   lineBig: { fontSize: 17, lineHeight: 24, textAlign: 'center' },
-  translation: { ...textStyle.subheadline, color: ios.secondaryLabel },
+  translation: { ...textStyle.note, color: ios.secondary },
 });

@@ -1,6 +1,7 @@
 import { router } from 'expo-router';
 import { useEffect } from 'react';
-import { StyleSheet, Text, View } from 'react-native';
+import { StyleSheet, View } from 'react-native';
+import Text from '@/components/Text';
 import LearningScreen from '@/components/LearningScreen';
 import AudioPlayer from '@/components/AudioPlayer';
 import CollocationText, { cleanCollocation } from '@/components/CollocationText';
@@ -12,7 +13,7 @@ import { hasNoPhrases, isSingleCharacter, useLearningNavigation } from '@/hooks/
 import { useComprehensiveTracking } from '@/hooks/useTimeTracking';
 import { curly } from '@/lib/definition';
 import { pinyinLine } from '@/lib/pinyinLine';
-import { FEW, ios, MAX_SCALE, pinyinColor, spacing, textStyle, tidyText } from '@/theme';
+import { FEW, ios, MAX_SCALE, spacing, textStyle, tidyText } from '@/theme';
 import { isRealWordForm } from '@/lib/wordForm';
 
 export default function CollocationLearning() {
@@ -71,7 +72,7 @@ export default function CollocationLearning() {
 
   return (
     <LearningScreen
-      title="Phrases"
+      title={word?.hanzi ? `Phrases with ${word.hanzi}` : undefined}
       module="collocation"
       entry={session.entryModule}
       skipCharacter={singleChar}
@@ -81,7 +82,6 @@ export default function CollocationLearning() {
       status={!hydrated || loading || noPhrases || (!session.wordId && !restored) ? 'loading' : !session.wordId ? 'empty' : error || !word ? 'error' : 'ready'}
       loadingText="Loading phrases…"
       errorTitle="Couldn’t load the phrases"
-      pendingWord={session.word}
       onRetry={refresh}
       onPrevious={() => handleNavigate('previous')}
       onNext={() => handleNavigate('next')}
@@ -127,15 +127,15 @@ export default function CollocationLearning() {
 }
 
 const styles = StyleSheet.create({
-  group: { backgroundColor: ios.surface, borderRadius: 16, paddingLeft: spacing.lg },
+  group: { backgroundColor: ios.bg, borderRadius: 16, paddingLeft: spacing.lg },
   row: { flexDirection: 'row', alignItems: 'center', gap: spacing.md, paddingVertical: spacing.md + 2, paddingRight: spacing.md },
   rowDivider: { borderTopWidth: StyleSheet.hairlineWidth, borderTopColor: ios.separator },
   rowText: { flex: 1, gap: 4 },
   collocation: { fontSize: 20, fontWeight: '500', color: ios.label, lineHeight: 28 },
   centered: { textAlign: 'center' },
-  pinyin: { ...textStyle.subheadline, color: pinyinColor },
+  pinyin: { ...textStyle.note, color: ios.pinyin },
   pinyinBig: { fontSize: 19, lineHeight: 26, textAlign: 'center' },
-  translation: { ...textStyle.subheadline, color: ios.secondaryLabel },
+  translation: { ...textStyle.note, color: ios.secondary },
   translationBig: { ...textStyle.body, textAlign: 'center' },
   audioBelow: { marginTop: spacing.sm },
 });

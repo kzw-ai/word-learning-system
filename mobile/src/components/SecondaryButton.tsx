@@ -1,12 +1,13 @@
-import { ActivityIndicator, Pressable, StyleSheet, Text, type StyleProp, type ViewStyle } from 'react-native';
-import { ios, MAX_SCALE, textStyle } from '@/theme';
+import { ActivityIndicator, Pressable, StyleSheet, type StyleProp, type ViewStyle } from 'react-native';
+import Text from './Text';
+import { BUTTON_HEIGHT, ios, MAX_SCALE, textStyle } from '@/theme';
 import { useNoteUserActivity } from '@/context/LearningSessionContext';
 import { useCarriedTapGuard } from '@/hooks/useTapSettle';
 
 /**
- * 次要按钮：白色胶囊、黑字，和主按钮同形状但不抢眼（一屏只有一个主按钮）。
- * onCard：放在白卡片、提示层里时用浅灰底，不然看不出是按钮（同网页）。
- * destructive：删除这类不可撤销的操作，红字（同 iOS 的 destructive 样式）。
+ * 次要按钮：浅灰胶囊、黑字，和主按钮同形状但不抢眼。
+ * onCard：放在画板（浅灰底）里时用白底，不然看不出是按钮。
+ * destructive：删除这类撤不回来的操作，红字。
  */
 export default function SecondaryButton({
   title,
@@ -40,10 +41,10 @@ export default function SecondaryButton({
       accessibilityRole="button"
       accessibilityLabel={title}
       accessibilityState={{ disabled: disabled || loading, busy: loading }}
-      style={({ pressed }) => [styles.btn, onCard && styles.onCard, style, pressed && styles.pressed, disabled && styles.disabled]}
+      style={({ pressed }) => [styles.shape, onCard && styles.onCard, pressed && styles.pressed, disabled && !loading && styles.disabled, style]}
     >
       {loading ? (
-        <ActivityIndicator color={ios.secondaryLabel} />
+        <ActivityIndicator color={ios.secondary} />
       ) : (
         <Text style={[styles.text, destructive && styles.destructive]} maxFontSizeMultiplier={MAX_SCALE.button}>{title}</Text>
       )}
@@ -52,19 +53,19 @@ export default function SecondaryButton({
 }
 
 const styles = StyleSheet.create({
-  btn: {
-    minHeight: 52,
-    borderRadius: 26,
-    backgroundColor: ios.surface,
+  shape: {
+    minHeight: BUTTON_HEIGHT,
+    borderRadius: BUTTON_HEIGHT / 2,
+    backgroundColor: ios.bg,
     alignItems: 'center',
     justifyContent: 'center',
     paddingHorizontal: 24,
     // 系统字号调大、文字折行时上下不贴边
     paddingVertical: 12,
   },
-  onCard: { backgroundColor: ios.groupedBg },
-  pressed: { backgroundColor: ios.fill },
+  onCard: { backgroundColor: ios.surface },
+  pressed: { backgroundColor: ios.fill, transform: [{ scale: 0.98 }] },
   disabled: { opacity: 0.4 },
-  text: { ...textStyle.headline, color: ios.label, textAlign: 'center' },
+  text: { ...textStyle.body, fontWeight: '600', textAlign: 'center' },
   destructive: { color: ios.red },
 });

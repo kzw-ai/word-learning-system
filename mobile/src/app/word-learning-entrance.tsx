@@ -1,10 +1,11 @@
 import { router, useFocusEffect, useLocalSearchParams } from 'expo-router';
 import { useCallback, useEffect, useRef, useState } from 'react';
-import { ActivityIndicator, Pressable, StyleSheet, Text, View, useWindowDimensions } from 'react-native';
+import { ActivityIndicator, Pressable, StyleSheet, View, useWindowDimensions } from 'react-native';
+import Text from '@/components/Text';
 import Icon from '@/components/Icon';
 import { LoadError, Loading } from '@/components/LoadState';
 import MessageCard from '@/components/MessageCard';
-import NavBar, { NavButton } from '@/components/NavBar';
+import NavBar, { NavButton, NavIconButton } from '@/components/NavBar';
 import PrimaryButton from '@/components/PrimaryButton';
 import Screen from '@/components/Screen';
 import ScrollArea from '@/components/ScrollArea';
@@ -19,7 +20,7 @@ import { useLearningContext } from '@/context/LearningContext';
 import { reviewedToday, todayReviewKey, useLearningSession } from '@/context/LearningSessionContext';
 import { moduleRouteMap } from '@/hooks/useLearningNavigation';
 import { useComprehensiveTracking } from '@/hooks/useTimeTracking';
-import { hanzi, ios, MAX_SCALE, pinyinColor, spacing, textStyle, tidyText, useScale, warm } from '@/theme';
+import { hanzi, ios, MAX_SCALE, spacing, textStyle, tidyText, useScale, warm } from '@/theme';
 import { hapticSelection } from '@/lib/haptics';
 import { addBackListener } from '@/lib/expiredPrompt';
 
@@ -357,7 +358,6 @@ export default function WordLearningEntrance() {
     setReviewChoiceMade(true);
     if (resuming) continueUnfinished();
   };
-  const asking = !caughtUp && !askReviewFirst && !resuming;
   const dueWords = `${dueCount} ${dueCount === 1 ? 'word' : 'words'}`;
   const canChoose = wordReadyForCurrentUser && wordShown !== null && !submitting;
   // 选了以后从哪一步开始。没选时先说清为什么要问：不说的话，像是在考他。
@@ -373,14 +373,13 @@ export default function WordLearningEntrance() {
   const nextReview = caughtUp?.nextReviewAt ? formatReviewTime(caughtUp.nextReviewAt).replace(/^now$/, 'tomorrow') : null;
 
   return (
-    <Screen>
+    <Screen bare>
       <NavBar
-        title={asking ? 'Self-check' : askReviewFirst ? 'Reviews due' : 'Learn'}
         // 左上角和后面各步一样回首页（以前是看板：新访客从首页来，点了却到一个全是 0 的页面）
-        left={<NavButton label="Home" direction="back" onPress={() => leaveTo('/')} />}
+        left={<NavIconButton kind="close" label="Back to home" onPress={() => leaveTo('/')} />}
         // 有到期的才放复习入口；正问着「先复习还是学新词」时不重复
         right={(dueCount ?? 0) > 0 && !askReviewFirst && !caughtUp ? (
-          <NavButton label={`${dueCount} due`} direction="forward" onPress={() => leaveTo('/today-review')} accessibilityLabel={`Today’s review, ${dueCount} due`} />
+          <NavButton label={`${dueCount} due`} onPress={() => leaveTo('/today-review')} accessibilityLabel={`Today’s review, ${dueCount} due`} />
         ) : null}
       />
 
@@ -470,7 +469,7 @@ export default function WordLearningEntrance() {
               ) : (
                 // 推荐的词还没到：占住大字的高度转圈，不先画一个默认词再跳成别的
                 <View style={[styles.wordPlaceholder, compact && styles.wordPlaceholderCompact]} accessible accessibilityLabel="Loading">
-                  <ActivityIndicator color={ios.secondaryLabel} />
+                  <ActivityIndicator color={ios.secondary} />
                 </View>
               )}
               <Text style={styles.question} accessibilityRole="header" {...tidyText}>How well do you know this word?</Text>
@@ -521,7 +520,7 @@ const styles = StyleSheet.create({
   content: { paddingHorizontal: spacing.xl, paddingTop: spacing.lg, paddingBottom: spacing.lg, gap: spacing.lg },
   contentCompact: { paddingTop: spacing.sm, gap: spacing.md },
   card: {
-    backgroundColor: ios.surface,
+    backgroundColor: ios.bg,
     borderRadius: 22,
     paddingVertical: spacing['2xl'],
     paddingHorizontal: spacing.xl,
@@ -529,14 +528,14 @@ const styles = StyleSheet.create({
     gap: spacing.sm,
   },
   cardCompact: { paddingVertical: spacing.lg, gap: spacing.xs },
-  cardLabel: { ...textStyle.subheadline, fontWeight: '600', color: ios.secondaryLabel },
+  cardLabel: { ...textStyle.note, fontWeight: '600', color: ios.secondary },
   wordText: { fontSize: 56, lineHeight: 68, color: ios.label, ...hanzi },
   wordTextCompact: { fontSize: 44, lineHeight: 54 },
   wordPlaceholder: { height: 68, alignItems: 'center', justifyContent: 'center' },
   wordPlaceholderCompact: { height: 54 },
-  reading: { fontSize: 22, fontWeight: '500', color: pinyinColor, marginTop: -4 },
-  question: { ...textStyle.headline, color: ios.label, textAlign: 'center' },
-  startNote: { ...textStyle.subheadline, color: ios.secondaryLabel, textAlign: 'center', marginTop: -4 },
+  reading: { fontSize: 22, fontWeight: '500', color: ios.pinyin, marginTop: -4 },
+  question: { ...textStyle.body, fontWeight: '600', color: ios.label, textAlign: 'center' },
+  startNote: { ...textStyle.note, color: ios.secondary, textAlign: 'center', marginTop: -4 },
   options: { gap: spacing.sm },
   optionsCompact: { gap: 6 },
   // 所有选项都留 2pt 透明边框，选中时只换颜色，行高不跳（同练习页）
@@ -549,16 +548,16 @@ const styles = StyleSheet.create({
     borderRadius: 16,
     borderWidth: 2,
     borderColor: 'transparent',
-    backgroundColor: ios.surface,
+    backgroundColor: ios.bg,
     minHeight: 56,
   },
   optionCompact: { minHeight: 48, paddingVertical: spacing.sm },
   optionActive: { borderColor: ios.tint, backgroundColor: ios.tintBg },
   optionBadge: { backgroundColor: ios.fill, alignItems: 'center', justifyContent: 'center' },
   optionBadgeActive: { backgroundColor: ios.tint },
-  optionBadgeText: { fontSize: 15, fontWeight: '700', color: ios.secondaryLabel, fontVariant: ['tabular-nums'] },
+  optionBadgeText: { fontSize: 15, fontWeight: '700', color: ios.secondary, fontVariant: ['tabular-nums'] },
   optionBadgeTextActive: { color: '#ffffff' },
-  optionText: { flex: 1, ...textStyle.callout, fontWeight: '500', color: ios.label },
+  optionText: { flex: 1, ...textStyle.body, fontWeight: '500', color: ios.label },
   footer: { paddingHorizontal: spacing.xl, paddingVertical: spacing.sm },
   footerStack: { gap: spacing.sm },
 });

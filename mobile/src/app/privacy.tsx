@@ -1,7 +1,9 @@
 import { router, useFocusEffect } from 'expo-router';
 import { useCallback } from 'react';
-import { StyleSheet, Text, View } from 'react-native';
-import NavBar, { NavButton } from '@/components/NavBar';
+import { StyleSheet, View } from 'react-native';
+import Text from '@/components/Text';
+import NavBar, { NavIconButton } from '@/components/NavBar';
+import PageTitle from '@/components/PageTitle';
 import Screen from '@/components/Screen';
 import ScrollArea from '@/components/ScrollArea';
 import { ios, spacing, textStyle, tidyText } from '@/theme';
@@ -61,14 +63,13 @@ const SECTIONS: { title: string; paragraphs: string[] }[] = [
 ];
 
 export default function PrivacyPolicy() {
-  const canGoBack = router.canGoBack();
   const handleBack = useCallback(() => {
-    if (canGoBack) {
+    if (router.canGoBack()) {
       router.back();
     } else {
       router.replace('/');
     }
-  }, [canGoBack]);
+  }, []);
 
   useFocusEffect(
     useCallback(() => {
@@ -81,14 +82,11 @@ export default function PrivacyPolicy() {
   );
 
   return (
-    <Screen>
-      <NavBar
-        title="Privacy policy"
-        left={<NavButton label={canGoBack ? 'Back' : 'Home'} direction="back" onPress={handleBack} />}
-      />
+    <Screen bare>
+      <NavBar left={<NavIconButton kind="back" label="Back" onPress={handleBack} />} />
 
       <ScrollArea contentContainerStyle={styles.content}>
-        <Text style={styles.updated}>Effective December 2026</Text>
+        <PageTitle sub="Effective December 2026">Privacy policy</PageTitle>
 
         {SECTIONS.map(section => (
           <View key={section.title} style={styles.card}>
@@ -114,9 +112,8 @@ export default function PrivacyPolicy() {
 
 const styles = StyleSheet.create({
   content: { paddingHorizontal: spacing.xl, paddingVertical: spacing.lg, gap: spacing.md },
-  updated: { ...textStyle.subheadline, color: ios.secondaryLabel, paddingHorizontal: spacing.xs },
-  card: { backgroundColor: ios.surface, borderRadius: 16, padding: spacing.lg, gap: spacing.sm },
-  sectionTitle: { ...textStyle.headline, color: ios.label },
-  body: { ...textStyle.subheadline, color: ios.secondaryLabel, lineHeight: 22 },
+  card: { backgroundColor: ios.bg, borderRadius: 16, padding: spacing.lg, gap: spacing.sm },
+  sectionTitle: { ...textStyle.body, fontWeight: '600', color: ios.label },
+  body: { ...textStyle.note, color: ios.secondary, lineHeight: 22 },
   lead: { fontWeight: '600', color: ios.label },
 });

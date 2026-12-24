@@ -1,13 +1,14 @@
 // 源文件：components/learning/HandwritingPad.tsx（网页版，canvas + PointerEvent）。
 // RN 版：react-native-svg + PanResponder 手势采集，坐标仍按 240 见方记录（判分见 handwriting.ts）。
 import React, { useCallback, useEffect, useRef, useState } from 'react';
-import { PanResponder, StyleSheet, Text, useWindowDimensions, View, type LayoutChangeEvent } from 'react-native';
+import { PanResponder, StyleSheet, useWindowDimensions, View, type LayoutChangeEvent } from 'react-native';
+import Text from '@/components/Text';
 import Svg, { Circle, Line, Path } from 'react-native-svg';
 import type { Point, Stroke } from '@/lib/handwriting';
 import { ios, textStyle } from '@/theme';
 
 // 中性浅灰田字格（与笔顺动画统一，红色只留给答错状态）
-const GRID = '#d8d8e0';
+const GRID = ios.grid;
 
 const SIZE = 240;
 const LINE_WIDTH = 9;
@@ -189,8 +190,8 @@ const styles = StyleSheet.create({
   },
   placeholder: {
     position: 'absolute',
-    ...textStyle.subheadline,
-    color: ios.secondaryLabel,
+    ...textStyle.note,
+    color: ios.secondary,
     backgroundColor: ios.surface,
     paddingHorizontal: 8,
     paddingVertical: 4,

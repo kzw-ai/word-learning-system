@@ -1,14 +1,16 @@
 // 源文件：pages/today-review.tsx（网页版）。RN 版：跳转用 router.replace。
 import { router, useLocalSearchParams } from 'expo-router';
 import { useEffect, useRef, useState } from 'react';
-import { Pressable, StyleSheet, Text, View } from 'react-native';
+import { Pressable, StyleSheet, View } from 'react-native';
+import Text from '@/components/Text';
 import Icon from '@/components/Icon';
 import { LoadError, Loading } from '@/components/LoadState';
 import MessageCard from '@/components/MessageCard';
-import NavBar, { NavButton, NavNote } from '@/components/NavBar';
+import NavBar from '@/components/NavBar';
+import PageTitle from '@/components/PageTitle';
 import PrimaryButton from '@/components/PrimaryButton';
 import Screen from '@/components/Screen';
-import ScrollArea from '@/components/ScrollArea';
+import TabPage from '@/components/TabPage';
 import { authenticatedFetch } from '@/lib/authClient';
 import { useForegroundRefresh } from '@/hooks/useForegroundRefresh';
 import { moduleRouteMap } from '@/hooks/useLearningNavigation';
@@ -18,7 +20,7 @@ import type { ReviewItem } from '@/lib/types';
 import { useLearningContext } from '@/context/LearningContext';
 import { reviewedToday, todayReviewKey, useLearningSession, useNotStudyingPage } from '@/context/LearningSessionContext';
 import { useCarriedTapGuard } from '@/hooks/useTapSettle';
-import { hanzi, ios, pinyinColor, spacing, textStyle, tidyText, warm } from '@/theme';
+import { ios, spacing, textStyle, tidyText, warm } from '@/theme';
 import { addBackListener } from '@/lib/expiredPrompt';
 
 const MODULE_ROUTES: Record<string, string> = {
@@ -38,7 +40,7 @@ const reviewNote = ({ review_count: practiced = 0, reviews_remaining: remaining,
     : remaining > 0 ? `${remaining}\u00a0more\u00a0planned` : 'Mastered, keeping it fresh',
 ].filter(Boolean).join(' · ');
 
-export default function TodayReview() {
+function TodayReview() {
   const { userId } = useLearningContext();
   const { session, hydrated, updateSession } = useLearningSession();
   // 不在学的页面：刚离开的学习页不用等交接时间，暂存的服务器位置马上按时间比较
@@ -186,14 +188,15 @@ export default function TodayReview() {
   // 今天晚些时候还有要复习的：只说现在没有，不说今天的都做完了（首页、看板这时写的是「Next at 8:25 PM」）
   const later = laterToday(nextReviewAt);
   const guard = useCarriedTapGuard();
-  const leaveReview = () => {
-    updateSession({ reviewMode: null });
-    router.replace('/');
-  };
 
   // 首页的「Review 3 words」、小结的「Continue reviewing」带着 next=1 过来：取到列表就直接开始第一个，
   // 不用每个词都在列表上再点一次。只在进来的这一次；没有到期的就停在这页
-  const wantsNext = useLocalSearchParams<{ next?: string }>().next === '1';
+  // 进来时看一次就从地址里去掉：标签栏的页面地址一直留着，不去掉的话之后点「Review」标签又会自己开始
+  const params = useLocalSearchParams<{ next?: string }>();
+  const [wantsNext] = useState(params.next === '1');
+  useEffect(() => {
+    if (params.next) router.setParams({ next: undefined });
+  }, [params.next]);
   const autoStartRef = useRef(false);
   const [autoStartOver, setAutoStartOver] = useState(false);
   const listReady = !loading && loadedFor === userId && !error;
@@ -213,25 +216,42 @@ export default function TodayReview() {
 
   if (loading || starting) {
     return (
-      <Screen>
-        {/* 弱网下可能要等很久：加载中也能回首页（iOS 关了边缘右滑返回） */}
-        <NavBar title="Review" left={<NavButton label="Home" direction="back" onPress={leaveReview} />} />
-        <View style={styles.pane}>
-          <Loading>Loading your reviews…</Loading>
-        </View>
+      <Screen nav={<NavBar />}>
+        <PageTitle>Review</PageTitle>
+        <Loading>Loading your reviews…</Loading>
       </Screen>
     );
   }
 
-  return (
-    <Screen>
-      <NavBar
-        title="Review"
-        left={<NavButton label="Home" direction="back" onPress={leaveReview} />}
-        right={reviews.length > 0 ? <NavNote accessibilityLabel={`${reviews.length} due`}>{reviews.length} due</NavNote> : null}
-      />
+  const footer = reviews.length > 0 ? (
+          <PrimaryButton
+            title={session.reviewMode ? 'Continue reviewing' : 'Start reviewing'}
+            onPress={() => reviews[0] && startReview(reviews[0])}
+          />
+        ) : !error ? (
+          <PrimaryButton
+            title={partway ? `Continue ${partway.word}` : 'Learn a new word'}
+            loading={refreshing}
+            onPress={() => {
+              if (loadedDayRef.current !== todayReviewKey()) {
+                // 跨了午夜：先重取（照常加载，清掉昨天的列表），取回来还是空的再点就去学新词
+                void fetchDueReviews();
+                return;
+              }
+              if (partway) {
+                leavingRef.current = true;
+                updateSession(resumePosition(partway));
+                router.replace(moduleRouteMap[partway.module] as any);
+              } else {
+                router.replace('/word-learning-entrance');
+              }
+            }}
+          />
+        ) : null;
 
-      <ScrollArea contentContainerStyle={styles.content}>
+  return (
+    <Screen nav={<NavBar />} footer={footer} style={styles.content}>
+        <PageTitle>{reviews.length > 0 ? `${reviews.length} due` : 'Review'}</PageTitle>
         {error && reviews.length === 0 && (
           <LoadError title="Couldn’t load your reviews" onRetry={() => void fetchDueReviews()} />
         )}
@@ -275,53 +295,26 @@ export default function TodayReview() {
                 </View>
                 <Text style={styles.meta}>{note}</Text>
               </View>
-              <Icon name="forward" size={16} color={ios.tertiaryLabel} />
+              <Icon name="forward" size={16} color={ios.tertiary} />
             </Pressable>
           );
         })}
-      </ScrollArea>
-
-      <View style={styles.footer}>
-        {reviews.length > 0 ? (
-          <PrimaryButton
-            title={session.reviewMode ? 'Continue reviewing' : 'Start reviewing'}
-            onPress={() => reviews[0] && startReview(reviews[0])}
-          />
-        ) : !error ? (
-          <PrimaryButton
-            title={partway ? `Continue ${partway.word}` : 'Learn a new word'}
-            loading={refreshing}
-            onPress={() => {
-              if (loadedDayRef.current !== todayReviewKey()) {
-                // 跨了午夜：先重取（照常加载，清掉昨天的列表），取回来还是空的再点就去学新词
-                void fetchDueReviews();
-                return;
-              }
-              if (partway) {
-                leavingRef.current = true;
-                updateSession(resumePosition(partway));
-                router.replace(moduleRouteMap[partway.module] as any);
-              } else {
-                router.replace('/word-learning-entrance');
-              }
-            }}
-          />
-        ) : null}
-      </View>
     </Screen>
   );
 }
 
+export default function ReviewTab() {
+  return <TabPage name="today-review"><TodayReview /></TabPage>;
+}
+
 const styles = StyleSheet.create({
   flex: { flex: 1 },
-  pane: { paddingHorizontal: spacing.xl, paddingTop: spacing.lg },
-  content: { paddingHorizontal: spacing.xl, paddingVertical: spacing.lg, gap: spacing.md },
-  hint: { ...textStyle.subheadline, color: ios.secondaryLabel, paddingHorizontal: spacing.xs },
-  card: { flexDirection: 'row', alignItems: 'center', gap: spacing.md, backgroundColor: ios.surface, borderRadius: 16, paddingHorizontal: spacing.lg, paddingVertical: spacing.md },
+  content: { gap: spacing.md },
+  hint: { ...textStyle.note, color: ios.secondary, paddingHorizontal: spacing.xs },
+  card: { flexDirection: 'row', alignItems: 'center', gap: spacing.md, backgroundColor: ios.bg, borderRadius: 16, paddingHorizontal: spacing.lg, paddingVertical: spacing.md },
   cardPressed: { backgroundColor: ios.fill },
   wordBlock: { flexDirection: 'row', alignItems: 'baseline', flexWrap: 'wrap', columnGap: spacing.md },
-  wordText: { fontSize: 26, color: ios.label, ...hanzi },
-  pinyin: { fontSize: 17, fontWeight: '500', color: pinyinColor },
-  meta: { ...textStyle.subheadline, color: ios.secondaryLabel },
-  footer: { paddingHorizontal: spacing.xl, paddingVertical: spacing.sm },
+  wordText: { fontSize: 26, fontWeight: '500', color: ios.label },
+  pinyin: { fontSize: 17, fontWeight: '500', color: ios.pinyin },
+  meta: { ...textStyle.note, color: ios.secondary },
 });

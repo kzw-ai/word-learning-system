@@ -1,11 +1,13 @@
 // 源文件：pages/register.tsx（网页版）。RN 版：跳转用 router.replace。
 import { router, useFocusEffect } from 'expo-router';
 import { useCallback, useEffect, useRef, useState, type ComponentRef } from 'react';
-import { KeyboardAvoidingView, StyleSheet, Text, View, type TextInput } from 'react-native';
+import { KeyboardAvoidingView, StyleSheet, View, type TextInput } from 'react-native';
+import Text from '@/components/Text';
 import { FormField, FormLink } from '@/components/Form';
 import Icon from '@/components/Icon';
 import MessageCard from '@/components/MessageCard';
-import NavBar, { NavButton } from '@/components/NavBar';
+import NavBar, { NavIconButton } from '@/components/NavBar';
+import PageTitle from '@/components/PageTitle';
 import NoticeLine from '@/components/NoticeLine';
 import PrimaryButton from '@/components/PrimaryButton';
 import Screen from '@/components/Screen';
@@ -73,7 +75,7 @@ export default function Register() {
   }, []);
 
   /** 没注册就离开：先清空密码。带着填了一半的密码离开，系统会问要不要存密码，存下的是没用过的 */
-  const leaveTo = (path: '/' | '/login') => {
+  const leaveTo = (path: '/settings' | '/login') => {
     setPassword('');
     setConfirmPassword('');
     router.replace(path);
@@ -255,8 +257,8 @@ export default function Register() {
 
   if (success) {
     return (
-      <Screen>
-        <NavBar title="Sign up" />
+      <Screen bare>
+        <NavBar />
         <View style={[styles.flex, styles.content]}>
           {/* 办成了一件事：绿勾。橙色徽章只留给学习上的成就 */}
           <MessageCard icon={<Icon name="correct" size={40} color={ios.green} />} title="You’re signed up!">
@@ -280,12 +282,12 @@ export default function Register() {
   };
 
   return (
-    <Screen>
-      <NavBar title="Sign up" left={<NavButton label="Home" direction="back" disabled={loading} onPress={() => leaveTo('/')} />} />
+    <Screen bare>
+      <NavBar left={<NavIconButton kind="back" label="Back to settings" disabled={loading} onPress={() => leaveTo('/settings')} />} />
 
       <KeyboardAvoidingView style={styles.flex} behavior="padding">
         <ScrollArea contentContainerStyle={styles.content} keyboardShouldPersistTaps="handled">
-          <Text style={styles.subtitle} {...tidyText}>Create an account to keep your progress on any device.</Text>
+          <PageTitle sub="Create an account to keep your progress on any device.">Sign up</PageTitle>
 
           <View style={styles.fields}>
             <FormField
@@ -367,9 +369,9 @@ export default function Register() {
 const styles = StyleSheet.create({
   flex: { flex: 1 },
   content: { paddingHorizontal: spacing.xl, paddingVertical: spacing.lg, gap: spacing.xl },
-  subtitle: { ...textStyle.body, color: ios.secondaryLabel },
+  subtitle: { ...textStyle.body, color: ios.secondary },
   fields: { gap: spacing.lg },
-  note: { ...textStyle.subheadline, color: ios.secondaryLabel, paddingHorizontal: spacing.xs, marginTop: -4 },
+  note: { ...textStyle.note, color: ios.secondary, paddingHorizontal: spacing.xs, marginTop: -4 },
   submit: { gap: spacing.md },
   footer: { paddingHorizontal: spacing.xl, paddingVertical: spacing.sm },
 });

@@ -1,8 +1,9 @@
 import { useEffect } from 'react';
-import { StyleSheet, Text, View, type StyleProp, type ViewStyle } from 'react-native';
+import { StyleSheet, View, type StyleProp, type ViewStyle } from 'react-native';
 import Icon from './Icon';
+import Text from './Text';
 import { announce } from '@/lib/announce';
-import { ios, spacing, textStyle, tidyText } from '@/theme';
+import { ios, textStyle, tidyText } from '@/theme';
 
 /**
  * 出错、提醒的一行：红色只在图标上，旁边的字是黑的（同网页 NoticeLine）。
@@ -17,7 +18,7 @@ export default function NoticeLine({ children, style }: { children: string; styl
   return (
     <View style={[styles.row, style]} accessibilityRole="alert">
       <View style={styles.icon}>
-        <Icon name="warning" size={18} color={ios.red} />
+        <Icon name="warning" size={17} color={ios.red} />
       </View>
       <Text style={styles.text} {...tidyText}>{message}</Text>
     </View>
@@ -27,6 +28,6 @@ export default function NoticeLine({ children, style }: { children: string; styl
 const styles = StyleSheet.create({
   row: { flexDirection: 'row', alignItems: 'flex-start', gap: 6 },
   // 和第一行字对齐
-  icon: { minHeight: textStyle.subheadline.lineHeight, justifyContent: 'center' },
-  text: { ...textStyle.subheadline, fontWeight: '600', color: ios.label, flexShrink: 1, paddingRight: spacing.xs },
+  icon: { minHeight: textStyle.note.lineHeight, justifyContent: 'center' },
+  text: { ...textStyle.note, fontWeight: '600', flexShrink: 1 },
 });

@@ -1,4 +1,5 @@
-import { StyleSheet, Text, View } from 'react-native';
+import { StyleSheet, View } from 'react-native';
+import Text from '@/components/Text';
 import { useRouter } from 'expo-router';
 import SecondaryButton from '@/components/SecondaryButton';
 import { useLearningSession } from '@/context/LearningSessionContext';
@@ -27,5 +28,5 @@ export default function NoWordNotice() {
 
 const styles = StyleSheet.create({
   box: { marginTop: spacing['2xl'], gap: spacing.lg },
-  text: { ...textStyle.body, color: ios.secondaryLabel, textAlign: 'center' },
+  text: { ...textStyle.body, color: ios.secondary, textAlign: 'center' },
 });

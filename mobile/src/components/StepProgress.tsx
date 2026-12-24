@@ -1,20 +1,20 @@
 // 源文件：components/learning/StepProgress.tsx（网页版）。RN 版：Tailwind → StyleSheet + theme。
-import React, { useEffect, useState } from 'react';
-import { Pressable, StyleSheet, Text, useWindowDimensions, View } from 'react-native';
-import { fontSize, ios, spacing, textStyle, tidyText } from '@/theme';
+import { useEffect, useState } from 'react';
+import { Pressable, StyleSheet, View } from 'react-native';
+import Text from './Text';
+import { ios, textStyle, tidyText } from '@/theme';
 import { hapticSelection } from '@/lib/haptics';
 import { getLocal, setLocal } from '@/lib/storage';
 
-// flex：五格等宽时小屏（iPhone SE）上「Sentences」比格子宽，会缩得比旁边的字小；长的名字格子宽一点，比例同网页
 const STEPS = [
-  { key: 'character', label: 'Characters', flex: 1.3 },
-  { key: 'word', label: 'Word', flex: 0.85 },
-  { key: 'collocation', label: 'Phrases', flex: 1.05 },
-  { key: 'sentence', label: 'Sentences', flex: 1.25 },
-  { key: 'exercise', label: 'Practice', flex: 1.05 },
+  { key: 'character', label: 'Characters' },
+  { key: 'word', label: 'Word' },
+  { key: 'collocation', label: 'Phrases' },
+  { key: 'sentence', label: 'Sentences' },
+  { key: 'exercise', label: 'Practice' },
 ] as const;
 
-// 第一次见到自评或复习跳过的步骤时，进度条下面说一句怎么回事；只说一次，之后不再占注意力（同网页）
+// 第一次见到自评或复习跳过的步骤时，标题上面说一句怎么回事，给一个去看的按钮；只说一次，之后不再占注意力（同网页）
 const HINT_SEEN_KEY = 'learningSystem.skippedStepsHintSeen';
 let hintSeenInMemory = false;
 
@@ -33,16 +33,57 @@ interface StepProgressProps {
   ready?: boolean;
 }
 
-export default function StepProgress({ current, entry, skipCharacter = false, skipCollocation = false, onSelect, ready = true }: StepProgressProps) {
-  // 这个词没有的那一页（单字词的 Characters、没有搭配的词的 Phrases）：显示为跳过，点不开
+/** 本轮跳过了哪几步。单字词的「Characters」、没有搭配的词的「Phrases」不算：那是没有这一页，不是跳过，也点不开 */
+const skippedSteps = ({ current, entry, skipCharacter = false, skipCollocation = false }: StepProgressProps) => {
   const absent = (key: string) => (skipCharacter && key === 'character') || (skipCollocation && key === 'collocation');
   const currentIndex = STEPS.findIndex(step => step.key === current);
   const entryIndex = Math.max(0, STEPS.findIndex(step => step.key === entry));
   const startIndex = Math.min(entryIndex, Math.max(currentIndex, 0));
-  // 单字词的「Characters」、没有搭配的词的「Phrases」不算：那是没有这一页，不是跳过，也点不开
-  const skippedLabels = STEPS.slice(0, startIndex).filter(step => !absent(step.key)).map(step => step.label);
-  const hasSkipped = skippedLabels.length > 0 && Boolean(onSelect);
-  const [showHint, setShowHint] = useState(false);
+  return { absent, currentIndex, startIndex, skipped: STEPS.slice(0, startIndex).filter(step => !absent(step.key)) };
+};
+
+/**
+ * 学习的五步（放在 NavBar 的 center，和退出按钮一行）：五段横条，当前一段宽一点、实心蓝，做过的浅蓝，没到的、跳过的灰。
+ * 这一页叫什么由内容开头的大标题说，横条上不写字。每一段都能点（横条只有 8 高，能点的有 44），直接跳到那一步
+ */
+export default function StepProgress(props: StepProgressProps) {
+  const { onSelect } = props;
+  const { absent, currentIndex, startIndex } = skippedSteps(props);
+  return (
+    <View style={styles.row}>
+      {STEPS.map((step, index) => {
+        const skipped = index < startIndex || absent(step.key);
+        const done = !skipped && index < currentIndex;
+        const active = index === currentIndex;
+        const state = active ? 'current' : done ? 'done' : skipped ? 'skipped' : 'not started';
+        const bar = <View style={[styles.bar, active ? styles.active : done ? styles.done : null]} />;
+        return onSelect && !active && !absent(step.key) ? (
+          <Pressable
+            key={step.key}
+            style={({ pressed }) => [styles.step, pressed && styles.pressed]}
+            onPress={() => {
+              hapticSelection();
+              onSelect(step.key);
+            }}
+            accessibilityRole="button"
+            accessibilityLabel={`${step.label}: ${state}. Go to this step`}
+          >
+            {bar}
+          </Pressable>
+        ) : (
+          <View key={step.key} style={[styles.step, active && styles.stepActive]} accessible accessibilityState={{ selected: active }} accessibilityLabel={`${step.label}: ${state}`}>{bar}</View>
+        );
+      })}
+    </View>
+  );
+}
+
+/** 第一次跳过前面几步时说一句，能回去看（内容最上面，标题之前） */
+export function SkippedStepsNote(props: StepProgressProps) {
+  const { onSelect, ready = true } = props;
+  const { skipped } = skippedSteps(props);
+  const hasSkipped = skipped.length > 0 && Boolean(onSelect);
+  const [show, setShow] = useState(false);
   useEffect(() => {
     if (!ready || !hasSkipped || hintSeenInMemory) return;
     let alive = true;
@@ -50,102 +91,41 @@ export default function StepProgress({ current, entry, skipCharacter = false, sk
       if (!alive || seen === '1' || hintSeenInMemory) return;
       hintSeenInMemory = true;
       void setLocal(HINT_SEEN_KEY, '1');
-      setShowHint(true);
+      setShow(true);
     });
     return () => {
       alive = false;
     };
   }, [ready, hasSkipped]);
-
-  // 系统字号调大时五格用同一个上限，按屏宽取刚好放得下的倍率：各自缩字的话，五个字五种大小
-  const { width, fontScale } = useWindowDimensions();
-  const maxScale = width >= 430 ? 1.25 : width >= 390 ? 1.1 : 1.05;
-
+  if (!show || !hasSkipped) return null;
+  const labels = skipped.map(step => step.label);
   return (
-    <View>
-    <View style={styles.row}>
-      {STEPS.map((step, index) => {
-        const skipped = index < startIndex || absent(step.key);
-        const done = !skipped && index >= startIndex && index < currentIndex;
-        const active = index === currentIndex;
-        const state = active ? 'current' : done ? 'done' : skipped ? 'skipped' : 'not started';
-
-        // 单色（同网页）：当前一步黑字黑条；做完的横条深、没到的浅，学到后面看得出填满了。跳过但能点的字要看得清（对比度 4.5），
-        // 用细一点的字和更浅的横条区分；没有那一页的（单字词的 Characters、没有搭配的 Phrases）点不了，用浅灰
-        const labelColor = active ? ios.label : absent(step.key) ? ios.tertiaryLabel : ios.secondaryLabel;
-        const labelWeight = active ? '700' : skipped && !absent(step.key) ? '400' : '500';
-        const barColor = active ? ios.label : done ? '#8e8e93' : skipped ? '#e3e3e8' : '#d1d1d6';
-
-        const content = (
-          <>
-            {/* 限一行；更窄的屏幕或系统字号调大、仍放不下时才略缩小 */}
-            <Text
-              style={[styles.label, { color: labelColor, fontWeight: labelWeight }]}
-              numberOfLines={1}
-              adjustsFontSizeToFit
-              minimumFontScale={0.8}
-              maxFontSizeMultiplier={maxScale}
-            >
-              {/* 360 宽以下的手机放不下五个名字，第一个用短的 */}
-              {step.key === 'character' && width < 360 ? 'Chars' : step.label}
-            </Text>
-            <View style={[styles.bar, { backgroundColor: barColor }]} />
-          </>
-        );
-
-        const selectable = onSelect && !active && !absent(step.key);
-        return (
-          <View key={step.key} style={{ flex: step.flex }}>
-            {selectable ? (
-              <Pressable
-                style={styles.stepBox}
-                onPress={() => {
-                  hapticSelection();
-                  onSelect(step.key);
-                }}
-                hitSlop={{ top: 4, bottom: 4 }}
-                accessibilityRole="button"
-                accessibilityLabel={`${step.label}: ${state}. Go to this step`}
-              >
-                {content}
-              </Pressable>
-            ) : (
-              <View style={styles.stepBox} accessible accessibilityState={{ selected: active }} accessibilityLabel={`${step.label}: ${state}`}>
-                {content}
-              </View>
-            )}
-          </View>
-        );
-      })}
-    </View>
-    {/* 步骤名放不大：系统字号很大时，下面单独用大字说一遍在哪一步 */}
-    {fontScale >= 1.5 && currentIndex >= 0 && (
-      <Text style={styles.big} accessible={false} importantForAccessibility="no">
-        Step {currentIndex + 1} of {STEPS.length}: {STEPS[currentIndex].label}
+    <View style={styles.note}>
+      <Text style={styles.noteText} {...tidyText}>
+        We skipped {labels.length === 1 ? labels[0] : `${labels.slice(0, -1).join(', ')} and ${labels[labels.length - 1]}`} this time.
       </Text>
-    )}
-    {showHint && hasSkipped && (
-      <Text style={styles.hint} {...tidyText}>
-        We skipped {skippedLabels.length === 1 ? skippedLabels[0] : `${skippedLabels.slice(0, -1).join(', ')} and ${skippedLabels[skippedLabels.length - 1]}`} this time.
-        {' '}Tap {skippedLabels.length === 1 ? 'it' : 'one'} to look anyway.
-      </Text>
-    )}
+      {/* 单独一个按钮：嵌在句子里的可点文字，安卓读屏器选不中，也只有一行字高 */}
+      <Pressable
+        onPress={() => onSelect?.(skipped[0].key)}
+        hitSlop={{ top: 12, bottom: 12, left: 8, right: 8 }}
+        accessibilityRole="button"
+        style={({ pressed }) => pressed && styles.pressed}
+      >
+        <Text style={styles.noteLink}>Look anyway</Text>
+      </Pressable>
     </View>
   );
 }
 
 const styles = StyleSheet.create({
-  row: { flexDirection: 'row', gap: 4 },
-  stepBox: {
-    minHeight: 36,
-    flexDirection: 'column',
-    alignItems: 'center',
-    justifyContent: 'center',
-    gap: 4,
-    borderRadius: 8,
-  },
-  label: { fontSize: fontSize.body, lineHeight: 20 },
-  bar: { height: 3, width: '100%', borderRadius: 999 },
-  big: { ...textStyle.subheadline, lineHeight: undefined, fontWeight: '600', color: ios.label, marginTop: spacing.xs },
-  hint: { fontSize: 14, lineHeight: 20, color: ios.secondaryLabel, textAlign: 'center', marginTop: spacing.sm },
+  row: { flexDirection: 'row', gap: 6 },
+  step: { flexGrow: 1, flexBasis: 0, height: 44, justifyContent: 'center' },
+  stepActive: { flexGrow: 2.2 },
+  pressed: { opacity: 0.5 },
+  bar: { height: 8, borderRadius: 4, backgroundColor: ios.fill },
+  active: { backgroundColor: ios.tint },
+  done: { backgroundColor: ios.tintSoft },
+  note: { flexDirection: 'row', flexWrap: 'wrap', columnGap: 6, marginBottom: 12 },
+  noteText: { ...textStyle.note, color: ios.secondary },
+  noteLink: { ...textStyle.note, fontWeight: '600', color: ios.tint },
 });

@@ -1,7 +1,8 @@
 // 源文件：pages/confusable-words.tsx（网页版）。RN 版：跳转用 router.replace，音频 M8 补。
 import { router, useFocusEffect, useLocalSearchParams } from 'expo-router';
 import { useCallback, useEffect, useImperativeHandle, useLayoutEffect, useRef, useState, type ComponentRef, type Ref } from 'react';
-import { AccessibilityInfo, Alert, Animated, Pressable, StyleSheet, Text, useAnimatedValue, useWindowDimensions, View, type ScrollView } from 'react-native';
+import { AccessibilityInfo, Alert, Animated, Pressable, StyleSheet, useAnimatedValue, useWindowDimensions, View, type ScrollView } from 'react-native';
+import Text from '@/components/Text';
 import * as Crypto from 'expo-crypto';
 import { authenticatedFetch } from '@/lib/authClient';
 import { getActiveAuthUserId, getAuthEpoch, isAuthTransitioning } from '@/lib/authHeaders';
@@ -16,7 +17,8 @@ import AudioPlayer from '@/components/AudioPlayer';
 import Icon from '@/components/Icon';
 import { LoadError, Loading } from '@/components/LoadState';
 import MessageCard from '@/components/MessageCard';
-import NavBar, { NavButton, NavNote } from '@/components/NavBar';
+import NavBar, { NavButton, NavIconButton, NavNote } from '@/components/NavBar';
+import PageTitle from '@/components/PageTitle';
 import PageButton from '@/components/PageButton';
 import PrimaryButton from '@/components/PrimaryButton';
 import Screen from '@/components/Screen';
@@ -28,7 +30,7 @@ import { announce } from '@/lib/announce';
 import { parseExamples, splitDifference, type MarkedLine } from '@/lib/contrastText';
 import { definitionPlain } from '@/lib/definition';
 import { glueWords } from '@/lib/zhText';
-import { hanzi, ios, pinyinColor, spacing, textStyle, tidyText, warm } from '@/theme';
+import { hanzi, ios, spacing, textStyle, tidyText, warm } from '@/theme';
 import { addBackListener } from '@/lib/expiredPrompt';
 
 // 辨析页的英文讲解比学习页长，两次操作之间最多算 180 秒有效时长
@@ -217,7 +219,7 @@ function ContrastQuiz({
 
   return (
     <View style={styles.section} onLayout={event => { layout.current.section = event.nativeEvent.layout.y; }}>
-      <SectionHeader title="Quick check" icon="quiz" />
+      <SectionHeader title="Quick check" />
       <View style={styles.card} onLayout={event => { layout.current.card = event.nativeEvent.layout.y; }}>
         <Text style={styles.quizHint}>Choose the word that fits each sentence.</Text>
         {questions.map((q, i) => {
@@ -536,7 +538,7 @@ export default function ConfusableWordsPage() {
     if (differenceRef.current) AccessibilityInfo.sendAccessibilityEvent(differenceRef.current, 'focus');
   };
   // 系统字号调得很大时两张词卡上下排：并排的话释义一行只有一两个单词
-  const { width, fontScale } = useWindowDimensions();
+  const { fontScale } = useWindowDimensions();
   const stacked = fontScale >= 1.5;
 
   const showComparison = () => {
@@ -567,8 +569,7 @@ export default function ConfusableWordsPage() {
     }
   };
 
-  const home = <NavButton label="Home" direction="back" onPress={leaveToHome} accessibilityLabel="Back to home" />;
-  const title = width < 360 ? 'Similar words' : 'Easily confused words';
+  const home = <NavIconButton kind="close" label="Back to home" onPress={leaveToHome} />;
   const done = showAnswer && !quizLeft && !loading && !error;
   // Skip 放在右上角：放在主按钮下面的话，做完以后它一消失，主按钮就往下跳一截。加载中、没取到时也要能跳过，不然走不下去
   const skip = fromExercise && !done ? (
@@ -580,16 +581,17 @@ export default function ConfusableWordsPage() {
   ) : null;
   if (loading || error || !currentPair) {
     return (
-      <Screen>
+      <Screen bare>
         {/* 弱网下可能要等很久：加载中也能离开（iOS 关了边缘右滑返回） */}
-        <NavBar title={title} left={home} right={skip} />
+        <NavBar left={home} right={skip} />
         <View style={[styles.content, styles.flex]}>
+          <PageTitle>Easily confused words</PageTitle>
           {loading ? (
             <Loading>Loading the word pairs…</Loading>
           ) : error ? (
             <LoadError title={error} onRetry={() => void loadConfusablePairs(keepPairRef.current)} />
           ) : (
-            <MessageCard icon={<Icon name="difference" size={34} color={ios.secondaryLabel} />} title="No word pairs yet">
+            <MessageCard icon={<Icon name="difference" size={34} color={ios.secondary} />} title="No word pairs yet">
               They appear after you’ve studied both words.
             </MessageCard>
           )}
@@ -611,9 +613,8 @@ export default function ConfusableWordsPage() {
   const isLast = currentIndex === pairs.length - 1;
 
   return (
-    <Screen>
+    <Screen bare>
       <NavBar
-        title={title}
         left={home}
         right={skip ?? (browsing ? (
           <NavNote accessibilityLabel={`Pair ${currentIndex + 1} of ${pairs.length}`}>
@@ -623,6 +624,7 @@ export default function ConfusableWordsPage() {
       />
 
       <ScrollArea ref={scrollRef} contentContainerStyle={styles.content}>
+        <PageTitle>Easily confused words</PageTitle>
         {/* 两个词并排，同样的白卡、同样的黑字（不用两种颜色区分，免得颜色带上对错的意思） */}
         <View style={[styles.compareRow, stacked && styles.compareStacked]}>
           {words.map((w, i) => (
@@ -652,7 +654,7 @@ export default function ConfusableWordsPage() {
         {/* 先给一句话的规则，后面的讲解都是展开说它 */}
         {currentPair.tips ? (
           <View style={styles.section}>
-            <SectionHeader title="In short" icon="tip" />
+            <SectionHeader title="In short" />
             <View style={styles.card}>
               <Text style={styles.short} {...tidyText} accessibilityLabel={spokenMarks(currentPair.tips)}>{withMarks(currentPair.tips, forms)}</Text>
             </View>
@@ -660,7 +662,7 @@ export default function ConfusableWordsPage() {
         ) : null}
 
         <View style={styles.section}>
-          <SectionHeader title="Why they get mixed up" icon="reason" />
+          <SectionHeader title="Why they get mixed up" />
           <View style={styles.card}>
             <BodyText lines={(currentPair.reason ?? '').split('\n')} words={forms} />
           </View>
@@ -669,7 +671,7 @@ export default function ConfusableWordsPage() {
         {showAnswer && (
           <>
             <View style={styles.section} onLayout={event => scrollToDifference(event.nativeEvent.layout.y)}>
-              <SectionHeader ref={differenceRef} title="The difference" icon="difference" />
+              <SectionHeader ref={differenceRef} title="The difference" />
               <View style={styles.card}>
                 <BodyText lines={points} words={forms} />
               </View>
@@ -678,7 +680,7 @@ export default function ConfusableWordsPage() {
             {/* 每行是意思对应的两条搭配，上下排 */}
             {phrases.length > 0 && (
               <View style={styles.section}>
-                <SectionHeader title="Phrases" icon="characters" />
+                <SectionHeader title="Phrases" />
                 <View style={styles.card}>
                   {phrases.map((row, i) => (
                     <View key={i} style={[styles.body, i > 0 && styles.divider]}>
@@ -691,7 +693,7 @@ export default function ConfusableWordsPage() {
 
             {currentPair.examples ? (
               <View style={styles.section}>
-                <SectionHeader title="Example sentences" icon="examples" />
+                <SectionHeader title="Example sentences" />
                 <View style={styles.card}>
                   {parseExamples(currentPair.examples).map(({ line, example }, i) => (
                     <View key={i} style={i > 0 && styles.divider}>
@@ -749,24 +751,24 @@ const styles = StyleSheet.create({
   pressed: { opacity: 0.6 },
   content: { paddingHorizontal: spacing.xl, paddingVertical: spacing.lg, gap: spacing.xl },
   section: { gap: spacing.sm },
-  card: { backgroundColor: ios.surface, borderRadius: 16, padding: spacing.lg, gap: spacing.md },
+  card: { backgroundColor: ios.bg, borderRadius: 16, padding: spacing.lg, gap: spacing.md },
   divider: { borderTopWidth: StyleSheet.hairlineWidth, borderTopColor: ios.separator, paddingTop: spacing.md },
   compareRow: { flexDirection: 'row', gap: spacing.md },
   compareStacked: { flexDirection: 'column' },
-  wordCard: { backgroundColor: ios.surface, borderRadius: 16, padding: spacing.lg, gap: 4 },
+  wordCard: { backgroundColor: ios.bg, borderRadius: 16, padding: spacing.lg, gap: 4 },
   wordHanziRow: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', gap: spacing.xs },
   wordHanzi: { fontSize: 30, color: ios.label, flexShrink: 1, ...hanzi },
   wordNoHanzi: { fontFamily: undefined, fontSize: 20, fontWeight: '600' },
   // 发音按钮的圆圈和卡片右边、顶边等距
   wordAudio: { marginRight: -spacing.sm, marginVertical: -4 },
-  wordPinyin: { fontSize: 17, fontWeight: '500', color: pinyinColor },
-  wordDef: { ...textStyle.subheadline, color: ios.secondaryLabel, marginTop: 2 },
+  wordPinyin: { fontSize: 17, fontWeight: '500', color: ios.pinyin },
+  wordDef: { ...textStyle.note, color: ios.secondary, marginTop: 2 },
   short: { ...textStyle.body, fontWeight: '500', color: ios.label },
   body: { gap: spacing.sm },
   bodyItem: { flexDirection: 'row', gap: spacing.sm },
-  bodyBullet: { color: ios.secondaryLabel },
+  bodyBullet: { color: ios.secondary },
   bodyHeading: { fontWeight: '600', marginTop: spacing.xs },
-  bodyText: { ...textStyle.callout, color: ios.label },
+  bodyText: { ...textStyle.body, color: ios.label },
   markRight: { color: ios.green, fontWeight: '700' },
   markWrong: { color: ios.red, fontWeight: '700' },
   // 顶部对比大字保留文楷；例句、搭配与测验题干、选项统一用系统黑体，小字号扫读更干脆
@@ -774,10 +776,10 @@ const styles = StyleSheet.create({
   // 和第一行字对齐
   markedIcon: { minHeight: 28, justifyContent: 'center' },
   chinese: { ...textStyle.body, lineHeight: 28, color: ios.label },
-  arrow: { color: ios.secondaryLabel },
-  english: { ...textStyle.subheadline, color: ios.secondaryLabel },
-  markedNote: { ...textStyle.subheadline, color: ios.label, marginTop: spacing.xs },
-  quizHint: { ...textStyle.subheadline, color: ios.secondaryLabel },
+  arrow: { color: ios.secondary },
+  english: { ...textStyle.note, color: ios.secondary },
+  markedNote: { ...textStyle.note, color: ios.label, marginTop: spacing.xs },
+  quizHint: { ...textStyle.note, color: ios.secondary },
   quizQuestion: { gap: 10 },
   quizDivider: { borderTopWidth: StyleSheet.hairlineWidth, borderTopColor: ios.separator, paddingTop: spacing.lg },
   quizStem: { fontSize: 19, lineHeight: 30, color: ios.label },
@@ -787,7 +789,7 @@ const styles = StyleSheet.create({
     flex: 1,
     minHeight: 48,
     borderRadius: 14,
-    backgroundColor: ios.groupedBg,
+    backgroundColor: ios.surface,
     flexDirection: 'row',
     alignItems: 'center',
     justifyContent: 'center',
@@ -798,13 +800,13 @@ const styles = StyleSheet.create({
   quizOptionWrong: { backgroundColor: ios.redBg },
   quizOptionPressed: { backgroundColor: ios.fill },
   quizOptionText: { fontSize: 19, fontWeight: '500', color: ios.label },
-  quizOptionTextIdle: { color: ios.tertiaryLabel },
+  quizOptionTextIdle: { color: ios.tertiary },
   quizResultRow: { flexDirection: 'row', alignItems: 'flex-start', gap: 6 },
-  quizResult: { ...textStyle.subheadline, fontWeight: '600', color: ios.label, flex: 1 },
+  quizResult: { ...textStyle.note, fontWeight: '600', color: ios.label, flex: 1 },
   quizScore: { borderTopWidth: StyleSheet.hairlineWidth, borderTopColor: ios.separator, paddingTop: spacing.lg },
   notice: { flexDirection: 'row', alignItems: 'center', gap: spacing.md },
   noticeBtn: { minHeight: 36, paddingHorizontal: spacing.lg, borderRadius: 18, backgroundColor: ios.tintBg, alignItems: 'center', justifyContent: 'center' },
-  noticeBtnText: { ...textStyle.subheadline, fontWeight: '600', color: ios.tint },
-  source: { fontSize: 14, lineHeight: 19, color: ios.secondaryLabel, textAlign: 'center', paddingHorizontal: spacing.lg },
+  noticeBtnText: { ...textStyle.note, fontWeight: '600', color: ios.tint },
+  source: { fontSize: 14, lineHeight: 19, color: ios.secondary, textAlign: 'center', paddingHorizontal: spacing.lg },
   footer: { flexDirection: 'row', alignItems: 'center', paddingHorizontal: spacing.xl, paddingTop: spacing.sm, paddingBottom: spacing.sm, gap: spacing.md },
 });

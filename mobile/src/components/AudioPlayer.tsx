@@ -14,8 +14,12 @@ interface AudioPlayerProps {
   /** 后端音频文件地址（相对路径，如 /api/audio/xxx.mp3）；没有则直接朗读 */
   audioUrl?: string;
   language?: string;
-  /** plain：只有图标（列表、选项里）；circle：浅主色圆底（单词页大字下面） */
-  variant?: 'plain' | 'circle';
+  /**
+   * 五种样子（同网页）：circle 这一页主角的发音，蓝色实心圆钮，56，一屏一个；onBrand 深蓝画板里的，白底蓝喇叭，一样大；
+   * soft 列表、画板里的发音，浅蓝圆钮，44；onSheet 结果面板、有颜色的底上的，白色圆钮，44；
+   * plain 没有底色，放在选项、小块这类已经有底色的地方，44
+   */
+  variant?: 'plain' | 'soft' | 'circle' | 'onBrand' | 'onSheet';
   /** 读屏器念的名字，说清播的是什么（「Play phrase 2」）：一屏好几个喇叭，都叫「Play audio」分不出来 */
   label?: string;
   /** 出现时自动播一遍录音。没有录音、取不到时不出声也不报错，照常可以点 */
@@ -375,50 +379,36 @@ export default function AudioPlayer({
     if (autoPlay && fileSource && AppState.currentState === 'active') startRef.current(true);
   }, [autoPlay, fileSource, text]);
 
-  const iconColor = hasError ? ios.red : ios.tint;
-  const circle = variant === 'circle';
+  const big = variant === 'circle' || variant === 'onBrand';
+  const color = hasError ? ios.red : variant === 'circle' ? ios.surface : ios.tint;
 
   return (
     <Pressable
-      style={({ pressed }) => [
-        circle ? styles.circle : styles.plain,
-        pressed && styles.pressed,
-      ]}
+      style={({ pressed }) => [styles.button, big && styles.big, styles[variant], hasError && variant !== 'plain' && styles.failed, pressed && styles.pressed]}
       onPress={handlePlay}
-      hitSlop={circle ? 4 : 8}
+      hitSlop={4}
       accessibilityLabel={isPlaying ? 'Stop audio' : hasError ? `${label}. It didn’t play. Try again` : label}
       accessibilityRole="button"
       accessibilityState={{ busy: isLoading }}
     >
       {isLoading ? (
-        <ActivityIndicator size="small" color={ios.tint} />
+        <ActivityIndicator size="small" color={color} />
       ) : (
-        <Icon
-          name={isPlaying ? 'stop' : hasError ? 'warning' : 'speaker'}
-          size={circle ? 22 : 20}
-          color={iconColor}
-        />
+        <Icon name={isPlaying ? 'stop' : hasError ? 'warning' : 'speaker'} size={isPlaying ? (big ? 20 : 17) : big ? 28 : 22} maxScale={big ? 1.2 : 1.3} color={color} />
       )}
     </Pressable>
   );
 }
 
 const styles = StyleSheet.create({
-  plain: {
-    minWidth: 36,
-    minHeight: 36,
-    borderRadius: 18,
-    alignItems: 'center',
-    justifyContent: 'center',
-  },
-  // 单词页大字下面的圆形按钮：44pt 是 iOS 建议的最小点按尺寸
-  circle: {
-    minWidth: 48,
-    minHeight: 48,
-    borderRadius: 28,
-    backgroundColor: ios.tintBg,
-    alignItems: 'center',
-    justifyContent: 'center',
-  },
-  pressed: { opacity: 0.6 },
+  // 44 是 iOS 建议的最小点按尺寸
+  button: { minWidth: 44, minHeight: 44, borderRadius: 28, alignItems: 'center', justifyContent: 'center' },
+  big: { minWidth: 56, minHeight: 56 },
+  plain: {},
+  soft: { backgroundColor: ios.tintBg },
+  circle: { backgroundColor: ios.tint },
+  onBrand: { backgroundColor: ios.surface },
+  onSheet: { backgroundColor: ios.surface },
+  failed: { backgroundColor: ios.redBg },
+  pressed: { opacity: 0.7, transform: [{ scale: 0.95 }] },
 });

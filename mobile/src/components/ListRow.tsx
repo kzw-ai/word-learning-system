@@ -1,21 +1,29 @@
-import { Pressable, StyleSheet, Text, View } from 'react-native';
+import { Children, createContext, useContext, type ReactNode } from 'react';
+import { Pressable, StyleSheet, View } from 'react-native';
 import Icon, { type IconName } from './Icon';
-import { ios, spacing, textStyle } from '@/theme';
+import Panel from './Panel';
+import Text from './Text';
+import { ios, textStyle } from '@/theme';
 import { useCarriedTapGuard } from '@/hooks/useTapSettle';
 
-/** 分组列表：白卡里几行，行间的细线从文字左边开始（同 iOS 列表） */
-export function ListCard({ children }: { children: React.ReactNode }) {
-  return <View style={styles.card}>{children}</View>;
+const First = createContext(true);
+
+/** 分组列表：一块画板里几行，行间的细线从文字左边开始（自动加，不用每行自己写） */
+export function ListCard({ children }: { children: ReactNode }) {
+  return (
+    <Panel style={styles.card}>
+      {Children.toArray(children).map((child, i) => <First key={i} value={i === 0}>{child}</First>)}
+    </Panel>
+  );
 }
 
-/** 分组列表的一行：灰色小图标、标签、右侧灰字和箭头。不能去别处的（退出登录、删除账号）不带箭头 */
+/** 分组列表的一行：图标、标签、右侧灰字和箭头。点了不是去下一页的（退出登录、删除账号）不放箭头 */
 export default function ListRow({
   icon,
   label,
   detail,
   accessibilityLabel,
   onPress,
-  divider = false,
   destructive = false,
   chevron = true,
   disabled = false,
@@ -25,11 +33,12 @@ export default function ListRow({
   detail?: string;
   accessibilityLabel?: string;
   onPress: () => void;
-  divider?: boolean;
+  /** 删除账号这类撤不回来的操作：红字 */
   destructive?: boolean;
   chevron?: boolean;
   disabled?: boolean;
 }) {
+  const first = useContext(First);
   // 连点的第二下会落到下一页的按钮上：行也要记（同主次按钮）
   const guard = useCarriedTapGuard();
   return (
@@ -41,29 +50,25 @@ export default function ListRow({
       accessibilityLabel={accessibilityLabel ?? (detail ? `${label}, ${detail}` : label)}
       accessibilityState={{ disabled }}
     >
-      {icon ? (
-        <View style={styles.icon}>
-          <Icon name={icon} size={15} color={destructive ? ios.red : ios.secondaryLabel} />
-        </View>
-      ) : null}
-      <View style={[styles.body, divider && styles.divider]}>
+      {icon ? <View style={styles.icon}><Icon name={icon} size={20} weight="medium" color={destructive ? ios.red : ios.secondary} /></View> : null}
+      <View style={[styles.body, !first && styles.divider]}>
         <Text style={[styles.label, destructive && styles.destructive, disabled && styles.disabled]}>{label}</Text>
         {detail ? <Text style={styles.detail}>{detail}</Text> : null}
-        {chevron && <Icon name="forward" size={14} color={ios.tertiaryLabel} />}
+        {chevron && <Icon name="forward" size={14} color={ios.tertiary} />}
       </View>
     </Pressable>
   );
 }
 
 const styles = StyleSheet.create({
-  card: { backgroundColor: ios.surface, borderRadius: 16, overflow: 'hidden' },
-  row: { flexDirection: 'row', alignItems: 'center', gap: spacing.md, paddingLeft: spacing.lg },
+  card: { overflow: 'hidden' },
+  row: { flexDirection: 'row', alignItems: 'center', gap: 14, paddingLeft: 16 },
   pressed: { backgroundColor: ios.fill },
-  icon: { minWidth: 28, minHeight: 28, borderRadius: 7, backgroundColor: ios.fill, alignItems: 'center', justifyContent: 'center' },
-  body: { flex: 1, flexDirection: 'row', alignItems: 'center', gap: spacing.sm, minHeight: 52, paddingVertical: 10, paddingRight: spacing.lg },
-  divider: { borderTopWidth: StyleSheet.hairlineWidth, borderTopColor: ios.separator },
-  label: { ...textStyle.body, color: ios.label, flex: 1 },
+  icon: { minWidth: 24, alignItems: 'center' },
+  body: { flex: 1, flexDirection: 'row', alignItems: 'center', gap: 8, minHeight: 56, paddingVertical: 10, paddingRight: 16 },
+  divider: { borderTopWidth: 1, borderTopColor: ios.separator },
+  label: { ...textStyle.body, flex: 1 },
   destructive: { color: ios.red },
-  disabled: { color: ios.tertiaryLabel },
-  detail: { ...textStyle.body, color: ios.secondaryLabel, fontVariant: ['tabular-nums'], flexShrink: 1, textAlign: 'right' },
+  disabled: { color: ios.tertiary },
+  detail: { ...textStyle.body, color: ios.secondary, flexShrink: 1, textAlign: 'right' },
 });

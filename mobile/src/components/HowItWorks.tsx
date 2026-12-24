@@ -1,4 +1,5 @@
-import { Modal, Platform, StyleSheet, Text, View } from 'react-native';
+import { Modal, Platform, StyleSheet, View } from 'react-native';
+import Text from '@/components/Text';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import { ReviewArt, SelfCheckArt, StepsArt } from './HowItWorksArt';
 import PrimaryButton from './PrimaryButton';
@@ -50,12 +51,12 @@ export default function HowItWorks({ open, onClose }: { open: boolean; onClose: 
 }
 
 const styles = StyleSheet.create({
-  root: { flex: 1, backgroundColor: ios.groupedBg },
+  root: { flex: 1, backgroundColor: ios.surface },
   content: { paddingHorizontal: spacing['2xl'], paddingTop: 40, paddingBottom: spacing['2xl'], gap: 32 },
-  title: { ...textStyle.largeTitle, color: ios.label, marginBottom: -spacing.sm },
+  title: { ...textStyle.title, color: ios.label, marginBottom: -spacing.sm },
   step: { gap: spacing.md },
   text: { gap: 2, paddingHorizontal: spacing.xs },
-  rowTitle: { ...textStyle.title3, color: ios.label },
-  body: { ...textStyle.callout, color: ios.secondaryLabel },
+  rowTitle: { ...textStyle.lead, fontWeight: '600', color: ios.label },
+  body: { ...textStyle.body, color: ios.secondary },
   footer: { paddingHorizontal: spacing.xl, paddingVertical: spacing.sm },
 });

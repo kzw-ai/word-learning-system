@@ -1,141 +1,137 @@
-import { Platform, useWindowDimensions } from 'react-native';
-
-// 复用网页版的配色与规格（styles/globals.css、tailwind.config.js、各页面）。
-// 界面文字为英文、学习内容为中文；正文字号不小于 14，按钮高度不小于 36。
-export const colors = {
-  bgStart: '#f8fafc', // slate-50
-  bgEnd: '#f1f5f9', // slate-100
-  primary: '#4f46e5', // indigo-600
-  primaryDark: '#4338ca', // indigo-700
-  primaryDeep: '#3730a3', // indigo-800
-  primaryLight: '#6366f1', // indigo-500
-  primaryBg: '#eef2ff', // indigo-50
-  primaryBorder: '#e0e7ff', // indigo-100
-  accent: '#7c3aed', // violet-600
-  accentLight: '#8b5cf6', // violet-500
-  text: '#0f172a', // slate-900
-  textStrong: '#334155', // slate-700
-  textMuted: '#475569', // slate-600
-  textFaint: '#64748b', // slate-500
-  border: '#e2e8f0', // slate-200
-  borderStrong: '#cbd5e1', // slate-300
-  white: '#ffffff',
-  success: '#047857', // emerald-700
-  successBg: '#ecfdf5', // emerald-50
-  successBorder: '#a7f3d0', // emerald-200
-  danger: '#e11d48', // rose-600
-  dangerText: '#be123c', // rose-700
-  dangerBg: '#fff1f2', // rose-50
-  dangerBorder: '#fecdd3', // rose-200
-  warning: '#b45309', // amber-700
-  amberText: '#92400e', // amber-800
-  amberBg: '#fffbeb', // amber-50
-  amberBorder: '#fde68a', // amber-200
-};
+import { useMemo } from 'react';
+import { Platform, useWindowDimensions, type TextStyle } from 'react-native';
+import { initialWindowMetrics } from 'react-native-safe-area-context';
 
 /**
- * iOS 风格（2026-12 改版，参照 Apple Human Interface Guidelines）：分组浅灰底 + 无边框白卡，
- * 文字用系统的 label / secondaryLabel 层级，主色仍是网页版的靛蓝。改版过的页面用这一组，
- * 还没改的页面继续用上面的 colors。
+ * 颜色，和网页同一套（网页仓库 tailwind.config.js 的 ios，改了要两边一起改）。灰都带一点蓝，和主色一家。
+ * 一种颜色只表示一种意思：tint 蓝 = 能点的操作、正在学的这个词（蓝底托着的田字格、蓝圈）；
+ * green = 答对；red = 答错；amber = 待重做；warm 暖橙 = 成就。
+ * 汉字一律用 label，不染色（染了色认得更慢），颜色只放在底、圈、勾叉上
  */
 export const ios = {
-  groupedBg: '#f2f2f7', // systemGroupedBackground
-  surface: '#ffffff', // secondarySystemGroupedBackground
-  label: '#111114',
-  secondaryLabel: '#67676d', // 白底、灰底、灰按钮上对比度都 ≥ 4.5（同网页）
-  tertiaryLabel: '#a1a1a8',
-  separator: '#e3e3e8',
-  fill: '#e9e9ee', // 未选中的填充（进度条底、字母圆圈）
-  // 清透亮雅配色：晴朗钴蓝主色、青玉绿对、珊瑚红错、暖琥珀待重做（避开高饱和红配绿，也不发暗）
-  tint: '#2563eb',
-  tintPressed: '#1d4ed8',
-  tintBg: '#eaf1ff',
-  green: '#1b8259', // 图标/字母对比度 ≥ 4.5
-  greenBar: '#219167', // 进度条：和底色对比度 ≥ 3（同网页）
-  greenBg: '#e8f6f0',
-  red: '#c63b35', // 珊瑚红，白底、灰底上对比度都 ≥ 4.5（同网页）
-  redBg: '#fdeeed',
-  amberBar: '#c2701a', // 练习进度条「待重做」
+  surface: '#ffffff', // 页面底、画板里的白块
+  bg: '#eff2fa', // 画板
+  fill: '#e2e7f3', // 没到的进度、禁用的按钮、按下去的底色
+  separator: '#dfe4f0',
+  edge: '#cfd6e8', // 选项、输入框这类白底控件的描边和厚底边
+  grid: '#d3daef', // 田字格的虚线
+  label: '#0e1433',
+  pinyin: '#3a4263',
+  secondary: '#5a6180',
+  tertiary: '#767e96', // 只给禁用、变浅的
+  tint: '#2347e5',
+  tintPressed: '#1a37bd',
+  tintSoft: '#a9b9fb', // 做过的步骤
+  tintBg: '#e6ecff',
+  tintBgPressed: '#d8e1ff',
+  green: '#0d7a4e',
+  greenBar: '#17a36b',
+  greenBg: '#dcf6e8',
+  red: '#c4282f',
+  redBg: '#ffe8e8',
+  amberBar: '#c2701a',
+  amberBg: '#fdf1e3',
+  warm: '#f97316',
+  off: '#c3c9d6', // 关着的开关
+  scrim: 'rgba(14, 20, 51, 0.45)', // 提示层底下的遮罩
 };
 
-/*
- * 颜色规则（2026-12 调研后定，见 .review/设计调研-UI与UX规范.md）：一种颜色只表示一种意思。
- * 靛蓝 = 这一页的主要操作，以及学习内容里能点的东西（发音、选项）；绿 = 答对；红 = 答错；暖橙 = 成就。
- * 导航栏、步骤条这类控件用单色（同 iOS 26 导航栏）；学习内容（汉字、拼音、释义）一律黑灰；背景不加光晕。
- */
+/** 成就色：只用于连对、都复习完、都学完 */
+export const warm = { icon: ios.warm };
 
 /** 输入框的光标、选中文字的底色、选择手柄：都用主色。不设的话安卓是系统的青绿色 */
 export const caret = Platform.select({
-  android: { cursorColor: ios.tint, selectionHandleColor: ios.tint, selectionColor: 'rgba(37, 99, 235, 0.25)' },
+  android: { cursorColor: ios.tint, selectionHandleColor: ios.tint, selectionColor: 'rgba(35, 71, 229, 0.25)' },
   default: { selectionColor: ios.tint }, // iOS 上这一个颜色管三处，选中的底色由系统调淡
 });
 
-/** 拼音：比汉字浅一级的深灰，靠字号和调号区分，不用颜色 */
-export const pinyinColor = '#3a3a40';
-
 /**
- * 分层字体策略：
- * - 大号识字 / 书写示范（词学习主大字、自评大字、临摹对照字、词卡大字等）用霞鹜文楷 GB（WordKai），
- *   与笔顺动画字形一致，所见即所写；
- * - 句段阅读、搭配列表、练习题干与选项、顶栏小字用系统黑体（苹方 / Noto Sans），
- *   小字号更干脆耐读，也帮助学习者适应现实世界里的黑体中文。
- * 字体是霞鹜文楷 GB v1.530 的子集（GB2312 6763 字 + 学习内容用字），按 OFL 的保留名条款改名 WordKai，
- * 授权见 assets/fonts/OFL.txt；在 app/_layout.tsx 里加载。
- * 楷体只有一种粗细：不要加粗（iOS 会退回常规，安卓会生硬地描粗），重点靠字号和颜色。
+ * 三种字体，各管一类字（同网页的 font-sans、font-zh、font-hanzi）：
+ * - 英文和拼音：WordSans（由 Lexend 改，拼音字母齐全），两个平台一个样子。四个字重是四个字体文件，安卓上只能按名字选，
+ *   在常规体上写 fontWeight 是描粗的。所以界面文字都用 components/Text：样式里照常写 fontWeight，由它换成对应的字体；
+ * - 认读的汉字（标题里夹的词、词块、选项、句子、列表、按钮）：系统黑体，字重 500 或 600，和手机、路牌、菜单上看到的一样。
+ *   WordSans 没有汉字，components/Text 会把一行里的汉字分出来换成黑体，不用自己拆；
+ * - 看字形、要写的大字（田字格里的词和单字、笔顺、书写对照，56 以上）：霞鹜文楷 GB 的子集，改名 WordKai，只有一种粗细，不要加粗。
+ * 授权见 assets/fonts/OFL.txt、OFL-WordSans.txt；都在 app/_layout.tsx 里、启动画面收起之前加载好。
  */
 export const HANZI_FONT = 'WordKai';
 export const hanzi = { fontFamily: HANZI_FONT, fontWeight: 'normal' as const };
-/** 含汉字的文字才用楷体：题干、选项有时是英文（释义题） */
+
+const WORD_SANS = { 400: 'WordSans-Regular', 500: 'WordSans-Medium', 600: 'WordSans-SemiBold', 700: 'WordSans-Bold' } as const;
+export type Weight = keyof typeof WORD_SANS;
+
+/** fontWeight 的各种写法归到四档 */
+export const toWeight = (weight: TextStyle['fontWeight']): Weight => {
+  const n = weight === 'bold' ? 700 : weight === undefined || weight === 'normal' ? 400 : Number(weight) || 400;
+  return n >= 650 ? 700 : n >= 550 ? 600 : n >= 450 ? 500 : 400;
+};
+
+/**
+ * 英文、拼音的字体。只有用不了 components/Text 的地方（TextInput、标签栏）才直接用。
+ * fontWeight 和字体文件的字重写成一样的：英文不会被描粗，夹在里面的汉字（安卓退回系统黑体）才有同样的粗细
+ */
+export const latinFont = (weight: Weight = 400) => ({ fontFamily: WORD_SANS[weight], fontWeight: `${weight}` as const });
+
+/**
+ * 认读的汉字的字体，字距正常。苹方最粗是 600。安卓不写字体名：写了 sans-serif 就只有常规和粗体两种，
+ * 不写的话系统黑体各种字重都有，套在 WordSans 里面时汉字也自动退回系统黑体
+ */
+export const zhFont = (weight: Weight = 500) => ({
+  ...(Platform.OS === 'ios' ? { fontFamily: 'PingFang SC' } : null),
+  fontWeight: `${Math.min(weight, 600) as 400 | 500 | 600}` as const,
+  letterSpacing: 0,
+});
+
+/** useFonts 用 */
+export const FONT_FILES = {
+  [HANZI_FONT]: require('../assets/fonts/WordKai-Regular.ttf'),
+  'WordSans-Regular': require('../assets/fonts/WordSans-Regular.ttf'),
+  'WordSans-Medium': require('../assets/fonts/WordSans-Medium.ttf'),
+  'WordSans-SemiBold': require('../assets/fonts/WordSans-SemiBold.ttf'),
+  'WordSans-Bold': require('../assets/fonts/WordSans-Bold.ttf'),
+};
+
 export const hasHanzi = (s?: string | null) => !!s && /[㐀-鿿]/.test(s);
-export const hanziIf = (s?: string | null) => (hasHanzi(s) ? hanzi : null);
 
-/** 成就色：只用于连对、打卡、完成目标 */
-export const warm = { icon: '#f97316' };
-
-/** iOS 文字样式（Dynamic Type 默认大小）。正文不低于 14。 */
+/**
+ * 字号只用这几档（同网页，都带行高、字距）：最大的标题 display、页面标题 title、放大的释义 headline、引导语 lead、
+ * 正文 body、次要说明 note、标签 cap（只给星期、步骤名）。大字汉字例外
+ */
 export const textStyle = {
-  largeTitle: { fontSize: 34, fontWeight: '700' as const, letterSpacing: 0.4 },
-  title2: { fontSize: 22, fontWeight: '700' as const },
-  title3: { fontSize: 20, fontWeight: '600' as const },
-  headline: { fontSize: 17, fontWeight: '600' as const },
-  body: { fontSize: 17, fontWeight: '400' as const, lineHeight: 24 },
-  callout: { fontSize: 16, fontWeight: '400' as const, lineHeight: 22 },
-  subheadline: { fontSize: 15, fontWeight: '400' as const, lineHeight: 20 },
+  display: { fontSize: 34, lineHeight: 38, letterSpacing: -1.1, fontWeight: '700' as const },
+  title: { fontSize: 28, lineHeight: 34, letterSpacing: -0.8, fontWeight: '700' as const },
+  headline: { fontSize: 22, lineHeight: 29, letterSpacing: -0.45, fontWeight: '700' as const },
+  lead: { fontSize: 19, lineHeight: 27, letterSpacing: -0.2, fontWeight: '400' as const },
+  body: { fontSize: 17, lineHeight: 25, letterSpacing: -0.15, fontWeight: '400' as const },
+  note: { fontSize: 15, lineHeight: 21, letterSpacing: 0, fontWeight: '400' as const },
+  cap: { fontSize: 13, lineHeight: 17, letterSpacing: 0, fontWeight: '400' as const },
 };
 
-export const radius = {
-  sm: 6,
-  md: 8, // lg
-  lg: 12, // xl
-  xl: 16, // 2xl
-  '2xl': 20,
-  '3xl': 24,
-  full: 9999,
-};
+/** 拼音：字距正常，字重 500 */
+export const pinyinStyle = { color: ios.pinyin, fontWeight: '500' as const, letterSpacing: 0 };
 
-export const fontSize = {
-  body: 14, // text-sm，正文最小字号
-  base: 16, // text-base
-  lg: 18, // text-lg
-  xl: 20, // text-xl
-  '2xl': 24, // text-2xl
-  '3xl': 30, // text-3xl
-};
+/** 圆角：画板 24、画板里的词块和选项 20、行内小块和输入框 14 */
+export const radius = { panel: 24, tile: 20, chip: 14, full: 9999 };
 
-export const buttonHeight = {
-  min: 36, // h-9，最小触控高度
-  md: 40, // h-10
-  lg: 44, // h-11
-  xl: 48, // h-12，主按钮
-};
+export const spacing = { xs: 4, sm: 8, md: 12, lg: 16, xl: 20, '2xl': 24 };
 
-export const spacing = {
-  xs: 4,
-  sm: 8,
-  md: 12,
-  lg: 16,
-  xl: 20,
-  '2xl': 24,
+/** 页面左右的留白、画板里面的留白 */
+export const GUTTER = 20;
+
+/** 主次按钮的高度 */
+export const BUTTON_HEIGHT = 54;
+
+/**
+ * 屏幕的几种情况（同网页的断点）：short 矮屏（iPhone SE 这类）收紧间距，不用滚动就放得下；roomy 高屏，图形大一号；
+ * narrow 窄屏（不到 360 宽，或开了放大显示的手机）。高度不算状态栏和底部横条，标签栏照算在里面
+ */
+export const useScreenClass = () => {
+  const { width, height } = useWindowDimensions();
+  return useMemo(() => {
+    const insets = initialWindowMetrics?.insets;
+    const usable = height - (insets?.top ?? 0) - (insets?.bottom ?? 0);
+    return { short: usable <= 700, roomy: usable >= 760, narrow: width < 360, width, height, usable };
+  }, [width, height]);
 };
 
 /**
@@ -150,8 +146,5 @@ export const useScale = (max = Infinity) => Math.min(useWindowDimensions().fontS
 /** 折行：英文说明、短句的最后一行不只剩一个词 */
 export const tidyText = { lineBreakStrategyIOS: 'push-out', textBreakStrategy: 'balanced' } as const;
 
-/**
- * 八成多的词只有一条例句、一两条搭配：照列表的字号排，一屏八成是空的，前一页的大字到这里突然变成小字。
- * 不超过这么多条时放大，和词页的主卡一个分量（同网页 WordBlocks）
- */
+/** 不超过这么多条搭配、例句时每条一块画板、词块放大；更多条的排成一块画板里的列表（同网页 WordBlocks） */
 export const FEW = 2;

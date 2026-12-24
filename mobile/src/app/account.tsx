@@ -1,9 +1,11 @@
 // 账号页：登录后从这里退出登录 / 删除账号（Apple 5.1.1(v) 要求 App 内可删账号）。
 import { router, useFocusEffect } from 'expo-router';
 import { useCallback, useEffect, useState } from 'react';
-import { Alert, StyleSheet, Text, View } from 'react-native';
+import { Alert, StyleSheet, View } from 'react-native';
+import Text from '@/components/Text';
 import ListRow, { ListCard } from '@/components/ListRow';
-import NavBar, { NavButton } from '@/components/NavBar';
+import NavBar, { NavIconButton } from '@/components/NavBar';
+import PageTitle from '@/components/PageTitle';
 import NoticeLine from '@/components/NoticeLine';
 import Screen from '@/components/Screen';
 import ScrollArea from '@/components/ScrollArea';
@@ -35,7 +37,7 @@ export default function Account() {
       }
       const sub = addBackListener(() => {
         if (signingOut || deleting) return true;
-        router.replace('/');
+        router.replace('/settings');
         return true;
       });
       return () => sub.remove();
@@ -143,14 +145,12 @@ export default function Account() {
   };
 
   return (
-    <Screen>
+    <Screen bare>
       {/* 退出、删号进行中不能离开（同安卓返回键）：离开后删号失败的提示就看不到了 */}
-      <NavBar
-        title="Account"
-        left={<NavButton label="Home" direction="back" disabled={signingOut || deleting} onPress={() => router.replace('/')} />}
-      />
+      <NavBar left={<NavIconButton kind="back" label="Back to settings" disabled={signingOut || deleting} onPress={() => router.replace('/settings')} />} />
 
       <ScrollArea contentContainerStyle={styles.content}>
+        <PageTitle>Your account</PageTitle>
         <View style={styles.card} accessible accessibilityLabel={`Signed in as ${username || 'your account'}`}>
           <Text style={styles.label}>Signed in as</Text>
           <Text style={styles.username}>{username || 'your account'}</Text>
@@ -164,7 +164,6 @@ export default function Account() {
             chevron={false}
             onPress={handleSignOut}
             disabled={signingOut || deleting}
-            divider
           />
         </ListCard>
 
@@ -189,9 +188,9 @@ export default function Account() {
 
 const styles = StyleSheet.create({
   content: { paddingHorizontal: spacing.xl, paddingVertical: spacing.lg, gap: spacing.xl },
-  card: { backgroundColor: ios.surface, borderRadius: 16, paddingHorizontal: spacing.lg, paddingVertical: spacing.lg, gap: 2 },
-  label: { ...textStyle.subheadline, color: ios.secondaryLabel },
-  username: { ...textStyle.headline, color: ios.label },
+  card: { backgroundColor: ios.bg, borderRadius: 16, paddingHorizontal: spacing.lg, paddingVertical: spacing.lg, gap: 2 },
+  label: { ...textStyle.note, color: ios.secondary },
+  username: { ...textStyle.body, fontWeight: '600', color: ios.label },
   group: { gap: spacing.md },
   notice: { paddingHorizontal: spacing.xs },
 });

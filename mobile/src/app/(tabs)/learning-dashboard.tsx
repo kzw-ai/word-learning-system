@@ -1,22 +1,26 @@
 // 源文件：pages/learning-dashboard.tsx（网页版）。RN 版：跳转用 router.replace。
 import { router } from 'expo-router';
 import { useEffect, useRef, useState } from 'react';
-import { StyleSheet, Text, View } from 'react-native';
+import { StyleSheet, View } from 'react-native';
+import Text from '@/components/Text';
 import Icon from '@/components/Icon';
 import ListRow, { ListCard } from '@/components/ListRow';
 import { LoadError } from '@/components/LoadState';
 import MessageCard from '@/components/MessageCard';
-import NavBar, { NavButton } from '@/components/NavBar';
+import Meter from '@/components/Meter';
+import NavBar from '@/components/NavBar';
+import PageTitle from '@/components/PageTitle';
+import { WordChip } from '@/components/PhraseTiles';
 import PrimaryButton from '@/components/PrimaryButton';
 import Screen from '@/components/Screen';
-import ScrollArea from '@/components/ScrollArea';
 import SectionHeader from '@/components/SectionHeader';
-import WordTile from '@/components/WordTile';
+import TabPage from '@/components/TabPage';
 import { authenticatedFetch, sendRecommendationFeedback } from '@/lib/authClient';
 import { useForegroundRefresh } from '@/hooks/useForegroundRefresh';
 import { moduleRouteMap } from '@/hooks/useLearningNavigation';
 import { atPosition, atStudyStep, partwayWord, resumePosition, type UnfinishedWord } from '@/lib/resume';
 import type { DashboardData, Recommendation } from '@/lib/types';
+import { levelSaved } from '@/lib/levelStore';
 import { formatReviewTime, laterToday } from '@/lib/reviewTime';
 import { todayReviewKey } from '@/lib/reviewDay';
 import { useLearningContext } from '@/context/LearningContext';
@@ -55,7 +59,7 @@ const TYPE_LABELS: Record<string, string> = {
   system_default: 'Suggested',
 };
 
-/** 总进度的一行：名字、数字、深色进度条（颜色只表示对错和成就）。有一点进度就至少露出一小段：600 个词学了 1 个，按比例不到 1px，看着像没学过 */
+/** 总进度的一行：名字、数字、进度条 */
 function ProgressRow({ label, value, total, ratio }: { label: string; value: string | undefined; total?: string; ratio: number }) {
   return (
     <View style={styles.progressBlock} accessible accessibilityLabel={value === undefined ? label : `${label}: ${value}${total ? ` of ${total}` : ''}`}>
@@ -68,9 +72,7 @@ function ProgressRow({ label, value, total, ratio }: { label: string; value: str
           </Text>
         )}
       </View>
-      <View style={styles.progressTrack}>
-        <View style={[styles.progressFill, { width: `${Math.min(100, ratio * 100)}%`, minWidth: ratio > 0 ? 6 : 0 }]} />
-      </View>
+      <Meter value={ratio} max={1} />
     </View>
   );
 }
@@ -78,7 +80,7 @@ function ProgressRow({ label, value, total, ratio }: { label: string; value: str
 /** 数字还没取到时占着同样大小的位置：下面的行不会等数字到了再往下跳，正要点就跑掉 */
 const Blank = ({ width, height }: { width: number; height: number }) => <View style={[styles.blank, { width, height }]} />;
 
-export default function LearningDashboard() {
+function LearningDashboard() {
   const { userId } = useLearningContext();
   const { session, updateSession } = useLearningSession();
   // 不在学的页面：刚离开的学习页不用等交接时间，暂存的服务器位置马上按时间比较
@@ -113,6 +115,9 @@ export default function LearningDashboard() {
   /** retrying：点提示卡上的 Try again 发起的，提示留着、按钮转圈，取到了才撤（先撤的话下半页要空白好一会儿） */
   const fetchDashboardData = async (requestUser = userId, { retrying = false }: { retrying?: boolean } = {}) => {
     if (!requestUser) return;
+    // 刚在设置页换了等级就点到这里：等它存完再取，不然看到的、推荐的还是上一级的（没存上也照取）
+    await levelSaved(requestUser);
+    if (currentUserRef.current !== requestUser) return;
     const seq = ++dashboardSeqRef.current;
     const requestedDay = todayReviewKey();
     dashboardRequestDayRef.current = requestedDay;
@@ -150,6 +155,8 @@ export default function LearningDashboard() {
   /** quiet：回到前台时的静默重取，推荐照常显示、不转圈；取不到就留着原来的 */
   const fetchRecommendation = async (requestUser = userId, { quiet = false }: { quiet?: boolean } = {}) => {
     if (!requestUser) return;
+    await levelSaved(requestUser);
+    if (currentUserRef.current !== requestUser) return;
     const seq = ++recommendationSeqRef.current;
     const current = () => currentUserRef.current === requestUser && recommendationSeqRef.current === seq;
     const requestedDay = todayReviewKey();
@@ -323,10 +330,8 @@ export default function LearningDashboard() {
         : reviewed.length > 0 ? 'All done' : 'None due';
 
   return (
-    <Screen>
-      <NavBar title="Progress" left={<NavButton label="Home" direction="back" onPress={() => router.replace('/')} />} />
-
-      <ScrollArea contentContainerStyle={styles.content}>
+    <Screen nav={<NavBar />} style={styles.content}>
+        <PageTitle>Your progress</PageTitle>
         {/* 统计取到了、只有推荐没取到：下面的进度好好的，不能说进度没取到 */}
         {error && !recommendation && <LoadError title={statsFailed ? 'Couldn’t load your progress' : 'Couldn’t load your next word'} onRetry={reloadAll} />}
 
@@ -343,10 +348,10 @@ export default function LearningDashboard() {
         {/* 推荐的下一个词：学什么、为什么、从哪开始要多久，和这一屏唯一的主按钮。还没取到时占着同样大的位置 */}
         {(recommendation?.word_id || (loading && !recommendation)) && (
           <View style={styles.section}>
-            <SectionHeader title="Up next" icon="learn" />
+            <SectionHeader title="Up next" />
             <View style={styles.card}>
               <View style={styles.recommendTop}>
-                <WordTile word={recommendation?.word ?? ''} />
+                {recommendation?.word ? <WordChip look={null} size={28}>{recommendation.word}</WordChip> : <Blank width={88} height={52} />}
                 <View style={styles.recommendInfo}>
                   {recommendation ? (
                     <>
@@ -383,7 +388,7 @@ export default function LearningDashboard() {
         {/* 今日统计：四个数字两行两列，数字黑色、说明灰色 */}
         {(today || !statsFailed) && (
           <View style={styles.section}>
-            <SectionHeader title="Today" icon="today" />
+            <SectionHeader title="Today" />
             <View style={[styles.card, styles.statGrid]}>
               {todayStats.map(stat => (
                 <View key={stat.label} style={styles.statCell} accessible accessibilityLabel={`${stat.label}: ${stat.value ?? 'loading'}`}>
@@ -402,7 +407,7 @@ export default function LearningDashboard() {
         {/* 按所选等级（三级或四级）的词算，和首页一致；旧接口没有这些字段时退回全部词 */}
         {(overall || !statsFailed) && (
           <View style={styles.section}>
-            <SectionHeader title="Overall" icon="progress" />
+            <SectionHeader title="Overall" />
             <View style={styles.card}>
               <ProgressRow
                 label={overall ? `HSK ${hskLevel} words studied` : 'Words studied'}
@@ -437,7 +442,6 @@ export default function LearningDashboard() {
             <ListRow
               icon="learn"
               label={unfinishedWord ? `Continue ${unfinishedWord.word}` : 'Learn a new word'}
-              divider
               onPress={() => {
                 sendRecommendationFeedback(userId, recommendation?.recommendationId, false, unfinishedWord ? unfinishedWord.module : 'word-learning-entrance');
                 if (unfinishedWord) continueWord(unfinishedWord);
@@ -446,30 +450,31 @@ export default function LearningDashboard() {
             />
           )}
         </ListCard>
-      </ScrollArea>
     </Screen>
   );
 }
 
+export default function ProgressTab() {
+  return <TabPage name="learning-dashboard"><LearningDashboard /></TabPage>;
+}
+
 const styles = StyleSheet.create({
-  content: { paddingHorizontal: spacing.xl, paddingVertical: spacing.lg, gap: spacing['2xl'] },
+  content: { gap: spacing['2xl'] },
   section: { gap: spacing.sm },
-  card: { backgroundColor: ios.surface, borderRadius: 16, padding: spacing.lg, gap: spacing.lg },
+  card: { backgroundColor: ios.bg, borderRadius: 24, padding: spacing.xl, gap: spacing.lg },
   blank: { borderRadius: 6, backgroundColor: ios.fill, marginVertical: 1 },
   recommendTop: { flexDirection: 'row', alignItems: 'center', gap: spacing.lg },
   recommendInfo: { flex: 1, gap: 2 },
-  recommendType: { ...textStyle.headline, color: ios.label },
-  reason: { ...textStyle.subheadline, color: ios.secondaryLabel },
+  recommendType: { ...textStyle.body, fontWeight: '600', color: ios.label },
+  reason: { ...textStyle.note, color: ios.secondary },
   statGrid: { flexDirection: 'row', flexWrap: 'wrap', rowGap: spacing.lg, columnGap: 0 },
   statCell: { width: '50%', gap: 2 },
   statBlank: { minHeight: 34, justifyContent: 'center' },
   statValue: { fontSize: 28, lineHeight: 34, fontWeight: '700', color: ios.label, fontVariant: ['tabular-nums'] },
-  statLabel: { ...textStyle.subheadline, color: ios.secondaryLabel },
+  statLabel: { ...textStyle.note, color: ios.secondary },
   progressBlock: { gap: spacing.sm },
   progressRow: { flexDirection: 'row', justifyContent: 'space-between', alignItems: 'baseline', gap: spacing.md },
-  progressLabel: { ...textStyle.callout, color: ios.label, flexShrink: 1 },
-  progressValue: { ...textStyle.headline, color: ios.label, fontVariant: ['tabular-nums'] },
-  progressTotal: { ...textStyle.subheadline, fontWeight: '400', color: ios.secondaryLabel },
-  progressTrack: { height: 6, borderRadius: 999, backgroundColor: ios.fill, overflow: 'hidden' },
-  progressFill: { height: 6, borderRadius: 999, backgroundColor: ios.label },
+  progressLabel: { ...textStyle.body, color: ios.label, flexShrink: 1 },
+  progressValue: { ...textStyle.body, fontWeight: '600', color: ios.label, fontVariant: ['tabular-nums'] },
+  progressTotal: { ...textStyle.note, fontWeight: '400', color: ios.secondary },
 });

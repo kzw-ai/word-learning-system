@@ -4,7 +4,8 @@
 // 这里是根布局上盖住全屏的一层普通视图：失效没处理就一直在，不和系统提示框互斥。
 import { router, usePathname } from 'expo-router';
 import { useEffect, useState, type ReactNode } from 'react';
-import { BackHandler, Keyboard, ScrollView, StyleSheet, Text, View } from 'react-native';
+import { BackHandler, Keyboard, ScrollView, StyleSheet, View } from 'react-native';
+import Text from '@/components/Text';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import PrimaryButton from '@/components/PrimaryButton';
 import SecondaryButton from '@/components/SecondaryButton';
@@ -136,7 +137,7 @@ const styles = StyleSheet.create({
     ...StyleSheet.absoluteFill,
     zIndex: 1000,
     elevation: 1000,
-    backgroundColor: 'rgba(17, 17, 20, 0.45)',
+    backgroundColor: ios.scrim,
   },
   scroll: {
     flexGrow: 1,
@@ -146,14 +147,14 @@ const styles = StyleSheet.create({
   gate: { flex: 1 },
   card: {
     backgroundColor: ios.surface,
-    borderRadius: radius['2xl'],
+    borderRadius: radius.panel,
     padding: spacing['2xl'],
     gap: spacing.md,
     width: '100%',
     maxWidth: 400,
     alignSelf: 'center',
   },
-  title: { ...textStyle.headline, color: ios.label },
-  message: { ...textStyle.subheadline, color: ios.secondaryLabel },
+  title: textStyle.headline,
+  message: { ...textStyle.body, color: ios.secondary },
   actions: { gap: spacing.sm, marginTop: spacing.sm },
 });

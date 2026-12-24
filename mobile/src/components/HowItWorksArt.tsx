@@ -1,4 +1,5 @@
-import { StyleSheet, Text, View } from 'react-native';
+import { StyleSheet, View } from 'react-native';
+import Text from '@/components/Text';
 import { glue } from '@/lib/zhText';
 import { hanzi, ios } from '@/theme';
 
@@ -75,29 +76,29 @@ export const ReviewArt = () => (
 );
 
 const styles = StyleSheet.create({
-  frame: { height: 168, borderRadius: 16, backgroundColor: ios.surface, alignItems: 'center', justifyContent: 'center', overflow: 'hidden' },
+  frame: { height: 168, borderRadius: 16, backgroundColor: ios.bg, alignItems: 'center', justifyContent: 'center', overflow: 'hidden' },
   selfCheck: { flexDirection: 'row', gap: 12 },
-  word: { width: 88, height: 88, borderRadius: 16, backgroundColor: ios.groupedBg, alignItems: 'center', justifyContent: 'center' },
+  word: { width: 88, height: 88, borderRadius: 16, backgroundColor: ios.surface, alignItems: 'center', justifyContent: 'center' },
   wordText: { fontSize: 36, color: ios.label, ...hanzi },
   options: { gap: 6 },
-  option: { height: 34, paddingHorizontal: 10, borderRadius: 10, flexDirection: 'row', alignItems: 'center', gap: 8, backgroundColor: ios.groupedBg, borderWidth: 1.5, borderColor: ios.groupedBg },
+  option: { height: 34, paddingHorizontal: 10, borderRadius: 10, flexDirection: 'row', alignItems: 'center', gap: 8, backgroundColor: ios.surface, borderWidth: 1.5, borderColor: ios.surface },
   optionOn: { backgroundColor: ios.tintBg, borderColor: ios.tint },
-  optionText: { fontSize: 13, fontWeight: '500', color: ios.secondaryLabel },
+  optionText: { fontSize: 13, fontWeight: '500', color: ios.secondary },
   optionTextOn: { color: ios.tint },
-  radio: { width: 14, height: 14, borderRadius: 7, borderWidth: 1.5, borderColor: ios.tertiaryLabel },
-  radioOn: { borderWidth: 4.5, borderColor: ios.tint, backgroundColor: ios.surface },
+  radio: { width: 14, height: 14, borderRadius: 7, borderWidth: 1.5, borderColor: ios.tertiary },
+  radioOn: { borderWidth: 4.5, borderColor: ios.tint, backgroundColor: ios.bg },
   steps: { gap: 6 },
   characters: { flexDirection: 'row', gap: 6 },
-  tile: { height: 32, paddingHorizontal: 14, borderRadius: 10, backgroundColor: ios.groupedBg, alignItems: 'center', justifyContent: 'center' },
+  tile: { height: 32, paddingHorizontal: 14, borderRadius: 10, backgroundColor: ios.surface, alignItems: 'center', justifyContent: 'center' },
   kai: { fontSize: 20, color: ios.label, ...hanzi },
   phrase: { fontSize: 17, color: ios.label },
-  mark: { backgroundColor: '#dcdce3' },
+  mark: { backgroundColor: ios.tintBg },
   week: { flexDirection: 'row', gap: 8, marginBottom: 3 },
-  weekday: { width: 33, textAlign: 'center', fontSize: 12, fontWeight: '500', color: ios.secondaryLabel },
+  weekday: { width: 33, textAlign: 'center', fontSize: 12, fontWeight: '500', color: ios.secondary },
   day: { width: 33, height: 33, borderRadius: 17, alignItems: 'center', justifyContent: 'center' },
   dayLearned: { backgroundColor: ios.tint },
   dayReview: { backgroundColor: ios.tintBg, borderWidth: 1.5, borderColor: ios.tint },
-  date: { fontSize: 15, fontWeight: '500', color: ios.secondaryLabel, fontVariant: ['tabular-nums'] },
+  date: { fontSize: 15, fontWeight: '500', color: ios.secondary, fontVariant: ['tabular-nums'] },
   dateLearned: { color: '#fff', fontWeight: '600' },
   dateReview: { color: ios.tint, fontWeight: '600' },
 });

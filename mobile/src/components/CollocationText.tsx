@@ -1,6 +1,7 @@
 // 源文件：components/CollocationText.tsx（网页版）
 import { Fragment } from 'react';
-import { StyleSheet, Text, type StyleProp, type TextStyle } from 'react-native';
+import { StyleSheet, type StyleProp, type TextStyle } from 'react-native';
+import Text from '@/components/Text';
 import { ios } from '@/theme';
 import { glue, keepWords } from '@/lib/zhText';
 

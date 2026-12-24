@@ -1,6 +1,7 @@
 import { router } from 'expo-router';
 import { useEffect, useState } from 'react';
-import { StyleSheet, Text, View } from 'react-native';
+import { StyleSheet, View } from 'react-native';
+import Text from '@/components/Text';
 import LearningScreen from '@/components/LearningScreen';
 import StrokeOrderAnimation from '@/components/StrokeOrderAnimation';
 import AudioPlayer from '@/components/AudioPlayer';
@@ -10,7 +11,7 @@ import { useLearningContext } from '@/context/LearningContext';
 import { useFollowingAway, useLearningSession, useStudyingMark } from '@/context/LearningSessionContext';
 import { hasNoPhrases, isSingleCharacter, useLearningNavigation } from '@/hooks/useLearningNavigation';
 import { useComprehensiveTracking } from '@/hooks/useTimeTracking';
-import { ios, pinyinColor, spacing, textStyle, tidyText } from '@/theme';
+import { ios, spacing, textStyle, tidyText } from '@/theme';
 import { toneMarks } from '@/lib/pinyinLine';
 import { isRealWordForm } from '@/lib/wordForm';
 
@@ -73,7 +74,7 @@ export default function CharacterLearning() {
 
   return (
     <LearningScreen
-      title="Characters"
+      title={word?.hanzi ? `Characters in ${word.hanzi}` : undefined}
       module="character"
       entry={session.entryModule}
       skipCharacter={singleChar}
@@ -83,7 +84,6 @@ export default function CharacterLearning() {
       status={!hydrated || loading || singleChar || (!session.wordId && !restored) ? 'loading' : !session.wordId ? 'empty' : error || !word ? 'error' : 'ready'}
       loadingText="Loading characters…"
       errorTitle="Couldn’t load the characters"
-      pendingWord={session.word}
       onRetry={refresh}
       onPrevious={() => handleNavigate('previous')}
       onNext={() => handleNavigate('next')}
@@ -122,9 +122,9 @@ export default function CharacterLearning() {
 }
 
 const styles = StyleSheet.create({
-  muted: { ...textStyle.subheadline, color: ios.secondaryLabel, textAlign: 'center', marginTop: spacing['2xl'] },
+  muted: { ...textStyle.note, color: ios.secondary, textAlign: 'center', marginTop: spacing['2xl'] },
   card: {
-    backgroundColor: ios.surface,
+    backgroundColor: ios.bg,
     borderRadius: 22,
     paddingTop: spacing.xl,
     paddingBottom: spacing.xl,
@@ -134,6 +134,6 @@ const styles = StyleSheet.create({
   },
   pinyinRow: { flexDirection: 'row', alignItems: 'center' },
   pinyinAudio: { width: 44, alignItems: 'center' },
-  charPinyin: { fontSize: 22, fontWeight: '500', color: pinyinColor },
-  charDef: { ...textStyle.callout, color: ios.secondaryLabel, textAlign: 'center' },
+  charPinyin: { fontSize: 22, fontWeight: '500', color: ios.pinyin },
+  charDef: { ...textStyle.body, color: ios.secondary, textAlign: 'center' },
 });

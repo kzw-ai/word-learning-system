@@ -1,11 +1,12 @@
 import { useState, type ComponentRef, type Ref } from 'react';
-import { Platform, Pressable, StyleSheet, Switch, Text, TextInput, View, type TextInputProps } from 'react-native';
+import { Platform, Pressable, StyleSheet, Switch, TextInput, View, type TextInputProps } from 'react-native';
 import NoticeLine from './NoticeLine';
+import Text from './Text';
 import { useCarriedTapGuard } from '@/hooks/useTapSettle';
-import { caret, ios, spacing, textStyle } from '@/theme';
+import { caret, ios, latinFont, MAX_SCALE, radius, textStyle } from '@/theme';
 
 /**
- * 表单（登录、注册）：灰底上的白色圆角输入框（同 iOS 分组表单），标签在上方用灰字。
+ * 登录、注册的输入框（同网页 FormField）：白底加一圈细边（和选择题的选项一样，能动手的地方是白底描边），标签在上面用灰字。
  * hint：要求写在标签右边（「At least 6 characters」）。写成占位字的话，一输入就看不到了；标签已经说了是什么，也不再用占位字重复一遍。
  * error：这一格哪里不对，写在框下面，框描红边。password：右侧一个「Show / Hide」文字按钮（蓝色，能点）。
  */
@@ -15,45 +16,58 @@ export function FormField({
   error,
   password = false,
   ref,
+  onFocus,
+  onBlur,
   ...inputProps
 }: { label: string; hint?: string; error?: string | null; password?: boolean; ref?: Ref<ComponentRef<typeof TextInput>> } & Omit<TextInputProps, 'ref'>) {
   const [shown, setShown] = useState(false);
+  const [focused, setFocused] = useState(false);
   return (
     <View style={styles.field}>
       <View style={styles.labelRow}>
         <Text style={styles.label}>{label}</Text>
         {hint ? <Text style={styles.hint}>{hint}</Text> : null}
       </View>
-      <View style={[styles.inputWrap, error ? styles.inputWrong : null]}>
+      {/* 出错的格子有光标时也是红框（粗一点表示光标在这里）：换成蓝框的话，两格都错时看着只错了一格。
+          细边、粗边之间的差用外边距补上，光标进来时里面的字不挪 */}
+      <View style={[styles.box, focused && styles.boxFocused, error ? styles.boxWrong : null]}>
         <TextInput
           {...caret}
           ref={ref}
           style={styles.input}
-          placeholderTextColor={ios.secondaryLabel}
+          placeholderTextColor={ios.secondary}
           autoCapitalize="none"
           autoCorrect={false}
           secureTextEntry={password && !shown}
           accessibilityLabel={hint ? `${label}, ${hint}` : label}
+          onFocus={event => {
+            setFocused(true);
+            onFocus?.(event);
+          }}
+          onBlur={event => {
+            setFocused(false);
+            onBlur?.(event);
+          }}
           {...inputProps}
         />
         {password && (
           <Pressable
-            style={styles.showBtn}
+            style={({ pressed }) => [styles.show, pressed && styles.pressed]}
             onPress={() => setShown(!shown)}
             hitSlop={6}
             accessibilityRole="button"
             accessibilityLabel={shown ? 'Hide password' : 'Show password'}
           >
-            <Text style={styles.showText}>{shown ? 'Hide' : 'Show'}</Text>
+            <Text style={styles.showText} maxFontSizeMultiplier={MAX_SCALE.button}>{shown ? 'Hide' : 'Show'}</Text>
           </Pressable>
         )}
       </View>
-      {error ? <NoticeLine style={styles.fieldError}>{error}</NoticeLine> : null}
+      {error ? <NoticeLine>{error}</NoticeLine> : null}
     </View>
   );
 }
 
-/** 开关一行（白色圆角条，文字在左、开关在右），代替勾选框。 */
+/** 开关一行：文字在左、开关在右，浅灰底。整行都能点。开关用系统的（iOS 是玻璃滑块，安卓是 Material 的） */
 export function FormSwitch({
   label,
   value,
@@ -66,22 +80,21 @@ export function FormSwitch({
   disabled?: boolean;
 }) {
   return (
-    <View style={styles.switchRow}>
+    <Pressable style={styles.switchRow} onPress={() => onValueChange(!value)} disabled={disabled} accessible={false}>
       <Text style={styles.switchLabel}>{label}</Text>
       <Switch
         value={value}
         onValueChange={onValueChange}
         disabled={disabled}
-        // 关着的轨道用中灰（白底上看得见；ios.fill 太浅，安卓上几乎看不出有个开关）
-        // 安卓的圆钮比轨道大、有一半露在外面：白钮放在白卡片上像缺了一截，打开时用安卓惯用的主色钮配浅色轨道
-        trackColor={{ true: Platform.OS === 'android' ? '#a8c1f7' : ios.tint, false: '#c7c7cc' }}
-        thumbColor={Platform.OS === 'android' && value ? ios.tint : '#ffffff'}
-        ios_backgroundColor="#c7c7cc"
+        // 安卓的圆钮比轨道大、有一半露在外面：打开时用安卓惯用的主色钮配浅色轨道
+        trackColor={{ true: Platform.OS === 'android' ? ios.tintSoft : ios.tint, false: ios.off }}
+        thumbColor={Platform.OS === 'android' && value ? ios.tint : ios.surface}
+        ios_backgroundColor={ios.off}
         accessibilityLabel={label}
         // iOS 的 Switch 自带 alignSelf: 'flex-start'，不跟着这一行居中，比文字高 3 个点
         style={styles.switchControl}
       />
-    </View>
+    </Pressable>
   );
 }
 
@@ -90,7 +103,7 @@ export function FormLink({ children, action, onPress, disabled = false }: { chil
   const guard = useCarriedTapGuard();
   return (
     <Pressable
-      style={({ pressed }) => [styles.link, pressed && styles.linkPressed]}
+      style={({ pressed }) => [styles.link, pressed && styles.pressed]}
       onPress={guard(onPress)}
       disabled={disabled}
       accessibilityRole="button"
@@ -99,7 +112,7 @@ export function FormLink({ children, action, onPress, disabled = false }: { chil
     >
       <Text style={styles.linkText}>
         {children ? `${children} ` : null}
-        <Text style={children ? styles.linkAction : null}>{action}</Text>
+        <Text style={children ? styles.linkAction : styles.linkPlain}>{action}</Text>
       </Text>
     </Pressable>
   );
@@ -107,38 +120,39 @@ export function FormLink({ children, action, onPress, disabled = false }: { chil
 
 const styles = StyleSheet.create({
   field: { gap: 6 },
-  labelRow: { flexDirection: 'row', flexWrap: 'wrap', alignItems: 'baseline', justifyContent: 'space-between', columnGap: spacing.md, paddingHorizontal: spacing.xs },
-  label: { ...textStyle.subheadline, fontWeight: '600', color: ios.secondaryLabel },
-  hint: { ...textStyle.subheadline, color: ios.secondaryLabel },
-  inputWrap: {
+  labelRow: { flexDirection: 'row', flexWrap: 'wrap', alignItems: 'baseline', justifyContent: 'space-between', columnGap: 12 },
+  label: { ...textStyle.note, fontWeight: '600', color: ios.secondary },
+  hint: { ...textStyle.note, color: ios.secondary },
+  box: {
     flexDirection: 'row',
     alignItems: 'center',
+    minHeight: 54,
+    margin: 0.5,
+    borderWidth: 1.5,
+    borderColor: ios.edge,
+    borderRadius: radius.chip,
     backgroundColor: ios.surface,
-    borderRadius: 12,
-    minHeight: 50,
-    paddingLeft: spacing.lg,
-    borderWidth: 1,
-    borderColor: 'transparent',
   },
-  input: { flex: 1, minHeight: 50, fontSize: 17, color: ios.label, paddingRight: spacing.lg },
-  showBtn: { minHeight: 44, paddingHorizontal: spacing.lg, alignItems: 'center', justifyContent: 'center' },
-  showText: { fontSize: 15, fontWeight: '600', color: ios.tint },
+  boxFocused: { margin: 0, borderWidth: 2, borderColor: ios.tint },
+  boxWrong: { borderColor: ios.red },
+  input: { flex: 1, minHeight: 50, fontSize: 17, ...latinFont(400), color: ios.label, paddingHorizontal: 16 },
+  show: { minHeight: 44, paddingHorizontal: 16, alignItems: 'center', justifyContent: 'center' },
+  showText: { ...textStyle.note, fontWeight: '600', color: ios.tint },
+  pressed: { opacity: 0.5 },
   switchRow: {
     flexDirection: 'row',
     alignItems: 'center',
-    gap: spacing.md,
-    backgroundColor: ios.surface,
-    borderRadius: 12,
-    minHeight: 50,
-    paddingHorizontal: spacing.lg,
-    paddingVertical: spacing.sm,
+    gap: 12,
+    minHeight: 54,
+    paddingHorizontal: 16,
+    paddingVertical: 8,
+    borderRadius: radius.chip,
+    backgroundColor: ios.bg,
   },
-  inputWrong: { borderColor: ios.red },
-  fieldError: { paddingHorizontal: spacing.xs },
-  link: { alignSelf: 'center', minHeight: 44, justifyContent: 'center', paddingHorizontal: spacing.lg },
-  linkPressed: { opacity: 0.5 },
-  linkText: { ...textStyle.subheadline, color: ios.secondaryLabel, textAlign: 'center' },
-  linkAction: { fontWeight: '600', color: ios.tint },
+  switchLabel: { ...textStyle.body, flex: 1 },
   switchControl: { alignSelf: 'center' },
-  switchLabel: { ...textStyle.callout, color: ios.label, flex: 1 },
+  link: { alignSelf: 'center', minHeight: 44, justifyContent: 'center', paddingHorizontal: 16 },
+  linkText: { ...textStyle.note, color: ios.secondary, textAlign: 'center' },
+  linkAction: { fontWeight: '600', color: ios.tint },
+  linkPlain: { fontWeight: '400' },
 });
