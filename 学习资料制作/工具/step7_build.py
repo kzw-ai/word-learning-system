@@ -26,6 +26,7 @@ import step5_select
 import step6_check_tasks
 import step6d_pair_recheck
 import step6e_similar_options
+import step6f_content_fixes
 
 
 # 第 6c 步选择题干扰项复查的结果（作者审核过），见 制作流程.md。不提交，和各批审核材料放在一起
@@ -253,6 +254,10 @@ def main(batch, source=None):
         changed, stale = step6e_similar_options.apply_options({word: picks}, [material])
         notes += ([f'按第 6e 步换了 {changed} 处（选择题的干扰项、搭配）'] if changed else []) + stale
         step6e_similar_options.tidy_pinyin([material])
+        # 第 6f 步的勘误是按前面几步都做完以后的内容记的，所以放在最后
+        fixes = {k: v for k, v in step6f_content_fixes.load(batch, common.REVIEW).items() if k == word}
+        changed, stale = step6f_content_fixes.apply_fixes(fixes, [material])
+        notes += ([f'按第 6f 步勘误改了 {changed} 处'] if changed else []) + stale
         materials.append(material)
         md += checklist_entry(material, sel, notes)
     pairs = []
