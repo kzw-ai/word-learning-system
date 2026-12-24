@@ -55,6 +55,8 @@ export interface ExerciseQuestionPayload {
   optionAudio?: Record<string, string>;
   /** 别的选项是什么意思 {选项: 短释义}：选错了告诉学习者选的那个词的意思。旧接口没有，素材里没有的词也不带 */
   optionMeaning?: Record<string, string>;
+  /** 看词选意思（只在混合复习里）：别的选项各是哪个词的意思 */
+  optionWord?: Record<string, string>;
   /** 搭配题：这条搭配的英文意思，显示在题干下面 */
   gloss?: string | null;
   correctAnswer: string;
