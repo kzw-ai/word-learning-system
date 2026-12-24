@@ -4,7 +4,6 @@ import { useCallback, useEffect, useRef, useState } from 'react';
 import { Pressable, StyleSheet, View } from 'react-native';
 import Calendar from '@/components/Calendar';
 import HowItWorks from '@/components/HowItWorks';
-import Icon from '@/components/Icon';
 import { Late, LoadError } from '@/components/LoadState';
 import Meter from '@/components/Meter';
 import NavBar, { NavButton } from '@/components/NavBar';
@@ -30,12 +29,12 @@ import { formatReviewTime, laterToday } from '@/lib/reviewTime';
 import { calendarDates, weekLabel, type StudyCalendar } from '@/lib/studyCalendar';
 import { useLearningContext } from '@/context/LearningContext';
 import { reviewedToday, todayReviewKey, useLearningSession, useNotStudyingPage } from '@/context/LearningSessionContext';
-import { ios, MAX_SCALE, radius, textStyle, tidyText, useScreenClass } from '@/theme';
+import { GUTTER, ios, MAX_SCALE, radius, textStyle, tidyText, useScreenClass } from '@/theme';
 
-// 首页分两版（同网页）：第一次来的人看到一个示例词和每个词的五步学法，选好等级就开始；
-// 学过的人看到今天该做什么、这一周的日历、上次学的词和本级学了多少，一个按钮开始。换等级、账号在设置页
+// 首页分两版（同网页）：第一次来的人看到要学的第一个词和每个词的五步学法，选好等级就开始；
+// 学过的人看到今天该做什么、这一周的日历、主按钮要做的那个词和本级学了多少，一个按钮开始。换等级、账号在设置页
 
-/** 给新访客看的示例词（学习页上的真实内容） */
+/** 示例词（学习页上的真实内容）：下一个新词取不到时顶上 */
 const EXAMPLES: Record<Level, { word: string; pinyin: string; meaning: string }> = {
   3: { word: '礼物', pinyin: 'lǐwù', meaning: 'gift; present' },
   4: { word: '师傅', pinyin: 'shīfu', meaning: 'master; qualified worker' },
@@ -49,6 +48,32 @@ const STEPS = [
   { label: 'Sentences', grow: 1.25 },
   { label: 'Practice', grow: 1 },
 ];
+
+/**
+ * 深蓝画板的内容：田字格里的词，字是白的。caption 说明这是哪个词，在左上角；下面跟拼音和意思，或者一行 note（还有几个要复习）。
+ * 画板高度跟着内容走，词上下留的空一样多：有 caption 时，它占掉的那一截下面也补上
+ */
+function WordFace({ word, caption, pinyin, meaning, note }: { word: string; caption?: string; pinyin?: string; meaning?: string; note?: string }) {
+  const { short, roomy, width } = useScreenClass();
+  const one = Array.from(word).length === 1;
+  // 一格最大多少：按屏幕高度分几档，下面的进度、五步学法才露得出来。三四个字的由 WordTiles 按宽度缩
+  const tile = roomy ? (one ? 150 : 126) : short ? (pinyin === undefined ? 100 : 92) : one ? 118 : 108;
+  const side = short ? 16 : 20;
+  const pad = roomy ? 28 : short ? 14 : 20;
+  const captioned = roomy ? 16 : 12;
+  const captionHeight = textStyle.note.lineHeight + (roomy ? 12 : 6);
+  const top = caption ? captioned : pad;
+  const bottom = note ? captioned : caption && pinyin === undefined ? captioned + captionHeight : pad;
+  return (
+    <View style={[styles.wordFace, { paddingHorizontal: side, paddingTop: top, paddingBottom: bottom }]}>
+      {caption && <Text style={[styles.caption, { marginBottom: roomy ? 12 : 6 }]}>{caption}</Text>}
+      <WordTiles word={word} max={tile} room={width - GUTTER * 2 - side * 2} />
+      {pinyin !== undefined && <Text style={[styles.facePinyin, { marginTop: roomy ? 14 : short ? 4 : 8 }]}>{pinyin}</Text>}
+      {meaning !== undefined && <Text style={[styles.faceMeaning, roomy && styles.faceMeaningRoomy]} numberOfLines={3} {...tidyText}>{meaning}</Text>}
+      {note && <Text style={[styles.faceMeaning, { marginTop: roomy ? 10 : 6 }]}>{note}</Text>}
+    </View>
+  );
+}
 
 function Home() {
   const { userId } = useLearningContext();
@@ -80,7 +105,8 @@ function Home() {
   const [error, setError] = useState(false);
   // 连同是哪个词一起记：学习位置换了词（服务器上的晚到）、新词的详情还没取到或取失败时，不能把新词配上旧词的拼音和释义
   const [lastWordData, setLastWord] = useState<{ wordId: number; pinyin: string; definition: string } | null>(null);
-  const [dueIds, setDueIds] = useState<number[] | null>(null);
+  const [due, setDue] = useState<{ word_id: number; word?: string }[] | null>(null);
+  const dueIds = due && due.map(item => item.word_id);
   const [dueFailed, setDueFailed] = useState(false);
   // 到期列表正在重取（回前台、回到首页）：显示的还是上次的。学过的人这时点主按钮先去复习页（那里重新取），
   // 不按上次的「没有到期」去学新词（第二天回来，上次取的是昨天的）
@@ -97,6 +123,8 @@ function Home() {
   const [currentWord, setCurrentWord] = useState<{ wordId: number; practiced: boolean } | null>(null);
   // 服务器从学习记录里推出来的、学到一半的词（中间去复习了别的词、换了设备，学习位置就不在它上面了）
   const [unfinished, setUnfinished] = useState<UnfinishedWord | null>(null);
+  // 下一个新词（和自评页问的是同一个），和到期列表一起回来；旧接口没有
+  const [nextWord, setNextWord] = useState<{ wordId: number; word: string } | null>(null);
   const partway = partwayWord(session, currentWord, unfinished);
   // 首页要显示的词：学到一半的那个；没有就是上次学的（选好了、还停在自评的不算学过）
   const shownWord = partway ?? (atStudyStep(session) ? { wordId: session.wordId as number, word: session.word as string } : null);
@@ -123,13 +151,14 @@ function Home() {
     // 上一个身份的 Start 还在等也一并作废（它等完核对身份就不跳了，转圈要在这里收起）。等级按身份分开存，不用清
     setSaving(false);
     setLastWord(null);
-    setDueIds(null);
+    setDue(null);
     setDueFailed(false);
     setDueStale(false);
     setNextReviewAt(null);
     setCalendar(null);
     setCurrentWord(null);
     setUnfinished(null);
+    setNextWord(null);
     dueDayRef.current = null;
     dueRefreshFailedRef.current = false;
     setError(false);
@@ -176,8 +205,8 @@ function Home() {
       if (!forLevel) setDueStale(true);
       // 列表算哪天的按发请求这一刻：午夜前查、午夜后才回来的空列表是昨天的
       const requestedDay = todayReviewKey();
-      // 带上正在学的词：服务器告诉它第一轮练完了没有
-      authenticatedFetch(`/api/review/user/${userId}/due?limit=200${lastWordId ? `&current=${lastWordId}` : ''}`)
+      // 带上正在学的词：服务器告诉它第一轮练完了没有。next=1：顺便要下一个新词
+      authenticatedFetch(`/api/review/user/${userId}/due?limit=200&next=1${lastWordId ? `&current=${lastWordId}` : ''}`)
         .then(r => r.json())
         .then(result => {
           if (!alive) return;
@@ -186,15 +215,16 @@ function Home() {
             dueDayRef.current = requestedDay;
             dueRefreshFailedRef.current = false;
             setDueFailed(false);
-            setDueIds((result.data as { word_id: number }[]).map(r => r.word_id));
+            setDue(result.data);
             setNextReviewAt(result.nextReviewAt ?? null);
             setCalendar(result.calendar ?? null);
             setCurrentWord(result.current ?? null);
             setUnfinished(result.unfinished ?? null);
+            setNextWord(result.nextWord ?? null);
           } else {
             dueRefreshFailedRef.current = true;
             setDueFailed(true);
-            setDueIds(null);
+            setDue(null);
           }
         })
         .catch(() => {
@@ -202,7 +232,7 @@ function Home() {
           setDueStale(false);
           dueRefreshFailedRef.current = true;
           setDueFailed(true);
-          setDueIds(null);
+          setDue(null);
         });
       return () => {
         alive = false;
@@ -223,18 +253,18 @@ function Home() {
 
   // 今天已经复习过的词不算到期，和复习页的过滤一致
   const reviewed = reviewedToday(session);
-  const due = dueIds === null ? null : dueIds.filter(id => !reviewed.includes(id)).length;
+  const dueCount = dueIds === null ? null : dueIds.filter(id => !reviewed.includes(id)).length;
   // 学到一半就走了（没练完）的词：给「接着学」，直接回到那一步。只有「Learn a new word」的话，点下去又是同一个词，从自评重来。
   // 学到一半的词自己也到期了：复习的时候就练到它，不说「复习完再回到它」
   const partwayDue = partway !== null && Boolean(dueIds?.includes(partway.wordId));
   // 到期的只有这个词自己（第一轮只练了一部分的词马上就算到期）：接着学就是在练它，不另外说「先复习」
   const onlyCurrentDue = partway !== null && dueIds !== null && dueIds.every(id => id === partway.wordId || reviewed.includes(id));
-  const hasDue = (due ?? 0) > 0 && !onlyCurrentDue;
+  const hasDue = (dueCount ?? 0) > 0 && !onlyCurrentDue;
   // 到期列表和统计都有了结果（取到或明确失败）才知道是不是学过的人：之前 returning 为假只是还不知道
   const historyKnown = (dueIds !== null || dueFailed) && (overview !== null || overviewFailed);
   // Start 等保存时这些可能变了（到期列表、统计晚到）：等完读最新的
-  const latest = useRef({ returning, hasDue, dueFailed, dueStale, due, overview, overviewFailed, partway });
-  latest.current = { returning, hasDue, dueFailed, dueStale, due, overview, overviewFailed, partway };
+  const latest = useRef({ returning, hasDue, dueFailed, dueStale, dueCount, overview, overviewFailed, partway });
+  latest.current = { returning, hasDue, dueFailed, dueStale, dueCount, overview, overviewFailed, partway };
   // 到期列表和统计都没取到、也没有学习位置：不知道是不是学过的人。主按钮先去复习页（那里重取），不直接学新词
   const historyUnknown = !returning && dueFailed && overviewFailed;
 
@@ -268,7 +298,7 @@ function Home() {
       // 去复习页只会看到「复习完了」
       // 学到一半的词（没有别的到期）直接接着学：重取的这一会儿不把人岔到复习页去
       const reviewFirst = now.partway ? now.hasDue
-        : now.returning ? now.hasDue || now.dueFailed || now.due === null || now.dueStale || dueFromAnotherDay
+        : now.returning ? now.hasDue || now.dueFailed || now.dueCount === null || now.dueStale || dueFromAnotherDay
           : now.hasDue || unsure;
       // next=1：复习页取到列表后直接开始第一个，不用再点一次
       if (reviewFirst) router.replace(now.hasDue ? { pathname: '/today-review', params: { next: '1' } } : '/today-review');
@@ -282,8 +312,6 @@ function Home() {
     }
   };
 
-  // 学过的人显示上次学的词；第一次来的（或只知道有到期、不知道上次学到哪的）显示所选等级里的一个示例词
-  const showLast = returning && shownWord !== null;
   const progress = overview?.overallProgress?.levels?.[String(level)];
   // 这一级的词都学过了：不再说「该学个新词了」
   const levelDone = levelKnown && progress !== undefined && progress.words > 0 && progress.studied >= progress.words;
@@ -313,46 +341,62 @@ function Home() {
   // 'now'：刚刚到期，马上会重取
   const nextLine = nextTime === 'now' ? '' : `The next one is ${nextTime}.`;
 
+  const wordAfterReviews = returning && !dueFailed && hasDue && partway !== null && !partwayDue ? partway : null;
   const title = !returning ? `Learn HSK\u00a0${level} words`
-    : hasDue ? `${due} ${due === 1 ? 'word' : 'words'} to review`
+    : hasDue ? `${dueCount} ${dueCount === 1 ? 'word' : 'words'} to review`
       : partway ? 'Pick up where you left off'
-        : dueFailed || due === null ? 'Welcome back'
+        : dueFailed || dueCount === null ? 'Welcome back'
           : levelDone ? `You’ve studied every HSK\u00a0${level} word`
             : 'Ready for a new word?';
   const sub = !returning ? 'A few minutes a day. Each word comes back just before you forget it.'
-    : dueFailed ? 'Couldn’t load your reviews. Check your connection.'
-      : due === null ? 'Checking what’s due…'
-        : hasDue ? (partway && !partwayDue ? `Reviews first, then back to ${partway.word}.`
+    : dueFailed ? 'Couldn’t load your reviews.'
+      : dueCount === null ? 'Checking what’s due…'
+        : hasDue ? (wordAfterReviews ? null // 见 subLink
           : levelDone ? `You’ve studied every HSK\u00a0${level} word. Reviews keep them fresh.` : 'Reviews first, then a new word.')
           : !partway && levelDone && other && other.studied < other.words
             ? `${reviewsNow} ${nextLine} For more new words, switch to HSK\u00a0${otherLevel} in Settings.`
             // 一行放不下：第二句整句换行，不从句子中间断开
             : [reviewsNow, nextLine].filter(Boolean).join('\n');
 
-  // 一格最大多少：高屏 118，一般的手机 88，矮屏（iPhone SE）72，下面的进度、五步学法才露得出来
-  const tile = roomy ? 118 : short ? 72 : 88;
-  const face = showLast
-    ? { word: shownWord?.word ?? '', pinyin: lastWord?.pinyin, meaning: lastWord && (briefMeaning(definitionPlain(lastWord.definition)) || 'You studied this word last time.') }
-    : EXAMPLES[level];
-  const faceStyle = [styles.face, short && styles.faceShort];
-  /** 深蓝画板的内容：田字格里的词、拼音、释义，字是白的。caption 说明这是哪个词 */
-  const wordFace = (caption: string | null, chevron = false) => (
-    <>
-      {caption && (
-        <View style={styles.captionRow}>
-          <Text style={styles.caption}>{caption}</Text>
-          {chevron && <Icon name="forward" size={15} color={ios.surface} />}
-        </View>
-      )}
-      <View style={[styles.faceBody, caption !== null && styles.faceBodyBelow]}>
-        <WordTiles word={face.word} max={tile} />
-        {/* 拼音和释义还没取到时占着这两行，取到了大字不跳 */}
-        <Text style={[styles.facePinyin, roomy && styles.facePinyinRoomy, short && styles.facePinyinShort]}>{face.pinyin || '\u00a0'}</Text>
-        <Text style={styles.faceMeaning} numberOfLines={3} {...tidyText}>{face.meaning || '\u00a0'}</Text>
-      </View>
-    </>
+  const subLink = wordAfterReviews
+    ? { before: 'Reviews first, then', link: `back to ${wordAfterReviews.word}`, after: '.', label: `Continue ${wordAfterReviews.word}`, onPress: guard(() => continueWord(wordAfterReviews)) }
+    : returning && dueFailed ? { before: 'Check your connection.', link: 'Try again', label: 'Try again', onPress: () => setReloadKey(k => k + 1) } : null;
+
+  // 画板里放主按钮要做的那个词：第一个到期的（复习页也从它开始）→ 没学完的那个 → 下一个新词；
+  // 到期列表取不到、都学完了时退回上次学的词，第一次来的退回所选等级里的一个示例词。
+  // 到期的词、下一个新词只摆汉字：拼音和意思正是接下来要考、要自评的，先写出来就等于给了答案
+  const firstDue = hasDue ? due?.find(item => !reviewed.includes(item.word_id))?.word : undefined;
+  const lastFace = shownWord && {
+    word: shownWord.word,
+    // 还在取的时候占着这一行，取到了大字不跳
+    pinyin: lastWord?.pinyin || '\u00a0',
+    meaning: lastWord ? briefMeaning(definitionPlain(lastWord.definition)) || 'You studied this word last time.' : '\u00a0',
+  };
+  const example = EXAMPLES[level];
+  const gap = short ? 12 : 20;
+  const face = [styles.face, { marginTop: gap }];
+  const wordOnly = (word: string, caption: string, note?: string) => (
+    <Panel tone="brand" style={face}><WordFace word={word} caption={caption} note={note} /></Panel>
   );
-  const gap = short ? 10 : 20;
+  const wordPanel = firstDue ? wordOnly(firstDue, 'Due today', (dueCount ?? 0) > 1 ? `and ${(dueCount ?? 0) - 1} more` : undefined)
+    : partway && lastFace ? (
+      // 没学完的词：整块能点，接着学。标题已经说了「接着上次的学」，不再另写一行
+      <Pressable
+        style={({ pressed }) => [styles.panel, face, pressed && styles.facePressed]}
+        onPress={guard(() => continueWord(partway))}
+        accessibilityRole="button"
+        accessibilityLabel={`Continue ${partway.word}`}
+      >
+        <WordFace {...lastFace} />
+      </Pressable>
+    )
+      : nextWord && levelKnown ? wordOnly(nextWord.word, returning ? 'Up next' : 'Your first word')
+        // 还没取回来：先占住位置，不拿别的词顶替
+        : dueIds === null && !dueFailed ? <Panel tone="brand" style={[face, { minHeight: roomy ? 216 : short ? 158 : 186 }]} accessibilityElementsHidden importantForAccessibility="no-hide-descendants" />
+          : returning && lastFace ? <Panel tone="brand" style={face}><WordFace {...lastFace} caption="Last studied" /></Panel>
+            : levelKnown ? <Panel tone="brand" style={face}><WordFace {...example} caption={'A word from the HSK\u00a02.0 list'} /></Panel>
+              // 学过、但还不知道是哪一级：不拿默认的四级冒充
+              : null;
 
   return (
     <>
@@ -383,7 +427,7 @@ function Home() {
                   : !returning
                     ? 'Start my first word'
                     : hasDue
-                      ? `Review ${due} ${due === 1 ? 'word' : 'words'}`
+                      ? `Review ${dueCount} ${dueCount === 1 ? 'word' : 'words'}`
                       // 到期的没取到时也一样：有学到一半的词就直接接着学，写的和去的是同一个地方
                       : partway
                         ? `Continue ${partway.word}`
@@ -401,19 +445,25 @@ function Home() {
         {hydrated && (
           <>
             {/* 到期的还没回来、又不知道学到哪：过一会儿才显示，网快的时候标题不闪一下 */}
-            <Late active={returning && due === null && !dueFailed && !partway}>
+            <Late active={returning && dueCount === null && !dueFailed && !partway}>
               <PageTitle sub={sub}>{title}</PageTitle>
             </Late>
-            {/* 单独一个按钮：嵌在句子里的可点文字，安卓读屏器选不中，也只有一行字高 */}
-            {returning && dueFailed && (
-              <Pressable
-                onPress={() => setReloadKey(k => k + 1)}
-                hitSlop={{ left: 16, right: 16 }}
-                accessibilityRole="button"
-                style={({ pressed }) => [styles.retry, pressed && styles.dim]}
-              >
-                <Text style={styles.retryText}>Try again</Text>
-              </Pressable>
+            {/* 标题下面这句带着一个去处：没取到的重取；画板和主按钮都是复习时，想先接着学那个词的从这里去。
+                单独一个按钮，不嵌在句子里：嵌着的话安卓读屏器选不中 */}
+            {subLink && (
+              <View style={[styles.sub, short && styles.subShort, sub !== null && styles.subNext]}>
+                <Text style={styles.subText}>{subLink.before} </Text>
+                <Pressable
+                  onPress={subLink.onPress}
+                  hitSlop={{ top: 10, bottom: 10, left: 8, right: 8 }}
+                  accessibilityRole="button"
+                  accessibilityLabel={subLink.label}
+                  style={({ pressed }) => pressed && styles.dim}
+                >
+                  <Text style={styles.subLink}>{subLink.link}</Text>
+                </Pressable>
+                {subLink.after ? <Text style={styles.subText}>{subLink.after}</Text> : null}
+              </View>
             )}
 
             {returning ? (
@@ -427,26 +477,7 @@ function Home() {
               </View>
             )}
 
-            {showLast && partway ? (
-              // 没学完的词：整块能点，接着学（有到期复习时主按钮是复习，从这里回到这个词）。
-              // 没有到期的时候标题已经说了「接着上次的学」，不再写一遍
-              <Pressable
-                style={({ pressed }) => [faceStyle, { marginTop: gap }, pressed && styles.facePressed]}
-                onPress={guard(() => continueWord(partway))}
-                accessibilityRole="button"
-                accessibilityLabel={`Continue ${partway.word}`}
-              >
-                {wordFace(hasDue ? 'Where you left off' : null, true)}
-              </Pressable>
-            ) : showLast ? (
-              // 到期的还没回来时还不知道是不是学到一半的：先不写
-              <Panel tone="brand" style={[faceStyle, { marginTop: gap }]}>{wordFace(due === null && !dueFailed ? null : 'Last studied')}</Panel>
-            ) : levelKnown ? (
-              <Panel tone="brand" style={[faceStyle, { marginTop: gap }]}>{wordFace('A word from the HSK\u00a02.0 list')}</Panel>
-            ) : overviewFailed ? (
-              // 学过、但还不知道是哪一级：不拿默认的四级冒充
-              <View style={{ marginTop: gap }}><LoadError title="Couldn’t load your progress" onRetry={() => setReloadKey(k => k + 1)} /></View>
-            ) : null}
+            {wordPanel}
 
             {returning ? (levelKnown && progress && progress.words > 0 ? (
               <Pressable
@@ -461,7 +492,15 @@ function Home() {
                 </View>
                 <Meter value={progress.studied} max={progress.words} />
               </Pressable>
-            ) : !overviewFailed && <View style={[styles.progress, short && styles.progressShort, styles.progressBlank]} />) : (
+            ) : overviewFailed ? (
+              // 到期的也没取到时标题下面已经说了连不上，不再说一遍。画板空着（学过，但不知道是哪一级）时说得大一点
+              !dueFailed && (
+                <View style={{ marginTop: gap }}>
+                  {wordPanel ? <NoticeLine onRetry={() => setReloadKey(k => k + 1)}>Couldn’t load your progress.</NoticeLine>
+                    : <LoadError title="Couldn’t load your progress" onRetry={() => setReloadKey(k => k + 1)} />}
+                </View>
+              )
+            ) : <View style={[styles.progress, short && styles.progressShort, styles.progressBlank]} />) : (
               // 每个词按这五步学（同学习页顶部的步骤条）
               <View style={{ marginTop: short ? 10 : 20 }} accessible accessibilityLabel={`Five short steps for each word: ${STEPS.map(step => step.label).join(', ')}`}>
                 <Text style={styles.stepsTitle}>Five short steps for each word</Text>
@@ -497,20 +536,19 @@ const styles = StyleSheet.create({
   brandName: { flexShrink: 1, ...textStyle.note, fontWeight: '700' },
   notice: { marginBottom: 12 },
   dim: { opacity: 0.6 },
-  retry: { alignSelf: 'flex-start', minHeight: 44, justifyContent: 'center' },
-  retryText: { ...textStyle.body, fontWeight: '600', color: ios.tint },
-  // 高屏上长到 300；放不下时不压扁里面的字，整页滚动
-  face: { flexGrow: 1, flexShrink: 0, maxHeight: 300, paddingHorizontal: 20, paddingVertical: 16, borderRadius: radius.panel, backgroundColor: ios.tint },
-  faceShort: { paddingVertical: 10 },
+  sub: { flexDirection: 'row', flexWrap: 'wrap', marginTop: 6 },
+  subShort: { marginTop: 4 },
+  subNext: { marginTop: 0 }, // 接在标题下的灰字后面
+  subText: { ...textStyle.body, color: ios.secondary },
+  subLink: { ...textStyle.body, fontWeight: '600', color: ios.tint },
+  panel: { borderRadius: radius.panel, backgroundColor: ios.tint },
+  face: { justifyContent: 'center' },
   facePressed: { backgroundColor: ios.tintPressed, transform: [{ scale: 0.985 }] },
-  captionRow: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between' },
-  caption: { ...textStyle.note, fontWeight: '600', color: ios.surface },
-  faceBody: { flexGrow: 1, alignItems: 'center', justifyContent: 'center' },
-  faceBodyBelow: { paddingTop: 8 },
-  facePinyin: { fontSize: 24, lineHeight: 30, fontWeight: '600', color: ios.surface, textAlign: 'center', marginTop: 8 },
-  facePinyinRoomy: { marginTop: 14 },
-  facePinyinShort: { marginTop: 5, lineHeight: 28 },
-  faceMeaning: { ...textStyle.body, lineHeight: 23, color: ios.surface, textAlign: 'center', marginTop: 2 },
+  wordFace: { alignItems: 'center' },
+  caption: { ...textStyle.note, fontWeight: '600', color: 'rgba(255, 255, 255, 0.9)', alignSelf: 'flex-start' },
+  facePinyin: { fontSize: 24, lineHeight: 30, fontWeight: '600', color: ios.surface, textAlign: 'center' },
+  faceMeaning: { ...textStyle.body, lineHeight: 23, color: 'rgba(255, 255, 255, 0.9)', textAlign: 'center', marginTop: 2 },
+  faceMeaningRoomy: { marginTop: 4 },
   // 整行能点：上下多占一点，按下去的底色也好看
   progress: { marginTop: 12, marginHorizontal: -8, marginBottom: -8, paddingHorizontal: 8, paddingVertical: 8, gap: 8, borderRadius: 12 },
   progressShort: { marginTop: 4 },

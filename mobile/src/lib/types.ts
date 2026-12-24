@@ -1,5 +1,6 @@
 // 源文件：src/lib/types.ts（网页版）。纯类型定义，改动需与网页版同步。
 import type { UnfinishedWord } from '@/lib/resume';
+import type { StudyCalendar } from '@/lib/studyCalendar';
 
 export interface WordCharacter {
   character: string;
@@ -151,6 +152,10 @@ export interface DashboardData {
   dueWordIds?: number[];
   /** 还没到期的词里最早的那个什么时候到（UTC 字符串）；旧接口没有 */
   nextReviewAt?: string | null;
+  /** 哪天练过、哪天要复习；旧接口没有 */
+  calendar?: StudyCalendar;
+  /** 最近 30 天各题型的正确率，再练的那几次也算 */
+  accuracyByType?: { questionType: string; accuracy: number; totalAttempts: number }[];
   strengths: string[];
   weaknesses: string[];
 }
