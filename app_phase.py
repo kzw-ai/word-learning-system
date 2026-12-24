@@ -2065,6 +2065,15 @@ def hide_answer(definition, answer):
     return definition.replace(answer, '___') if definition and answer else definition
 
 
+# 没有现成练习题的 3 个词，选项由程序抽，会抽到「帽子」「声音」这种一眼就能排除的词：
+# 和别的选择题一样，用同类、意思不同的词（学习资料制作/制作流程.md 第 6e 步）
+FIXED_DISTRACTORS = {
+    '以为': ['知道', '记得', '担心'],
+    '因为': ['虽然', '如果', '但是'],
+    '所以': ['但是', '虽然', '如果'],
+}
+
+
 @app.route('/api/learning/word/<int:word_id>/exercises', methods=['GET'])
 def get_word_exercises(word_id):
     """为指定词汇生成练习题集"""
@@ -2111,7 +2120,7 @@ def get_word_exercises(word_id):
     except Exception as e:
         print(f"⚠️  读取复习计划失败: {_error_summary(e)}")
 
-    # 优先使用论文课件里的人工命题：干扰项经过教学设计，
+    # 优先使用现成的题（论文课件、四级三级批次）：干扰项逐题挑过，
     # 填词题挖的也是词中一个字。查不到才回落到下面的程序生成逻辑。
     authored = (
         ExerciseItem.query.filter_by(word_id=word.id)
@@ -2159,6 +2168,10 @@ def get_word_exercises(word_id):
         })
 
     def build_options():
+        if base_hanzi in FIXED_DISTRACTORS:
+            fixed = [base_hanzi, *FIXED_DISTRACTORS[base_hanzi]][:desired_option_count]
+            random.shuffle(fixed)
+            return fixed
         candidates = {base_hanzi}
         # 只从「有 character 行」的词里抽干扰项。无素材的词 get_word_hanzi 会回退到
         # pinyin 列，渲染出 'fāshēng'、'突然 tūrán' 这类畸形选项，格式上一眼就不是
@@ -2207,6 +2220,7 @@ def get_word_exercises(word_id):
         'type': 'definition',
         'question': hide_answer(word.definition, base_hanzi),
         'options': definition_options,
+        'optionAudio': answer_audio(option_audio(definition_options), definition_options, word),
         'correctAnswer': base_hanzi,
         'feedback': f"正确答案：{base_hanzi}。释义：{word.definition}"
     })
@@ -2227,6 +2241,7 @@ def get_word_exercises(word_id):
             'type': 'collocation',
             'question': placeholder,
             'options': options,
+            'optionAudio': answer_audio(option_audio(options), options, word),
             'correctAnswer': base_hanzi,
             'gloss': collocation.translation or None,
             'feedback': f"原搭配：{collocation.collocation}；翻译：{collocation.translation}"

@@ -36,11 +36,11 @@ export const definitionParts = (raw: string | null | undefined): string[] =>
   tidyDefinition(raw).split('|').map(part => part.trim()).filter(Boolean);
 
 /**
- * 一条意思（分号之间）折行时不拆开：「…; to / need to」断在 to 后面，读起来像两条。二十来个字母以内的整条连着，
- * 只在分号后面折行；长的照常折
+ * 一条意思（分号之间）折行时不拆开：「…; to / need to」断在 to 后面，读起来像两条。18 个字母以内的整条连着，
+ * 只在分号后面折行；长的照常折（再长的粘住，窄屏上一行放不下，浏览器会从单词中间断开）
  */
 export const keepMeanings = (text: string): string =>
-  text.split('; ').map(meaning => (meaning.length <= 22 ? meaning.replace(/ /g, '\u00a0') : meaning)).join('; ');
+  text.split('; ').map(meaning => (meaning.length <= 18 ? meaning.replace(/ /g, '\u00a0') : meaning)).join('; ');
 
 /** 词性写全称：「aux.」「m.」「part.」这些缩写，英文不是母语的学习者多半不认识 */
 const POS_NAMES: Record<string, string> = {

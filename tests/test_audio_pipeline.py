@@ -30,6 +30,10 @@ class TestPhonemeMarks:
         assert tts.marked([('一个', 'yígè')]) == '一个'
         assert '<phoneme' not in tts.marked([('点儿', 'diǎnr')])
 
+    def test_numbers_are_read_whole(self):
+        assert tts.marked([('需要', 'xūyào'), ('47', '47'), ('分钟', 'fēnzhōng')]) == '需要47分钟'
+        assert tts.marked([('71%', '71%'), ('1957', 'yījiǔwǔqī')]) == '71%1957'
+
     def test_text_is_escaped(self):
         assert tts.marked([('A<B&C', None)]) == 'A&lt;B&amp;C'
 

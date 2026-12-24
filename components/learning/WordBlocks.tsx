@@ -32,7 +32,8 @@ export const Senses = ({ definition }: { definition: string }) => (
     {definitionSenses(definition).map((sense, i) => (
       <React.Fragment key={i}>
         {i > 0 && '; '}
-        {sense.pos && <PosTag>{sense.pos}</PosTag>}
+        {/* 标签后面可以换行：不然标签加上粘住的一条意思放不下时，会从单词中间断开（appointmen / t） */}
+        {sense.pos && <><PosTag>{sense.pos}</PosTag><wbr /></>}
         {sense.text}
       </React.Fragment>
     ))}

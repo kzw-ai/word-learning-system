@@ -1,20 +1,38 @@
-"""论文课件题的解析：作者审核后改的干扰项（OPTION_FIXES）在导入时替换，课件原文不动"""
+"""论文课件题的解析：重挑的干扰项（data/answer_deck_options.json）和改过的题干、答案（ITEM_FIXES）在导入时替换，课件原文不动"""
 import os
 import sys
 
 sys.path.insert(0, os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), 'scripts'))
 import parse_answer_decks  # noqa: E402
 
+FIXED = {(deck, slide, fix['stem']): stem for (deck, slide, stem), fix in parse_answer_decks.ITEM_FIXES.items() if 'stem' in fix}
 
-def test_author_option_fixes_apply_on_import():
+
+def test_every_choice_question_gets_its_similar_options():
+    """每道选择题都换上了重挑的选项：4 个互不相同、答案在里面、没有和答案同字的干扰项；数据文件里没有对不上课件的题"""
     slides, _ = parse_answer_decks.parse_all()
-    items = {(s['deck'], s['slide'], it['stem']): it for s in slides for it in s['items']}
-    for key, fix in parse_answer_decks.OPTION_FIXES.items():
-        assert key in items, f'修订对不上课件里的题：{key}'
-        for old, new in fix.items():
-            assert new in items[key]['options'] and old not in items[key]['options'], key
-    together = items[('the answer of the third time of learning', 11, '一起 ( )')]
-    assert together['options'] == ['西瓜', '被', '生活', '桌子'] and together['correct_answer'] == '生活'
+    picks = parse_answer_decks.load_options()
+    used = set()
+    for s in slides:
+        for it in s['items']:
+            if it['question_type'] == 'fill_word':
+                continue
+            key = (s['deck'], s['slide'], it['question_type'], FIXED.get((s['deck'], s['slide'], it['stem']), it['stem']))
+            assert it['options'] == picks[key]['options'], key
+            assert len(set(it['options'])) == 4 and it['options'].count(it['correct_answer']) == 1, key
+            assert not [o for o in it['options'] if o != it['correct_answer'] and set(o) & set(it['correct_answer'])], key
+            used.add(key)
+    assert used == set(picks) and len(used) > 140
+
+
+def test_options_wait_when_the_answer_changed(monkeypatch):
+    """课件里的答案和重挑时不一样（课件重新解析过）：不套用，免得选项里没有答案"""
+    picks = parse_answer_decks.load_options()
+    key = next(iter(picks))
+    monkeypatch.setattr(parse_answer_decks, 'load_options', lambda: {key: dict(picks[key], correct_answer='别的词')})
+    slides, _ = parse_answer_decks.parse_all()
+    item = next(it for s in slides for it in s['items'] if (s['deck'], s['slide'], it['question_type'], it['stem']) == key)
+    assert item['options'] != picks[key]['options'] and item['correct_answer'] in item['options']
 
 
 def test_author_item_fixes_apply_on_import():
