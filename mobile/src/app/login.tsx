@@ -8,9 +8,8 @@ import PageTitle from '@/components/PageTitle';
 import NoticeLine from '@/components/NoticeLine';
 import PrimaryButton from '@/components/PrimaryButton';
 import Screen from '@/components/Screen';
-import ScrollArea from '@/components/ScrollArea';
 import { useSignIn } from '@/hooks/useSignIn';
-import { spacing } from '@/theme';
+import { ios } from '@/theme';
 import { addBackListener } from '@/lib/expiredPrompt';
 
 export default function Login() {
@@ -85,67 +84,69 @@ export default function Login() {
   };
 
   return (
-    <Screen bare>
-      <NavBar left={<NavIconButton kind="back" label="Back to settings" disabled={loading} onPress={() => leaveTo('/settings')} />} />
+    // 键盘出来时整页让出它的高度，内容接着能滚
+    <KeyboardAvoidingView style={styles.page} behavior="padding">
+      <Screen
+        nav={<NavBar left={<NavIconButton kind="back" label="Back to settings" disabled={loading} onPress={() => leaveTo('/settings')} />} />}
+        style={styles.content}
+        scroll={{ keyboardShouldPersistTaps: 'handled' }}
+      >
+        <PageTitle sub="Keep your progress on every device.">Sign in</PageTitle>
+        <View style={styles.fields}>
+          <FormField
+            ref={usernameRef}
+            label="Username or email"
+            value={username}
+            onChangeText={text => {
+              setUsername(text);
+              setFieldErrors(f => ({ ...f, username: undefined }));
+            }}
+            error={fieldErrors.username}
+            editable={!loading}
+            textContentType="username"
+            autoComplete="username"
+            returnKeyType="next"
+            submitBehavior="submit"
+            onSubmitEditing={() => passwordRef.current?.focus()}
+          />
+          <FormField
+            ref={passwordRef}
+            label="Password"
+            password
+            value={password}
+            onChangeText={text => {
+              setPassword(text);
+              setFieldErrors(f => ({ ...f, password: undefined }));
+            }}
+            error={fieldErrors.password}
+            editable={!loading}
+            textContentType="password"
+            autoComplete="current-password"
+            returnKeyType="go"
+            onSubmitEditing={handleSubmit}
+          />
+          {/* 窄屏上一行放不下时整个「for 7 days」换行 */}
+          <FormSwitch label={'Keep me signed in for\u00a07\u00a0days'} value={rememberMe} onValueChange={setRememberMe} disabled={loading} />
+        </View>
 
-      <KeyboardAvoidingView style={styles.flex} behavior="padding">
-        <ScrollArea contentContainerStyle={styles.content} keyboardShouldPersistTaps="handled">
-          <PageTitle sub="Keep your progress on every device.">Sign in</PageTitle>
-          <View style={styles.fields}>
-            <FormField
-              ref={usernameRef}
-              label="Username or email"
-              value={username}
-              onChangeText={text => {
-                setUsername(text);
-                setFieldErrors(f => ({ ...f, username: undefined }));
-              }}
-              error={fieldErrors.username}
-              editable={!loading}
-              textContentType="username"
-              autoComplete="username"
-              returnKeyType="next"
-              submitBehavior="submit"
-              onSubmitEditing={() => passwordRef.current?.focus()}
-            />
-            <FormField
-              ref={passwordRef}
-              label="Password"
-              password
-              value={password}
-              onChangeText={text => {
-                setPassword(text);
-                setFieldErrors(f => ({ ...f, password: undefined }));
-              }}
-              error={fieldErrors.password}
-              editable={!loading}
-              textContentType="password"
-              autoComplete="current-password"
-              returnKeyType="go"
-              onSubmitEditing={handleSubmit}
-            />
-            <FormSwitch label="Keep me signed in for 7 days" value={rememberMe} onValueChange={setRememberMe} disabled={loading} />
-          </View>
+        {/* 报错写在按钮正上方：键盘开着时也看得到 */}
+        <View style={styles.submit}>
+          {error && <NoticeLine>{error}</NoticeLine>}
+          <PrimaryButton title="Sign in" onPress={handleSubmit} loading={loading} />
+        </View>
 
-          {/* 报错写在按钮正上方：键盘开着时也看得到 */}
-          <View style={styles.submit}>
-            {error && <NoticeLine>{error}</NoticeLine>}
-            <PrimaryButton title="Sign in" onPress={handleSubmit} loading={loading} />
-          </View>
-
-          <View>
-            <FormLink action="Sign up" disabled={loading} onPress={() => leaveTo('/register')}>No account yet?</FormLink>
-            <FormLink action="Privacy policy" disabled={loading} onPress={() => router.push('/privacy')} />
-          </View>
-        </ScrollArea>
-      </KeyboardAvoidingView>
-    </Screen>
+        <View>
+          <FormLink action="Sign up" disabled={loading} onPress={() => leaveTo('/register')}>No account yet?</FormLink>
+          <FormLink action="Privacy policy" disabled={loading} onPress={() => router.push('/privacy')} />
+        </View>
+      </Screen>
+    </KeyboardAvoidingView>
   );
 }
 
 const styles = StyleSheet.create({
-  flex: { flex: 1 },
-  content: { paddingHorizontal: spacing.xl, paddingVertical: spacing.lg, gap: spacing.xl },
-  fields: { gap: spacing.lg },
-  submit: { gap: spacing.md },
+  page: { flex: 1, backgroundColor: ios.surface },
+  content: { gap: 20 },
+  fields: { gap: 16 },
+  submit: { gap: 20 },
 });

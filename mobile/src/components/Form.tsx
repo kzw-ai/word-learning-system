@@ -6,7 +6,7 @@ import { useCarriedTapGuard } from '@/hooks/useTapSettle';
 import { caret, ios, latinFont, MAX_SCALE, radius, textStyle } from '@/theme';
 
 /**
- * 登录、注册的输入框（同网页 FormField）：白底加一圈细边（和选择题的选项一样，能动手的地方是白底描边），标签在上面用灰字。
+ * 登录、注册的输入框（同网页 FormField）：白底加一圈细边（能动手的地方都是白底描边，同选择题的选项），标签在上面用灰字。
  * hint：要求写在标签右边（「At least 6 characters」）。写成占位字的话，一输入就看不到了；标签已经说了是什么，也不再用占位字重复一遍。
  * error：这一格哪里不对，写在框下面，框描红边。password：右侧一个「Show / Hide」文字按钮（蓝色，能点）。
  */
@@ -28,9 +28,9 @@ export function FormField({
         <Text style={styles.label}>{label}</Text>
         {hint ? <Text style={styles.hint}>{hint}</Text> : null}
       </View>
-      {/* 出错的格子有光标时也是红框（粗一点表示光标在这里）：换成蓝框的话，两格都错时看着只错了一格。
+      {/* 出错的格子有光标时红框留着，外面再加一圈蓝：换成蓝框的话，两格都错时看着只错了一格。
           细边、粗边之间的差用外边距补上，光标进来时里面的字不挪 */}
-      <View style={[styles.box, focused && styles.boxFocused, error ? styles.boxWrong : null]}>
+      <View style={[styles.box, focused && styles.boxFocused, error ? styles.boxWrong : null, error && focused ? styles.boxWrongFocused : null]}>
         <TextInput
           {...caret}
           ref={ref}
@@ -67,29 +67,34 @@ export function FormField({
   );
 }
 
-/** 开关一行：文字在左、开关在右，浅灰底。整行都能点。开关用系统的（iOS 是玻璃滑块，安卓是 Material 的） */
+/**
+ * 开关一行：文字在左、开关在右，浅灰底。整行都能点。开关用系统的（iOS 是玻璃滑块，安卓是 Material 的）。
+ * panel：和列表画板（ListCard）放在同一页时用一样的圆角和高度；默认的和输入框一样
+ */
 export function FormSwitch({
   label,
   value,
   onValueChange,
   disabled = false,
+  panel = false,
 }: {
   label: string;
   value: boolean;
   onValueChange: (v: boolean) => void;
   disabled?: boolean;
+  panel?: boolean;
 }) {
   return (
-    <Pressable style={styles.switchRow} onPress={() => onValueChange(!value)} disabled={disabled} accessible={false}>
+    <Pressable style={[styles.switchRow, panel && styles.switchPanel]} onPress={() => onValueChange(!value)} disabled={disabled} accessible={false}>
       <Text style={styles.switchLabel}>{label}</Text>
       <Switch
         value={value}
         onValueChange={onValueChange}
         disabled={disabled}
         // 安卓的圆钮比轨道大、有一半露在外面：打开时用安卓惯用的主色钮配浅色轨道
-        trackColor={{ true: Platform.OS === 'android' ? ios.tintSoft : ios.tint, false: ios.off }}
+        trackColor={{ true: Platform.OS === 'android' ? ios.tintSoft : ios.tint, false: ios.tertiary }}
         thumbColor={Platform.OS === 'android' && value ? ios.tint : ios.surface}
-        ios_backgroundColor={ios.off}
+        ios_backgroundColor={ios.tertiary}
         accessibilityLabel={label}
         // iOS 的 Switch 自带 alignSelf: 'flex-start'，不跟着这一行居中，比文字高 3 个点
         style={styles.switchControl}
@@ -129,12 +134,14 @@ const styles = StyleSheet.create({
     minHeight: 54,
     margin: 0.5,
     borderWidth: 1.5,
-    borderColor: ios.edge,
+    // 比选项的描边深：和白底的对比度 3.1，看得清哪里能填（同网页）
+    borderColor: '#8a92aa',
     borderRadius: radius.chip,
     backgroundColor: ios.surface,
   },
   boxFocused: { margin: 0, borderWidth: 2, borderColor: ios.tint },
   boxWrong: { borderColor: ios.red },
+  boxWrongFocused: { outlineWidth: 2, outlineOffset: 2, outlineColor: ios.tint, outlineStyle: 'solid' },
   input: { flex: 1, minHeight: 50, fontSize: 17, ...latinFont(400), color: ios.label, paddingHorizontal: 16 },
   show: { minHeight: 44, paddingHorizontal: 16, alignItems: 'center', justifyContent: 'center' },
   showText: { ...textStyle.note, fontWeight: '600', color: ios.tint },
@@ -149,6 +156,7 @@ const styles = StyleSheet.create({
     borderRadius: radius.chip,
     backgroundColor: ios.bg,
   },
+  switchPanel: { minHeight: 56, borderRadius: radius.panel },
   switchLabel: { ...textStyle.body, flex: 1 },
   switchControl: { alignSelf: 'center' },
   link: { alignSelf: 'center', minHeight: 44, justifyContent: 'center', paddingHorizontal: 16 },

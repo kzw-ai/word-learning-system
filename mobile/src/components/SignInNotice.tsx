@@ -8,7 +8,7 @@ import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { useExpiredPromptVisible } from '@/components/ExpiredSignInAlert';
 import PrimaryButton from '@/components/PrimaryButton';
 import { acknowledgeSignInNotice, setDisplayedSignInNotice, SIGN_IN_NOTICE_COPY, useSignInNotice } from '@/lib/signInNotice';
-import { ios, radius, spacing, textStyle } from '@/theme';
+import { GUTTER, ios, radius, spacing, textStyle, tidyText } from '@/theme';
 
 export default function SignInNotice() {
   const notice = useSignInNotice();
@@ -56,8 +56,8 @@ export default function SignInNotice() {
         keyboardShouldPersistTaps="handled"
       >
         <View style={styles.card} accessibilityRole="alert">
-          <Text style={styles.title}>{title}</Text>
-          <Text style={styles.message}>{message}</Text>
+          <Text style={styles.title} {...tidyText}>{title}</Text>
+          <Text style={styles.message} {...tidyText}>{message}</Text>
           <View style={styles.actions}>
             <PrimaryButton title="OK" onPress={() => acknowledgeSignInNotice(shown.id)} />
           </View>
@@ -78,18 +78,18 @@ const styles = StyleSheet.create({
   scroll: {
     flexGrow: 1,
     justifyContent: 'center',
-    paddingHorizontal: spacing['2xl'],
+    paddingHorizontal: GUTTER,
   },
   card: {
     backgroundColor: ios.surface,
     borderRadius: radius.panel,
-    padding: spacing['2xl'],
-    gap: spacing.md,
+    padding: 24,
+    gap: 8,
     width: '100%',
     maxWidth: 400,
     alignSelf: 'center',
   },
   title: textStyle.headline,
   message: { ...textStyle.body, color: ios.secondary },
-  actions: { gap: spacing.sm, marginTop: spacing.sm },
+  actions: { gap: 10, marginTop: 16 },
 });

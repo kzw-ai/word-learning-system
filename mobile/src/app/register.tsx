@@ -5,13 +5,11 @@ import { KeyboardAvoidingView, StyleSheet, View, type TextInput } from 'react-na
 import Text from '@/components/Text';
 import { FormField, FormLink } from '@/components/Form';
 import Icon from '@/components/Icon';
-import MessageCard from '@/components/MessageCard';
 import NavBar, { NavIconButton } from '@/components/NavBar';
 import PageTitle from '@/components/PageTitle';
 import NoticeLine from '@/components/NoticeLine';
 import PrimaryButton from '@/components/PrimaryButton';
 import Screen from '@/components/Screen';
-import ScrollArea from '@/components/ScrollArea';
 import { useSignIn } from '@/hooks/useSignIn';
 import { authenticatedFetch, isAuthSessionChanged } from '@/lib/authClient';
 import { getSignInCount } from '@/lib/authHeaders';
@@ -22,7 +20,7 @@ import { rotateGuestAfterSignUp, signUpIdentity } from '@/lib/signInPersistence'
 import { drainOutbox, flushOutboxLater, holdOutbox, moveOutbox } from '@/lib/answerOutbox';
 import { clearLocalSession } from '@/context/LearningSessionContext';
 import { useLearningContext } from '@/context/LearningContext';
-import { ios, spacing, textStyle, tidyText } from '@/theme';
+import { ios, textStyle, tidyText, useScreenClass } from '@/theme';
 import { addBackListener } from '@/lib/expiredPrompt';
 
 const STILL_LOADING = 'We’re still loading your sign-in on this device. Try again in a moment.';
@@ -37,6 +35,7 @@ const fieldOf = (message: string): Field | null =>
 
 export default function Register() {
   const { setUserId } = useLearningContext();
+  const { short } = useScreenClass();
   const signIn = useSignIn();
   const [username, setUsername] = useState('');
   const [email, setEmail] = useState('');
@@ -257,21 +256,23 @@ export default function Register() {
 
   if (success) {
     return (
-      <Screen bare>
-        <NavBar />
-        <View style={[styles.flex, styles.content]}>
-          {/* 办成了一件事：绿勾。橙色徽章只留给学习上的成就 */}
-          <MessageCard icon={<Icon name="correct" size={40} color={ios.green} />} title="You’re signed up!">
-            {guestKept
-              ? 'Your account is ready, but your progress so far couldn’t be moved into it. It’s still on this device under your guest profile: sign in to use your new account, and sign out any time to get back to it.'
-              : signedIn ? 'You’re signed in, and your progress is saved to your account.' : 'Your account is ready. Sign in to start using it.'}
-          </MessageCard>
-        </View>
-        <View style={styles.footer}>
-          {signedIn
-            ? <PrimaryButton title="Continue" onPress={() => router.replace('/')} />
-            : <PrimaryButton title="Sign in" onPress={() => router.replace('/login')} />}
-        </View>
+      <Screen
+        center
+        nav={<NavBar />}
+        footer={signedIn
+          ? <PrimaryButton title="Continue" onPress={() => router.replace('/')} />
+          : <PrimaryButton title="Sign in" onPress={() => router.replace('/login')} />}
+      >
+        {/* 办成了一件事：绿勾。橙色徽章只留给学习上的成就 */}
+        <Icon name="correct" size={44} color={ios.green} />
+        <PageTitle
+          center
+          sub={guestKept
+            ? 'Your account is ready, but your progress so far couldn’t be moved into it. It’s still on this device under your guest profile: sign in to use your new account, and sign out any time to get back to it.'
+            : signedIn ? 'You’re signed in, and your progress is saved to your account.' : 'Your account is ready. Sign in to start using it.'}
+        >
+          You’re signed up!
+        </PageTitle>
       </Screen>
     );
   }
@@ -282,96 +283,99 @@ export default function Register() {
   };
 
   return (
-    <Screen bare>
-      <NavBar left={<NavIconButton kind="back" label="Back to settings" disabled={loading} onPress={() => leaveTo('/settings')} />} />
-
-      <KeyboardAvoidingView style={styles.flex} behavior="padding">
-        <ScrollArea contentContainerStyle={styles.content} keyboardShouldPersistTaps="handled">
-          <PageTitle sub="Create an account to keep your progress on any device.">Sign up</PageTitle>
-
-          <View style={styles.fields}>
-            <FormField
-              ref={inputs.username}
-              label="Username"
-              value={username}
-              onChangeText={change('username', setUsername)}
-              error={fieldErrors.username}
-              editable={!loading}
-              textContentType="username"
-              autoComplete="username-new"
-              returnKeyType="next"
-              submitBehavior="submit"
-              onSubmitEditing={() => inputs.email.current?.focus()}
-            />
-            <FormField
-              ref={inputs.email}
-              label="Email (optional)"
-              hint="You can sign in with it"
-              value={email}
-              onChangeText={change('email', setEmail)}
-              error={fieldErrors.email}
-              editable={!loading}
-              keyboardType="email-address"
-              textContentType="emailAddress"
-              autoComplete="email"
-              returnKeyType="next"
-              submitBehavior="submit"
-              onSubmitEditing={() => inputs.password.current?.focus()}
-            />
-            <FormField
-              ref={inputs.password}
-              label="Password"
-              hint="At least 6 characters"
-              password
-              value={password}
-              onChangeText={change('password', setPassword)}
-              error={fieldErrors.password}
-              editable={!loading}
-              textContentType="newPassword"
-              autoComplete="new-password"
-              returnKeyType="next"
-              submitBehavior="submit"
-              onSubmitEditing={() => inputs.confirmPassword.current?.focus()}
-            />
-            <FormField
-              ref={inputs.confirmPassword}
-              label="Confirm password"
-              password
-              value={confirmPassword}
-              onChangeText={change('confirmPassword', setConfirmPassword)}
-              error={fieldErrors.confirmPassword}
-              editable={!loading}
-              textContentType="newPassword"
-              autoComplete="new-password"
-              returnKeyType="go"
-              onSubmitEditing={handleSubmit}
-            />
-            {/* 现在没有找回密码：填的时候就说，不等忘了才知道 */}
-            <Text style={styles.note} {...tidyText}>Keep your password safe. It can’t be reset yet.</Text>
-          </View>
-
-          {/* 报错写在按钮正上方：表单长，写在最上面的话点完按钮看不到 */}
-          <View style={styles.submit}>
-            {error && <NoticeLine>{error}</NoticeLine>}
+    // 键盘出来时整页让出它的高度，按钮停在键盘上面
+    <KeyboardAvoidingView style={styles.page} behavior="padding">
+      <Screen
+        nav={<NavBar left={<NavIconButton kind="back" label="Back to settings" disabled={loading} onPress={() => leaveTo('/settings')} />} />}
+        // 四格填下来，矮屏上跟在表单后面的按钮要滚很远才看到：固定在屏幕底部，出错的话也写在它上面
+        footer={
+          <>
+            {error && <NoticeLine style={styles.error}>{error}</NoticeLine>}
             <PrimaryButton title="Sign up" onPress={handleSubmit} loading={loading} />
-          </View>
+          </>
+        }
+        style={[styles.content, short && styles.contentShort]}
+        scroll={{ keyboardShouldPersistTaps: 'handled' }}
+      >
+        <PageTitle sub="Keep your progress on every device.">Sign up</PageTitle>
 
-          <View>
-            <FormLink action="Sign in" disabled={loading} onPress={() => leaveTo('/login')}>Already have an account?</FormLink>
-            <FormLink action="Privacy policy" disabled={loading} onPress={() => router.push('/privacy')} />
-          </View>
-        </ScrollArea>
-      </KeyboardAvoidingView>
-    </Screen>
+        <View style={[styles.fields, short && styles.fieldsShort]}>
+          <FormField
+            ref={inputs.username}
+            label="Username"
+            value={username}
+            onChangeText={change('username', setUsername)}
+            error={fieldErrors.username}
+            editable={!loading}
+            textContentType="username"
+            autoComplete="username-new"
+            returnKeyType="next"
+            submitBehavior="submit"
+            onSubmitEditing={() => inputs.email.current?.focus()}
+          />
+          <FormField
+            ref={inputs.email}
+            label="Email (optional)"
+            hint="You can sign in with it"
+            value={email}
+            onChangeText={change('email', setEmail)}
+            error={fieldErrors.email}
+            editable={!loading}
+            keyboardType="email-address"
+            textContentType="emailAddress"
+            autoComplete="email"
+            returnKeyType="next"
+            submitBehavior="submit"
+            onSubmitEditing={() => inputs.password.current?.focus()}
+          />
+          <FormField
+            ref={inputs.password}
+            label="Password"
+            hint="At least 6 characters"
+            password
+            value={password}
+            onChangeText={change('password', setPassword)}
+            error={fieldErrors.password}
+            editable={!loading}
+            textContentType="newPassword"
+            autoComplete="new-password"
+            returnKeyType="next"
+            submitBehavior="submit"
+            onSubmitEditing={() => inputs.confirmPassword.current?.focus()}
+          />
+          <FormField
+            ref={inputs.confirmPassword}
+            label="Confirm password"
+            password
+            value={confirmPassword}
+            onChangeText={change('confirmPassword', setConfirmPassword)}
+            error={fieldErrors.confirmPassword}
+            editable={!loading}
+            textContentType="newPassword"
+            autoComplete="new-password"
+            returnKeyType="go"
+            onSubmitEditing={handleSubmit}
+          />
+          {/* 现在没有找回密码：填的时候就说，不等忘了才知道 */}
+          <Text style={[styles.note, short && styles.noteShort]} {...tidyText}>{'Keep your password safe. It\u00a0can’t\u00a0be\u00a0reset\u00a0yet.'}</Text>
+        </View>
+
+        <View>
+          <FormLink action="Sign in" disabled={loading} onPress={() => leaveTo('/login')}>Already have an account?</FormLink>
+          <FormLink action="Privacy policy" disabled={loading} onPress={() => router.push('/privacy')} />
+        </View>
+      </Screen>
+    </KeyboardAvoidingView>
   );
 }
 
 const styles = StyleSheet.create({
-  flex: { flex: 1 },
-  content: { paddingHorizontal: spacing.xl, paddingVertical: spacing.lg, gap: spacing.xl },
-  subtitle: { ...textStyle.body, color: ios.secondary },
-  fields: { gap: spacing.lg },
-  note: { ...textStyle.note, color: ios.secondary, paddingHorizontal: spacing.xs, marginTop: -4 },
-  submit: { gap: spacing.md },
-  footer: { paddingHorizontal: spacing.xl, paddingVertical: spacing.sm },
+  page: { flex: 1, backgroundColor: ios.surface },
+  content: { gap: 20 },
+  contentShort: { gap: 8 },
+  fields: { gap: 16 },
+  fieldsShort: { gap: 8 },
+  note: { ...textStyle.note, color: ios.secondary, marginTop: -6 },
+  noteShort: { marginTop: 0 },
+  error: { marginBottom: 12 },
 });

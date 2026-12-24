@@ -68,6 +68,7 @@ export default function LearningScreen({
     else onPrevious();
   });
 
+  if (status === 'empty') return <NoWordNotice />;
   return (
     <GestureDetector gesture={swipe}>
       <View style={styles.flex} collapsable={false}>
@@ -84,8 +85,6 @@ export default function LearningScreen({
         >
           {status === 'loading' ? (
             <Loading>{loadingText}</Loading>
-          ) : status === 'empty' ? (
-            <NoWordNotice />
           ) : !ready ? (
             <LoadError title={errorTitle} onRetry={onRetry} />
           ) : (

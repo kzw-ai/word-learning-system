@@ -1073,13 +1073,7 @@ export default function Exercise() {
   }
 
   if (!wordId) {
-    return (
-      <Screen bare center>
-        <View style={styles.wide}>
-          <NoWordNotice />
-        </View>
-      </Screen>
-    );
+    return <NoWordNotice />;
   }
 
   if (!current) {
@@ -1673,7 +1667,6 @@ const styles = StyleSheet.create({
   summaryNote: { ...textStyle.note, color: ios.secondary, textAlign: 'center', paddingHorizontal: spacing.lg },
   summaryRowValue: { ...textStyle.body, fontWeight: '600', color: ios.label, fontVariant: ['tabular-nums'], flexShrink: 1, textAlign: 'right' },
   summaryFooter: { paddingHorizontal: spacing.xl, paddingVertical: spacing.sm, gap: spacing.sm },
-  wide: { alignSelf: 'stretch' },
   // 加载、出错：和有内容时同一个左右留白，卡片在顶栏下面
   pane: { paddingHorizontal: spacing.xl, paddingTop: spacing.lg },
 });
