@@ -1,5 +1,5 @@
 import { useLayoutEffect, useRef, useState, type ComponentRef, type ReactNode, type RefObject } from 'react';
-import { StyleSheet, View } from 'react-native';
+import { Platform, StyleSheet, View } from 'react-native';
 import AudioPlayer from '@/components/AudioPlayer';
 import { HandwritingThumb } from '@/components/HandwritingPad';
 import Icon from '@/components/Icon';
@@ -16,6 +16,8 @@ import { GUTTER, ios, radius, textStyle, tidyText, useScale, useScreenClass, zhF
 
 /** 面板和它上面那块（选项）之间至少留多少 */
 const CLEAR = 6;
+/** 安卓上夹了汉字的英文行要更高：行高不够时上下各收一截，g、y 的尾巴会被切掉，系统字号调大时最明显 */
+const ROOM = Platform.OS === 'android' ? 4 : 0;
 
 /** 正确的那一条：中文、拼音、英文，右边是发音 */
 const Answer = ({ answer, meaning = answer.translation, lines, label }: { answer: AnswerText; meaning?: string; lines?: number; label: string }) => (
@@ -31,7 +33,7 @@ const Answer = ({ answer, meaning = answer.translation, lines, label }: { answer
 
 /** 顺带提一句某个词的意思：「顺利: smooth; going well」 */
 const WordMeaning = ({ word, pinyin, meaning, lines }: { word: string; pinyin?: string; meaning: string; lines: number }) => (
-  <Text style={styles.note} numberOfLines={lines}>
+  <Text style={[styles.note, styles.noteMixed]} numberOfLines={lines}>
     <Text style={styles.noteWord}>{word}</Text>{pinyin ? ` ${pinyin}` : ''}: {meaning}
   </Text>
 );
@@ -146,7 +148,7 @@ export default function AnswerSheet({ question, wordLabel, word, definition, cor
           <>
             {!correct && fill.hint ? <Text style={styles.hint}>{fill.hint}</Text> : null}
             {/* 另一种也对的写法（options），对错都告诉学习者 */}
-            {question.options.length > 0 ? <Text style={styles.hint}>Also accepted: {question.options.join('、')}</Text> : null}
+            {question.options.length > 0 ? <Text style={[styles.hint, styles.hintMixed]}>Also accepted: {question.options.join('、')}</Text> : null}
             <View style={styles.pair}>
               {own ? (
                 <View style={styles.pairItem}>
@@ -178,7 +180,9 @@ const styles = StyleSheet.create({
   streak: { flexDirection: 'row', alignItems: 'center', gap: 4 },
   streakText: { ...textStyle.note, fontWeight: '600', color: ios.secondary, fontVariant: ['tabular-nums'] },
   hint: { ...textStyle.body, color: ios.secondary },
+  hintMixed: { lineHeight: textStyle.body.lineHeight + ROOM },
   note: { ...textStyle.note, color: ios.secondary },
+  noteMixed: { lineHeight: textStyle.note.lineHeight + ROOM },
   noteWord: { color: ios.label, fontWeight: '600' },
   pair: { flexDirection: 'row', flexWrap: 'wrap', alignItems: 'flex-start', columnGap: 16, rowGap: 4 },
   pairItem: { alignItems: 'center', gap: 4 },

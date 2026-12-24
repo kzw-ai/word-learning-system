@@ -81,12 +81,13 @@ export default function Stem({ text, answer, tone = 'right', word, size: base, o
       {stickBefore && JOINER}
       {/* 外面这层宽出来的是框两边的空：写在行内方块上的外边距不起作用 */}
       <View style={[styles.box, { width: width + size * 0.24, height: size * 1.3, transform: [{ translateY: size * DROP }] }]}>
+        {/* 两种框各有 key，换的时候重建：安卓上同一个框从虚线改成实线，画出来还是虚线 */}
         {answer ? (
-          <View style={[styles.box, box, tone === 'right' ? RIGHT : TARGET]}>
+          <View key="answer" style={[styles.box, box, tone === 'right' ? RIGHT : TARGET]}>
             {/* 行高不小于黑体自己的 1.4，再小的话 iOS 上字会往下沉；比框高出来的用负边距收掉，不然排不到正中间 */}
             <Text style={[styles.answer, { fontSize: base, lineHeight: base * 1.5, marginVertical: size * -0.25 }]}>{answer}</Text>
           </View>
-        ) : <View style={[box, styles.blank, fill && styles.blankFill]} />}
+        ) : <View key="blank" style={[box, styles.blank, fill && styles.blankFill]} />}
       </View>
       {stickAfter && JOINER}
       {after}
