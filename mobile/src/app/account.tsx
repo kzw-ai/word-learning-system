@@ -2,13 +2,13 @@
 import { router, useFocusEffect } from 'expo-router';
 import { useCallback, useEffect, useState } from 'react';
 import { Alert, StyleSheet, View } from 'react-native';
+import Icon from '@/components/Icon';
 import Text from '@/components/Text';
 import ListRow, { ListCard } from '@/components/ListRow';
 import NavBar, { NavIconButton } from '@/components/NavBar';
 import PageTitle from '@/components/PageTitle';
 import NoticeLine from '@/components/NoticeLine';
 import Screen from '@/components/Screen';
-import ScrollArea from '@/components/ScrollArea';
 import { authenticatedFetch } from '@/lib/authClient';
 import { clearOutbox } from '@/lib/answerOutbox';
 import { getActiveAuthUserId, getAuthEpoch, getInMemoryUsername, snapshotSignIn } from '@/lib/authHeaders';
@@ -16,7 +16,7 @@ import { getSecure } from '@/lib/storage';
 import { isGuestId } from '@/lib/guestIdentity';
 import { useLearningContext } from '@/context/LearningContext';
 import { clearLocalSession } from '@/context/LearningSessionContext';
-import { ios, spacing, textStyle } from '@/theme';
+import { ios, textStyle } from '@/theme';
 import { addBackListener, clearExpiredChoice, takeExpiredChoice } from '@/lib/expiredPrompt';
 
 export default function Account() {
@@ -145,52 +145,55 @@ export default function Account() {
   };
 
   return (
-    <Screen bare>
-      {/* 退出、删号进行中不能离开（同安卓返回键）：离开后删号失败的提示就看不到了 */}
-      <NavBar left={<NavIconButton kind="back" label="Back to settings" disabled={signingOut || deleting} onPress={() => router.replace('/settings')} />} />
-
-      <ScrollArea contentContainerStyle={styles.content}>
-        <PageTitle>Your account</PageTitle>
-        <View style={styles.card} accessible accessibilityLabel={`Signed in as ${username || 'your account'}`}>
-          <Text style={styles.label}>Signed in as</Text>
-          <Text style={styles.username}>{username || 'your account'}</Text>
+    // 退出、删号进行中不能离开（同安卓返回键）：离开后删号失败的提示就看不到了
+    <Screen
+      nav={<NavBar left={<NavIconButton kind="back" label="Back to settings" disabled={signingOut || deleting} onPress={() => router.replace('/settings')} />} />}
+      style={styles.content}
+    >
+      <PageTitle>Your account</PageTitle>
+      <ListCard>
+        <View style={styles.who} accessible accessibilityLabel={`Signed in as ${username || 'your account'}`}>
+          <View style={styles.icon}><Icon name="person" size={20} weight="medium" color={ios.secondary} /></View>
+          <View style={styles.name}>
+            <Text style={styles.label}>Signed in as</Text>
+            <Text style={styles.username}>{username || 'your account'}</Text>
+          </View>
         </View>
+        <ListRow icon="privacy" label="Privacy policy" onPress={() => router.push('/privacy')} disabled={signingOut || deleting} />
+        <ListRow
+          icon="signOut"
+          label={signingOut ? 'Signing out…' : 'Sign out'}
+          chevron={false}
+          onPress={handleSignOut}
+          disabled={signingOut || deleting}
+        />
+      </ListCard>
 
+      {/* 删除账号单独一组：和「退出」隔开，不会点错 */}
+      <View style={styles.group}>
         <ListCard>
-          <ListRow icon="privacy" label="Privacy policy" onPress={() => router.push('/privacy')} disabled={signingOut || deleting} />
           <ListRow
-            icon="signOut"
-            label={signingOut ? 'Signing out…' : 'Sign out'}
+            icon="remove"
+            label={deleting ? 'Deleting your account…' : 'Delete account'}
+            destructive
             chevron={false}
-            onPress={handleSignOut}
+            onPress={confirmDelete}
             disabled={signingOut || deleting}
           />
         </ListCard>
-
-        {/* 删除账号单独一组：和「退出」隔开，不会点错 */}
-        <View style={styles.group}>
-          <ListCard>
-            <ListRow
-              icon="remove"
-              label={deleting ? 'Deleting your account…' : 'Delete account'}
-              destructive
-              chevron={false}
-              onPress={confirmDelete}
-              disabled={signingOut || deleting}
-            />
-          </ListCard>
-          {deleteError && <NoticeLine style={styles.notice}>{deleteError}</NoticeLine>}
-        </View>
-      </ScrollArea>
+        {deleteError && <NoticeLine>{deleteError}</NoticeLine>}
+      </View>
     </Screen>
   );
 }
 
 const styles = StyleSheet.create({
-  content: { paddingHorizontal: spacing.xl, paddingVertical: spacing.lg, gap: spacing.xl },
-  card: { backgroundColor: ios.bg, borderRadius: 16, paddingHorizontal: spacing.lg, paddingVertical: spacing.lg, gap: 2 },
+  content: { gap: 20 },
+  // 和下面几行（ListRow）的图标、文字对齐
+  who: { flexDirection: 'row', alignItems: 'center', gap: 14, paddingLeft: 16 },
+  icon: { minWidth: 24, alignItems: 'center' },
+  name: { flex: 1, minHeight: 64, paddingVertical: 10, paddingRight: 16, justifyContent: 'center' },
   label: { ...textStyle.note, color: ios.secondary },
-  username: { ...textStyle.body, fontWeight: '600', color: ios.label },
-  group: { gap: spacing.md },
-  notice: { paddingHorizontal: spacing.xs },
+  username: { ...textStyle.body, fontWeight: '600' },
+  group: { gap: 10 },
 });

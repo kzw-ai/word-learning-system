@@ -13,7 +13,8 @@ import { ios, textStyle, tidyText } from '@/theme';
  */
 export function LoadError({
   title,
-  children = 'Check your connection and try again.',
+  // 居中的短句，折行时后半句整个换到下一行，两行差不多长
+  children = 'Check your connection and\u00a0try\u00a0again.',
   onRetry,
   loading = false,
 }: {
@@ -27,7 +28,7 @@ export function LoadError({
   }, [title, children]);
   return (
     <Panel style={styles.card}>
-      <Icon name="warning" size={28} color={ios.red} />
+      <Icon name="warning" size={30} color={ios.red} />
       <Text style={styles.title} {...tidyText}>{title}</Text>
       <Text style={styles.text} {...tidyText}>{children}</Text>
       <SecondaryButton title="Try again" onCard onPress={onRetry} loading={loading} style={styles.button} />

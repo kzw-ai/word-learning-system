@@ -18,30 +18,33 @@ import { autoPlaySetting, setAutoPlay, subscribeAutoPlay } from '@/lib/autoPlay'
 import { isGuestId } from '@/lib/guestIdentity';
 import { useLearningContext } from '@/context/LearningContext';
 import { useNotStudyingPage } from '@/context/LearningSessionContext';
-import { ios, textStyle, tidyText } from '@/theme';
+import { ios, textStyle, tidyText, useScreenClass } from '@/theme';
 
 /** 设置：等级、自动发音，账号，说明。以前在首页的「Settings」一组和右上角（同网页的设置页） */
 function Settings() {
   const { userId } = useLearningContext();
   // 不在学的页面：刚离开的学习页不用等交接时间，暂存的服务器位置马上按时间比较
   useNotStudyingPage();
-  const { level, levelKnown, levelState, pickLevel, overviewFailed } = useHskLevel(userId, useForegroundRefresh());
+  // 等级没读到时点「Try again」加一：重取
+  const [reloadKey, setReloadKey] = useState(0);
+  const { level, levelKnown, levelState, pickLevel, overviewFailed } = useHskLevel(userId, `${useForegroundRefresh()}-${reloadKey}`);
   const autoPlay = useSyncExternalStore(subscribeAutoPlay, autoPlaySetting, autoPlaySetting);
   const [showHow, setShowHow] = useState(false);
   const guest = !userId || isGuestId(userId);
+  const { short } = useScreenClass();
 
   return (
     <>
-      <Screen nav={<NavBar />} style={styles.content}>
+      <Screen nav={<NavBar />} style={[styles.content, short && styles.contentShort]}>
         <PageTitle>Settings</PageTitle>
 
         <Section title="Learning">
           {/* 还不知道是哪一级时两个都不选中 */}
           <Segmented label="Your level" options={LEVEL_OPTIONS} value={levelKnown ? level : null} onChange={pickLevel} />
           {levelState.failed ? <NoticeLine>{LEVEL_NOT_SAVED}</NoticeLine>
-            : overviewFailed && !levelKnown ? <NoticeLine>Couldn’t load your level. Check your connection.</NoticeLine>
+            : overviewFailed && !levelKnown ? <NoticeLine onRetry={() => setReloadKey(k => k + 1)}>Couldn’t load your level.</NoticeLine>
               : <Text style={styles.note} {...tidyText}>{LEVEL_NOTE}</Text>}
-          <FormSwitch label="Play words automatically" value={autoPlay} onValueChange={setAutoPlay} />
+          <FormSwitch panel label="Play words automatically" value={autoPlay} onValueChange={setAutoPlay} />
         </Section>
 
         <Section title="Account">
@@ -49,7 +52,7 @@ function Settings() {
           <View style={!userId && styles.hidden}>
             {guest ? (
               <View style={styles.group}>
-                <Text style={styles.note} {...tidyText}>Your progress is only on this device. Sign up to keep it anywhere.</Text>
+                <Text style={styles.note} {...tidyText}>{'Your progress is only on this device.\nSign up to keep it on any device.'}</Text>
                 <ListCard>
                   <ListRow icon="signUp" label="Sign up" onPress={() => router.replace('/register')} />
                   <ListRow icon="signIn" label="Sign in" onPress={() => router.replace('/login')} />
@@ -81,6 +84,7 @@ export default function SettingsTab() {
 
 const styles = StyleSheet.create({
   content: { gap: 28 },
+  contentShort: { gap: 24 },
   note: { ...textStyle.note, color: ios.secondary },
   group: { gap: 10 },
   hidden: { opacity: 0 },

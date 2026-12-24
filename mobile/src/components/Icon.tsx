@@ -25,6 +25,7 @@ const ICONS = {
   examples: { ios: 'text.quote', android: 'format_quote' },
   tip: { ios: 'lightbulb.fill', android: 'lightbulb' },
   quiz: { ios: 'checklist', android: 'checklist' },
+  clock: { ios: 'clock', android: 'schedule' },
   review: { ios: 'clock.arrow.circlepath', android: 'history' },
   learn: { ios: 'book', android: 'auto_stories' },
   done: { ios: 'checkmark.seal.fill', android: 'verified' },

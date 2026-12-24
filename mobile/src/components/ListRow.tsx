@@ -1,5 +1,5 @@
 import { Children, createContext, useContext, type ReactNode } from 'react';
-import { Pressable, StyleSheet, View } from 'react-native';
+import { Pressable, StyleSheet, View, type StyleProp, type TextStyle } from 'react-native';
 import Icon, { type IconName } from './Icon';
 import Panel from './Panel';
 import Text from './Text';
@@ -22,6 +22,7 @@ export default function ListRow({
   icon,
   label,
   detail,
+  labelStyle,
   accessibilityLabel,
   onPress,
   destructive = false,
@@ -31,6 +32,8 @@ export default function ListRow({
   icon?: IconName;
   label: string;
   detail?: string;
+  /** 标签是大一号的汉字时（复习的词单） */
+  labelStyle?: StyleProp<TextStyle>;
   accessibilityLabel?: string;
   onPress: () => void;
   /** 删除账号这类撤不回来的操作：红字 */
@@ -52,7 +55,8 @@ export default function ListRow({
     >
       {icon ? <View style={styles.icon}><Icon name={icon} size={20} weight="medium" color={destructive ? ios.red : ios.secondary} /></View> : null}
       <View style={[styles.body, !first && styles.divider]}>
-        <Text style={[styles.label, destructive && styles.destructive, disabled && styles.disabled]}>{label}</Text>
+        {/* 大一号的汉字少放大一点，四个字的词不从中间断开 */}
+        <Text style={[styles.label, labelStyle, destructive && styles.destructive, disabled && styles.disabled]} maxFontSizeMultiplier={labelStyle ? 1.2 : undefined}>{label}</Text>
         {detail ? <Text style={styles.detail}>{detail}</Text> : null}
         {chevron && <Icon name="forward" size={14} color={ios.tertiary} />}
       </View>
@@ -70,5 +74,5 @@ const styles = StyleSheet.create({
   label: { ...textStyle.body, flex: 1 },
   destructive: { color: ios.red },
   disabled: { color: ios.tertiary },
-  detail: { ...textStyle.body, color: ios.secondary, flexShrink: 1, textAlign: 'right' },
+  detail: { ...textStyle.note, color: ios.secondary, flexShrink: 1, textAlign: 'right' },
 });

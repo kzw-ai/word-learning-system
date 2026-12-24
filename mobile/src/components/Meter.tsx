@@ -15,10 +15,10 @@ export default function Meter({ value, max, label, style }: { value: number; max
   );
 }
 
-/** 一个大数字和它的说明，并排放两三个 */
-export const Stat = ({ value, children }: { value: string; children: ReactNode }) => (
-  <View style={styles.stat} accessible>
-    <Text style={styles.value}>{value}</Text>
+/** 一个大数字和它的说明，并排放两三个。value 还没取到时放一块占位的（Blank） */
+export const Stat = ({ value, children }: { value: ReactNode; children: ReactNode }) => (
+  <View style={styles.stat} accessible accessibilityLabel={typeof value === 'string' && typeof children === 'string' ? `${value} ${children}` : undefined}>
+    {typeof value === 'string' ? <Text style={styles.value}>{value}</Text> : value}
     <Text style={styles.note}>{children}</Text>
   </View>
 );

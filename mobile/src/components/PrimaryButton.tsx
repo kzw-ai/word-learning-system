@@ -4,12 +4,16 @@ import { BUTTON_HEIGHT, ios, MAX_SCALE, textStyle } from '@/theme';
 import { useNoteUserActivity } from '@/context/LearningSessionContext';
 import { useCarriedTapGuard } from '@/hooks/useTapSettle';
 
-/** 主按钮（同网页）：蓝色胶囊形、高 54，文字句首大写。一屏只有一个，各页都在屏幕底部同一处 */
+/**
+ * 主按钮（同网页）：蓝色胶囊形、高 54，文字句首大写。一屏只有一个，各页都在屏幕底部同一处。
+ * onBrand：放在深蓝画板（Panel tone="brand"）里时白底蓝字、矮一点：蓝按钮挨着蓝画板像两个按钮
+ */
 export default function PrimaryButton({
   title,
   onPress,
   disabled = false,
   loading = false,
+  onBrand = false,
   style,
 }: {
   title: string;
@@ -17,6 +21,7 @@ export default function PrimaryButton({
   disabled?: boolean;
   /** 提交中：按钮保持主色，文字换成转圈，不能再点 */
   loading?: boolean;
+  onBrand?: boolean;
   style?: StyleProp<ViewStyle>;
 }) {
   // 读屏器的点击不经过触摸事件：按下时自己告诉学习位置「用户动了」
@@ -36,12 +41,17 @@ export default function PrimaryButton({
       accessibilityRole="button"
       accessibilityLabel={title}
       accessibilityState={{ disabled: disabled || loading, busy: loading }}
-      style={({ pressed }) => [styles.shape, off ? styles.off : styles.on, pressed && styles.pressed, style]}
+      style={({ pressed }) => [
+        styles.shape,
+        onBrand ? [styles.onBrand, off && styles.offBrand] : off ? styles.off : styles.on,
+        pressed && (onBrand ? styles.pressedBrand : styles.pressed),
+        style,
+      ]}
     >
       {loading ? (
-        <ActivityIndicator color={ios.surface} />
+        <ActivityIndicator color={onBrand ? ios.tint : ios.surface} />
       ) : (
-        <Text style={[styles.text, off && styles.textOff]} maxFontSizeMultiplier={MAX_SCALE.button}>{title}</Text>
+        <Text style={[styles.text, onBrand ? !off && styles.textBrand : off && styles.textOff]} maxFontSizeMultiplier={MAX_SCALE.button}>{title}</Text>
       )}
     </Pressable>
   );
@@ -60,7 +70,11 @@ const styles = StyleSheet.create({
   on: { backgroundColor: ios.tint },
   off: { backgroundColor: ios.fill },
   pressed: { backgroundColor: ios.tintPressed, transform: [{ scale: 0.98 }] },
+  onBrand: { minHeight: 48, backgroundColor: ios.surface },
+  offBrand: { backgroundColor: 'rgba(255, 255, 255, 0.25)' },
+  pressedBrand: { backgroundColor: ios.tintBg, transform: [{ scale: 0.98 }] },
   text: { ...textStyle.body, fontWeight: '600', color: ios.surface, textAlign: 'center' },
+  textBrand: { color: ios.tint },
   // 不可点时仍要读得清「Check」这个字
   textOff: { color: ios.secondary },
 });

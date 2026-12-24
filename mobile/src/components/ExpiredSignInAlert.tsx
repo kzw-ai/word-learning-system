@@ -12,7 +12,7 @@ import SecondaryButton from '@/components/SecondaryButton';
 import { useLearningContext } from '@/context/LearningContext';
 import { setExpiredChoice, setExpiredPromptVisible } from '@/lib/expiredPrompt';
 import { useSignInNoticeVisible } from '@/lib/signInNotice';
-import { ios, radius, spacing, textStyle } from '@/theme';
+import { GUTTER, ios, radius, spacing, textStyle, tidyText } from '@/theme';
 
 const AUTH_PAGES = new Set(['/login', '/register']);
 
@@ -98,8 +98,8 @@ export default function ExpiredSignInAlert() {
         keyboardShouldPersistTaps="handled"
       >
         <View style={styles.card} accessibilityRole="alert">
-          <Text style={styles.title}>Your sign-in has expired</Text>
-          <Text style={styles.message}>
+          <Text style={styles.title} {...tidyText}>Your sign{'\u2011'}in has expired</Text>
+          <Text style={styles.message} {...tidyText}>
             Sign in again to keep saving your progress to your account. Either way, anything on this screen that hasn’t
             been saved yet will be lost.
           </Text>
@@ -117,7 +117,6 @@ export default function ExpiredSignInAlert() {
             />
             <SecondaryButton
               title="Continue as a guest"
-              onCard
               disabled={busy}
               onPress={() => {
                 setHandling(expiredToken);
@@ -142,19 +141,19 @@ const styles = StyleSheet.create({
   scroll: {
     flexGrow: 1,
     justifyContent: 'center',
-    paddingHorizontal: spacing['2xl'],
+    paddingHorizontal: GUTTER,
   },
   gate: { flex: 1 },
   card: {
     backgroundColor: ios.surface,
     borderRadius: radius.panel,
-    padding: spacing['2xl'],
-    gap: spacing.md,
+    padding: 24,
+    gap: 8,
     width: '100%',
     maxWidth: 400,
     alignSelf: 'center',
   },
   title: textStyle.headline,
   message: { ...textStyle.body, color: ios.secondary },
-  actions: { gap: spacing.sm, marginTop: spacing.sm },
+  actions: { gap: 10, marginTop: 16 },
 });

@@ -1,26 +1,28 @@
 // 源文件：pages/today-review.tsx（网页版）。RN 版：跳转用 router.replace。
 import { router, useLocalSearchParams } from 'expo-router';
 import { useEffect, useRef, useState } from 'react';
-import { Pressable, StyleSheet, View } from 'react-native';
-import Text from '@/components/Text';
+import { Platform, StyleSheet, View } from 'react-native';
+import Calendar, { weeksTo } from '@/components/Calendar';
 import Icon from '@/components/Icon';
+import ListRow, { ListCard } from '@/components/ListRow';
 import { LoadError, Loading } from '@/components/LoadState';
-import MessageCard from '@/components/MessageCard';
 import NavBar from '@/components/NavBar';
 import PageTitle from '@/components/PageTitle';
+import Panel, { Section } from '@/components/Panel';
 import PrimaryButton from '@/components/PrimaryButton';
 import Screen from '@/components/Screen';
 import TabPage from '@/components/TabPage';
+import Text from '@/components/Text';
 import { authenticatedFetch } from '@/lib/authClient';
 import { useForegroundRefresh } from '@/hooks/useForegroundRefresh';
 import { moduleRouteMap } from '@/hooks/useLearningNavigation';
 import { partwayWord, resumePosition, type UnfinishedWord } from '@/lib/resume';
-import { formatReviewTime, laterToday } from '@/lib/reviewTime';
+import { formatReviewTime, laterToday, reviewMillis } from '@/lib/reviewTime';
+import { calendarDates, type StudyCalendar } from '@/lib/studyCalendar';
 import type { ReviewItem } from '@/lib/types';
 import { useLearningContext } from '@/context/LearningContext';
 import { reviewedToday, todayReviewKey, useLearningSession, useNotStudyingPage } from '@/context/LearningSessionContext';
-import { useCarriedTapGuard } from '@/hooks/useTapSettle';
-import { ios, spacing, textStyle, tidyText, warm } from '@/theme';
+import { ios, MAX_SCALE, textStyle, tidyText, useScreenClass, warm } from '@/theme';
 import { addBackListener } from '@/lib/expiredPrompt';
 
 const MODULE_ROUTES: Record<string, string> = {
@@ -31,14 +33,16 @@ const MODULE_ROUTES: Record<string, string> = {
   exercise: '/exercise',
 };
 
-/** 卡片第二行：练过几次、还要复习几次。次数是有作答的节数，刚学过一次也算 1，所以写 Practiced 不写 Reviewed */
-const reviewNote = ({ review_count: practiced = 0, reviews_remaining: remaining, missed_last_time: missed }: ReviewItem) => [
-  practiced > 0 ? `Practiced ${practiced} ${practiced === 1 ? 'time' : 'times'}` : null,
-  remaining === undefined ? null
-    // 次数都够了、上次却答错了，才又排回来的：不能写「Mastered」
-    : remaining <= 0 && missed ? 'Missed last time'
-    : remaining > 0 ? `${remaining}\u00a0more\u00a0planned` : 'Mastered, keeping it fresh',
-].filter(Boolean).join(' · ');
+/** 词右边的小灰字：还要复习几次。不写拼音和意思：复习之前先看到，等于先给了答案 */
+const reviewNote = ({ reviews_remaining: remaining, missed_last_time: missed }: ReviewItem) => (
+  remaining === undefined ? undefined
+    : remaining > 0 ? `${remaining} ${remaining === 1 ? 'review' : 'reviews'} left`
+      // 次数都够了、上次却答错了，才又排回来的：不能写「Mastered」
+      : missed ? 'Missed last time' : 'Mastered'
+);
+
+/** 今天学一个词，第几天回来复习：同后端的 LEARNING_PHASE_INTERVALS 和开头说明的图。次数按自评和第一次练习定，2 到 6 次 */
+const PLAN_DAYS = [1, 3, 5, 8, 11, 14];
 
 function TodayReview() {
   const { userId } = useLearningContext();
@@ -50,6 +54,10 @@ function TodayReview() {
   // 还没到期的词里最早的那个什么时候到（UTC 字符串）
   const [nextReviewAt, setNextReviewAt] = useState<string | null>(null);
   const [dueReviews, setReviews] = useState<ReviewItem[]>([]);
+  // 往后四周哪些时候有要复习的，画在日历上；旧接口没有
+  const [calendar, setCalendar] = useState<StudyCalendar | null>(null);
+  // 每个学过的词下次什么时候复习：没有到期的词时，日历下面写哪天有几个（日历接口的时间不重复，数不出个数）
+  const [schedule, setSchedule] = useState<{ userId: string; words: { wordId: number; at: number }[] } | null>(null);
   // 学到一半的词：复习完了接着学它，不另开一个新词（见 lib/resume.ts）
   const [currentWord, setCurrentWord] = useState<{ wordId: number; practiced: boolean } | null>(null);
   const [unfinished, setUnfinished] = useState<UnfinishedWord | null>(null);
@@ -105,6 +113,7 @@ function TodayReview() {
         setError(false);
         setReviews(result.data);
         setNextReviewAt(result.nextReviewAt ?? null);
+        setCalendar(result.calendar ?? null);
         setCurrentWord(result.current ?? null);
         setUnfinished(result.unfinished ?? null);
         setLoadedFor(requestUser);
@@ -162,6 +171,32 @@ function TodayReview() {
     }
   }, [hydrated, loadedFor, userId, reviews.length, session.reviewMode, updateSession]);
 
+  const nothingDue = loadedFor === userId && !loading && !error && reviews.length === 0;
+  const scheduled = Boolean(calendar?.upcoming.length) || dueReviews.length > 0;
+  useEffect(() => {
+    if (!userId || !nothingDue || !scheduled) return;
+    let alive = true;
+    const save = (words: { wordId: number; at: number }[] | null) => {
+      if (alive) setSchedule(words && { userId, words });
+    };
+    authenticatedFetch(`/api/analytics/user/${userId}/progress`)
+      .then(response => response.json())
+      .then((result: { success?: boolean; data?: { wordId: number; nextReview?: string | null }[] }) => {
+        save(result.success && Array.isArray(result.data)
+          ? result.data.flatMap(({ wordId, nextReview }) => {
+            const at = reviewMillis(nextReview);
+            return at === null ? [] : [{ wordId, at }];
+          })
+          : null);
+      })
+      // 取不到就不写个数：上次的可能已经不对了
+      .catch(() => save(null));
+    return () => {
+      alive = false;
+    };
+    // calendar 每次重取列表都是新的：列表重取了，个数也重取
+  }, [userId, nothingDue, scheduled, calendar]);
+
   const startReview = (review: ReviewItem) => {
     // 列表不是今天（或不是这个身份）取的：一直停在这页过了午夜，昨天的列表里可能有昨天复习过的词（今天的过滤不再藏它们）、
     // 也没有今天新到期的。先照常重取，学习者看到今天的列表再点
@@ -187,7 +222,7 @@ function TodayReview() {
   const partway = partwayWord(session, currentWord, unfinished);
   // 今天晚些时候还有要复习的：只说现在没有，不说今天的都做完了（首页、看板这时写的是「Next at 8:25 PM」）
   const later = laterToday(nextReviewAt);
-  const guard = useCarriedTapGuard();
+  const { short, narrow } = useScreenClass();
 
   // 首页的「Review 3 words」、小结的「Continue reviewing」带着 next=1 过来：取到列表就直接开始第一个，
   // 不用每个词都在列表上再点一次。只在进来的这一次；没有到期的就停在这页
@@ -216,89 +251,172 @@ function TodayReview() {
 
   if (loading || starting) {
     return (
-      <Screen nav={<NavBar />}>
-        <PageTitle>Review</PageTitle>
+      <Screen nav={<NavBar />} style={styles.loading} scroll={{ scrollEnabled: false }}>
         <Loading>Loading your reviews…</Loading>
       </Screen>
     );
   }
 
+  const today = new Date();
+  const tomorrow = new Date(today.getFullYear(), today.getMonth(), today.getDate() + 1);
+  // 今天复习过、答错了的词服务器排在现在，今天不再出现：下一次见到它是明天（同看板）
+  const backTomorrow = dueReviews.length > reviews.length;
+  const comingUp = [...(backTomorrow ? [tomorrow] : []), ...calendarDates(calendar).next.filter(day => day >= tomorrow)];
+  const comingUpNames = Array.from(new Set(comingUp.map(day => day.toLocaleDateString('en-US', { month: 'short', day: 'numeric' }))));
+  // 有到期的词时画两周，要不要第三周看最晚的在哪；没有时画三周。最早的在三周以后，就画到看得见它为止
+  const weeks = comingUp.length === 0 ? 0
+    : Math.max(reviews.length > 0 ? 2 : 3, Math.min(3, weeksTo(comingUp[comingUp.length - 1], today)), weeksTo(comingUp[0], today));
+  const nextTime = backTomorrow && !later ? 'tomorrow' : nextReviewAt ? formatReviewTime(nextReviewAt) : null;
+  const doneToday = reviews.length === 0 && reviewed.length > 0;
+  // 最近三个要复习的日子各有几个词。今天复习过的词今天不再出现，服务器还排在今天的算明天；只写日历上看得到的日子
+  const upcomingDays: { day: Date; words: number }[] = [];
+  if (reviews.length === 0 && schedule?.userId === userId) {
+    const byDay = new Map<string, { day: Date; words: number }>();
+    schedule.words.forEach(({ wordId, at }) => {
+      const day = at < tomorrow.getTime() && reviewed.includes(wordId) ? tomorrow : new Date(at);
+      if (day <= today || weeksTo(day, today) > weeks) return;
+      const key = day.toDateString();
+      byDay.set(key, { day: byDay.get(key)?.day ?? day, words: (byDay.get(key)?.words ?? 0) + 1 });
+    });
+    upcomingDays.push(...Array.from(byDay.values()).sort((a, b) => a.day.getTime() - b.day.getTime()).slice(0, 3));
+  }
+  const dayName = (day: Date) => (day.toDateString() === today.toDateString() ? 'Later today'
+    : day.toDateString() === tomorrow.toDateString() ? 'Tomorrow'
+      : day.toLocaleDateString('en-US', { weekday: 'long', month: 'short', day: 'numeric' }));
+  const calendarPad = [styles.calendar, narrow && styles.calendarNarrow];
+  const comingUpPanel = (
+    <Panel style={styles.comingUp}>
+      <View style={calendarPad}>
+        <Calendar weeks={weeks} today={today} next={comingUp} label={`Reviews coming up: ${comingUpNames.join(', ')}`} />
+      </View>
+      {upcomingDays.length > 0 && (
+        <View style={styles.days}>
+          {upcomingDays.map(({ day, words }) => (
+            <View key={day.toDateString()} style={styles.day} accessible>
+              <Text style={styles.dayName}>{dayName(day)}</Text>
+              <Text style={styles.dayWords}>{words} {words === 1 ? 'word' : 'words'}</Text>
+            </View>
+          ))}
+        </View>
+      )}
+    </Panel>
+  );
+
   const footer = reviews.length > 0 ? (
-          <PrimaryButton
-            title={session.reviewMode ? 'Continue reviewing' : 'Start reviewing'}
-            onPress={() => reviews[0] && startReview(reviews[0])}
-          />
-        ) : !error ? (
-          <PrimaryButton
-            title={partway ? `Continue ${partway.word}` : 'Learn a new word'}
-            loading={refreshing}
-            onPress={() => {
-              if (loadedDayRef.current !== todayReviewKey()) {
-                // 跨了午夜：先重取（照常加载，清掉昨天的列表），取回来还是空的再点就去学新词
-                void fetchDueReviews();
-                return;
-              }
-              if (partway) {
-                leavingRef.current = true;
-                updateSession(resumePosition(partway));
-                router.replace(moduleRouteMap[partway.module] as any);
-              } else {
-                router.replace('/word-learning-entrance');
-              }
-            }}
-          />
-        ) : null;
+    // 底部只留一个主按钮：从第一个到期词开始
+    <PrimaryButton
+      title={session.reviewMode ? 'Continue reviewing' : 'Start reviewing'}
+      onPress={() => reviews[0] && startReview(reviews[0])}
+    />
+  ) : !error ? (
+    <PrimaryButton
+      title={partway ? `Continue ${partway.word}` : 'Learn a new word'}
+      loading={refreshing}
+      onPress={() => {
+        if (loadedDayRef.current !== todayReviewKey()) {
+          // 跨了午夜：先重取（照常加载，清掉昨天的列表），取回来还是空的再点就去学新词
+          void fetchDueReviews();
+          return;
+        }
+        if (partway) {
+          leavingRef.current = true;
+          updateSession(resumePosition(partway));
+          router.replace(moduleRouteMap[partway.module] as any);
+        } else {
+          router.replace('/word-learning-entrance');
+        }
+      }}
+    />
+  ) : null;
+
+  const below = { marginTop: short ? 12 : 20 };
+  const dueText = reviews.length === 1 ? 'word is due' : 'words are due';
+  const dueNote = reviews.length < 2 ? null : reviews.length === 2 ? 'Hardest one first.' : 'Hardest ones first.';
+  // 三位数放不下这么大的字
+  const count = reviews.length > 99 ? 52 : narrow ? 60 : short ? 68 : 84;
+  // 数字只占行高的七成，多出来的用负边距收掉；它在行里偏上还是偏下，两个平台不一样，补到和右边的字居中对齐
+  const raise = Platform.OS === 'android' ? -0.135 : 0.015;
+  // 两句话各占一行，放不下时从句号后面换行
+  const comesBack = 'Words you learn come back here.';
 
   return (
-    <Screen nav={<NavBar />} footer={footer} style={styles.content}>
-        <PageTitle>{reviews.length > 0 ? `${reviews.length} due` : 'Review'}</PageTitle>
-        {error && reviews.length === 0 && (
+    <Screen nav={<NavBar />} footer={footer}>
+      {error && reviews.length === 0 ? (
+        <>
+          <PageTitle style={{ marginBottom: short ? 12 : 20 }}>Review</PageTitle>
           <LoadError title="Couldn’t load your reviews" onRetry={() => void fetchDueReviews()} />
-        )}
-
-        {/* 今天真复习过、都做完了才是成就：暖橙色图标。一个词都没复习过的人看到「复习完了」加徽章，说的不是事实 */}
-        {!error && reviews.length === 0 && (reviewed.length > 0 && later ? (
-          <MessageCard title="Done for now">{`Your next review is today at ${later}.`}</MessageCard>
-        ) : reviewed.length > 0 ? (
-          <MessageCard icon={<Icon name="done" size={44} color={warm.icon} />} title="Reviews done for today">
-            {nextReviewAt ? `Your next review is ${formatReviewTime(nextReviewAt)}.` : 'Come back tomorrow, or learn a new word now.'}
-          </MessageCard>
-        ) : (
-          <MessageCard title="Nothing to review yet">
-            {nextReviewAt
-              ? `Words you learn come back here. Your next review is ${formatReviewTime(nextReviewAt)}.`
-              : 'Words you learn come back here for review, just before you’d forget them.'}
-          </MessageCard>
-        ))}
-
-        {/* 列表已按「最该复习」排好，只说一句为什么这样排 */}
-        {reviews.length > 1 && (
-          <Text style={styles.hint} {...tidyText}>The words you’re most likely to forget come first.</Text>
-        )}
-
-        {/* 每个到期的词一张卡，整张可点：词和拼音，练过几次、还剩几次。不写掌握度和逾期几天：看着泄气，也不影响要做什么 */}
-        {reviews.map((review, index) => {
-          const note = reviewNote(review);
-          const pinyin = review.pinyin && review.pinyin !== review.word ? review.pinyin : null;
-          return (
-            <Pressable
-              key={`${review.word_id}-${index}`}
-              style={({ pressed }) => [styles.card, pressed && styles.cardPressed]}
-              onPress={guard(() => startReview(review))}
-              accessibilityRole="button"
-              accessibilityLabel={[`Review ${review.word}`, pinyin, note].filter(Boolean).join(', ')}
-            >
-              <View style={styles.flex}>
-                <View style={styles.wordBlock}>
-                  <Text style={styles.wordText}>{review.word}</Text>
-                  {pinyin ? <Text style={styles.pinyin}>{pinyin}</Text> : null}
-                </View>
-                <Text style={styles.meta}>{note}</Text>
+        </>
+      ) : reviews.length > 0 ? (
+        <>
+          <PageTitle>Review</PageTitle>
+          {/* 列表已按「最该复习」排好（近期正确率低、拖得久、最近连错的在前）。不给每个词贴高中低标签：
+              到期的词都要复习，标签改变不了要做的事。只说一句为什么这样排 */}
+          <Panel
+            tone="brand"
+            style={[styles.due, short && styles.dueShort, narrow && styles.dueNarrow]}
+            accessible
+            accessibilityLabel={[`${reviews.length} ${dueText}.`, dueNote].filter(Boolean).join(' ')}
+          >
+            <Text style={[styles.count, { fontSize: count, lineHeight: count, marginTop: count * raise, marginBottom: -count * (0.2 + raise) }]} maxFontSizeMultiplier={1.15}>{reviews.length}</Text>
+            <View style={styles.dueText}>
+              <Text style={styles.dueTitle} maxFontSizeMultiplier={MAX_SCALE.button}>{dueText}</Text>
+              {dueNote && <Text style={styles.dueNote}>{dueNote}</Text>}
+            </View>
+          </Panel>
+          {/* 每个到期的词一行，整行可点。不写掌握度和逾期几天：看着泄气，也不影响要做什么 */}
+          <View style={styles.list}>
+            <ListCard>
+              {reviews.map((review, index) => (
+                <ListRow
+                  key={`${review.word_id}-${index}`}
+                  label={review.word}
+                  labelStyle={[styles.word, narrow && styles.wordNarrow]}
+                  detail={reviewNote(review)}
+                  accessibilityLabel={[`Review ${review.word}`, reviewNote(review)].filter(Boolean).join(', ')}
+                  onPress={() => startReview(review)}
+                />
+              ))}
+            </ListCard>
+          </View>
+        </>
+      ) : (
+        <>
+          {/* 今天真复习过、都做完了才是成就：暖橙色图标。一个词都没复习过的人看到「复习完了」加徽章，说的不是事实 */}
+          <PageTitle
+            sub={later && doneToday ? `Your next review is today at\u00a0${later}.`
+              : doneToday ? (nextTime ? `Your next review is ${nextTime}.` : 'Come back tomorrow, or learn a\u00a0new\u00a0word\u00a0now.')
+                : nextTime ? `${comesBack}\nYour next review is ${nextTime}.`
+                  : 'Words you learn come back here for\u00a0review, just before you’d forget them.'}
+          >
+            {!doneToday ? 'Nothing to review yet' : later ? 'Done for now' : 'Reviews done for today'}
+          </PageTitle>
+          {doneToday ? (
+            <Panel style={[styles.done, short && styles.doneShort, below]}>
+              {later ? <Icon name="clock" size={40} weight="regular" color={ios.secondary} /> : <Icon name="done" size={48} color={warm.icon} />}
+              <Text style={styles.doneText} {...tidyText}>{reviewed.length === 1 ? '1 word reviewed today' : `${reviewed.length} words reviewed today`}</Text>
+            </Panel>
+          ) : comingUp.length > 0 ? <View style={below}>{comingUpPanel}</View> : !nextTime && (
+            // 还没学过词的：画出今天学一个词，之后哪几天回来
+            <Panel style={[styles.plan, below]}>
+              <View style={calendarPad}>
+                <Calendar
+                  weeks={3}
+                  today={today}
+                  next={PLAN_DAYS.map(day => new Date(today.getFullYear(), today.getMonth(), today.getDate() + day))}
+                  label="Today, then up to six review days over the next two weeks"
+                />
               </View>
-              <Icon name="forward" size={16} color={ios.tertiary} />
-            </Pressable>
-          );
-        })}
+              <Text style={[styles.planText, short && styles.planTextShort]} {...tidyText}>Learn a word today and it comes back tomorrow, then a few more times over two weeks.</Text>
+            </Panel>
+          )}
+        </>
+      )}
+
+      {comingUp.length > 0 && !error && (reviews.length > 0 || doneToday) && (
+        <View style={{ marginTop: short ? 20 : 28 }}>
+          <Section title="Coming up">{comingUpPanel}</Section>
+        </View>
+      )}
     </Screen>
   );
 }
@@ -308,13 +426,28 @@ export default function ReviewTab() {
 }
 
 const styles = StyleSheet.create({
-  flex: { flex: 1 },
-  content: { gap: spacing.md },
-  hint: { ...textStyle.note, color: ios.secondary, paddingHorizontal: spacing.xs },
-  card: { flexDirection: 'row', alignItems: 'center', gap: spacing.md, backgroundColor: ios.bg, borderRadius: 16, paddingHorizontal: spacing.lg, paddingVertical: spacing.md },
-  cardPressed: { backgroundColor: ios.fill },
-  wordBlock: { flexDirection: 'row', alignItems: 'baseline', flexWrap: 'wrap', columnGap: spacing.md },
-  wordText: { fontSize: 26, fontWeight: '500', color: ios.label },
-  pinyin: { fontSize: 17, fontWeight: '500', color: ios.pinyin },
-  meta: { ...textStyle.note, color: ios.secondary },
+  loading: { flexGrow: 1 },
+  due: { marginTop: 16, paddingHorizontal: 24, paddingVertical: 24, flexDirection: 'row', alignItems: 'center', gap: 16 },
+  dueShort: { marginTop: 12, paddingVertical: 20 },
+  dueNarrow: { paddingHorizontal: 20, gap: 12 },
+  count: { fontWeight: '700', letterSpacing: -2, color: ios.surface },
+  dueText: { flex: 1, minWidth: 0 },
+  dueTitle: { ...textStyle.headline, color: ios.surface },
+  dueNote: { ...textStyle.note, color: ios.surface, marginTop: 2 },
+  list: { marginTop: 12 },
+  word: { fontSize: 28, lineHeight: 39, fontWeight: '500' },
+  wordNarrow: { fontSize: 24, lineHeight: 35 },
+  done: { paddingHorizontal: 20, paddingVertical: 24, flexDirection: 'row', alignItems: 'center', gap: 16 },
+  doneShort: { paddingVertical: 20 },
+  doneText: { ...textStyle.lead, fontWeight: '700', flexShrink: 1 },
+  calendar: { paddingHorizontal: 12 },
+  calendarNarrow: { paddingHorizontal: 8 },
+  comingUp: { paddingVertical: 16 },
+  days: { marginTop: 16, marginBottom: -8, paddingLeft: 20 },
+  day: { minHeight: 48, paddingRight: 20, paddingVertical: 8, flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', gap: 12, borderTopWidth: 1, borderTopColor: ios.separator },
+  dayName: { ...textStyle.body, flexShrink: 1 },
+  dayWords: { ...textStyle.note, color: ios.secondary },
+  plan: { paddingVertical: 20 },
+  planText: { ...textStyle.body, color: ios.secondary, textAlign: 'center', marginTop: 20, paddingHorizontal: 28 },
+  planTextShort: { marginTop: 16 },
 });

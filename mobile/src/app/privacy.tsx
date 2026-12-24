@@ -5,8 +5,7 @@ import Text from '@/components/Text';
 import NavBar, { NavIconButton } from '@/components/NavBar';
 import PageTitle from '@/components/PageTitle';
 import Screen from '@/components/Screen';
-import ScrollArea from '@/components/ScrollArea';
-import { ios, spacing, textStyle, tidyText } from '@/theme';
+import { textStyle, tidyText, useScreenClass } from '@/theme';
 import { addBackListener } from '@/lib/expiredPrompt';
 
 /** 正文和网页的隐私政策（网页仓库 pages/privacy.tsx）同一份，只把存储方式、权限、删号入口写成 App 的实际情况。改了要两边一起改 */
@@ -45,7 +44,7 @@ const SECTIONS: { title: string; paragraphs: string[] }[] = [
     title: 'Storage, security and account deletion',
     paragraphs: [
       'When you sign up, or sign in with “Keep me signed in for 7 days” turned on, authentication tokens are stored in encrypted on-device storage (iOS Keychain / Android Keystore); otherwise they are kept in memory for the current session only. Guest identifiers, a copy of your current study session, and answers waiting to be uploaded are stored in the app’s private storage on your device and cleared when the app is uninstalled. Production network requests use HTTPS.',
-      'You can permanently delete your account and all associated learning records at any time inside the app under Account → Delete account. Guest records are not tied to an account and can’t be deleted in the app.',
+      'You can permanently delete your account and all associated learning records at any time inside the app under Settings → Your account → Delete account. Guest records are not tied to an account and can’t be deleted in the app.',
     ],
   },
   {
@@ -63,6 +62,7 @@ const SECTIONS: { title: string; paragraphs: string[] }[] = [
 ];
 
 export default function PrivacyPolicy() {
+  const { short } = useScreenClass();
   const handleBack = useCallback(() => {
     if (router.canGoBack()) {
       router.back();
@@ -82,38 +82,36 @@ export default function PrivacyPolicy() {
   );
 
   return (
-    <Screen bare>
-      <NavBar left={<NavIconButton kind="back" label="Back" onPress={handleBack} />} />
+    <Screen nav={<NavBar left={<NavIconButton kind="back" label="Back" onPress={handleBack} />} />} style={styles.content}>
+      <PageTitle sub="Effective December 2026">Privacy policy</PageTitle>
 
-      <ScrollArea contentContainerStyle={styles.content}>
-        <PageTitle sub="Effective December 2026">Privacy policy</PageTitle>
-
-        {SECTIONS.map(section => (
-          <View key={section.title} style={styles.card}>
-            <Text style={styles.sectionTitle} accessibilityRole="header">
-              {section.title}
-            </Text>
-            {section.paragraphs.map((paragraph, i) => {
-              // 「Guest mode: …」「Server logs: …」：段首的名目加粗，翻的时候找得到
-              const [, lead, rest] = /^([A-Z][A-Za-z ]{3,24}:)( [\s\S]+)$/.exec(paragraph) ?? [];
-              return (
-                <Text key={i} style={styles.body} {...tidyText}>
-                  {lead ? <Text style={styles.lead}>{lead}</Text> : null}
-                  {rest ?? paragraph}
-                </Text>
-              );
-            })}
-          </View>
-        ))}
-      </ScrollArea>
+      {SECTIONS.map(section => (
+        <View key={section.title} style={[styles.section, short && styles.sectionShort]}>
+          <Text style={styles.sectionTitle} accessibilityRole="header">
+            {section.title}
+          </Text>
+          {section.paragraphs.map((paragraph, i) => {
+            // 「Guest mode: …」「Server logs: …」：段首的名目加粗，翻的时候找得到
+            const [, lead, rest] = /^([A-Z][A-Za-z ]{3,24}:)( [\s\S]+)$/.exec(paragraph) ?? [];
+            return (
+              <Text key={i} style={[styles.body, i === 0 && styles.first]} {...tidyText}>
+                {lead ? <Text style={styles.lead}>{lead}</Text> : null}
+                {rest ?? paragraph}
+              </Text>
+            );
+          })}
+        </View>
+      ))}
     </Screen>
   );
 }
 
 const styles = StyleSheet.create({
-  content: { paddingHorizontal: spacing.xl, paddingVertical: spacing.lg, gap: spacing.md },
-  card: { backgroundColor: ios.bg, borderRadius: 16, padding: spacing.lg, gap: spacing.sm },
-  sectionTitle: { ...textStyle.body, fontWeight: '600', color: ios.label },
-  body: { ...textStyle.note, color: ios.secondary, lineHeight: 22 },
-  lead: { fontWeight: '600', color: ios.label },
+  content: { paddingBottom: 36 },
+  section: { marginTop: 32 },
+  sectionShort: { marginTop: 28 },
+  sectionTitle: { ...textStyle.lead, fontWeight: '700' },
+  body: { ...textStyle.body, lineHeight: 26, marginTop: 14 },
+  first: { marginTop: 8 },
+  lead: { fontWeight: '600' },
 });
