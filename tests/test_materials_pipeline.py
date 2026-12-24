@@ -246,6 +246,21 @@ class TestPairRecheck:
         words = [{'hanzi': '错', 'definition': 'adj. wrong | n. mistake', 'characters': [{'character': '错', 'definition': 'adj. bad'}]}]
         assert s6d.apply_fixes(fixes, words) == (0, []) and words[0]['characters'][0]['definition'] == 'adj. bad'
 
+    def test_definition_stem_and_character_can_be_rewritten(self):
+        # 「与」：释义题的题干跟着释义改；字的释义写得和第一个义项不一样
+        fixes = {'definitions': [{'word': '与', 'old': 'conj. and; together with | prep. with; from', 'new': 'conj. and (formal) | prep. with (formal)',
+                                  'character': 'conj. and; with (formal)', 'stem': {'old': 'and; together with', 'new': 'and; with (formal)'}}]}
+        words = [{'hanzi': '与', 'definition': 'conj. and; together with | prep. with; from',
+                  'characters': [{'character': '与', 'definition': 'conj. and; together with'}],
+                  'exercises': [{'question_type': 'definition', 'stem': 'and; together with'}, {'question_type': 'fill_word', 'stem': '人 ( y ) 人'}]}]
+        assert s6d.apply_fixes(fixes, words) == (3, [])
+        assert words[0]['characters'][0]['definition'] == 'conj. and; with (formal)'
+        assert [q['stem'] for q in words[0]['exercises']] == ['and; with (formal)', '人 ( y ) 人']
+        assert s6d.apply_fixes(fixes, words) == (0, [])
+        words[0]['exercises'][0]['stem'] = 'regenerated'
+        changed, notes = s6d.apply_fixes(fixes, words)
+        assert changed == 0 and len(notes) == 1 and '题干' in notes[0]
+
     def test_quiz_shortage_counts_the_final_questions(self):
         questions = [{'correct_answer': '本来'}] * s7.QUIZ_PER_WORD + [{'correct_answer': '原来'}]
         notes = s7.quiz_shortage(('本来', '原来'), questions)

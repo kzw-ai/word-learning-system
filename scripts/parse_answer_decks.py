@@ -57,6 +57,16 @@ OPTION_FIXES = {
 }
 
 
+# 作者 2026-12-24 看过对照表后改的题干、答案，同样只在导入时替换。
+# 键是 (课件, 幻灯片序号, 课件里的题干)，值是 {字段: 新值}
+ITEM_FIXES = {
+    # 「约会」不能带宾语，例句换了（clean_materials 第 9 类），填词题跟着换
+    ('the answer of the first time of learning', 6, '他们约 ( ) 过我，我没去。'): {'stem': '他们约 ( ) 过几次。'},
+    # 学的是「变化」，课件把答案写成「好」，填「化」反而判错
+    ('the answer of the second time of learning', 9, '小明：看来只有爱，才能让人有变 ( ) 。'): {'correct_answer': '化'},
+}
+
+
 def normalize(text):
     """把 PPT 拆碎的换行合并成单空格，便于正则跨行匹配。"""
     return ' '.join((text or '').split())
@@ -228,8 +238,8 @@ def parse_slide(text, deck, slide_index):
             m = RE_FILL_ANSWER.search(sentence)
             answer = m.group(1)
             # 填回答案后句子里至少要有目标词的一个字，否则多半是解析错位、把别的
-            # 幻灯片的句子算到了这个词头上。不要求完整的词：作者有意用同字的
-            # 相关词出题，如「变化」一页考「变（好）」
+            # 幻灯片的句子算到了这个词头上。这里不要求完整的词：「变化」一页的答案
+            # 写成了「变（好）」，解析照收，再由 ITEM_FIXES 改正
             filled = sentence[:m.start()] + answer + sentence[m.end():]
             if target_word and not any(ch in filled for ch in target_word):
                 problems.append(
@@ -268,6 +278,7 @@ def parse_all():
                 fix = OPTION_FIXES.get((deck, idx, item['stem']))
                 if fix:
                     item['options'] = [fix.get(o, o) for o in item['options']]
+                item.update(ITEM_FIXES.get((deck, idx, item['stem']), {}))
             all_slides.append({'deck': deck, 'slide': idx, 'word': target, 'items': items})
     return all_slides, problems
 

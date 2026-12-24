@@ -1,6 +1,7 @@
 #!/usr/bin/env python3
 """学习素材的拼音工具与入库数据修复（scripts/clean_materials.py）"""
 
+import re
 import sqlite3
 import sys
 from pathlib import Path
@@ -192,6 +193,83 @@ class TestCleanMaterials:
         assert conn.execute('SELECT COUNT(*) FROM collocation WHERE word_id = 13').fetchone()[0] == 2, '归属批次的词不动'
         conn.close()
         assert clean_materials.clean_database(db) == 0
+
+    def test_thesis_translations_and_replaced_example(self, tmp_path):
+        """第 9 类：残缺和译错的例句译文、搭配译文、字释义；病句换掉时录音地址清空；人工改过的不动"""
+        db = str(tmp_path / 'm.db')
+        make_db(db)
+        conn = sqlite3.connect(db)
+        conn.executescript("""
+            INSERT INTO word VALUES (11, 'shēngyi', 'n. business'), (12, 'yuēhuì', 'n. date'), (13, 'yǔfǎ', 'n. grammar');
+            INSERT INTO character VALUES (21, '生', 'shēng', 'v. grow', '', 11), (22, '意', 'yì', 'n. meaning', '', 11),
+                (23, '约', 'yuē', 'v. arrange', '', 12), (24, '会', 'huì', 'n. meeting', '', 12),
+                (25, '语', 'yǔ', 'n. language', '', 13), (26, '法', 'fǎ', 'n. law', '', 13);
+            INSERT INTO collocation VALUES (31, '最好 能（一级）', 'best to', '', 11);
+            INSERT INTO example VALUES
+                (41, '生意就这样成了。', '生意/shēngyì 就/jiù 这样/zhèyàng 成/chéng 了/le 。', 'le  。', 'old.mp3', 11),
+                (42, '一点坏处也没有。', '', 'It is harmless.', 'keep.mp3', 11),
+                (43, '他们约会过我，我没去。', '他们/tāmen 约会/yuēhuì 过/guò', 'They dated me and I didn''t go.', 'old.mp3', 12);
+        """)
+        conn.commit()
+        conn.close()
+        clean_materials.clean_database(db)
+        conn = sqlite3.connect(db)
+        rows = {r[0]: r[1:] for r in conn.execute('SELECT id, sentence, translation, audio FROM example WHERE id > 40')}
+        assert rows[41] == ('生意就这样成了。', 'And just like that, the deal was done.', 'old.mp3'), '只改译文，录音还是这一句'
+        assert rows[42] == ('一点坏处也没有。', 'It is harmless.', 'keep.mp3'), '不是旧值的不动'
+        assert rows[43] == ('他们约会过几次。', 'They have been on a few dates.', ''), '旧录音念的是旧例句，不能留'
+        assert conn.execute('SELECT pinyin FROM example WHERE id = 43').fetchone()[0] == '他们/tāmen 约会/yuēhuì 过/guo 几次/jǐcì 。'
+        assert conn.execute('SELECT definition FROM character WHERE id = 26').fetchone()[0] == 'n. rule; method'
+        assert conn.execute('SELECT translation FROM collocation WHERE id = 31').fetchone()[0] == 'best to', '别的词下面的同名搭配不动'
+        conn.execute("UPDATE character SET character = '最' WHERE id = 21")
+        conn.execute("UPDATE character SET character = '好' WHERE id = 22")
+        conn.commit()
+        clean_materials.clean_database(db)
+        assert conn.execute('SELECT translation FROM collocation WHERE id = 31').fetchone()[0] == 'it would be best if … could'
+        conn.close()
+        assert clean_materials.clean_database(db) == 0
+
+    def test_thesis_examples_are_complete_after_errata(self):
+        """课件例句勘误后：译文是完整的英文句子（曾有 9 条只剩「le  。」），拼音行的字和例句一字不差"""
+        from import_learning_materials import load_all_words  # pyrefly: ignore
+        examples = [clean_materials.fixed_example(e['sentence'], e['pinyin'], e['translation'])
+                    for w in load_all_words() for e in w['examples']]
+        assert len(examples) > 50
+        broken = [(s, t) for s, _, t in examples
+                  if not re.match(r'["“‘]?[A-Z]', t) or not re.search(r'[.!?]["”’]?$', t) or len(t.split()) < 3]
+        assert broken == []
+        assert [s for s, line, _ in examples
+                if clean_materials._pinyin_line_hanzi(line) != ''.join(clean_materials._HANZI.findall(s))] == []
+
+    def test_shell_word_gets_corrected_material_at_once(self, tmp_path):
+        """空壳词从课件补素材时直接用勘误后的内容，不用等下次启动"""
+        db = str(tmp_path / 'm.db')
+        make_db(db)
+        conn = sqlite3.connect(db)
+        conn.executescript("""
+            INSERT INTO word VALUES (11, 'yuēhuì', 'n. date'), (12, 'gǎnjué', 'n. feeling');
+            INSERT INTO character VALUES (21, '约', 'yuē', 'v. arrange', '', 11), (22, '会', 'huì', 'n. meeting', '', 11),
+                                         (23, '感', 'gǎn', 'v. feel', '', 12), (24, '觉', 'jué', 'v. feel', '', 12);
+        """)
+        conn.commit()
+        conn.close()
+        clean_materials.clean_database(db)
+        conn = sqlite3.connect(db)
+        assert ('他们约会过几次。',) in conn.execute('SELECT sentence FROM example WHERE word_id = 11').fetchall()
+        translations = [t for (t,) in conn.execute('SELECT translation FROM collocation WHERE word_id = 12')]
+        assert 'a kind of feeling' in translations and 'this sense' not in translations
+        conn.close()
+        assert clean_materials.clean_database(db) == 0
+
+    def test_errata_match_the_slides(self):
+        """勘误表里的例句、搭配都在课件（或早期示范词「发生」）里，写错一个字就永远改不到"""
+        from import_learning_materials import load_all_words  # pyrefly: ignore
+        words = {w['hanzi']: w for w in load_all_words()}
+        english = {e['sentence']: e['translation'] for w in words.values() for e in w['examples']}
+        assert all(english.get(s) == old for s, (old, _) in clean_materials.EXAMPLE_TRANSLATION_FIXES.items())
+        assert set(clean_materials.EXAMPLE_REPLACEMENTS) <= set(english)
+        for word, text, old in clean_materials.COLLOCATION_TRANSLATION_FIXES:
+            assert word == '发生' or {'collocation': text, 'translation': old} in words[word]['collocations'], text
 
     def test_batch_words_are_left_to_the_pipeline(self, tmp_path):
         """归属批次的词每次启动按素材同步，勘误改了会被整组重插回去、下次启动又改：一律不动。

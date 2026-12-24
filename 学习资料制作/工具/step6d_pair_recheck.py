@@ -6,8 +6,8 @@
 复查结果在 3_审核/辨析复查.json（三级在 3_审核/三级/；含语料库统计和教材例句，不提交）：
 {"batches": {"第08批": {
     "pairs": [{"word1": "本来", "word2": "原来", "why": ["…"], "old": {"reason": "…"}, "new": {"reason": "…"}}],
-    "definitions": [{"word": "原来", "old": "…", "new": "…"}]}}}
-old、new 只列改了的字段。单字词的字就是这个词，字的释义（第 7 步取第一个义项）跟着改。写回 data/learning_materials/hsk4/<批>.json 和 3_审核/<批>/素材.json，别的内容一个字不动；
+    "definitions": [{"word": "原来", "old": "…", "new": "…", "stem": {"old": "…", "new": "…"}}]}}}
+old、new 只列改了的字段；释义题的题干也要改时加 stem。同一对复查过几次的，old 是流水线生成的原样，new 是最后一次的。单字词的字就是这个词，字的释义（第 7 步取第一个义项）跟着改；要写得和第一个义项不一样时，用 character 写明。写回 data/learning_materials/hsk4/<批>.json 和 3_审核/<批>/素材.json，别的内容一个字不动；
 第 7 步重新生成时也用这份结果。现在的内容和 old 对不上（素材重做过）就不改，提醒重新复查。
 """
 import json
@@ -36,8 +36,15 @@ def apply_fixes(fixes, words=(), pairs=()):
         result = replace_fields(found, {'definition': d['old']}, {'definition': d['new']}) if found else 'stale'
         changed += result == 'changed'
         if result != 'stale' and len(d['word']) == 1:
-            old, new = ({'definition': d[k].split(' | ')[0]} for k in ('old', 'new'))
+            old = {'definition': d['old'].split(' | ')[0]}
+            new = {'definition': d.get('character') or d['new'].split(' | ')[0]}
             changed += sum(replace_fields(c, old, new) == 'changed' for c in found.get('characters', []))
+        if result != 'stale' and 'stem' in d:
+            stem = next((r for q in found.get('exercises', []) if q['question_type'] == 'definition'
+                         and (r := replace_fields(q, {'stem': d['stem']['old']}, {'stem': d['stem']['new']})) != 'stale'), 'stale')
+            changed += stem == 'changed'
+            if stem == 'stale':
+                notes.append(f"⚠ 「{d['word']}」的释义题题干和第 6d 步复查时不一样，复查结果没用上，需要重新复查")
         if result == 'stale':
             notes.append(f"⚠ 「{d['word']}」的释义和第 6d 步复查时不一样，复查结果没用上，需要重新复查")
     for p in fixes.get('pairs', []):

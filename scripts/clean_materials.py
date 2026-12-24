@@ -4,7 +4,7 @@
 import_learning_materials.py 只插入不更新，修好它的解析器并不能改正已经入库的
 数据，所以由这个脚本按同样的规则修一遍。后端每次启动时也会调用 clean_database。
 
-修复的八类问题：
+修复的九类问题：
 1. 种子脚本 setup_confusable_data.py（已删除）早期写入的词拼音没有声调（yinwei、suoyi……），
    辨析页直接显示成这样。这些是项目自己的种子数据，没有课件可推，按对照表改正。
 2. 课件里单字的拼音和词性释义挤在一行（'hòu NOUN climate'），整行被当成了释义：
@@ -29,6 +29,10 @@ import_learning_materials.py 只插入不更新，修好它的解析器并不能
    「更好」标成名词，「堵车」标成动词却按名词解释）、scenery 拼错；
    早先的解析器把带空位的搭配拆成两行，译文留在只有词本身的那一行（「跟 X 约会」没有译文、「约会 = dating X」）。
    课件里本来就没写译文的两条补上。和第 7 条一样，只改论文词库的词，而且只在仍是旧值时改。
+9. 论文课件素材的例句译文、搭配译文、字释义和一条例句（2026-12-24，作者看过对照表同意）：9 条例句的译文
+   只剩句尾（'le  。'：课件里拼音行的末尾被当成了译文，和第 7 条缺句尾的是同一批例句），9 条译错或漏译，
+   14 条搭配的英文不通或漏译，6 个字的释义读不懂或不对；「他们约会过我，我没去。」是病句（约会不能带宾语），
+   换成「他们约会过几次。」，旧录音的地址清空，由音频清单填上新录的。同样只在仍是旧值时改。
 
 归属批次的词（hsk4_batch_owner，三级、四级流水线的素材）以上各条一律不动：它们由流水线校对，
 后端每次启动都按批次素材同步，字、搭配、例句和素材不一致就整组删掉重插。这里改了，同一次启动
@@ -110,6 +114,13 @@ CHAR_DEFINITION_FIXES = {
     ('当', '当', 'v. works as; serve as; be'): 'v. to work as; to serve as; to be | prep. when',
     ('景色', '景', 'n. view; scenary ; scene'): 'n. view; scenery; scene',
     ('景色', '色', 'n. scene; scenary'): 'n. scene; scenery',
+    # 以下属第 9 类
+    ('发生', '发', 'come or bring into existence; generate'): 'to send out; to happen; to develop',
+    ('发生', '生', 'bear; generate'): 'to be born; to grow; to arise',
+    ('所有', '所', 'aux.'): 'part. (before a verb) that which; all that',
+    ('误会', '误', 'v. miss'): 'adj. mistaken; wrong',
+    ('重要', '要', 'adj. heavy; essential'): 'adj. important; essential',
+    ('语法', '法', 'n. law'): 'n. rule; method',
 }
 # 没有译文的搭配：(词, 搭配) → 译文
 COLLOCATION_TRANSLATIONS = {
@@ -120,6 +131,84 @@ COLLOCATION_TRANSLATIONS = {
 }
 # 只剩词本身的搭配行（完整的那条在同一个词下面）：删掉
 BARE_COLLOCATIONS = {'约会', '发现', '简直'}
+# 9. 搭配的译文：(词, 搭配, 旧译文) → 新译文
+COLLOCATION_TRANSLATION_FIXES = {
+    ('发生', '容易（三级）发生', 'easy to happen'): 'likely to happen',
+    ('最好', '最好 能（一级）', 'best to'): 'it would be best if … could',
+    ('看法', '同意（三级） 看法', 'agree'): 'agree with a view',
+    ('发展', '城市（三级） 发展', 'city \u200b\u200bdevelopment'): 'city development',
+    ('下降', '水平（三级） 下降', 'level down'): 'the level drops',
+    ('孙子', '带（三级） 孙子', 'with grandchildren'): 'look after one’s grandson',
+    ('感觉', '一种（量词）（三级）感觉', 'this sense'): 'a kind of feeling',
+    ('简直', '简直 X 相信（三级）', 'simply X believe'): 'simply can’t believe (X = 不敢 or 不能)',
+    ('地方', '远（二级） 的 地方', 'far away'): 'a faraway place',
+    ('坏处', '有 坏处', 'bad'): 'do harm; have a downside',
+    ('天气', '天气 冷（一级） 了', "it's cold"): 'it’s getting cold',
+    ('关键', '关键 看（一级）', 'essential part is'): 'the key is …; it all depends on …',
+    ('办法', '想（一级） 办法', 'Think of ways to'): 'think of a way',
+    ('成为', '已经（一级） 成为', 'already become'): 'have already become',
+}
+# 例句的译文：例句 → (旧译文, 新译文)
+EXAMPLE_TRANSLATION_FIXES = {
+    '有些经过科学研究，证明是错误的。': (
+        'de  。',
+        'Some have been scientifically proven to be wrong.'),
+    '就这样过了三年，他终于去实现自己的想法了。': (
+        'le  。',
+        'After three years like this, he finally set out to make his idea a reality.'),
+    '如果你想正确使用筷子，那就好好练习吧。': (
+        'ba  。',
+        'If you want to use chopsticks properly, get plenty of practice.'),
+    '说完，他就出去了，我感觉到他在擦眼泪。': (
+        'le  ，',
+        'After saying that, he went out, and I sensed that he was wiping away tears.'),
+    '我的电话响了，看号码似乎是公司的。': (
+        'le  ，',
+        'My phone rang. From the number, it seemed to be the company.'),
+    '生意就这样成了。': (
+        'le  。',
+        'And just like that, the deal was done.'),
+    '小雨：在我看来，赚钱多少不是最重要的，兴趣才是关键。': (
+        'de  ，',
+        'Xiaoyu: In my view, how much money you make isn’t the most important thing; interest is the key.'),
+    '诸位，万页书可以使你成为一个学者了。': (
+        'le  。',
+        'Ladies and gentlemen, ten thousand pages of reading can make you a scholar.'),
+    '不愿意发生的事情终于出现了。': (
+        'le  。',
+        'What I didn’t want to happen finally happened.'),
+    '下午四点是运动的理想时间，因为这时人的体力最好。': (
+        "Four o'clock in the afternoon is the ideal time to exercise, because this is the time when people's physical strength is at their best.",
+        'Four in the afternoon is the ideal time to exercise, because that is when people’s physical strength is at its best.'),
+    '技术部研究一下，能不能降低成本，尽快把方案拿出来。': (
+        'The technical department will study whether it can reduce the cost and come up with the plan as soon as possible.',
+        'Technical department, please look into whether we can cut costs, and give us a plan as soon as possible.'),
+    '一路上经过了很多地方，每个地方都不一样。': (
+        'There are many places along the way, and every place is different.',
+        'We passed through many places along the way, and each one was different.'),
+    '我不知道还有谁会有我这种感觉。': (
+        "I don't know anyone else who feels this way about me.",
+        'I don’t know who else would feel the way I do.'),
+    '我简直不敢相信自己的耳朵。': (
+        "I couldn't believe my ears.",
+        'I simply couldn’t believe my ears.'),
+    '他完成了自己的那部分工作。': (
+        'He did his part.',
+        'He finished his part of the work.'),
+    '王静：那个时间路上堵车多严重啊，你还是坐地铁去机场吧。': (
+        'Wang Jing: At that time, the traffic jam on the road was serious. You should take the subway to the airport.',
+        'Wang Jing: Traffic is terrible at that time of day. You’d better take the subway to the airport.'),
+    '一点坏处也没有。': (
+        'Not bad at all.',
+        'It does no harm at all.'),
+    '没办法，这就是北京人。': (
+        'No way, this is Beijinger.',
+        'There’s nothing you can do about it. That’s just how people in Beijing are.'),
+}
+# 换掉的例句：旧例句 → (新例句, 拼音行, 译文)。录音地址一起清空，等音频清单按新例句填
+EXAMPLE_REPLACEMENTS = {
+    '他们约会过我，我没去。': ('他们约会过几次。', '他们/tāmen 约会/yuēhuì 过/guo 几次/jǐcì 。', 'They have been on a few dates.'),
+}
 _HANZI = re.compile('[\u4e00-\u9fff]')
 
 
@@ -137,6 +226,21 @@ def fixed_example_pinyin(sentence: str, pinyin: str | None) -> str:
     for bad, good in EXAMPLE_TOKEN_FIXES.get(sentence, []):
         line = re.sub(f'(?<!\\S){re.escape(bad)}(?!\\S)', good, line)
     return line
+
+
+def fixed_example(sentence: str, pinyin: str | None, translation: str | None) -> tuple[str, str, str]:
+    """第 7、9 类勘误后的 (例句, 拼音行, 译文)；没有要改的就原样返回"""
+    if sentence in EXAMPLE_REPLACEMENTS:
+        return EXAMPLE_REPLACEMENTS[sentence]
+    old, new = EXAMPLE_TRANSLATION_FIXES.get(sentence, ('', ''))
+    return sentence, fixed_example_pinyin(sentence, pinyin), new if old and translation == old else (translation or '')
+
+
+def fixed_collocation(word: str, text: str, translation: str | None) -> str:
+    """第 8、9 类勘误后的搭配译文；没有要改的就原样返回"""
+    if not (translation or '').strip():
+        return COLLOCATION_TRANSLATIONS.get((word, text), translation or '')
+    return COLLOCATION_TRANSLATION_FIXES.get((word, text, translation), translation)
 
 
 # setup_confusable_data.py 早期写入的无声调词拼音
@@ -235,15 +339,15 @@ def plan_fixes(conn: sqlite3.Connection) -> list[tuple[str, str, tuple]]:
                 ).fetchone()[0]
                 if has_material:
                     continue
+                # 补入时就套用第 7 到 9 类勘误：同一轮里那几类看不到这些新行，否则要到下次启动才改
                 for col in source['collocations']:
                     fixes.append((f'词 {wid}（{hanzi}）补搭配 {col["collocation"]!r}',
                                   'INSERT INTO collocation (collocation, translation, audio, word_id) VALUES (?, ?, ?, ?)',
-                                  (col['collocation'], col['translation'], '', wid)))
+                                  (col['collocation'], fixed_collocation(hanzi, col['collocation'], col['translation']), '', wid)))
                 for ex in source['examples']:
-                    # 补入时就套用第 7 类勘误：同一轮里第 7 类看不到这些新行，否则要到下次启动才改
                     fixes.append((f'词 {wid}（{hanzi}）补例句 {ex["sentence"]!r}',
                                   'INSERT INTO example (sentence, pinyin, translation, audio, word_id) VALUES (?, ?, ?, ?, ?)',
-                                  (ex['sentence'], fixed_example_pinyin(ex['sentence'], ex['pinyin']), ex['translation'], '', wid)))
+                                  (*fixed_example(ex['sentence'], ex['pinyin'], ex['translation']), '', wid)))
 
     # 6. 孤立测试词。引用检查只针对库里存在的表；任何一处有引用都不删
     references = [
@@ -267,7 +371,7 @@ def plan_fixes(conn: sqlite3.Connection) -> list[tuple[str, str, tuple]]:
                               'DELETE FROM adaptive_recommendation WHERE target_word_id = ?', (wid,)))
         fixes.append((f'删除孤立词 {wid}（{pinyin}）', 'DELETE FROM word WHERE id = ?', (wid,)))
 
-    # 7. 论文课件素材的拼音勘误，只改论文词库的词。字按 id 顺序拼成词（与页面显示一致）
+    # 7、9. 论文课件素材的拼音和例句勘误，只改论文词库的词。字按 id 顺序拼成词（与页面显示一致）
     word_chars: dict[int, list[tuple[int, str, str]]] = {}
     for cid, wid, char, pinyin in conn.execute('SELECT id, word_id, character, pinyin FROM character ORDER BY word_id, id'):
         if wid not in batch_words:
@@ -286,15 +390,24 @@ def plan_fixes(conn: sqlite3.Connection) -> list[tuple[str, str, tuple]]:
             if fixed:
                 fixes.append((f'字 {cid}（{hanzi_of[wid]}的{char}）拼音 {pinyin} -> {fixed}',
                               'UPDATE character SET pinyin = ? WHERE id = ?', (fixed, cid)))
-    for eid, wid, sentence, pinyin in conn.execute('SELECT id, word_id, sentence, pinyin FROM example').fetchall():
+    for eid, wid, sentence, pinyin, translation in conn.execute(
+            'SELECT id, word_id, sentence, pinyin, translation FROM example').fetchall():
         if wid in batch_words:
             continue
-        line = fixed_example_pinyin(sentence, pinyin)
+        new_sentence, line, english = fixed_example(sentence, pinyin, translation)
+        if new_sentence != sentence:
+            fixes.append((f'例句 {eid}「{sentence}」换成「{new_sentence}」',
+                          "UPDATE example SET sentence = ?, pinyin = ?, translation = ?, audio = '' WHERE id = ?",
+                          (new_sentence, line, english, eid)))
+            continue
+        if english != (translation or ''):
+            fixes.append((f'例句 {eid}「{sentence[:12]}…」译文 {translation!r} -> {english!r}',
+                          'UPDATE example SET translation = ? WHERE id = ?', (english, eid)))
         if line != (pinyin or ''):
             fixes.append((f'例句 {eid}「{sentence[:12]}…」拼音勘误',
                           'UPDATE example SET pinyin = ? WHERE id = ?', (line, eid)))
 
-    # 8. 论文课件素材的释义和搭配，同样只改论文词库的词
+    # 8、9. 论文课件素材的释义和搭配，同样只改论文词库的词
     for wid, definition in conn.execute('SELECT id, definition FROM word').fetchall():
         fixed = WORD_DEFINITION_FIXES.get((hanzi_of.get(wid), definition))
         if fixed:
@@ -312,9 +425,9 @@ def plan_fixes(conn: sqlite3.Connection) -> list[tuple[str, str, tuple]]:
     for wid, rows in collocations.items():
         word = hanzi_of[wid]
         for cid, text, translation in rows:
-            fixed = COLLOCATION_TRANSLATIONS.get((word, text))
-            if fixed and not (translation or '').strip():
-                fixes.append((f'搭配 {cid}（{word}）{text!r} 补译文 {fixed!r}',
+            fixed = fixed_collocation(word, text, translation)
+            if fixed != (translation or ''):
+                fixes.append((f'搭配 {cid}（{word}）{text!r} 译文 {translation!r} -> {fixed!r}',
                               'UPDATE collocation SET translation = ? WHERE id = ?', (fixed, cid)))
             elif text == word and word in BARE_COLLOCATIONS and any(word in t and t != word for _, t, _ in rows):
                 fixes.append((f'删除只有词本身的搭配 {cid}（{word}）', 'DELETE FROM collocation WHERE id = ?', (cid,)))
