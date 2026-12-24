@@ -8,7 +8,11 @@ const CLEAR = 'rgba(255, 255, 255, 0)'; // ios.surface，全透明
  * 顶栏和底栏之间能滚动的内容。滚到顶栏、底栏时渐隐，不硬切一刀：看得出那边还有内容（同网页 Screen）。
  * 渐隐的高度不超过内容自己的上下留白，滚到头时盖不到内容；上面的只在滚下去以后才有
  */
-export default function ScrollArea({ style, onScroll, children, ref, ...props }: Omit<ScrollViewProps, 'ref'> & { ref?: Ref<ComponentRef<typeof ScrollView>> }) {
+export default function ScrollArea({ style, onScroll, children, ref, fadeBottom = true, ...props }: Omit<ScrollViewProps, 'ref'> & {
+  ref?: Ref<ComponentRef<typeof ScrollView>>;
+  /** 下面接着带颜色的结果面板时不渐隐：面板有自己的边，贴着它的选项不能被盖淡 */
+  fadeBottom?: boolean;
+}) {
   const [scrolled, setScrolled] = useState(false);
   return (
     <View style={[styles.flex, style]} collapsable={false}>
@@ -25,7 +29,7 @@ export default function ScrollArea({ style, onScroll, children, ref, ...props }:
         {children}
       </ScrollView>
       {scrolled && <View style={[styles.fade, styles.top]} />}
-      <View style={[styles.fade, styles.bottom]} />
+      {fadeBottom && <View style={[styles.fade, styles.bottom]} />}
     </View>
   );
 }

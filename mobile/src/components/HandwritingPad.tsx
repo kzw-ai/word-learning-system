@@ -1,25 +1,30 @@
 // 源文件：components/learning/HandwritingPad.tsx（网页版，canvas + PointerEvent）。
 // RN 版：react-native-svg + PanResponder 手势采集，坐标仍按 240 见方记录（判分见 handwriting.ts）。
 import React, { useCallback, useEffect, useRef, useState } from 'react';
-import { PanResponder, StyleSheet, useWindowDimensions, View, type LayoutChangeEvent } from 'react-native';
+import { PanResponder, StyleSheet, View, type LayoutChangeEvent } from 'react-native';
 import Text from '@/components/Text';
 import Svg, { Circle, Line, Path } from 'react-native-svg';
 import type { Point, Stroke } from '@/lib/handwriting';
-import { ios, textStyle } from '@/theme';
+import { GUTTER, ios, radius, textStyle, useScreenClass } from '@/theme';
 
-// 中性浅灰田字格（与笔顺动画统一，红色只留给答错状态）
-const GRID = ios.grid;
-
+// 笔画坐标的范围：不管格子显示多大，都按 240 见方记录
 const SIZE = 240;
 const LINE_WIDTH = 9;
+// 田字格虚线两头各留一截，不碰到边（同笔顺动画、WordTiles）
+const EDGE = 22;
+
+const Grid = ({ width }: { width: number }) => (
+  <>
+    <Line x1={EDGE} y1={SIZE / 2} x2={SIZE - EDGE} y2={SIZE / 2} stroke={ios.grid} strokeWidth={width} strokeDasharray="7 7" />
+    <Line x1={SIZE / 2} y1={EDGE} x2={SIZE / 2} y2={SIZE - EDGE} stroke={ios.grid} strokeWidth={width} strokeDasharray="7 7" />
+  </>
+);
 
 interface HandwritingPadProps {
   /** 已写下的笔画（父组件持有，CHECK 时拿去判分） */
   strokes: Stroke[];
   onChange: (strokes: Stroke[]) => void;
   disabled?: boolean;
-  /** 答完后边框颜色：对 / 错 */
-  result?: 'correct' | 'wrong' | null;
   /** 手指在手写格上 / 离开（用于外层 ScrollView 关滚动，避免 iOS 回弹抢手势） */
   onWritingChange?: (writing: boolean) => void;
 }
@@ -27,7 +32,7 @@ interface HandwritingPadProps {
 const strokePath = (stroke: Stroke) =>
   stroke.map(([x, y], i) => `${i === 0 ? 'M' : 'L'}${x.toFixed(1)} ${y.toFixed(1)}`).join(' ');
 
-export default function HandwritingPad({ strokes, onChange, disabled = false, result = null, onWritingChange }: HandwritingPadProps) {
+export default function HandwritingPad({ strokes, onChange, disabled = false, onWritingChange }: HandwritingPadProps) {
   const [currentStroke, setCurrentStroke] = useState<Stroke | null>(null);
   const strokesRef = useRef(strokes);
   strokesRef.current = strokes;
@@ -108,57 +113,57 @@ export default function HandwritingPad({ strokes, onChange, disabled = false, re
     })
   ).current;
 
-  const { height } = useWindowDimensions();
-  // 小屏（iPhone SE）上题目、手写格、工具按钮一屏刚好放下；高屏大一号，写着不挤
-  const displaySize = height < 640 ? 200 : height >= 820 ? 280 : SIZE;
+  // 高屏上大一号；矮屏上题干和按钮占掉以后有多高就多高，写得下一个字为止；不宽过画板里面（页面、画板左右各留 20）
+  const { width, narrow, roomy } = useScreenClass();
+  const smallest = narrow ? 180 : 196;
+  const largest = Math.min(roomy ? 306 : 272, width - GUTTER * 4);
   const allStrokes = currentStroke ? [...strokes, currentStroke] : strokes;
-  const borderColor = result === 'correct' ? ios.green : result === 'wrong' ? ios.red : 'transparent';
 
   return (
-    <View
-      style={[styles.pad, { width: displaySize, height: displaySize, borderColor }]}
-      onLayout={onLayout}
-      {...panResponder.panHandlers}
-      accessibilityLabel="Handwriting area: write the missing character here"
-    >
-      <Svg width="100%" height="100%" viewBox={`0 0 ${SIZE} ${SIZE}`} pointerEvents="none">
-        <Line x1={SIZE / 2} y1={0} x2={SIZE / 2} y2={SIZE} stroke={GRID} strokeWidth={1.5} strokeDasharray="6 6" />
-        <Line x1={0} y1={SIZE / 2} x2={SIZE} y2={SIZE / 2} stroke={GRID} strokeWidth={1.5} strokeDasharray="6 6" />
-        {allStrokes.map((stroke, i) =>
-          stroke.length === 1 ? (
-            <Circle key={i} cx={stroke[0][0]} cy={stroke[0][1]} r={4.5} fill={ios.label} />
-          ) : (
-            <Path
-              key={i}
-              d={strokePath(stroke)}
-              stroke={ios.label}
-              strokeWidth={LINE_WIDTH}
-              fill="none"
-              strokeLinecap="round"
-              strokeLinejoin="round"
-            />
-          )
+    <View style={[styles.room, { height: smallest, maxHeight: largest }]}>
+      <View
+        style={styles.pad}
+        onLayout={onLayout}
+        {...panResponder.panHandlers}
+        accessibilityLabel="Handwriting area: write the missing character here"
+      >
+        <Svg width="100%" height="100%" viewBox={`0 0 ${SIZE} ${SIZE}`} pointerEvents="none">
+          <Grid width={1.8} />
+          {allStrokes.map((stroke, i) =>
+            stroke.length === 1 ? (
+              <Circle key={i} cx={stroke[0][0]} cy={stroke[0][1]} r={4.5} fill={ios.label} />
+            ) : (
+              <Path
+                key={i}
+                d={strokePath(stroke)}
+                stroke={ios.label}
+                strokeWidth={LINE_WIDTH}
+                fill="none"
+                strokeLinecap="round"
+                strokeLinejoin="round"
+              />
+            )
+          )}
+        </Svg>
+        {/* 放在格线上面、带底色：虚线不从字中间穿过 */}
+        {allStrokes.length === 0 && !disabled && (
+          <Text style={styles.placeholder} pointerEvents="none">
+            Write here
+          </Text>
         )}
-      </Svg>
-      {/* 放在格线上面、带底色：虚线不从字中间穿过 */}
-      {allStrokes.length === 0 && !disabled && (
-        <Text style={styles.placeholder} pointerEvents="none">
-          Write here
-        </Text>
-      )}
+      </View>
     </View>
   );
 }
 
-/** 答完以后把学习者写的字缩小显示（和手写格同一套坐标），和标准写法并排对照 */
+/** 答完以后把学习者写的字缩小显示（和手写格同一套坐标、同样的田字格），和标准写法并排对照 */
 export function HandwritingThumb({ strokes, size, result }: { strokes: Stroke[]; size: number; result: 'correct' | 'wrong' }) {
   const borderColor = result === 'correct' ? ios.green : ios.red;
   return (
     // 边框/背景放在外层 View 上（style 放 <Svg> 上在 iOS 会导致尺寸为 0，缩略图一片空白）
-    <View style={[styles.thumb, { width: size, height: size, borderColor }]}>
-      <Svg width={size} height={size} viewBox={`0 0 ${SIZE} ${SIZE}`}>
-        <Line x1={SIZE / 2} y1={0} x2={SIZE / 2} y2={SIZE} stroke={GRID} strokeWidth={2} strokeDasharray="8 8" />
-        <Line x1={0} y1={SIZE / 2} x2={SIZE} y2={SIZE / 2} stroke={GRID} strokeWidth={2} strokeDasharray="8 8" />
+    <View style={[styles.thumb, { width: size, height: size, borderColor }]} accessible accessibilityRole="image" accessibilityLabel="Your writing">
+      <Svg width={size - 4} height={size - 4} viewBox={`0 0 ${SIZE} ${SIZE}`}>
+        <Grid width={2} />
         {strokes.map((stroke, i) =>
           stroke.length === 1 ? (
             <Circle key={i} cx={stroke[0][0]} cy={stroke[0][1]} r={4.5} fill={ios.label} />
@@ -180,24 +185,27 @@ export function HandwritingThumb({ strokes, size, result }: { strokes: Stroke[];
 }
 
 const styles = StyleSheet.create({
+  // 从最小的高度长起，画板剩多少就长多少；里面的格子总是正方形
+  room: { flexGrow: 1, alignSelf: 'stretch', alignItems: 'center' },
   pad: {
-    borderRadius: 20,
-    borderWidth: 2,
+    height: '100%',
+    aspectRatio: 1,
+    borderRadius: radius.tile,
     backgroundColor: ios.surface,
-    alignSelf: 'center',
+    overflow: 'hidden',
     justifyContent: 'center',
     alignItems: 'center',
   },
   placeholder: {
     position: 'absolute',
-    ...textStyle.note,
+    ...textStyle.body,
     color: ios.secondary,
     backgroundColor: ios.surface,
-    paddingHorizontal: 8,
+    paddingHorizontal: 10,
     paddingVertical: 4,
   },
   thumb: {
-    borderRadius: 12,
+    borderRadius: radius.tile,
     borderWidth: 2,
     backgroundColor: ios.surface,
     overflow: 'hidden',

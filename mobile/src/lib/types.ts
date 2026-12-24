@@ -52,6 +52,8 @@ export interface ExerciseQuestionPayload {
   options: string[];
   /** 中文选项的发音地址；没有的选项用 TTS 朗读 */
   optionAudio?: Record<string, string>;
+  /** 别的选项是什么意思 {选项: 短释义}：选错了告诉学习者选的那个词的意思。旧接口没有，素材里没有的词也不带 */
+  optionMeaning?: Record<string, string>;
   /** 搭配题：这条搭配的英文意思，显示在题干下面 */
   gloss?: string | null;
   correctAnswer: string;

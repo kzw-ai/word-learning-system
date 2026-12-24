@@ -1,0 +1,111 @@
+import type { Ref, ComponentRef } from 'react';
+import { StyleSheet, View } from 'react-native';
+import AudioPlayer from '@/components/AudioPlayer';
+import NoticeLine from '@/components/NoticeLine';
+import OptionTile, { type OptionState } from '@/components/OptionTile';
+import { hasLongOptions, isHanzi, plainOption } from '@/lib/exercise/questions';
+import { spokenOption } from '@/lib/spokenOption';
+import { useScale, useScreenClass } from '@/theme';
+
+/**
+ * 答完以后底栏换成更高的结果面板，选项一格都不能挪、也不能被面板盖住。画板高度跟内容走，能让的是选项一格的高度（同网页 QuestionCard 的 --opt）：
+ * 屏幕减掉状态栏、底部横条、顶栏、说明、画板、留白和结果面板，剩下的两行平分，最高 100，用手点的一格不小于 56
+ */
+const useOptionHeight = (): number => {
+  const { short, usable } = useScreenClass();
+  return Math.round(short ? Math.min(72, Math.max(56, (usable - 541) / 2)) : Math.min(100, Math.max(60, (usable - 653) / 2)));
+};
+
+/** 给读屏器念的对错（屏幕上靠颜色和图标） */
+const VERDICT: Partial<Record<OptionState, string>> = { right: 'The correct answer', wrong: 'Your answer, not correct', tried: 'Not this one' };
+
+/**
+ * 选择题的选项（同网页 OptionGrid）：两列大方块，有英文或四个字以上的排成一列。第一次选错先不揭晓，划掉那一项（eliminated）再选一次；
+ * 揭晓（revealed）以后几个选项都留着，标出正确的和选错的
+ */
+export default function OptionGrid({ options, answer, selected, eliminated, revealed, optionAudio, onChoose, ref }: {
+  options: string[];
+  answer: string;
+  selected: string;
+  eliminated: string[];
+  revealed: boolean;
+  optionAudio?: Record<string, string>;
+  onChoose: (option: string) => void;
+  /** 几个选项外面那层：结果面板不盖住它（见 AnswerSheet 的 clearOf） */
+  ref?: Ref<ComponentRef<typeof View>>;
+}) {
+  const { short, narrow } = useScreenClass();
+  const optionHeight = useOptionHeight();
+  // 系统字号调大时，三个字的词和左边的喇叭在半宽的方块里放不下，也排成一列
+  const big = useScale() > 1.15;
+  const long = hasLongOptions(options) || (big && options.some(option => Array.from(option).length > 2));
+  const stateOf = (option: string): OptionState => {
+    if (revealed && option === answer) return 'right';
+    if (revealed && option === selected) return 'wrong';
+    if (eliminated.includes(option)) return 'tried';
+    if (revealed) return 'dimmed';
+    return option === selected ? 'picked' : 'idle';
+  };
+  const columns = long ? 1 : 2;
+  const rows = Array.from({ length: Math.ceil(options.length / columns) }, (_, r) => options.slice(r * columns, (r + 1) * columns));
+  return (
+    <View>
+      <View ref={ref} collapsable={false} style={[styles.grid, long && short && styles.gridTight]} accessibilityRole="radiogroup">
+        {rows.map((row, r) => (
+          <View key={r} style={styles.row}>
+            {row.map((option, i) => {
+              const state = stateOf(option);
+              const chosen = option === selected;
+              const verdict = state === 'right' && chosen ? 'Your answer, correct' : VERDICT[state];
+              const language = isHanzi(option) ? 'zh-CN' : undefined;
+              // 答完才给发音（正确答案和自己选的那项）：先凭字形作答，答完再把音和形连起来
+              const withAudio = language && (state === 'right' || state === 'wrong');
+              return (
+                <View key={i} style={styles.cell}>
+                  <OptionTile
+                    state={state}
+                    long={long}
+                    minHeight={long ? (short ? 48 : 54) : optionHeight}
+                    selected={chosen}
+                    disabled={revealed}
+                    onPress={() => onChoose(option)}
+                    style={styles.tile}
+                    {...spokenOption(option, verdict, language)}
+                  >
+                    {option}
+                  </OptionTile>
+                  {/* 和选项并列、叠在上面，不放进选项里：选项整个是一个读屏元素，里面的按钮点不到 */}
+                  {withAudio && (
+                    <View style={[styles.audio, long ? styles.audioLong : narrow && styles.audioNarrow]}>
+                      <AudioPlayer
+                        text={plainOption(option)}
+                        audioUrl={optionAudio?.[option]}
+                        language="zh-CN"
+                        label={state === 'right' ? 'Play the correct answer' : 'Play your answer'}
+                      />
+                    </View>
+                  )}
+                </View>
+              );
+            })}
+            {row.length < columns && <View style={styles.cell} />}
+          </View>
+        ))}
+      </View>
+      {eliminated.length > 0 && !revealed && <NoticeLine style={styles.notice}>Not quite. Try another one.</NoticeLine>}
+    </View>
+  );
+}
+
+const styles = StyleSheet.create({
+  grid: { gap: 12 },
+  gridTight: { gap: 10 },
+  row: { flexDirection: 'row', gap: 12 },
+  cell: { flex: 1, minWidth: 0 },
+  tile: { flex: 1 },
+  // 上下居中；只有喇叭自己收点按
+  audio: { position: 'absolute', left: 4, top: 0, bottom: 0, justifyContent: 'center', pointerEvents: 'box-none' },
+  audioNarrow: { left: 0 },
+  audioLong: { left: undefined, right: 48 },
+  notice: { marginTop: 16, paddingHorizontal: 4 },
+});

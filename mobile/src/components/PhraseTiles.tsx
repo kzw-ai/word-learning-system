@@ -53,15 +53,18 @@ export default function PhraseTiles({ text, target, slot, beside = [], size = 'n
   const fit = ((room ?? width - GUTTER * 4) - (longest.tiles.length - 1) * GAP) / (Math.max(longest.chars, 1) + longest.tiles.length);
   const font = Math.floor(Math.min(SIZES[size][short ? 1 : 0] * scale, fit));
   const spoken = tiles.map(tile => (tile.target && slot?.state === 'empty' ? ' blank ' : tile.target && slot && slot.state !== 'empty' ? slot.word : tile.text)).join('');
+  // 圈占的 2 从两边的留白里扣掉：有圈没圈一样宽
+  const ringed = { paddingHorizontal: font * 0.5 - 2 };
   return (
     <View style={styles.row} accessible accessibilityLabel={spoken} accessibilityLanguage="zh-CN">
       {tiles.map((tile, i) => (
         <Fragment key={i}>
           {!tile.target ? <Tile size={font}>{tile.text}</Tile>
-            : !slot ? <Tile size={font} look={TARGET}>{tile.text}</Tile>
+            : !slot ? <Tile size={font} look={[TARGET, ringed]}>{tile.text}</Tile>
               // 空位总是两个字宽：宽窄不漏出缺的是几个字
               : slot.state === 'empty' ? <View style={[styles.blank, { width: font * 2.9, height: font * 1.9, borderRadius: font * 0.5 }]} />
-                : <Tile size={font} look={slot.state === 'right' ? RIGHT : TARGET}>{slot.word}</Tile>}
+                // 填进去的词和空位至少一样宽：选一个字的词时后面的字不往回缩
+                : <Tile size={font} look={[slot.state === 'right' ? RIGHT : TARGET, ringed, { minWidth: font * 2.9 }]}>{slot.word}</Tile>}
         </Fragment>
       ))}
     </View>
