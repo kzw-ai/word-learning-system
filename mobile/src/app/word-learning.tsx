@@ -1,6 +1,7 @@
 import { useEffect } from 'react';
 import { StyleSheet, View } from 'react-native';
 import AudioPlayer from '@/components/AudioPlayer';
+import HowToWrite from '@/components/HowToWrite';
 import LearningScreen from '@/components/LearningScreen';
 import Panel from '@/components/Panel';
 import { Senses } from '@/components/Senses';
@@ -89,28 +90,30 @@ export default function WordLearning() {
       }}
     >
       {word && (
-        <View style={{ gap: short ? 16 : 24 }}>
+        <View style={{ gap: short ? 16 : 20 }}>
           <WordHero word={word} />
           <DefinitionBlock definition={word.definition} />
-          {/* 单字词拆不出字，不重复显示 */}
-          {!singleChar && <CharacterBreakdown characters={word.characters} />}
+          {/* 单字词拆不出字，又跳过了字页：在这里看怎么写 */}
+          {singleChar ? <HowToWrite key={word.id} character={word.hanzi} /> : <CharacterBreakdown characters={word.characters} />}
         </View>
       )}
     </LearningScreen>
   );
 }
 
-/** 词页的主角：深蓝画板里一个字一格田字格，下面拼音和发音 */
+/** 词页的主角：深蓝画板里一个字一格田字格，下面拼音和发音。矮屏上拼音和喇叭排成一行，省出的高度给释义（同网页） */
 function WordHero({ word }: { word: WordData }) {
   const { short } = useScreenClass();
   return (
     <Panel tone="brand" style={[styles.hero, short && styles.heroShort]}>
       {/* 没有字表的词拿不到汉字，词形是占位的英文，不拆进田字格 */}
       {isRealWordForm(word.hanzi)
-        ? <View accessibilityRole="header"><WordTiles word={word.hanzi} /></View>
+        ? <View accessibilityRole="header"><WordTiles word={word.hanzi} max={short ? 124 : undefined} room={short ? 240 : undefined} /></View>
         : <Text style={styles.noForm} accessibilityRole="header">{word.hanzi}</Text>}
-      <Text style={[styles.heroPinyin, short && styles.heroPinyinShort]}>{word.pinyin}</Text>
-      <AudioPlayer text={word.hanzi} audioUrl={word.audio || undefined} language="zh-CN" variant="onBrand" label="Play the word" autoPlay={autoPlayOn()} />
+      <View style={[styles.heroSound, short && styles.heroSoundShort]}>
+        <Text style={[styles.heroPinyin, short && styles.heroPinyinShort]}>{word.pinyin}</Text>
+        <AudioPlayer text={word.hanzi} audioUrl={word.audio || undefined} language="zh-CN" variant="onBrand" label="Play the word" autoPlay={autoPlayOn()} />
+      </View>
     </Panel>
   );
 }
@@ -157,7 +160,7 @@ function CharacterBreakdown({ characters }: { characters: WordCharacter[] }) {
             const audio = <AudioPlayer text={item.character} audioUrl={item.audio || undefined} language="zh-CN" label={`Play character ${r * (pairs ? 2 : 1) + i + 1}`} />;
             const character = <Text style={styles.character} maxFontSizeMultiplier={MAX_SCALE.hero} accessibilityLanguage="zh-CN">{item.character}</Text>;
             const pinyin = <Text style={styles.characterPinyin}>{toneMarks(item.pinyin)}</Text>;
-            const meaning = <Senses definition={item.definition} style={styles.characterMeaning} />;
+            const meaning = <Senses definition={item.definition} narrow style={styles.characterMeaning} />;
             return pairs ? (
               <View key={i} style={styles.block}>
                 <View style={styles.blockHead}>
@@ -187,6 +190,9 @@ const styles = {
     hero: { paddingHorizontal: 20, paddingVertical: 28, gap: 22, alignItems: 'center' },
     heroShort: { paddingTop: 20, paddingBottom: 16, gap: 14 },
     noForm: { ...textStyle.display, color: ios.surface, textAlign: 'center' },
+    heroSound: { alignItems: 'center', gap: 22 },
+    // 拼音太长、一行放不下时喇叭换到下一行
+    heroSoundShort: { flexDirection: 'row', flexWrap: 'wrap', justifyContent: 'center', columnGap: 16, rowGap: 12 },
     heroPinyin: { fontSize: 32, lineHeight: 40, fontWeight: '600', color: ios.surface, textAlign: 'center' },
     heroPinyinShort: { fontSize: 27, lineHeight: 34 },
     empty: { ...textStyle.body, color: ios.secondary },

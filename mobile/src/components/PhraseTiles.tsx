@@ -1,5 +1,5 @@
 import { Fragment, type ReactNode } from 'react';
-import { StyleSheet, View, type StyleProp, type TextStyle, type ViewStyle } from 'react-native';
+import { Platform, StyleSheet, View, type StyleProp, type TextStyle, type ViewStyle } from 'react-native';
 import { cleanCollocation } from './CollocationText';
 import Text from './Text';
 import { GUTTER, ios, MAX_SCALE, useScale, useScreenClass, zhFont } from '@/theme';
@@ -10,9 +10,12 @@ export const TARGET = { backgroundColor: ios.tintBg, borderColor: ios.tint, bord
 export const RIGHT = { backgroundColor: ios.greenBg, borderColor: ios.green, borderWidth: 2 } as const;
 export const WRONG = { backgroundColor: ios.redBg, borderColor: ios.red, borderWidth: 2 } as const;
 
-// large：搭配页一两条时，词块是主角；normal：练习题；small：一页有三四条搭配的列表。后一个数是矮屏上的
-const SIZES = { large: [52, 40], normal: [40, 34], small: [32, 26] } as const;
+// large：搭配页一两条时，词块是主角；normal：练习题；small：一页有三四条搭配的列表。依次是平常、矮屏、高屏上的
+const SIZES = { large: [52, 40, 62], normal: [40, 34, 40], small: [32, 26, 32] } as const;
 const GAP = 6;
+// 安卓的黑体字形在一行里偏下一点，大字看得出来：往上收回来才在块的正中
+const LIFT = Platform.OS === 'android' ? -0.055 : 0;
+const centered = (size: number) => ({ fontSize: size, lineHeight: Math.round(size * 1.3), transform: [{ translateY: size * LIFT }] });
 
 const split = (text: string, target: string) => {
   const clean = cleanCollocation(text);
@@ -25,7 +28,7 @@ const split = (text: string, target: string) => {
 /** 一块：高 1.9 个字，两边各留半个字宽 */
 const Tile = ({ size, look, children }: { size: number; look?: StyleProp<ViewStyle>; children?: ReactNode }) => (
   <View style={[styles.tile, { height: size * 1.9, paddingHorizontal: size * 0.5, borderRadius: size * 0.5 }, look]}>
-    <Text style={[styles.text, { fontSize: size, lineHeight: Math.round(size * 1.3) }]} allowFontScaling={false} numberOfLines={1}>{children}</Text>
+    <Text style={[styles.text, centered(size)]} allowFontScaling={false} numberOfLines={1}>{children}</Text>
   </View>
 );
 
@@ -45,13 +48,13 @@ export default function PhraseTiles({ text, target, slot, beside = [], size = 'n
   size?: keyof typeof SIZES;
   room?: number;
 }) {
-  const { width, short } = useScreenClass();
+  const { width, short, roomy } = useScreenClass();
   const scale = useScale(MAX_SCALE.hero);
   const { tiles } = split(text, target);
   const longest = [text, ...beside].map(item => split(item, target)).reduce((a, b) => (b.chars + b.tiles.length > a.chars + a.tiles.length ? b : a));
   // 长的按宽度缩小，不折行、不出界：每块两边合起来占一个字宽
   const fit = ((room ?? width - GUTTER * 4) - (longest.tiles.length - 1) * GAP) / (Math.max(longest.chars, 1) + longest.tiles.length);
-  const font = Math.floor(Math.min(SIZES[size][short ? 1 : 0] * scale, fit));
+  const font = Math.floor(Math.min(SIZES[size][short ? 1 : roomy ? 2 : 0] * scale, fit));
   const spoken = tiles.map(tile => (tile.target && slot?.state === 'empty' ? ' blank ' : tile.target && slot && slot.state !== 'empty' ? slot.word : tile.text)).join('');
   // 圈占的 2 从两边的留白里扣掉：有圈没圈一样宽
   const ringed = { paddingHorizontal: font * 0.5 - 2 };
@@ -76,7 +79,7 @@ export const WordChip = ({ children, size = 32, look = TARGET, style }: { childr
   const scale = useScale(MAX_SCALE.hero);
   return (
     <View style={[styles.chip, look]} accessible accessibilityLabel={children} accessibilityLanguage="zh-CN">
-      <Text style={[styles.text, { fontSize: size * scale, lineHeight: Math.round(size * scale * 1.3) }, style]} allowFontScaling={false} numberOfLines={1}>{children}</Text>
+      <Text style={[styles.text, centered(size * scale), style]} allowFontScaling={false} numberOfLines={1}>{children}</Text>
     </View>
   );
 };

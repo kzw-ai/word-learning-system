@@ -1,5 +1,5 @@
-import type { ReactNode } from 'react';
-import { StyleSheet, View, type ViewProps } from 'react-native';
+import type { ComponentRef, ReactNode, Ref } from 'react';
+import { StyleSheet, View, type StyleProp, type ViewProps, type ViewStyle } from 'react-native';
 import Text from './Text';
 import { ios, radius, textStyle } from '@/theme';
 
@@ -11,12 +11,12 @@ export default function Panel({ tone = 'plain', style, ...props }: ViewProps & {
   return <View {...props} style={[styles.panel, tone === 'brand' && styles.brand, style]} />;
 }
 
-/** 分组：小标题下面跟内容。action 放标题右边（蓝字按钮） */
-export function Section({ title, action, children }: { title: string; action?: ReactNode; children: ReactNode }) {
+/** 分组：小标题下面跟内容。action 放标题右边（蓝字按钮）；ref 是小标题，展开以后把读屏焦点移过去用 */
+export function Section({ ref, title, action, style, children }: { ref?: Ref<ComponentRef<typeof Text>>; title: string; action?: ReactNode; style?: StyleProp<ViewStyle>; children: ReactNode }) {
   return (
-    <View style={styles.section}>
+    <View style={[styles.section, style]}>
       <View style={styles.head}>
-        <Text style={styles.title} accessibilityRole="header">{title}</Text>
+        <Text ref={ref} style={styles.title} accessibilityRole="header">{title}</Text>
         {action}
       </View>
       {children}

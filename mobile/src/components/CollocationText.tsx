@@ -15,7 +15,7 @@ export function cleanCollocation(text: string) {
   return text.replace(NOTE, '').replace(CJK_SPACE, '$1').trim();
 }
 
-/** 目标词用淡灰底标出，像教材里划重点。不用颜色：蓝色留给能点的东西，绿和红只表示对错 */
+/** 正在学的词：浅蓝底（同 PhraseTiles 的 TARGET，行内的字画不了圈） */
 const Target = ({ children }: { children: string }) => <Text style={styles.target}>{glue(children)}</Text>;
 
 /** 一段中文，里面的目标词标出来；没有目标词就只显示原文。segmentedPinyin：例句的拼音素材，折行时不拆开词（见 zhText） */
@@ -43,12 +43,6 @@ export function TextWithTarget({ text, target, segmentedPinyin, style, maxScale 
   );
 }
 
-/** 渲染一条搭配。少数搭配的原文里不含目标词，补在末尾 */
-export default function CollocationText({ text, target, style, maxScale }: { text: string; target: string; style?: StyleProp<TextStyle>; maxScale?: number }) {
-  const clean = cleanCollocation(text);
-  return <TextWithTarget text={target && !clean.includes(target) ? clean + target : clean} target={target} style={style} maxScale={maxScale} />;
-}
-
 const styles = StyleSheet.create({
-  target: { color: ios.label, backgroundColor: ios.fill },
+  target: { color: ios.label, backgroundColor: ios.tintBg },
 });

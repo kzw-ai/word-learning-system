@@ -13,6 +13,7 @@ export const ios = {
   bg: '#eff2fa', // 画板
   fill: '#e2e7f3', // 没到的进度、禁用的按钮、按下去的底色
   separator: '#dfe4f0',
+  line: '#d9e0f0', // 画板里的细线
   edge: '#cfd6e8', // 选项、输入框这类白底控件的描边和厚底边
   grid: '#d3daef', // 田字格的虚线
   label: '#0e1433',
@@ -22,8 +23,7 @@ export const ios = {
   tint: '#2347e5',
   tintPressed: '#1a37bd',
   tintSoft: '#a9b9fb', // 做过的步骤
-  tintBg: '#e6ecff',
-  tintBgPressed: '#d8e1ff',
+  tintBg: '#d8e1ff', // 放在浅灰画板上也看得出来
   green: '#0d7a4e',
   greenBar: '#17a36b',
   greenBg: '#dcf6e8',
@@ -143,8 +143,10 @@ export const MAX_SCALE = { nav: 1.35, badge: 1.6, icon: 1.6, button: 1.8, hero: 
 /** 当前字号倍率，不超过 max（不传就是系统的倍率） */
 export const useScale = (max = Infinity) => Math.min(useWindowDimensions().fontScale, max);
 
-/** 折行：英文说明、短句的最后一行不只剩一个词 */
+/** 折行：标题、短句每行差不多长，最后一行不只剩一个词（网页的 text-balance） */
 export const tidyText = { lineBreakStrategyIOS: 'push-out', textBreakStrategy: 'balanced' } as const;
+/** 折行：成段的说明照常排满每一行，只是最后一行不只剩一个词（网页的 text-tidy） */
+export const proseText = { lineBreakStrategyIOS: 'push-out', textBreakStrategy: 'highQuality' } as const;
 
 /** 不超过这么多条搭配、例句时每条一块画板、词块放大；更多条的排成一块画板里的列表（同网页 WordBlocks） */
 export const FEW = 2;

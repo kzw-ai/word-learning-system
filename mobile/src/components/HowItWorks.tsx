@@ -1,12 +1,14 @@
-import { Modal, Platform, StyleSheet, View } from 'react-native';
-import Text from '@/components/Text';
-import { SafeAreaView } from 'react-native-safe-area-context';
+import { useEffect, useRef, useState, type ComponentRef } from 'react';
+import { Modal, Pressable, ScrollView, StyleSheet, View } from 'react-native';
+import { SafeAreaProvider, initialWindowMetrics, useSafeAreaInsets } from 'react-native-safe-area-context';
+import Animated, { SlideInDown } from 'react-native-reanimated';
 import { ReviewArt, SelfCheckArt, StepsArt } from './HowItWorksArt';
+import NavBar, { NavButton, NavIconButton } from './NavBar';
 import PrimaryButton from './PrimaryButton';
-import ScrollArea from './ScrollArea';
-import { ios, spacing, textStyle, tidyText } from '@/theme';
+import Text from './Text';
+import { GUTTER, ios, textStyle, tidyText, useScreenClass } from '@/theme';
 
-/** 怎么学，三步对应论文的学习流程（文字同网页的 Onboarding）。网页一页说一步，手机上一张说完，往下滚就是 */
+/** 怎么学，三步对应论文的学习流程（文字同网页的 Onboarding） */
 const STEPS: { Art: () => React.JSX.Element; title: string; body: string }[] = [
   {
     Art: SelfCheckArt,
@@ -16,47 +18,93 @@ const STEPS: { Art: () => React.JSX.Element; title: string; body: string }[] = [
   {
     Art: StepsArt,
     title: 'Learn it step by step',
-    body: 'Characters, word, phrases, sentences, then practice. You see the parts first, then use the whole word.',
+    body: 'Characters\u00a0→ word\u00a0→ phrases\u00a0→ example\u00a0sentences\u00a0→ practice. You see the parts first, then use the whole word.',
   },
   {
     Art: ReviewArt,
     title: 'Come back to review',
-    body: 'Each word comes back a few times over the next two weeks, then less often. Today’s review shows what\u00a0is\u00a0due.',
+    body: 'Each word comes back a few times over the next two weeks, then less often. The Review tab shows what’s\u00a0due.',
   },
 ];
 
-/** 首页底部「How it works」打开的说明：iOS 是能往下拉着关的卡片，安卓是整页 */
+/** 「How it works」打开的说明（同网页 Onboarding）：从底部升起的面板，一页说一步。点外面、安卓返回键、Skip 都是关掉 */
 export default function HowItWorks({ open, onClose }: { open: boolean; onClose: () => void }) {
   return (
-    <Modal visible={open} animationType="slide" presentationStyle="pageSheet" onRequestClose={onClose}>
-      <SafeAreaView style={styles.root} edges={Platform.OS === 'ios' ? ['bottom'] : ['top', 'bottom']}>
-        <ScrollArea contentContainerStyle={styles.content}>
-          <Text style={styles.title} accessibilityRole="header">How it works</Text>
-          {STEPS.map(({ Art, title, body }) => (
-            <View key={title} style={styles.step} accessible accessibilityLabel={`${title}. ${body}`}>
-              <Art />
-              <View style={styles.text}>
-                <Text style={styles.rowTitle}>{title}</Text>
-                <Text style={styles.body} {...tidyText}>{body}</Text>
-              </View>
-            </View>
-          ))}
-        </ScrollArea>
-        <View style={styles.footer}>
-          <PrimaryButton title="Got it" onPress={onClose} />
-        </View>
-      </SafeAreaView>
+    <Modal visible={open} transparent animationType="fade" statusBarTranslucent navigationBarTranslucent onRequestClose={onClose}>
+      {/* Modal 是另一个窗口，安卓上量不到外面的边距 */}
+      <SafeAreaProvider initialMetrics={initialWindowMetrics}>
+        <Sheet onClose={onClose} />
+      </SafeAreaProvider>
     </Modal>
   );
 }
 
+function Sheet({ onClose }: { onClose: () => void }) {
+  const { width, height, short } = useScreenClass();
+  const insets = useSafeAreaInsets();
+  const pages = useRef<ComponentRef<typeof ScrollView>>(null);
+  const [index, setIndex] = useState(0);
+  const last = index === STEPS.length - 1;
+  const page = width - GUTTER * 2;
+  // 转到哪一页由 index 定，左右滑也只是改它：连点两下 Next 不会停在两页中间
+  useEffect(() => {
+    pages.current?.scrollTo({ x: index * width, animated: true });
+  }, [index, width]);
+  return (
+    <View style={styles.root} accessibilityViewIsModal>
+      <Pressable style={styles.outside} onPress={onClose} accessible={false} importantForAccessibility="no" />
+      <Animated.View entering={SlideInDown.duration(260)} style={[styles.sheet, { maxHeight: height - insets.top - 12, paddingBottom: insets.bottom + 8 }]}>
+        <NavBar
+          // 第一页没有上一页；右边的 Skip 不动
+          left={index > 0 ? <NavIconButton kind="back" label="Back" onPress={() => setIndex(index - 1)} /> : null}
+          right={<NavButton label="Skip" onPress={onClose} />}
+        />
+        {/* 系统字号调大时文字多，可以往下滚 */}
+        <ScrollView style={styles.body} bounces={false}>
+          {/* 三页排成一行，高度按最长的一页：翻页时面板不忽高忽低，按钮不动 */}
+          <ScrollView
+            ref={pages}
+            horizontal
+            pagingEnabled
+            showsHorizontalScrollIndicator={false}
+            onMomentumScrollEnd={event => setIndex(Math.round(event.nativeEvent.contentOffset.x / width))}
+          >
+            {STEPS.map(({ Art, title, body }, i) => (
+              <View
+                key={title}
+                style={styles.page}
+                accessibilityElementsHidden={i !== index}
+                importantForAccessibility={i === index ? 'auto' : 'no-hide-descendants'}
+              >
+                <View style={{ width: page }} accessibilityElementsHidden importantForAccessibility="no-hide-descendants"><Art /></View>
+                <Text style={[styles.title, { width: page }]} accessibilityRole="header" {...tidyText}>{title}</Text>
+                <Text style={[styles.text, { width: page }]} {...tidyText}>{body}</Text>
+              </View>
+            ))}
+          </ScrollView>
+        </ScrollView>
+        <View style={[styles.dots, short && styles.dotsShort]} accessible accessibilityLabel={`${index + 1} of ${STEPS.length}`}>
+          {STEPS.map(({ title }, i) => <View key={title} style={[styles.dot, i === index && styles.dotOn]} />)}
+        </View>
+        <View style={styles.action}>
+          <PrimaryButton title={last ? 'Get started' : 'Next'} onPress={() => (last ? onClose() : setIndex(index + 1))} />
+        </View>
+      </Animated.View>
+    </View>
+  );
+}
+
 const styles = StyleSheet.create({
-  root: { flex: 1, backgroundColor: ios.surface },
-  content: { paddingHorizontal: spacing['2xl'], paddingTop: 40, paddingBottom: spacing['2xl'], gap: 32 },
-  title: { ...textStyle.title, color: ios.label, marginBottom: -spacing.sm },
-  step: { gap: spacing.md },
-  text: { gap: 2, paddingHorizontal: spacing.xs },
-  rowTitle: { ...textStyle.lead, fontWeight: '600', color: ios.label },
-  body: { ...textStyle.body, color: ios.secondary },
-  footer: { paddingHorizontal: spacing.xl, paddingVertical: spacing.sm },
+  root: { flex: 1, justifyContent: 'flex-end', backgroundColor: ios.scrim },
+  outside: { ...StyleSheet.absoluteFill },
+  sheet: { backgroundColor: ios.surface, borderTopLeftRadius: 28, borderTopRightRadius: 28, paddingTop: 8 },
+  body: { flexGrow: 0, flexShrink: 1, marginTop: 4 },
+  page: { paddingHorizontal: GUTTER },
+  title: textStyle.headline,
+  text: { ...textStyle.body, color: ios.secondary, marginTop: 6 },
+  dots: { flexDirection: 'row', justifyContent: 'center', gap: 8, marginVertical: 20 },
+  dotsShort: { marginVertical: 16 },
+  dot: { width: 8, height: 8, borderRadius: 4, backgroundColor: ios.separator },
+  dotOn: { width: 24, backgroundColor: ios.label },
+  action: { paddingHorizontal: GUTTER },
 });

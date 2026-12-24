@@ -1,18 +1,21 @@
 import { router, useFocusEffect, useLocalSearchParams } from 'expo-router';
-import { useCallback, useEffect, useRef, useState } from 'react';
-import { ActivityIndicator, Pressable, StyleSheet, View, useWindowDimensions } from 'react-native';
-import Text from '@/components/Text';
+import { useCallback, useEffect, useRef, useState, type ReactNode } from 'react';
+import { ActivityIndicator, StyleSheet, View } from 'react-native';
+import Calendar from '@/components/Calendar';
 import Icon from '@/components/Icon';
 import { LoadError, Loading } from '@/components/LoadState';
-import MessageCard from '@/components/MessageCard';
 import NavBar, { NavButton, NavIconButton } from '@/components/NavBar';
+import OptionTile from '@/components/OptionTile';
+import PageTitle from '@/components/PageTitle';
+import Panel from '@/components/Panel';
 import PrimaryButton from '@/components/PrimaryButton';
 import Screen from '@/components/Screen';
-import ScrollArea from '@/components/ScrollArea';
 import SecondaryButton from '@/components/SecondaryButton';
+import Text from '@/components/Text';
+import WordTiles from '@/components/WordTiles';
 import { authenticatedFetch, sendRecommendationFeedback } from '@/lib/authClient';
 import { resumePosition, STUDY_STEPS, type UnfinishedWord } from '@/lib/resume';
-import { formatReviewTime } from '@/lib/reviewTime';
+import { formatReviewTime, reviewMillis } from '@/lib/reviewTime';
 import { fetchWord } from '@/lib/apiClient';
 import { getLocal, setLocal } from '@/lib/storage';
 import { isRealWordForm } from '@/lib/wordForm';
@@ -20,13 +23,16 @@ import { useLearningContext } from '@/context/LearningContext';
 import { reviewedToday, todayReviewKey, useLearningSession } from '@/context/LearningSessionContext';
 import { moduleRouteMap } from '@/hooks/useLearningNavigation';
 import { useComprehensiveTracking } from '@/hooks/useTimeTracking';
-import { hanzi, ios, MAX_SCALE, spacing, textStyle, tidyText, useScale, warm } from '@/theme';
-import { hapticSelection } from '@/lib/haptics';
+import { ios, MAX_SCALE, radius, textStyle, tidyText, useScale, useScreenClass, warm, zhFont } from '@/theme';
 import { addBackListener } from '@/lib/expiredPrompt';
 
 const DEFAULT_WORD_ID = 1;
 // 有到期复习时选了「学新词」：当天不再问（记日期，和今日复习用同一个日期口径）
 const REVIEW_FIRST_SKIPPED_KEY = 'review-first-skipped';
+// 画板里一次最多摆几个到期的词，再多的只说还有几个
+const DUE_SHOWN = 6;
+// 学到一半的词停在哪一步（同网页，和各页的标题对得上）
+const STEP_NAMES: Record<string, string> = { character: 'Characters', word: 'Word', collocation: 'Phrases', sentence: 'Sentences', exercise: 'Practice' };
 // 单字词等读音最多这么久：取词慢的时候不能一直转圈、点不了
 const READING_WAIT_MS = 2_500;
 
@@ -56,10 +62,13 @@ export default function WordLearningEntrance() {
   const pickedForRef = useRef<number | null>(null);
   const [submitting, setSubmitting] = useState(false);
   const [caughtUp, setCaughtUp] = useState<{ nextReviewAt: string | null } | null>(null);
-  // 今天到期的词；null = 还没取到。存词号、显示时再去掉今天复习过的（同首页）
-  const [dueIds, setDueIds] = useState<number[] | null>(null);
+  // 今天到期的词；null = 还没取到。全部存着、显示时再去掉今天复习过的（同首页）
+  const [allDue, setAllDue] = useState<{ word_id: number; word: string }[] | null>(null);
   const reviewedIds = reviewedToday(session);
-  const dueCount = dueIds === null ? null : dueIds.filter(id => !reviewedIds.includes(id)).length;
+  const due = allDue === null ? null : allDue.filter(({ word_id: id }) => !reviewedIds.includes(id));
+  const dueCount = due === null ? null : due.length;
+  // 往后要复习的日子（UTC 时间，同一个接口给的），都学完了的时候画在日历上
+  const [upcoming, setUpcoming] = useState<string[]>([]);
   // 到期数没取到：新词都学完时不能说「全部完成」，请人自己去今日复习看
   const [dueFailed, setDueFailed] = useState(false);
   // 有到期复习时，先让学习者选「先复习」还是「学新词」；选过学新词的当天不再问。null = 还没从本机读出来
@@ -73,9 +82,10 @@ export default function WordLearningEntrance() {
       cancelled = true;
     };
   }, []);
-  // 小屏（iPhone SE）收紧词卡和选项行高：五个选项和 Continue 一屏放下
-  const compact = useWindowDimensions().height < 700;
-  const badge = 28 * useScale(MAX_SCALE.badge);
+  const { short, usable } = useScreenClass();
+  const scale = useScale();
+  // 问题页的画板有多高，田字格按它定
+  const [panelHeight, setPanelHeight] = useState(176);
   const mountedRef = useRef(true);
   const leavingRef = useRef(false);
   const submitSeqRef = useRef(0);
@@ -120,7 +130,8 @@ export default function WordLearningEntrance() {
   );
 
   useEffect(() => {
-    setDueIds(null);
+    setAllDue(null);
+    setUpcoming([]);
     setDueFailed(false);
     if (!userId) return;
     let cancelled = false;
@@ -128,8 +139,12 @@ export default function WordLearningEntrance() {
       .then(resp => resp.json())
       .then(result => {
         if (cancelled) return;
-        if (result?.success && Array.isArray(result.data)) setDueIds((result.data as { word_id: number }[]).map(r => r.word_id));
-        else setDueFailed(true);
+        if (result?.success && Array.isArray(result.data)) {
+          setAllDue(result.data);
+          setUpcoming(result.calendar?.upcoming ?? []);
+        } else {
+          setDueFailed(true);
+        }
       })
       .catch(() => {
         // 取不到就不问先复习还是学新词，直接自评
@@ -327,7 +342,7 @@ export default function WordLearningEntrance() {
   // 从今日复习进来（复习模式）本来就在复习，不再问。这个词已经选了档位（到期列表晚到）也不再问：
   // 选好了正要点 Continue，界面突然换成「先复习还是学新词」，接着按的就成了去复习
   // 到期的只有学到一半的这个词自己：接着学就是在练它，不另外问「先复习」（同首页）
-  const onlyResumeDue = resuming && dueIds !== null && dueIds.every(id => id === resume.wordId || reviewedIds.includes(id));
+  const onlyResumeDue = resuming && due !== null && due.every(({ word_id: id }) => id === resume.wordId);
   const askReviewFirst = reviewChoiceMade === false && !session.reviewMode && (dueCount ?? 0) > 0 && !submitting && !onlyResumeDue
     && !(selected !== '' && pickedForRef.current === askedWordId);
   // 到期数还没回来：先不给「Continue」，不然马上又换成「先复习还是接着学」，手快的点到的就是另一个按钮（同网页）
@@ -359,6 +374,7 @@ export default function WordLearningEntrance() {
     if (resuming) continueUnfinished();
   };
   const dueWords = `${dueCount} ${dueCount === 1 ? 'word' : 'words'}`;
+  const dueForms = (due ?? []).map(({ word }) => word);
   const canChoose = wordReadyForCurrentUser && wordShown !== null && !submitting;
   // 选了以后从哪一步开始。没选时先说清为什么要问：不说的话，像是在考他。
   // 每一句在最窄的手机上都只占一行：选了以后变成两行的话，下面的选项会跳一下
@@ -369,195 +385,226 @@ export default function WordLearningEntrance() {
     D: 'You’ll skip to example sentences.',
     E: 'You’ll go straight to practice.',
   }[selected] ?? 'This decides where you start.';
-  // 服务器排在现在、这里又没有到期的：是今天复习过的词，今天不再出现，下一次是明天。今晚才到期的别的词照写今天几点
-  const nextReview = caughtUp?.nextReviewAt ? formatReviewTime(caughtUp.nextReviewAt).replace(/^now$/, 'tomorrow') : null;
 
-  return (
-    <Screen bare>
-      <NavBar
-        // 左上角和后面各步一样回首页（以前是看板：新访客从首页来，点了却到一个全是 0 的页面）
-        left={<NavIconButton kind="close" label="Back to home" onPress={() => leaveTo('/')} />}
-        // 有到期的才放复习入口；正问着「先复习还是学新词」时不重复
-        right={(dueCount ?? 0) > 0 && !askReviewFirst && !caughtUp ? (
-          <NavButton label={`${dueCount} due`} onPress={() => leaveTo('/today-review')} accessibilityLabel={`Today’s review, ${dueCount} due`} />
-        ) : null}
-      />
+  const nav = (
+    <NavBar
+      // 左上角和后面各步一样回首页（以前是看板：新访客从首页来，点了却到一个全是 0 的页面）
+      left={<NavIconButton kind="close" label="Back to home" onPress={() => leaveTo('/')} />}
+      // 有到期的才放复习入口；正问着「先复习还是学新词」时不重复
+      right={(dueCount ?? 0) > 0 && !askReviewFirst && !caughtUp ? (
+        <NavButton label={`${dueCount} due`} onPress={() => leaveTo('/today-review')} accessibilityLabel={`Today’s review, ${dueCount} due`} />
+      ) : null}
+    />
+  );
 
-      {caughtUp ? (
-        <>
-          <ScrollArea contentContainerStyle={styles.content}>
-            {dueCount === null && !dueFailed ? (
-              // 到期数还没回来：先不说「全部完成」
-              <Loading>Checking what’s due…</Loading>
-            ) : dueFailed || (dueCount ?? 0) > 0 ? (
-              // 新词都学完了，但还有到期复习（或者没查到）：不能说「全部完成」，也不给一个已经过去的日期
-              <MessageCard title="No new words left">
-                {dueFailed
-                  ? 'You’ve learned all the new words at this level. Check today’s review for words that are due.'
-                  : `${dueWords} ${dueCount === 1 ? 'is' : 'are'} due for review today.`}
-              </MessageCard>
-            ) : (
-              // 学完是成就：暖橙色图标
-              <MessageCard icon={<Icon name="done" size={44} color={warm.icon} />} title="You’re all caught up">
-                {nextReview ? `Your next review is ${nextReview}.` : 'There are no new words to learn right now.'}
-              </MessageCard>
-            )}
-          </ScrollArea>
-          <View style={styles.footer}>
-            {dueCount === null && !dueFailed ? null : dueFailed || (dueCount ?? 0) > 0 ? (
-              <PrimaryButton title={dueFailed ? 'Go to today’s review' : `Review ${dueWords}`} onPress={dueFailed ? () => leaveTo('/today-review') : startReviews} />
-            ) : (
-              <PrimaryButton title="See my progress" onPress={() => leaveTo('/learning-dashboard')} />
+  if (caughtUp) {
+    const count = dueCount ?? 0;
+    // 到期数还没回来：先不说「全部完成」
+    const checking = dueCount === null && !dueFailed;
+    // 服务器排在现在、这里又没有到期的：是今天复习过的词，今天不再出现，下一次是明天。今晚才到期的别的词照写今天几点
+    const nextReview = caughtUp.nextReviewAt ? formatReviewTime(caughtUp.nextReviewAt).replace(/^now$/, 'tomorrow') : null;
+    const today = new Date();
+    const tomorrow = new Date(today.getFullYear(), today.getMonth(), today.getDate() + 1);
+    // 日历上圈出要复习的日子，最早从明天算起（理由同上）
+    const reviewDays = [caughtUp.nextReviewAt, ...upcoming].map(reviewMillis)
+      .filter((at): at is number => at !== null).map(at => new Date(Math.max(at, tomorrow.getTime())));
+    // 只有一两句话、没有词和日历可放的：居中
+    const plain = !checking && count === 0 && (dueFailed || !caughtUp.nextReviewAt);
+    return (
+      <Screen
+        nav={nav}
+        center={plain}
+        style={checking && styles.fill}
+        footer={checking ? undefined : count > 0 || dueFailed ? (
+          <PrimaryButton title={count > 0 ? `Review ${dueWords}` : 'Go to today’s review'} onPress={count > 0 ? startReviews : () => leaveTo('/today-review')} />
+        ) : (
+          // 不能停在这里没路走：去看板看进度
+          <PrimaryButton title="See my progress" onPress={() => leaveTo('/learning-dashboard')} />
+        )}
+      >
+        {checking ? (
+          <Loading>Checking what’s due…</Loading>
+        ) : count > 0 || dueFailed ? (
+          // 新词都学完了，但还有到期复习（或者没查到）：不能说「全部完成」，也不给一个已经过去的日期
+          <View>
+            <PageTitle
+              sub={count > 0
+                ? `${dueWords} ${count === 1 ? 'is' : 'are'} due for review today.`
+                : 'You’ve learned all the new words at this level. Check today’s review for words that are due.'}
+            >
+              No new words left
+            </PageTitle>
+            {count > 0 && <DueWords words={dueForms} />}
+          </View>
+        ) : (
+          <View style={plain && styles.center}>
+            {/* 学完是成就：暖橙色图标 */}
+            <Icon name="done" size={48} color={warm.icon} />
+            <PageTitle style={styles.doneTitle} sub={nextReview ? `Your next review is ${nextReview}.` : 'There are no new words to learn right now.'}>You’re all caught up</PageTitle>
+            {!plain && (
+              <Panel style={[styles.calendar, short && styles.calendarShort]}>
+                <Calendar weeks={3} today={today} next={reviewDays} label={`Next review ${nextReview}`} />
+              </Panel>
             )}
           </View>
-        </>
-      ) : askReviewFirst ? (
-        // 开始新词前，有到期复习：让学习者选。建议先复习（快忘的时候复习效果最好），但不强制
-        <>
-          <ScrollArea contentContainerStyle={styles.content}>
-            <MessageCard title={`${dueWords} ${dueCount === 1 ? 'is' : 'are'} due for review`}>
-              {`Now is the best time to review ${dueCount === 1 ? 'it' : 'them'}, just before you’d forget.`}
-            </MessageCard>
-          </ScrollArea>
-          <View style={[styles.footer, styles.footerStack]}>
+        )}
+      </Screen>
+    );
+  }
+
+  // 开始新词前，有到期复习：让学习者选。建议先复习（快忘的时候复习效果最好），但不强制
+  if (askReviewFirst) {
+    return (
+      <Screen
+        nav={nav}
+        footer={
+          <View style={styles.actions}>
             <PrimaryButton title="Review first" onPress={() => chooseReviewFirst('review')} />
             <SecondaryButton title={resuming ? `Continue ${resume.word}` : 'Learn a new word'} onPress={() => chooseReviewFirst('new')} />
           </View>
-        </>
-      ) : resumeWaiting ? (
-        <View style={styles.content}>
-          <Loading>Checking what’s due…</Loading>
-        </View>
-      ) : resuming ? (
-        <>
-          <ScrollArea contentContainerStyle={styles.content}>
-            <MessageCard title={`You’re partway through ${resume.word}`}>
-              Pick up where you left off, or start this word over.
-            </MessageCard>
-          </ScrollArea>
-          <View style={[styles.footer, styles.footerStack]}>
+        }
+      >
+        <PageTitle sub={`Now is the best time to review ${dueCount === 1 ? 'it' : 'them'}, just before you’d forget.`}>
+          {`${dueWords} ${dueCount === 1 ? 'is' : 'are'} due for review`}
+        </PageTitle>
+        <DueWords words={dueForms} />
+      </Screen>
+    );
+  }
+
+  if (resumeWaiting) return <Screen nav={nav} style={styles.fill}><Loading>Checking what’s due…</Loading></Screen>;
+
+  if (resuming) {
+    return (
+      <Screen
+        nav={nav}
+        footer={
+          <View style={styles.actions}>
             <PrimaryButton title="Continue" onPress={continueUnfinished} />
             <SecondaryButton title="Start over" onPress={() => setStartOver(true)} />
           </View>
-        </>
-      ) : loadFailed && !targetWord ? (
-        // 没取到词：不留着问题和点不了的选项
-        <View style={styles.content}>
-          <LoadError title="Couldn’t load a new word" onRetry={() => setReloadKey(k => k + 1)} />
-        </View>
-      ) : (
-        <>
-          <ScrollArea contentContainerStyle={[styles.content, compact && styles.contentCompact]}>
-            {/* 要自评的词是主角：黑色大字放在白卡中间 */}
-            <View style={[styles.card, compact && styles.cardCompact]}>
-              <Text style={styles.cardLabel}>New word</Text>
-              {wordShown ? (
-                <>
-                  <Text
-                    style={[styles.wordText, compact && styles.wordTextCompact]}
-                    numberOfLines={1}
-                    adjustsFontSizeToFit
-                    minimumFontScale={0.5}
-                    maxFontSizeMultiplier={MAX_SCALE.hero}
-                    accessibilityLanguage="zh-CN"
-                  >
-                    {wordShown.word}
-                  </Text>
-                  {/* 有两个常用读音的字：说清问的是哪一个 */}
-                  {askedInfo?.reading ? <Text style={styles.reading}>{askedInfo.reading}</Text> : null}
-                </>
-              ) : (
-                // 推荐的词还没到：占住大字的高度转圈，不先画一个默认词再跳成别的
-                <View style={[styles.wordPlaceholder, compact && styles.wordPlaceholderCompact]} accessible accessibilityLabel="Loading">
-                  <ActivityIndicator color={ios.secondary} />
-                </View>
-              )}
-              <Text style={styles.question} accessibilityRole="header" {...tidyText}>How well do you know this word?</Text>
-              <Text style={styles.startNote} accessibilityLiveRegion="polite" {...tidyText}>{startNote}</Text>
-            </View>
+        }
+      >
+        <PageTitle sub="Pick up where you left off, or start this word over.">{`You’re partway through ${resume.word}`}</PageTitle>
+        <WordPanel>
+          <WordTiles word={resume.word} max={short ? 88 : 128} />
+          <Text style={styles.onBrand}>Next: {STEP_NAMES[resume.module]}</Text>
+        </WordPanel>
+      </Screen>
+    );
+  }
 
-            {/* 五个选项带 1 到 5 序号，一眼看得出有几项；选中样式同练习题的选项 */}
-            <View style={[styles.options, compact && styles.optionsCompact]} accessibilityRole="radiogroup">
-              {learningOptions.map((option, index) => {
-                const active = selected === option.value;
-                return (
-                  <Pressable
-                    key={option.value}
-                    style={[styles.option, compact && styles.optionCompact, active && styles.optionActive]}
-                    // 词还没显示出来不能选：没看到词就选的档位，恰好推荐到默认词时会被当成对它的自评
-                    // 正在提交时也不能改：显示的要和记下的是同一档
-                    disabled={!canChoose}
-                    onPress={() => {
-                      if (!canChoose || !targetWord) return;
-                      hapticSelection();
-                      pickedForRef.current = targetWord.id;
-                      setSelected(option.value);
-                    }}
-                    accessibilityRole="radio"
-                    accessibilityLabel={option.text}
-                    accessibilityState={{ selected: active, disabled: !canChoose }}
-                  >
-                    <View style={[styles.optionBadge, { width: badge, height: badge, borderRadius: badge / 2 }, active && styles.optionBadgeActive]}>
-                      <Text style={[styles.optionBadgeText, active && styles.optionBadgeTextActive]} maxFontSizeMultiplier={MAX_SCALE.badge}>{index + 1}</Text>
-                    </View>
-                    <Text style={styles.optionText} {...tidyText}>{option.text}</Text>
-                  </Pressable>
-                );
-              })}
-            </View>
-          </ScrollArea>
+  // 没取到词：不留着问题和点不了的选项
+  if (loadFailed && !targetWord) return <Screen nav={nav}><LoadError title="Couldn’t load a new word" onRetry={() => setReloadKey(k => k + 1)} /></Screen>;
 
-          <View style={styles.footer}>
-            <PrimaryButton title="Continue" onPress={handleContinue} disabled={!selected || !wordShown || !wordReadyForCurrentUser} loading={submitting} />
-          </View>
-        </>
-      )}
+  // 矮屏上再收紧一档（开了放大显示的小手机）：标题、说明、选项的字小一点，五个选项不用滚就看得到
+  const tight = short && usable < 594;
+  const waiting = wordShown === null;
+  const lineHeight = tight ? 19 : short ? 21 : 23;
+  return (
+    <Screen
+      nav={nav}
+      footer={<PrimaryButton title="Continue" onPress={handleContinue} disabled={!selected || !wordShown || !wordReadyForCurrentUser} loading={submitting} />}
+    >
+      <View style={short ? styles.questionShort : styles.question}>
+        <Text style={[styles.title, short && styles.titleShort, tight && styles.titleTight]} accessibilityRole="header" {...tidyText}>How well do you know this word?</Text>
+        <Text style={[styles.startNote, tight && styles.startNoteTight]} accessibilityLiveRegion="polite" {...tidyText}>{startNote}</Text>
+      </View>
+      {/* 剩下的高度由画板（92 到 176）和选项分，都有余了才在下面留白。要自评的词是主角：田字格按画板多高定，92 高时一格 72，176 高时 128 */}
+      <Panel tone="brand" style={styles.word} onLayout={event => setPanelHeight(event.nativeEvent.layout.height)}>
+        {wordShown ? (
+          <>
+            <WordTiles word={wordShown.word} max={Math.min(128, Math.round((panelHeight + 16) / 1.5))} />
+            {/* 有两个常用读音的字：说清问的是哪一个 */}
+            {askedInfo?.reading ? <Text style={[styles.reading, short && styles.readingShort]} maxFontSizeMultiplier={MAX_SCALE.hero}>{askedInfo.reading}</Text> : null}
+          </>
+        ) : (
+          // 推荐的词还没到：转圈，不先画一个默认词再跳成别的
+          <View accessible accessibilityLabel="Loading"><ActivityIndicator size="large" color={ios.surface} /></View>
+        )}
+      </Panel>
+      {/* 认识程度由浅到深（论文表 4.2 的五个档位）。系统字号调大时不限高，可以滚 */}
+      <View style={[styles.options, short && styles.optionsShort, scale > 1.05 && styles.optionsFree]} accessibilityRole="radiogroup">
+        {learningOptions.map(option => (
+          <OptionTile
+            key={option.value}
+            long
+            // 词还没显示出来不能选：没看到词就选的档位，恰好推荐到默认词时会被当成对它的自评
+            // 正在提交时也不能改：显示的要和记下的是同一档
+            state={waiting ? 'dimmed' : selected === option.value ? 'picked' : 'idle'}
+            disabled={!canChoose}
+            // 都按两行字留高度：一行的、两行的一样高
+            minHeight={Math.max(44, Math.ceil(2 * lineHeight * scale) + 5)}
+            style={styles.option}
+            faceStyle={styles.optionFace}
+            textStyle={[styles.optionText, { fontSize: tight ? 15 : short ? 16 : 17, lineHeight }]}
+            onPress={() => {
+              if (!canChoose || !targetWord) return;
+              pickedForRef.current = targetWord.id;
+              setSelected(option.value);
+            }}
+          >
+            {option.text}
+          </OptionTile>
+        ))}
+      </View>
     </Screen>
   );
 }
 
+/** 问题页以外的深蓝画板：高度跟内容走 */
+function WordPanel({ children }: { children: ReactNode }) {
+  const { short } = useScreenClass();
+  return <Panel tone="brand" style={[styles.wordPanel, short && styles.wordPanelShort]}>{children}</Panel>;
+}
+
+/** 今天到期的词，放在深蓝画板里：一个词用田字格；几个词是认读的，用白底黑体小块排成几行 */
+function DueWords({ words }: { words: string[] }) {
+  const { short } = useScreenClass();
+  const more = words.length - DUE_SHOWN;
+  return (
+    <WordPanel>
+      {words.length === 1 ? <WordTiles word={words[0]} max={short ? 88 : 128} /> : (
+        // 四个词排成两行两个，不是三个加一个
+        <View style={[styles.dueWords, words.length === 4 && styles.dueFour]}>
+          {words.slice(0, DUE_SHOWN).map((word, i) => (
+            <Text key={i} style={[styles.dueWord, short && styles.dueWordShort]} maxFontSizeMultiplier={MAX_SCALE.hero} accessibilityLanguage="zh-CN">{word}</Text>
+          ))}
+        </View>
+      )}
+      {more > 0 && <Text style={styles.onBrand}>and {more} more</Text>}
+    </WordPanel>
+  );
+}
+
 const styles = StyleSheet.create({
-  content: { paddingHorizontal: spacing.xl, paddingTop: spacing.lg, paddingBottom: spacing.lg, gap: spacing.lg },
-  contentCompact: { paddingTop: spacing.sm, gap: spacing.md },
-  card: {
-    backgroundColor: ios.bg,
-    borderRadius: 22,
-    paddingVertical: spacing['2xl'],
-    paddingHorizontal: spacing.xl,
-    alignItems: 'center',
-    gap: spacing.sm,
-  },
-  cardCompact: { paddingVertical: spacing.lg, gap: spacing.xs },
-  cardLabel: { ...textStyle.note, fontWeight: '600', color: ios.secondary },
-  wordText: { fontSize: 56, lineHeight: 68, color: ios.label, ...hanzi },
-  wordTextCompact: { fontSize: 44, lineHeight: 54 },
-  wordPlaceholder: { height: 68, alignItems: 'center', justifyContent: 'center' },
-  wordPlaceholderCompact: { height: 54 },
-  reading: { fontSize: 22, fontWeight: '500', color: ios.pinyin, marginTop: -4 },
-  question: { ...textStyle.body, fontWeight: '600', color: ios.label, textAlign: 'center' },
-  startNote: { ...textStyle.note, color: ios.secondary, textAlign: 'center', marginTop: -4 },
-  options: { gap: spacing.sm },
-  optionsCompact: { gap: 6 },
-  // 所有选项都留 2pt 透明边框，选中时只换颜色，行高不跳（同练习页）
-  option: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: spacing.md,
-    paddingHorizontal: spacing.lg,
-    paddingVertical: spacing.md,
-    borderRadius: 16,
-    borderWidth: 2,
-    borderColor: 'transparent',
-    backgroundColor: ios.bg,
-    minHeight: 56,
-  },
-  optionCompact: { minHeight: 48, paddingVertical: spacing.sm },
-  optionActive: { borderColor: ios.tint, backgroundColor: ios.tintBg },
-  optionBadge: { backgroundColor: ios.fill, alignItems: 'center', justifyContent: 'center' },
-  optionBadgeActive: { backgroundColor: ios.tint },
-  optionBadgeText: { fontSize: 15, fontWeight: '700', color: ios.secondary, fontVariant: ['tabular-nums'] },
-  optionBadgeTextActive: { color: '#ffffff' },
-  optionText: { flex: 1, ...textStyle.body, fontWeight: '500', color: ios.label },
-  footer: { paddingHorizontal: spacing.xl, paddingVertical: spacing.sm },
-  footerStack: { gap: spacing.sm },
+  fill: { flexGrow: 1 },
+  actions: { gap: 10 },
+  center: { alignItems: 'center' },
+  doneTitle: { marginTop: 12 },
+  calendar: { marginTop: 20, paddingHorizontal: 12, paddingVertical: 20 },
+  calendarShort: { marginTop: 12, paddingVertical: 12 },
+  question: { marginBottom: 12, gap: 6 },
+  questionShort: { marginBottom: 8, gap: 4 },
+  title: textStyle.title,
+  titleShort: { fontSize: 25, lineHeight: 30 },
+  titleTight: { fontSize: 20, lineHeight: 25 },
+  startNote: { ...textStyle.body, color: ios.secondary },
+  startNoteTight: { fontSize: 15, lineHeight: 21 },
+  word: { flexGrow: 3, minHeight: 92, maxHeight: 176, paddingHorizontal: 20, flexDirection: 'row', alignItems: 'center', justifyContent: 'center', gap: 20 },
+  reading: { fontSize: 32, lineHeight: 40, fontWeight: '600', color: ios.surface },
+  readingShort: { fontSize: 28, lineHeight: 35 },
+  options: { flexGrow: 2, maxHeight: 330, marginTop: 12, gap: 10 },
+  optionsShort: { maxHeight: 297, marginTop: 8, gap: 6 },
+  optionsFree: { maxHeight: undefined },
+  option: { flexGrow: 1 },
+  optionFace: { paddingVertical: 2 },
+  optionText: { ...textStyle.body, fontWeight: '500' },
+  wordPanel: { marginTop: 20, paddingHorizontal: 20, paddingVertical: 24, alignItems: 'center', gap: 16 },
+  wordPanelShort: { marginTop: 12, paddingVertical: 16, gap: 12 },
+  onBrand: { ...textStyle.body, fontWeight: '500', color: ios.surface, textAlign: 'center' },
+  dueWords: { flexDirection: 'row', flexWrap: 'wrap', justifyContent: 'center', gap: 10 },
+  dueFour: { maxWidth: 260 },
+  dueWord: { ...zhFont(500), fontSize: 28, lineHeight: 36, paddingHorizontal: 16, paddingVertical: 7, borderRadius: radius.chip, overflow: 'hidden', backgroundColor: ios.surface },
+  dueWordShort: { fontSize: 24, lineHeight: 30, paddingHorizontal: 14, paddingVertical: 6 },
 });

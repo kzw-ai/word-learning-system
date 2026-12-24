@@ -1,52 +1,74 @@
+import type { ReactNode } from 'react';
 import { StyleSheet, View } from 'react-native';
-import Text from '@/components/Text';
-import { glue } from '@/lib/zhText';
-import { hanzi, ios } from '@/theme';
+import { TARGET } from './PhraseTiles';
+import Text from './Text';
+import WordTiles from './WordTiles';
+import { ios, radius, useScreenClass, zhFont } from '@/theme';
 
 /**
- * 「How it works」三步的小图（同网页 OnboardingArt，改动两边一起改）：用学习页真实的样子画（自评选项、字到句、复习日历），
- * 一眼看出接下来会碰到什么。只是配图：读屏器念旁边的标题和说明，字也不跟系统字号变大
+ * 「How it works」三页的小图（同网页 OnboardingArt，改动两边一起改）：用学习页真实的样子画（自评选项、字到句、复习日历），
+ * 一眼看出接下来会碰到什么。只是配图：读屏器念下面的标题和说明，字也不跟系统字号变大
  */
 const fixed = { allowFontScaling: false } as const;
 
+function Frame({ gap = 0, row = false, children }: { gap?: number; row?: boolean; children: ReactNode }) {
+  const { short } = useScreenClass();
+  return <View style={[styles.frame, short && styles.frameShort, row && styles.row, { gap }]}>{children}</View>;
+}
+
+// 选项同 OptionTile：白底、描边、厚底边，选中的浅蓝底蓝圈，字都是黑的
 function Option({ selected = false, children }: { selected?: boolean; children: string }) {
+  const { short, narrow } = useScreenClass();
+  const shape = { height: short ? 31 : 42, borderRadius: short ? 11 : 14 };
   return (
-    <View style={[styles.option, selected && styles.optionOn]}>
-      <View style={[styles.radio, selected && styles.radioOn]} />
-      <Text {...fixed} style={[styles.optionText, selected && styles.optionTextOn]}>{children}</Text>
+    <View>
+      {!selected && <View style={[styles.edge, { borderRadius: shape.borderRadius }]} />}
+      <View style={[styles.option, shape, narrow && styles.optionNarrow, selected && TARGET]}>
+        <Text {...fixed} numberOfLines={1} style={[styles.optionText, short && styles.optionTextShort]}>{children}</Text>
+      </View>
     </View>
   );
 }
 
-/** 自评：左边是词，右边选熟悉程度 */
-export const SelfCheckArt = () => (
-  <View style={[styles.frame, styles.selfCheck]}>
-    <View style={styles.word}><Text {...fixed} style={styles.wordText}>发生</Text></View>
-    <View style={styles.options}>
-      <Option>Never seen it</Option>
-      <Option selected>I’ve seen it before</Option>
-      <Option>I can use it</Option>
-    </View>
-  </View>
-);
+/** 自评：左边深蓝画板上的词，右边选熟悉程度 */
+export function SelfCheckArt() {
+  const { short, narrow } = useScreenClass();
+  const width = short || narrow ? 104 : 132;
+  return (
+    <Frame row gap={narrow ? 8 : 12}>
+      <View style={[styles.word, { width, height: short ? 105 : 142 }]}><WordTiles word="发生" max={56} room={width - 20} /></View>
+      <View style={{ gap: short ? 6 : 8 }}>
+        <Option>Never seen it</Option>
+        <Option selected>I’ve seen it before</Option>
+        <Option>I can use it</Option>
+      </View>
+    </Frame>
+  );
+}
 
-const Tile = ({ kai = false, children }: { kai?: boolean; children: React.ReactNode }) => (
-  <View style={styles.tile}><Text {...fixed} style={kai ? styles.kai : styles.phrase}>{children}</Text></View>
-);
-const Mark = () => <Text style={styles.mark}>{glue('发生')}</Text>;
-
-/** 学一个词：字 → 词 → 搭配 → 句子，一行比一行长 */
-export const StepsArt = () => (
-  <View style={[styles.frame, styles.steps]}>
-    <View style={styles.characters}>
-      <Tile kai>发</Tile>
-      <Tile kai>生</Tile>
-    </View>
-    <Tile kai>发生</Tile>
-    <Tile><Mark />变化</Tile>
-    <Tile>这里<Mark />了很大的变化。</Tile>
-  </View>
-);
+/** 学一个词：字（田字格）→ 词 → 搭配 → 句子，一行比一行长；正在学的词一直是蓝圈 */
+export function StepsArt() {
+  const { short } = useScreenClass();
+  const box = short ? styles.tileShort : styles.tile;
+  const text = [styles.tileText, short && styles.tileTextShort];
+  const sentence = [styles.sentence, short && styles.sentenceShort];
+  const target = <View style={[box, TARGET]}><Text {...fixed} style={text}>发生</Text></View>;
+  return (
+    <Frame gap={short ? 4 : 6}>
+      <WordTiles word="发生" max={short ? 30 : 45} />
+      {target}
+      <View style={styles.phrase}>
+        {target}
+        <View style={box}><Text {...fixed} style={text}>变化</Text></View>
+      </View>
+      <View style={[box, styles.row]}>
+        <Text {...fixed} style={sentence}>这里</Text>
+        <View style={[styles.mark, TARGET]}><Text {...fixed} style={sentence}>发生</Text></View>
+        <Text {...fixed} style={sentence}>了很大的变化。</Text>
+      </View>
+    </Frame>
+  );
+}
 
 // 从周三开始学：第 1、3、5、8、11、14 天回来（同后端 LEARNING_PHASE_INTERVALS）
 const FIRST = 10;
@@ -55,50 +77,57 @@ const REVIEWS = [1, 3, 5, 8, 11, 14].map(day => LEARNED + day);
 const WEEKS = [0, 1, 2].map(week => Array.from({ length: 7 }, (_, i) => FIRST + week * 7 + i));
 
 /** 复习：日历上标出这个词回来的日子 */
-export const ReviewArt = () => (
-  <View style={styles.frame}>
-    <View style={styles.week}>
-      {['M', 'T', 'W', 'T', 'F', 'S', 'S'].map((day, i) => <Text key={i} {...fixed} style={styles.weekday}>{day}</Text>)}
-    </View>
-    {WEEKS.map(days => (
-      <View key={days[0]} style={styles.week}>
-        {days.map(date => {
-          const review = REVIEWS.includes(date);
-          return (
-            <View key={date} style={[styles.day, date === LEARNED && styles.dayLearned, review && styles.dayReview]}>
-              <Text {...fixed} style={[styles.date, date === LEARNED && styles.dateLearned, review && styles.dateReview]}>{date}</Text>
-            </View>
-          );
-        })}
+export function ReviewArt() {
+  const { short, narrow } = useScreenClass();
+  const size = short ? 28 : 36;
+  const circle = { width: size, height: size, borderRadius: size / 2 };
+  const columnGap = narrow ? 4 : 8;
+  return (
+    <Frame gap={short ? 2 : 4}>
+      <View style={[styles.row, { gap: columnGap }]}>
+        {['M', 'T', 'W', 'T', 'F', 'S', 'S'].map((day, i) => <Text key={i} {...fixed} style={[styles.weekday, short && styles.weekdayShort, { width: size }]}>{day}</Text>)}
       </View>
-    ))}
-  </View>
-);
+      {WEEKS.map(days => (
+        <View key={days[0]} style={[styles.row, { gap: columnGap }]}>
+          {days.map(date => {
+            const review = REVIEWS.includes(date);
+            return (
+              <View key={date} style={[styles.day, circle, date === LEARNED && styles.dayLearned, review && styles.dayReview]}>
+                <Text {...fixed} style={[styles.date, short && styles.dateShort, date === LEARNED && styles.dateLearned, review && styles.dateReview]}>{date}</Text>
+              </View>
+            );
+          })}
+        </View>
+      ))}
+    </Frame>
+  );
+}
 
 const styles = StyleSheet.create({
-  frame: { height: 168, borderRadius: 16, backgroundColor: ios.bg, alignItems: 'center', justifyContent: 'center', overflow: 'hidden' },
-  selfCheck: { flexDirection: 'row', gap: 12 },
-  word: { width: 88, height: 88, borderRadius: 16, backgroundColor: ios.surface, alignItems: 'center', justifyContent: 'center' },
-  wordText: { fontSize: 36, color: ios.label, ...hanzi },
-  options: { gap: 6 },
-  option: { height: 34, paddingHorizontal: 10, borderRadius: 10, flexDirection: 'row', alignItems: 'center', gap: 8, backgroundColor: ios.surface, borderWidth: 1.5, borderColor: ios.surface },
-  optionOn: { backgroundColor: ios.tintBg, borderColor: ios.tint },
-  optionText: { fontSize: 13, fontWeight: '500', color: ios.secondary },
-  optionTextOn: { color: ios.tint },
-  radio: { width: 14, height: 14, borderRadius: 7, borderWidth: 1.5, borderColor: ios.tertiary },
-  radioOn: { borderWidth: 4.5, borderColor: ios.tint, backgroundColor: ios.bg },
-  steps: { gap: 6 },
-  characters: { flexDirection: 'row', gap: 6 },
-  tile: { height: 32, paddingHorizontal: 14, borderRadius: 10, backgroundColor: ios.surface, alignItems: 'center', justifyContent: 'center' },
-  kai: { fontSize: 20, color: ios.label, ...hanzi },
-  phrase: { fontSize: 17, color: ios.label },
-  mark: { backgroundColor: ios.tintBg },
-  week: { flexDirection: 'row', gap: 8, marginBottom: 3 },
-  weekday: { width: 33, textAlign: 'center', fontSize: 12, fontWeight: '500', color: ios.secondary },
-  day: { width: 33, height: 33, borderRadius: 17, alignItems: 'center', justifyContent: 'center' },
+  frame: { height: 196, borderRadius: radius.panel, backgroundColor: ios.bg, alignItems: 'center', justifyContent: 'center', overflow: 'hidden', paddingHorizontal: 16, marginBottom: 20 },
+  frameShort: { height: 140, marginBottom: 14 },
+  row: { flexDirection: 'row', alignItems: 'center' },
+  word: { borderRadius: radius.tile, backgroundColor: ios.tint, alignItems: 'center', justifyContent: 'center' },
+  edge: { position: 'absolute', left: 0, right: 0, top: 10, bottom: -2, backgroundColor: ios.edge },
+  option: { paddingHorizontal: 14, justifyContent: 'center', backgroundColor: ios.surface, borderWidth: 1.5, borderColor: ios.edge },
+  optionNarrow: { paddingHorizontal: 11 },
+  optionText: { fontSize: 14, lineHeight: 18, fontWeight: '500' },
+  optionTextShort: { fontSize: 12, lineHeight: 16 },
+  phrase: { flexDirection: 'row', gap: 6 },
+  tile: { height: 35, paddingHorizontal: 14, borderRadius: 12, backgroundColor: ios.surface, alignItems: 'center', justifyContent: 'center' },
+  tileShort: { height: 26, paddingHorizontal: 14, borderRadius: 9, backgroundColor: ios.surface, alignItems: 'center', justifyContent: 'center' },
+  tileText: { ...zhFont(500), fontSize: 21, lineHeight: 27 },
+  tileTextShort: { fontSize: 15, lineHeight: 20 },
+  sentence: { ...zhFont(500), fontSize: 17, lineHeight: 22 },
+  sentenceShort: { fontSize: 14, lineHeight: 18 },
+  mark: { marginHorizontal: 2, paddingHorizontal: 5, borderRadius: 8 },
+  weekday: { fontSize: 12, lineHeight: 20, textAlign: 'center', fontWeight: '500', color: ios.secondary },
+  weekdayShort: { lineHeight: 16 },
+  day: { alignItems: 'center', justifyContent: 'center' },
   dayLearned: { backgroundColor: ios.tint },
-  dayReview: { backgroundColor: ios.tintBg, borderWidth: 1.5, borderColor: ios.tint },
-  date: { fontSize: 15, fontWeight: '500', color: ios.secondary, fontVariant: ['tabular-nums'] },
-  dateLearned: { color: '#fff', fontWeight: '600' },
+  dayReview: { backgroundColor: ios.surface, borderWidth: 1.5, borderColor: ios.tint },
+  date: { fontSize: 15, lineHeight: 20, fontWeight: '500', color: ios.secondary, fontVariant: ['tabular-nums'] },
+  dateShort: { fontSize: 13, lineHeight: 17 },
+  dateLearned: { color: ios.surface, fontWeight: '600' },
   dateReview: { color: ios.tint, fontWeight: '600' },
 });
