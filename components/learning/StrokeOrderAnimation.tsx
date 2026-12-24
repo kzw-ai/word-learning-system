@@ -5,12 +5,23 @@ import { loadCharacterData } from '@/src/lib/handwriting';
 
 interface StrokeOrderAnimationProps {
   character: string;
-  size?: number;
+  /** 田字格的边长：像素，或者一段 CSS 长度（字页按屏幕高矮、字数缩小） */
+  size?: number | string;
   /** 字形取到后自己播一遍。几个字依次播放时，后面的字先传 false（只有浅灰字形），轮到它再改成 true */
   autoPlay?: boolean;
   /** 自动播的那一遍播完了（取不到笔画也算，不卡住后面的字）。只通知一次 */
   onComplete?: () => void;
+  /** 不放文字按钮，点字格重播；页面另外放一个总的「Watch again」时用 */
+  bare?: boolean;
+  /** 页面上的「Watch again」每点一次加一：擦掉写好的字，轮到它（autoPlay）时重新播；没取到的字顺便再取一次 */
+  round?: number;
 }
+
+/** 动画画在这么大的格子里，再跟着字格缩放：字格变大变小时不用重画 */
+const CANVAS = 240;
+// 字和界面上的正文同一个颜色；还没写到的笔画、田字格虚线和 WordTiles 的格子一样
+const INK = '#0e1433';
+const FAINT = '#d3daef';
 
 const prefersReducedMotion = () => window.matchMedia('(prefers-reduced-motion: reduce)').matches;
 
@@ -18,7 +29,7 @@ const prefersReducedMotion = () => window.matchMedia('(prefers-reduced-motion: r
  * 演示一个字的标准写法和笔顺（Hanzi Writer），可以再看一遍：字页、填字题答完以后用。
  * 笔画数据取不到时用楷体把字显示在格子里，给一个重试（同 App）
  */
-export default function StrokeOrderAnimation({ character, size = 110, autoPlay = true, onComplete }: StrokeOrderAnimationProps) {
+export default function StrokeOrderAnimation({ character, size = 110, autoPlay = true, onComplete, bare = false, round = 0 }: StrokeOrderAnimationProps) {
   const target = useRef<HTMLDivElement>(null);
   const writer = useRef<HanziWriter | null>(null);
   const [attempt, setAttempt] = useState(0);
@@ -27,8 +38,10 @@ export default function StrokeOrderAnimation({ character, size = 110, autoPlay =
   const [loaded, setLoaded] = useState<{ key: string; ok: boolean } | null>(null);
   const status = loaded?.key === loadKey ? (loaded.ok ? 'ready' : 'failed') : 'loading';
   const failed = status === 'failed';
+  const playKey = `${loadKey}-${round}`;
   const played = useRef<string | null>(null);
   const notified = useRef<string | null>(null);
+  const shownRound = useRef(round);
   const latestOnComplete = useRef(onComplete);
   latestOnComplete.current = onComplete;
 
@@ -40,18 +53,22 @@ export default function StrokeOrderAnimation({ character, size = 110, autoPlay =
       if (cancelled) return;
       el.innerHTML = '';
       writer.current = HanziWriter.create(el, character, {
-        width: size,
-        height: size,
-        padding: 6,
+        width: CANVAS,
+        height: CANVAS,
+        padding: 10,
         showOutline: true,
-        // 减少动态效果：不自己播，直接显示写好的字。已经播过、只是换了大小重建的也一样（不然只剩浅灰字形）
-        showCharacter: prefersReducedMotion() || played.current === loadKey,
-        strokeColor: '#111114',
-        outlineColor: '#dcdce2',
+        // 减少动态效果：不自己播，直接显示写好的字
+        showCharacter: prefersReducedMotion(),
+        strokeColor: INK,
+        outlineColor: FAINT,
         strokeAnimationSpeed: 1.4,
         delayBetweenStrokes: 120,
         charDataLoader: (_char: string, onLoad: (data: never) => void) => onLoad(data as never),
       });
+      const svg = el.querySelector('svg');
+      svg?.setAttribute('viewBox', `0 0 ${CANVAS} ${CANVAS}`);
+      svg?.setAttribute('width', '100%');
+      svg?.setAttribute('height', '100%');
       setLoaded({ key: loadKey, ok: true });
     }).catch(() => {
       if (!cancelled) setLoaded({ key: loadKey, ok: false });
@@ -61,13 +78,13 @@ export default function StrokeOrderAnimation({ character, size = 110, autoPlay =
       el.innerHTML = '';
       writer.current = null;
     };
-  }, [character, size, loadKey]);
+  }, [character, loadKey]);
 
   const notifyComplete = useCallback(() => {
-    if (notified.current === character) return;
-    notified.current = character;
+    if (notified.current === `${character}-${round}`) return;
+    notified.current = `${character}-${round}`;
     latestOnComplete.current?.();
-  }, [character]);
+  }, [character, round]);
 
   /** 没播完就点了 Replay：上一遍被打断不算播完，等这一遍 */
   const play = useCallback(() => {
@@ -77,43 +94,48 @@ export default function StrokeOrderAnimation({ character, size = 110, autoPlay =
   }, [autoPlay, notifyComplete]);
 
   useEffect(() => {
-    if (!autoPlay || status === 'loading' || played.current === loadKey) return;
-    played.current = loadKey;
-    if (status === 'failed' || prefersReducedMotion()) notifyComplete();
+    if (shownRound.current !== round) {
+      shownRound.current = round;
+      if (status === 'failed') {
+        setAttempt(n => n + 1);
+        return;
+      }
+      if (!autoPlay) writer.current?.hideCharacter({ duration: 0 });
+    }
+    if (!autoPlay || status === 'loading' || played.current === playKey) return;
+    played.current = playKey;
+    // 点了「Watch again」是自己要看的：开着减少动态效果也播
+    if (status === 'failed' || (prefersReducedMotion() && round === 0)) notifyComplete();
     else play();
-  }, [autoPlay, status, loadKey, play, notifyComplete]);
+  }, [autoPlay, status, playKey, round, play, notifyComplete]);
 
   // 动画在上、Replay 在下：反馈卡里和学习者写的字并排放
   return (
     <div className="flex flex-col items-center">
       {/* 点字格也能重播；键盘和读屏用下面的 Replay */}
-      <div className={`relative rounded-2xl bg-ios-bg overflow-hidden ${failed ? '' : 'cursor-pointer'}`} style={{ width: size, height: size }} onClick={failed ? undefined : play}>
+      <div className={`relative rounded-tile bg-ios-surface overflow-hidden forced-color-adjust-none ${failed ? '' : 'cursor-pointer'}`} style={{ width: size, height: size }} onClick={failed ? undefined : play}>
         <svg className="absolute inset-0 w-full h-full" viewBox="0 0 240 240" aria-hidden="true">
-          <line x1="0" y1="120" x2="240" y2="120" stroke="#d8d8e0" strokeWidth="2" strokeDasharray="8 8" />
-          <line x1="120" y1="0" x2="120" y2="240" stroke="#d8d8e0" strokeWidth="2" strokeDasharray="8 8" />
+          <line x1="22" y1="120" x2="218" y2="120" stroke={FAINT} strokeWidth="2" strokeDasharray="7 7" />
+          <line x1="120" y1="22" x2="120" y2="218" stroke={FAINT} strokeWidth="2" strokeDasharray="7 7" />
         </svg>
         <div ref={target} className="absolute inset-0" role="img" aria-label={`How to write ${character}`} />
         {/* 笔画还没取到：先用浅灰的楷体垫着（和取到以后的字形差不多大、一样浅），网慢时也看得到是什么字 */}
         {status !== 'ready' && (
-          <span
-            className={`absolute inset-0 flex items-center justify-center font-hanzi leading-none ${failed ? 'text-ios-label' : 'pb-[6%] text-[#dcdce2]'}`}
-            style={{ fontSize: failed ? Math.round(size * 0.68) : Math.round(size * 0.84) }}
-            lang="zh-CN"
-            aria-hidden="true"
-          >
-            {character}
-          </span>
+          <svg className="absolute inset-0 w-full h-full" viewBox="0 0 240 240" lang="zh-CN" aria-hidden="true">
+            <text x="120" y={failed ? 120 : 113} textAnchor="middle" dominantBaseline="central" className="font-hanzi" fontSize={failed ? 164 : 202} fill={failed ? INK : FAINT}>{character}</text>
+          </svg>
         )}
       </div>
-      <button
+      {(!bare || failed) && <button
         type="button"
         // 加载中不用 disabled：点了「Try again」以后焦点会掉，接着按的回车就成了点页面的主按钮（同 AudioPlayer）
         onClick={() => { if (status !== 'loading') (failed ? setAttempt(n => n + 1) : play()); }}
         aria-disabled={status === 'loading' || undefined}
-        className="h-9 px-3 inline-flex items-center gap-1 rounded-full text-[15px] font-semibold text-ios-tint hover:text-ios-tint-pressed aria-disabled:opacity-40 focus:outline-none focus-visible:ring-2 focus-visible:ring-ios-tint"
+        // 看着 36px 高，上下各外扩 4px，点按的地方有 44px
+        className="relative before:absolute before:inset-x-0 before:-inset-y-1 h-9 px-3 inline-flex items-center gap-1 rounded-full text-note font-semibold text-ios-tint hover:text-ios-tint-pressed aria-disabled:opacity-40 focus:outline-none focus-visible:ring-2 focus-visible:ring-ios-tint"
       >
         <RotateCcw size={14} strokeWidth={2.4} aria-hidden="true" /> {failed ? 'Try again' : 'Replay'}
-      </button>
+      </button>}
     </div>
   );
 }

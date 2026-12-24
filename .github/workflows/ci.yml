@@ -42,4 +42,6 @@ jobs:
           cache: npm
       - run: npm ci
       - run: npx tsc --noEmit
+      # 前端逻辑的单元测试（注音拆分等），不用浏览器和后端
+      - run: npm run test:unit
       - run: npm run build

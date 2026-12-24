@@ -9,60 +9,75 @@
 """
 import json
 import os
-import re
 import sys
 import time
 from pathlib import Path
 
 from drivers import AndroidDriver, IOSDriver
-from walk import ONBOARDING_JS, ROOT, Walk
+from walk import ONBOARDING_JS, OPTION, ROOT, SAID_JS, Walk
 
 OUT = Path(os.environ.get('MOBILE_OUT', ROOT / '.review' / 'layout'))
 
-# 每一步量的东西：横向溢出、文字超出屏幕、字号 < 14px、点按目标 < 36px、被截断的文字、
-# 被别的元素盖住的文字（取文字中心点上最上层的元素）、各滚动区域还藏着多少内容
+# 两份量法共用：看哪些元素。有弹层（新手引导、确认框）时只看弹层，背后那页盖着是正常的。
+# 内容在 Screen 里自己滚（data-screen-scroll），滚到底栏下面的那部分看不见，按露出来的部分量（visible）。
 # 1 像素见方的是只给读屏器的文字（sr-only），不量
-MEASURE_JS = r"""() => {
+COMMON_JS = r"""
   const vw = innerWidth, vh = innerHeight;
+  const root = [...document.querySelectorAll('[role=dialog][aria-modal=true], [role=alertdialog]')].pop() || document.body;
+  const all = selector => [...root.querySelectorAll(selector)];
+  // 1 像素见方、切掉其余部分的（sr-only）只给读屏器：里面再套一层的（夹着的中文）自己的方框不小，也不算
+  const srOnly = e => e.getBoundingClientRect().width <= 1 && getComputedStyle(e).overflow !== 'visible';
+  const tucked = e => { for (let n = e.parentElement; n && n !== root; n = n.parentElement) if (srOnly(n)) return true; return false; };
   const shown = e => { const cs = getComputedStyle(e), r = e.getBoundingClientRect();
-    return cs.display !== 'none' && cs.visibility !== 'hidden' && +cs.opacity > 0.05 && r.width > 1 && r.height > 1; };
-  const onScreen = r => r.bottom > 0 && r.top < vh && r.right > 0 && r.left < vw;
+    return cs.display !== 'none' && cs.visibility !== 'hidden' && +cs.opacity > 0.05 && r.width > 1 && r.height > 1 && !tucked(e); };
+  const visible = e => { const r = e.getBoundingClientRect(), box = e.closest('[data-screen-scroll]')?.getBoundingClientRect();
+    return {left: r.left, right: r.right, top: Math.max(r.top, box ? box.top : 0), bottom: Math.min(r.bottom, box ? box.bottom : vh)}; };
+  const onScreen = r => r.bottom > r.top && r.right > 0 && r.left < vw;
+  const ownText = e => [...e.childNodes].some(n => n.nodeType === 3 && n.textContent.trim());
+  const texts = all('*').filter(e => ownText(e) && shown(e) && onScreen(visible(e)));
+  // 纯装饰（插图、快捷键）。例句、田字格里的字也是 aria-hidden，但旁边另有一份 1 像素的原文给读屏器：那是给人看的正文，照样量
+  const decorative = e => { const hidden = e.closest('[aria-hidden="true"]');
+    return hidden !== null && ![...hidden.parentElement.children].some(o => o !== hidden && srOnly(o) && o.textContent.trim()); };
+"""
+# 每一步量的东西（标准见 docs/core/界面检查记录.md「评审标准」）：横向溢出、文字超出屏幕、字号、点按目标、被截断的文字、
+# 被别的元素盖住的文字（取露出来那部分中心点上最上层的元素）、各滚动区域还藏着多少内容。
+# 字号：正文最小一档是 15px（text-note）；标签栏、日历、快捷键、插图、首页五步的名字是标签，不小于 12px
+# 点按目标：高宽都不小于 44px；句子里的文字链接（Try again、Look anyway）高不小于 36px
+MEASURE_JS = r"""() => {""" + COMMON_JS + r"""
   const label = e => (e.innerText || e.getAttribute('aria-label') || e.getAttribute('placeholder') || e.tagName)
     .replace(/\s+/g, ' ').trim().slice(0, 40);
-  const ownText = e => [...e.childNodes].some(n => n.nodeType === 3 && n.textContent.trim());
-  const texts = [...document.querySelectorAll('body *')].filter(e => ownText(e) && shown(e) && onScreen(e.getBoundingClientRect()));
   const uniq = a => [...new Set(a)];
   const se = document.scrollingElement;
+  const fontSize = e => parseFloat(getComputedStyle(e).fontSize);
+  const isTag = e => e.closest('nav[aria-label="Main"], [role=img], kbd, section[aria-label="How you learn a word"] li') || decorative(e);
+  // 单选框本身藏着（sr-only），能点的是外面的 label
+  const targets = all('button, a, [role=button], [role=radio], [role=switch], input, select, textarea, label').filter(e => e.tagName !== 'LABEL' || e.querySelector('input'));
+  const inline = e => e.matches('button, a') && getComputedStyle(e).display.startsWith('inline') && e.parentElement.matches('p');
   return {
     path: location.pathname, viewport: [vw, vh],
     overflowX: Math.max(0, se.scrollWidth - vw),
     offscreenText: uniq(texts.filter(e => { const r = e.getBoundingClientRect(); return r.right > vw + 1 || r.left < -1; }).map(label)),
-    smallText: uniq(texts.filter(e => parseFloat(getComputedStyle(e).fontSize) < 14)
+    smallText: uniq(texts.filter(e => fontSize(e) < (isTag(e) ? 12 : 15))
       .map(e => `${label(e)} (${getComputedStyle(e).fontSize})`)),
-    smallTargets: uniq([...document.querySelectorAll('button, a, [role=button], [role=radio], input, select, textarea')]
-      .filter(e => shown(e) && onScreen(e.getBoundingClientRect()) && !getComputedStyle(e).clip.startsWith('rect(0'))
-      .filter(e => { const r = e.getBoundingClientRect(); return r.height < 36 || r.width < 36; })
+    smallTargets: uniq(targets.filter(e => shown(e) && onScreen(visible(e)) && !getComputedStyle(e).clip.startsWith('rect(0'))
+      .filter(e => { const r = e.getBoundingClientRect(); return r.height < (inline(e) ? 35.5 : 43.5) || r.width < 43.5; })
       .map(e => { const r = e.getBoundingClientRect(); return `${label(e)} (${Math.round(r.width)}×${Math.round(r.height)})`; })),
     clippedText: uniq(texts.filter(e => e.scrollWidth > e.clientWidth + 1 && ['hidden', 'clip'].includes(getComputedStyle(e).overflowX)).map(label)),
-    coveredText: uniq(texts.filter(e => { const r = e.getBoundingClientRect();
-      const x = Math.min(Math.max(r.left + r.width / 2, 1), vw - 1), y = Math.min(Math.max(r.top + r.height / 2, 1), vh - 1);
-      const top = document.elementFromPoint(x, y); return top && !e.contains(top) && !top.contains(e); }).map(label)),
-    hiddenByScroll: [se, ...document.querySelectorAll('body *')].filter(e => e === se
+    coveredText: uniq(texts.filter(e => { const r = visible(e);
+      const x = Math.min(Math.max((r.left + r.right) / 2, 1), vw - 1), y = Math.min(Math.max((r.top + r.bottom) / 2, 1), vh - 1);
+      // 看不见的控件盖在自己的说明上（整行能点的开关、手写格里的「Write here」）不算
+      const top = document.elementFromPoint(x, y);
+      return top && !e.contains(top) && !top.contains(e) && !top.matches('canvas') && +getComputedStyle(top).opacity > 0.05; }).map(label)),
+    hiddenByScroll: [se, ...all('*')].filter(e => e === se
         ? e.scrollHeight > e.clientHeight + 1
         : ['auto', 'scroll'].includes(getComputedStyle(e).overflowY) && e.scrollHeight > e.clientHeight + 1 && shown(e))
-      .map(e => ({area: e === se ? 'page' : String(e.className).slice(0, 50), px: e.scrollHeight - e.clientHeight})),
+      .map(e => ({area: e === se ? 'page' : e.matches('[data-screen-scroll]') ? 'content' : String(e.className).slice(0, 50), px: e.scrollHeight - e.clientHeight})),
   };
 }"""
 # 美学指标：文字对比度（WCAG：正文 4.5、大字 3）、大块空白（相邻内容之间空出 15% 屏高以上）、左边缘差 1–6px 的没对齐、
-# 一屏的字号 / 字重 / 文字颜色种数、抢眼的主按钮个数、最大的字是谁
-AESTHETIC_JS = r"""() => {
-  const vw = innerWidth, vh = innerHeight;
-  const shown = e => { const cs = getComputedStyle(e), r = e.getBoundingClientRect();
-    return cs.display !== 'none' && cs.visibility !== 'hidden' && +cs.opacity > 0.05 && r.width > 1 && r.height > 1; };
-  const onScreen = r => r.bottom > 0 && r.top < vh && r.right > 0 && r.left < vw;
+# 一屏的字号 / 字重 / 文字颜色种数、抢眼的主按钮个数、大按钮的高度（54px）、深蓝画板的块数（最多一块）、染了色的汉字、最大的字是谁
+AESTHETIC_JS = r"""() => {""" + COMMON_JS + r"""
   const label = e => (e.innerText || e.getAttribute('aria-label') || e.tagName).replace(/\s+/g, ' ').trim().slice(0, 30);
-  const ownText = e => [...e.childNodes].some(n => n.nodeType === 3 && n.textContent.trim());
-  const texts = [...document.querySelectorAll('body *')].filter(e => ownText(e) && shown(e) && onScreen(e.getBoundingClientRect()));
   const parse = c => { const m = (c || '').match(/rgba?\(([^)]+)\)/); if (!m) return null;
     const v = m[1].split(/[\s,\/]+/).filter(Boolean).map(Number); return [v[0], v[1], v[2], v.length > 3 ? v[3] : 1]; };
   const over = (top, base) => base.map((b, i) => top[i] * top[3] + b * (1 - top[3]));
@@ -82,7 +97,7 @@ AESTHETIC_JS = r"""() => {
   const contrast = (a, b) => { const [x, y] = [lum(a), lum(b)].sort((p, q) => q - p); return (x + 0.05) / (y + 0.05); };
   const lowContrast = [];
   for (const e of texts) {
-    if (e.closest(':disabled, [aria-disabled=true], [aria-hidden=true]')) continue;  // WCAG 不要求禁用控件和纯装饰
+    if (e.closest(':disabled, [aria-disabled=true]') || decorative(e)) continue;  // WCAG 不要求禁用控件和纯装饰
     const cs = getComputedStyle(e), bg = background(e), fg = parse(cs.color);
     if (!fg || cs.backgroundClip === 'text' || cs.webkitBackgroundClip === 'text') continue;  // 渐变字量不准，跳过
     const text = over([...fg.slice(0, 3), fg[3] * opacity(e)], bg);
@@ -90,24 +105,25 @@ AESTHETIC_JS = r"""() => {
     const ratio = contrast(text, bg);
     if (ratio < (large ? 3 : 4.5)) lowContrast.push(`${label(e)} ${ratio.toFixed(2)}`);
   }
-  const blocks = [...document.querySelectorAll('body *')].filter(e => shown(e) && onScreen(e.getBoundingClientRect())
+  const blocks = all('*').filter(e => shown(e) && onScreen(visible(e))
       && (ownText(e) || ['BUTTON', 'INPUT', 'IMG', 'CANVAS', 'svg', 'TEXTAREA'].includes(e.tagName)))
-    .map(e => e.getBoundingClientRect()).map(r => [Math.max(0, r.top), Math.min(vh, r.bottom)]).sort((a, b) => a[0] - b[0]);
+    .map(visible).map(r => [Math.max(0, r.top), Math.min(vh, r.bottom)]).sort((a, b) => a[0] - b[0]);
   const merged = [];
   for (const [t, b] of blocks) { const last = merged[merged.length - 1]; if (last && t <= last[1]) last[1] = Math.max(last[1], b); else merged.push([t, b]); }
-  // 吸在屏幕底部的按钮栏：它上方的空档是「内容在上、工具栏在下」的固有空档，单独记，不算失衡
-  const bars = [...document.querySelectorAll('body *')].filter(e => ['sticky', 'fixed'].includes(getComputedStyle(e).position) && shown(e))
-    .map(e => e.getBoundingClientRect()).filter(r => r.bottom >= vh - 60 && r.height < vh * 0.3);
-  const barTop = bars.length ? Math.min(...bars.map(r => r.top)) : Infinity;
+  // 画板高度跟内容走，余白留在画板外面、主按钮上方：内容区以下（主按钮、结果面板、标签栏）上方的空档单独记，不算失衡。
+  // 例句页的画板可以长到 500px、句子居中，也单独记
+  const bars = all('[data-screen-scroll]').map(e => e.getBoundingClientRect().bottom);
+  const barTop = bars.length ? Math.min(...bars) : Infinity;
   const gaps = [], toolbarGaps = [];
   for (let i = 1; i < merged.length; i++) {
     const g = merged[i][0] - merged[i - 1][1];
     if (g <= vh * 0.15) continue;
-    (merged[i][0] >= barTop - 2 ? toolbarGaps : gaps).push(`${Math.round(g)}px（${Math.round(merged[i - 1][1])}–${Math.round(merged[i][0])}）`);
+    (merged[i][0] >= barTop - 2 || location.pathname === '/sentence-learning' ? toolbarGaps : gaps).push(`${Math.round(g)}px（${Math.round(merged[i - 1][1])}–${Math.round(merged[i][0])}）`);
   }
-  // 对齐只看正文里左对齐的文字：按钮里、居中的文字本来就不和正文左边对齐
-  const prose = texts.filter(e => !e.closest('button, a, [role=button], label, summary') && ['start', 'left'].includes(getComputedStyle(e).textAlign)
-    && !['center'].includes(getComputedStyle(e.parentElement).justifyContent)
+  // 对齐只看正文里左对齐的文字：按钮里、居中的、跟在图标后面的、日历里的本来就不和正文左边对齐
+  const centred = e => getComputedStyle(e).justifyContent === 'center';
+  const prose = texts.filter(e => !e.closest('button, a, [role=button], label, summary, [role=img]') && ['start', 'left'].includes(getComputedStyle(e).textAlign)
+    && !decorative(e) && !e.parentElement.querySelector(':scope > svg') && !centred(e) && !centred(e.parentElement)
     && !(getComputedStyle(e.parentElement).display.includes('flex') && getComputedStyle(e.parentElement).flexDirection === 'column'
          && getComputedStyle(e.parentElement).alignItems === 'center'));
   const byEdge = new Map();
@@ -116,15 +132,29 @@ AESTHETIC_JS = r"""() => {
   const misaligned = edges.filter((x, i) => i && x - edges[i - 1] >= 1 && x - edges[i - 1] <= 6)
     .map(x => { const p = edges[edges.indexOf(x) - 1]; return `${p}「${byEdge.get(p)}」/${x}「${byEdge.get(x)}」`; });
   const styles = texts.map(e => getComputedStyle(e));
-  const sizes = [...new Set(styles.map(s => s.fontSize))], weights = [...new Set(styles.map(s => s.fontWeight))];
+  const hanzi = e => /[\u3000-\u303f\u4e00-\u9fff\uff00-\uffef]/.test([...e.childNodes].filter(n => n.nodeType === 3).map(n => n.textContent).join(''));
+  // 字号种数不算大字汉字（按田字格、词块、题干各有大小）、日历和标签栏里的小标签
+  const sizes = [...new Set(texts.filter(e => !hanzi(e) && !decorative(e) && !e.closest('[role=img], nav[aria-label="Main"]')).map(e => getComputedStyle(e).fontSize))];
+  const weights = [...new Set(styles.map(s => s.fontWeight))];
   const colors = [...new Set(styles.map(s => s.color))];
-  const primary = [...document.querySelectorAll('button, a')].filter(e => shown(e) && !e.disabled && onScreen(e.getBoundingClientRect())).filter(e => {
-    const r = e.getBoundingClientRect(), cs = getComputedStyle(e);
-    return r.width >= vw * 0.5 && r.height >= 40 && (cs.backgroundImage.includes('gradient') || (parse(cs.backgroundColor) || [0, 0, 0, 0])[3] > 0.9
-      && Math.max(...parse(cs.backgroundColor).slice(0, 3)) - Math.min(...parse(cs.backgroundColor).slice(0, 3)) > 60); }).map(label);
+  // 颜色鲜不鲜：灰、黑、白都带一点蓝，三个分量差不到 60
+  const vivid = c => Boolean(c) && c[3] > 0.9 && Math.max(...c.slice(0, 3)) - Math.min(...c.slice(0, 3)) > 60;
+  const fill = e => parse(getComputedStyle(e).backgroundColor);
+  const wide = e => e.getBoundingClientRect().width >= vw * 0.5, height = e => e.getBoundingClientRect().height;
+  const buttons = all('button, a').filter(e => shown(e) && onScreen(visible(e)) && wide(e));
+  // 首页「学到一半的词」是整块能点的深蓝画板，不是按钮
+  const primary = buttons.filter(e => !e.disabled && height(e) >= 40 && height(e) <= 90
+    && (vivid(fill(e)) || getComputedStyle(e).backgroundImage.includes('gradient'))).map(label);
+  // 胶囊形的大按钮（主按钮、次要按钮）都高 54px；高出来的是字折成了两行
+  const buttonHeights = buttons.filter(e => parseFloat(getComputedStyle(e).borderTopLeftRadius) > 999 && Math.abs(height(e) - 54) > 1)
+    .map(e => `${label(e)} ${Math.round(height(e))}px`);
+  const brandPanels = all('div, button, section').filter(e => shown(e) && wide(e) && height(e) > 90 && vivid(fill(e))).map(label);
+  // 汉字不染色：一律黑、灰或深蓝画板上的白，颜色只放在底、圈、勾叉上。日历、标签栏没有汉字
+  const colouredHanzi = [...new Set(texts.filter(e => hanzi(e) && vivid(parse(getComputedStyle(e).color))).map(e => `${label(e)} ${getComputedStyle(e).color}`))];
   const biggest = texts.reduce((m, e) => parseFloat(getComputedStyle(e).fontSize) > (m ? parseFloat(getComputedStyle(m).fontSize) : 0) ? e : m, null);
   return {lowContrast, bigGaps: gaps, toolbarGaps, bottomEmpty: Math.round(vh - (merged.length ? merged[merged.length - 1][1] : 0)),
           misaligned, fontSizes: sizes, fontWeights: weights, textColors: colors.length, primaryButtons: primary,
+          buttonHeights, brandPanels, colouredHanzi,
           biggestText: biggest ? `${label(biggest)} (${getComputedStyle(biggest).fontSize})` : ''};
 }"""
 SCROLL_JS ="""(toBottom) => { [document.scrollingElement, ...document.querySelectorAll('body *')]
@@ -136,6 +166,11 @@ class Audit(Walk):
     def __init__(self, driver, name):
         super().__init__(driver, name)
         self.records = []
+
+    def to_top(self):
+        """找元素、点选项时页面跟着滚过：回到开头，量和截的是刚打开时看到的样子"""
+        self.d.eval(SCROLL_JS, False)
+        time.sleep(0.4)
 
     def capture(self, step, note=''):
         time.sleep(0.8)
@@ -168,21 +203,26 @@ class Audit(Walk):
 
     def wrong_option(self, right):
         """页面上还能点的（没被划掉的）选项里，挑一个错的"""
-        return self.d.eval("""(right) => [...document.querySelectorAll('button[aria-pressed]')].filter(b => !b.disabled)
-          .map(b => b.querySelector('span.flex-1').innerText.trim()).find(t => t !== right)""", right)
+        return next(text for text, off in self.options() if text != right and not off)
+
+    def options(self):
+        """页面上的选项：[写的字, 点不了]"""
+        return self.d.eval('() => { ' + SAID_JS + f""" return [...document.querySelectorAll('{OPTION}')].map(b => [optionText(b), b.disabled]); }}""")
 
     def answer(self, text):
-        self.tap('text', '^' + re.escape(text) + '$', 0.8)
+        self.tap('option', text, 0.8)
         self.tap('text', r'^Check$', 1.8)
 
     def first_word(self):
         d = self.d
         d.goto('/learning-dashboard')
         self.locate('text', r'^Start now$')
+        self.to_top()
         self.capture('03-dashboard', '新访客的看板')
         self.tap('text', r'^Start now$', 2.5)
         self.word_id = d.eval("() => new URLSearchParams(location.search).get('wordId')")
         self.tap('text', r'^I know what it means, but not which words go with it\.$', 0.8)
+        self.to_top()
         self.capture('04-self-check', '自评页，选中一项')
         self.tap('text', r'^I’ve never seen this word\.$', 0.8)
         self.tap('text', r'^Continue$', 3)
@@ -246,7 +286,7 @@ class Audit(Walk):
                 self.tap('text', r'^Check$', 1.8)
             else:
                 # 按选项认是哪一题（题干显示时整理过，和接口给的不一样）
-                shown = self.d.eval("() => [...document.querySelectorAll('button[aria-pressed]')].map(b => b.querySelector('span.flex-1').innerText.trim())")
+                shown = [text for text, _ in self.options()]
                 self.answer(next(q['correctAnswer'] for q in questions if q['type'] != 'fill_word' and q['correctAnswer'] in shown))
             self.tap('text', r'^Continue$', 2.5)
         time.sleep(1.5)
@@ -256,6 +296,7 @@ class Audit(Walk):
         d = self.d
         d.goto('/learning-dashboard')
         self.locate('text', r'^Start now$')
+        self.to_top()
         self.capture('14-dashboard-after-one', '学完一个词后的看板')
         self.tap('text', r'^Start now$', 2.5)
         self.tap('text', r'^I’ve never seen this word\.$', 0.8)
@@ -264,8 +305,10 @@ class Audit(Walk):
 
     def other_pages(self):
         d = self.d
-        for step, path, note in [('16-today-review', '/today-review', '今日复习'), ('17-learning-stats', '/learning-stats', '学习统计'),
-                                 ('18-login', '/login', '登录'), ('19-register', '/register', '注册'), ('20-confusable', '/confusable-words', '辨析')]:
+        for step, path, note in [('16-today-review', '/today-review', '今日复习'), ('17-settings', '/settings', '设置'),
+                                 ('18-login', '/login', '登录'), ('19-register', '/register', '注册'), ('20-confusable', '/confusable-words', '辨析'),
+                                 ('21-privacy', '/privacy', '隐私政策'), ('22-not-found', '/no-such-page', '地址不存在'),
+                                 ('23-home-returning', '/', '学过的人的首页')]:
             d.goto(path)
             time.sleep(2.5)
             self.capture(step, note)
@@ -303,8 +346,8 @@ def report():
             if r['step'] not in steps:
                 steps.append(r['step'])
     steps.sort()
-    labels = {'overflowX': '横向溢出(px)', 'offscreenText': '文字超出屏幕', 'smallText': '字号 < 14px',
-              'smallTargets': '点按目标 < 36px', 'clippedText': '文字被截断', 'coveredText': '文字被盖住'}
+    labels = {'overflowX': '横向溢出(px)', 'offscreenText': '文字超出屏幕', 'smallText': '字号太小（正文 < 15px、标签 < 12px）',
+              'smallTargets': '点按目标 < 44px', 'clippedText': '文字被截断', 'coveredText': '文字被盖住'}
     lines = ['# 版面检查', '', f'设备：{"、".join(runs)}。截图下面是脚本自动量出的问题；「好不好看」要看截图。', '']
     for step in steps:
         recs = {name: next((r for r in recs if r['step'] == step), None) for name, recs in runs.items()}
@@ -324,6 +367,12 @@ def report():
                 found.append('对比度不足：' + '；'.join(a['lowContrast']))
             if a.get('bigGaps'):
                 found.append('大块空白：' + '；'.join(a['bigGaps']))
+            if a.get('buttonHeights'):
+                found.append('大按钮不是 54px 高：' + '；'.join(a['buttonHeights']))
+            if len(a.get('brandPanels', [])) > 1:
+                found.append('深蓝画板不止一块：' + '；'.join(a['brandPanels']))
+            if a.get('colouredHanzi'):
+                found.append('汉字染了色：' + '；'.join(a['colouredHanzi']))
             if a.get('misaligned'):
                 found.append('左边缘差几像素没对齐：' + '；'.join(a['misaligned']))
             if len(a.get('fontSizes', [])) > 5:

@@ -1,5 +1,6 @@
 import React from 'react';
 import { Html, Head, Main, NextScript } from 'next/document';
+import { UI_FONT_URL } from '@/src/lib/uiFont';
 
 const SITE = 'https://learnchinese.kzwbelieve.top';
 const DESCRIPTION = 'Learn the HSK 3 and HSK 4 words in five short steps each: characters, meaning, phrases, sentences, practice. Reviews come back just before you forget.';
@@ -8,6 +9,9 @@ export default function Document() {
   return (
     <Html lang="en">
       <Head>
+        {/* 界面字体先取：不然打开时先用系统字体画一遍，字体到了再跳一下 */}
+        <link rel="preload" href={UI_FONT_URL} as="font" type="font/woff2" crossOrigin="anonymous" />
+
         {/* PWA Manifest */}
         <link rel="manifest" href="/manifest.json" />
         
@@ -15,8 +19,8 @@ export default function Document() {
         <link rel="icon" href="/favicon.ico" />
         <link rel="apple-touch-icon" href="/icon-192.png" />
         
-        {/* 浏览器工具栏的颜色：和页面底色一致（tailwind.config.js 的 ios-bg） */}
-        <meta name="theme-color" content="#f2f2f7" />
+        {/* 浏览器工具栏的颜色：和页面底色一致 */}
+        <meta name="theme-color" content="#ffffff" />
         <meta name="apple-mobile-web-app-capable" content="yes" />
         <meta name="apple-mobile-web-app-status-bar-style" content="default" />
         <meta name="apple-mobile-web-app-title" content="Word Learning" />

@@ -2924,6 +2924,22 @@ def next_review_after_now(user_id):
     ), {'user_id': user_id}).scalar()
 
 
+def study_calendar(user_id):
+    """首页、复习页、看板的日历上要标的日子：最近八天练过题的时间，往后四周要复习的时间（都是 UTC，精确到分钟、不重复）。
+    给时间不给日期：哪一天按学习者当地算，只有浏览器知道"""
+    studied = db.session.execute(text(
+        "SELECT DISTINCT strftime('%Y-%m-%d %H:%M:00', COALESCE(er.answered_at, er.created_at)) FROM exercise_record er "
+        "JOIN learning_session ls ON er.session_id = ls.session_id "
+        "WHERE ls.user_id = :user_id AND COALESCE(er.answered_at, er.created_at) >= datetime('now', '-8 days') ORDER BY 1"
+    ), {'user_id': user_id}).scalars().all()
+    upcoming = db.session.execute(text(
+        "SELECT DISTINCT strftime('%Y-%m-%d %H:%M:00', next_review_suggested) FROM user_progress "
+        "WHERE user_id = :user_id AND datetime(next_review_suggested) > datetime('now') "
+        "AND datetime(next_review_suggested) < datetime('now', '+28 days') ORDER BY 1"
+    ), {'user_id': user_id}).scalars().all()
+    return {'studied': studied, 'upcoming': upcoming}
+
+
 def first_round_done(user_id, word_id):
     """这个词出得了的每种题型都做过第一次练习了没有（见 review_state 的 pending）。出不了题的词没有练习可做，算做完"""
     state = review_state(user_id, word_id)
@@ -3016,6 +3032,22 @@ def resume_unfinished(user_id, recommendation):
     return recommendation
 
 
+def upcoming_new_word(user_id):
+    """下一个新词 {'wordId', 'word'}，都学过了是 None。只给汉字，不给拼音和意思：接下来的自评要问认不认识它，先看到答案就不准了。
+    只读，不算一次推荐"""
+    if recommendation_engine:
+        conn = recommendation_engine.get_connection()
+        try:
+            row = recommendation_engine.next_new_word(conn.cursor(), user_id)
+        finally:
+            conn.close()
+        word_id = row[0] if row else None
+    else:
+        word_id = get_simple_recommendation(user_id, {}).get('word_id')
+    hanzi = get_word_hanzi(word_id) if word_id else None
+    return {'wordId': word_id, 'word': hanzi} if hanzi else None
+
+
 @app.route('/api/review/user/<user_id>/due', methods=['GET'])
 @require_authentication(allow_url_param=True)
 def get_due_reviews(user_id, current_user_id=None, **kwargs):
@@ -3058,6 +3090,7 @@ def get_due_reviews(user_id, current_user_id=None, **kwargs):
             'data': reviews,
             # 还没到期的词里最早的那个什么时候到（UTC）；一个都没有时为空。没有到期词时告诉学习者下次什么时候来
             'nextReviewAt': next_review_after_now(user_id),
+            'calendar': study_calendar(user_id),
             # 学到一半的词：复习完（或换了设备）从这里接着学
             'unfinished': unfinished_word(user_id, steps),
         }
@@ -3066,6 +3099,9 @@ def get_due_reviews(user_id, current_user_id=None, **kwargs):
         current = request.args.get('current', type=int)
         if current is not None:
             payload['current'] = {'wordId': current, 'practiced': nothing_to_resume(user_id, current)}
+        # 首页把下一个要学的新词摆出来：和自评页问的是同一个（都用 next_new_word，顺序固定）
+        if request.args.get('next') == '1':
+            payload['nextWord'] = upcoming_new_word(user_id)
         return jsonify(payload)
         
     except Exception as e:
@@ -3504,6 +3540,7 @@ def generate_dashboard_data(user_id, time_range, tz_offset_minutes=0):
             'dueWordIds': due_word_ids,
             # 还没到期的词里最早的那个什么时候到（UTC）：没有到期词时告诉学习者下次什么时候来（同到期列表接口）
             'nextReviewAt': next_review_after_now(user_id),
+            'calendar': study_calendar(user_id),
             'recommendations': [],
             'strengths': [],
             'weaknesses': []

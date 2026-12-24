@@ -1,23 +1,30 @@
-import React, { useCallback, useEffect, useRef, useState } from 'react';
+import React, { createContext, useCallback, useContext, useEffect, useRef, useState } from 'react';
+import { createPortal } from 'react-dom';
 import { useRouter } from 'next/router';
-import { ArrowLeftRight, HelpCircle, Layers, Lightbulb, ListChecks, Quote } from 'lucide-react';
+import { ArrowLeftRight } from 'lucide-react';
 import AudioPlayer from '@/components/AudioPlayer';
 import { Key, KeyHint } from '@/components/app/KeyHint';
 import { LoadError, Loading } from '@/components/app/LoadState';
-import NavBar, { NavButton, NavNote } from '@/components/app/NavBar';
+import NavBar, { NavButton, NavIconButton, NavNote } from '@/components/app/NavBar';
+import { PageTitle, Zh } from '@/components/app/PageTitle';
 import { PageButton, PrimaryButton } from '@/components/app/PillButton';
 import Screen from '@/components/app/Screen';
-import { Card, MessageCard, Section } from '@/components/app/Section';
+import { MessageCard, Panel, Section } from '@/components/app/Section';
 import { DoneIcon, ResultIcon } from '@/components/app/icons';
+import { OptionTile } from '@/components/learning/OptionTile';
+import ResultSheet from '@/components/learning/ResultSheet';
 import Stem from '@/components/learning/Stem';
-import ZhText, { Phrases, Spoken, Unbroken } from '@/components/ZhText';
+import { TARGET } from '@/components/learning/WordChip';
+import ZhText, { Phrases, Spoken, Unbroken, Words } from '@/components/ZhText';
 import { authenticatedFetch, authenticatedPost } from '@/src/lib/authClient';
 import { useLearningSession } from '@/src/context/LearningSessionContext';
 import { isIdentityCurrent, useLearningContext } from '@/src/context/LearningContext';
 import useTimeTracking from '@/hooks/useTimeTracking';
+import { alignPhrases, ellipsis, findWords, parseMistake, splitPoint, splitReason, type Example, type Mistake } from '@/src/lib/contrastLayout';
 import { parseExamples, splitDifference, type MarkedLine } from '@/src/lib/contrastText';
-import { definitionPlain } from '@/src/lib/definition';
+import { definitionSenses } from '@/src/lib/definition';
 import { canGoBackInApp } from '@/src/lib/inAppHistory';
+import { splitWords } from '@/src/lib/zhText';
 import { activeNow } from '@/src/lib/activeClock';
 import { useAnswerKeys } from '@/src/hooks/useAnswerKeys';
 import { useClickSettle } from '@/src/hooks/useClickSettle';
@@ -69,15 +76,34 @@ const newAttemptId = () =>
     ? crypto.randomUUID()
     : `${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 12)}`;
 
+/** 系统开了「减少动态效果」：页面直接跳过去，不滑动 */
+const reducedMotion = () => window.matchMedia('(prefers-reduced-motion: reduce)').matches;
+const scrollBehavior = (): ScrollBehavior => (reducedMotion() ? 'auto' : 'smooth');
+
+/** 给读屏器的英文：夹着的中文标出来，换中文语音念 */
+const withLang = (text: string) => text.split(/([\u3400-\u9fff…]*[\u3400-\u9fff][\u3400-\u9fff…]*)/).map((piece, i) => (
+  i % 2 ? <span key={i} lang="zh-CN">{piece}</span> : piece
+));
+
+/** 正在讲的两个词，和其中正在学的是第几个：讲解、搭配、例句里都标出来，正在学的那个在画板、表头、例句里有蓝圈 */
+const PairWords = createContext<{ words: string[]; target: number }>({ words: [], target: 0 });
+
 /** 这道题没存上（或题目改过）的说明，右边一个按钮就能处理：添加到主屏幕打开时没有浏览器的刷新按钮 */
-const QuizNotice = ({ text, action, onAction, disabled }: { text: string; action: string; onAction: () => void; disabled?: boolean }) => (
+const QuizNotice = ({ text, action, onAction, disabled, onCard = false }: {
+  text: string;
+  action: string;
+  onAction: () => void;
+  disabled?: boolean;
+  /** 放在结果面板（浅绿、浅红底）里：按钮用白底 */
+  onCard?: boolean;
+}) => (
   <div className="flex items-center justify-between gap-3" role="alert">
-    <p className="text-[15px] desk:text-base leading-snug text-ios-secondary">{text}</p>
+    <p className="text-note text-ios-label">{text}</p>
     <button
       type="button"
       onClick={onAction}
       disabled={disabled}
-      className="min-h-9 px-4 shrink-0 rounded-full text-[15px] font-semibold text-ios-tint bg-ios-tint-bg hover:bg-ios-fill active:bg-ios-fill disabled:opacity-40 focus:outline-none focus-visible:ring-2 focus-visible:ring-ios-tint"
+      className={`min-h-11 px-4 shrink-0 rounded-full text-note font-semibold text-ios-tint ${onCard ? 'bg-ios-surface' : 'bg-ios-tint-bg'} hover:bg-ios-fill active:bg-ios-fill disabled:opacity-40 focus:outline-none focus-visible:ring-2 focus-visible:ring-ios-tint`}
     >
       {action}
     </button>
@@ -87,85 +113,261 @@ const QuizNotice = ({ text, action, onAction, disabled }: { text: string; action
 const MARKED = /((?:[\u3400-\u9fff…]{1,8}|[^\s✓✔✗✘])?\s*[✓✔✗✘][，。；、,.;:)）]*)/;
 
 /**
- * 讲解的一段：跟在词后面的 ✓、✗ 换成练习页的对错图标。图标和前面那条短语（八个字以内）、后面的标点连着，不单独折到下一行
- * （像在标后面的内容）。读屏器读完整的原文，勾叉读成 right、wrong
+ * 英文讲解的一段。单独出现的这两个词加粗；跟在词后面的 ✓、✗ 换成练习页的对错图标，
+ * 和前面那条短语（八个字以内）、后面的标点连着，不单独折到下一行（像在标后面的内容）。
+ * 读屏器读完整的原文，勾叉读成 right、wrong
  */
 const Explained = ({ text: raw }: { text: string }) => {
-  // 中文中间的省略写成「…」：素材里有的是三个英文句点，贴在字的底边上
-  const text = raw.replace(/([\u3400-\u9fff])\.{3}(?=[\u3400-\u9fff])/g, '$1…');
+  const { words } = useContext(PairWords);
+  const text = ellipsis(raw);
   if (!/[\u3400-\u9fff✓✔✗✘]/.test(text)) return <>{text}</>;
+  const pairWord = (piece: string) => words.includes(piece) && <Zh className="font-semibold">{piece}</Zh>;
   return (
-    <Spoken text={text.replace(/\s*([✓✔✗✘])/g, (_, mark: string) => (/[✓✔]/.test(mark) ? ' (right)' : ' (wrong)'))}>
+    <Spoken text={withLang(text.replace(/\s*([✓✔✗✘])/g, (_, mark: string) => (/[✓✔]/.test(mark) ? ' (right)' : ' (wrong)')))}>
       {text.split(MARKED).map((piece, i) => {
         const [, before, mark, after] = (i % 2 === 1 && /^([^✓✔✗✘]*)([✓✔✗✘])(.*)$/.exec(piece)) || [];
-        if (!mark) return <Phrases key={i} text={piece} />;
-        return <Unbroken key={i}>{before}<ResultIcon correct={/[✓✔]/.test(mark)} className="inline-block w-4 h-4 align-[-2px]" />{after}</Unbroken>;
+        if (!mark) return <Phrases key={i} text={piece} special={pairWord} />;
+        return <Unbroken key={i}><span lang="zh-CN">{before}</span><ResultIcon correct={/[✓✔]/.test(mark)} className="inline-block w-4 h-4 align-[-2px]" />{after}</Unbroken>;
       })}
     </Spoken>
   );
 };
 
-/** 讲解的正文：素材里一行一段；「·」「1.」开头的是列表，换行后和上一行的字对齐；「Common mistakes:」这类单独一行的是小标题 */
-const BodyText = ({ lines }: { lines: string[] }) => (
-  <div className="flex flex-col gap-2 desk:gap-2.5 text-base desk:text-lg leading-normal text-ios-label">
-    {lines.map(line => line.trim()).filter(Boolean).map((line, i) => {
+/**
+ * 一句中文或一条搭配，放在浅灰画板里：两个词垫白底，一眼看出这一对换的是哪个词（只加粗看不出来，字色又不能变）。
+ * ring：正在学的那个用蓝圈（例句里用；搭配、对错对照一行挨一行，都圈就太花）
+ */
+const Chinese = ({ text: raw, ring = false }: { text: string; ring?: boolean }) => {
+  const { words, target } = useContext(PairWords);
+  const text = ellipsis(raw);
+  const marks = findWords(text, words).map(([start, end, word]) => ({ start, end, className: `font-semibold ${ring && word === target ? `mx-0.5 px-1 py-0.5 rounded-lg ${TARGET}` : `px-0.5 rounded-md bg-ios-surface ${ring ? 'py-0.5' : ''}`}` }));
+  return <span lang="zh-CN" className="font-medium"><ZhText text={text} marks={marks} /></span>;
+};
+
+/** 前面带对错图标的一条中文 */
+const MarkedChinese = ({ text, right, className = 'text-lead' }: { text: string; right?: boolean; className?: string }) => (
+  <p className={`flex items-start gap-2 ${className}`}>
+    {right !== undefined && <ResultIcon correct={right} className="w-[18px] h-[18px] mt-[0.24em]" label={right ? 'Right' : 'Wrong'} />}
+    <span className="min-w-0 text-balance"><Chinese text={text} /></span>
+  </p>
+);
+
+/** 说明后面的几个例子，中文在左、意思在右。有错的才放对错图标，都是对的就不放了 */
+const Examples = ({ items }: { items: Example[] }) => {
+  const marked = items.some(item => item.right === false);
+  // 中文太长时意思只剩一窄条，改成上下排
+  const long = items.some(item => item.chinese.length > 7);
+  return (
+    <Panel className={`px-4 py-3.5 grid gap-x-4 ${long ? 'gap-y-2.5' : 'grid-cols-[max-content_1fr] items-baseline gap-y-1.5'}`}>
+      {items.map((item, i) => (
+        <div key={i} className={long ? '' : 'contents'}>
+          <MarkedChinese text={item.chinese} right={marked ? item.right !== false : undefined} />
+          <p className="text-note text-tidy text-ios-secondary"><Explained text={item.english ?? ''} /></p>
+        </div>
+      ))}
+    </Panel>
+  );
+};
+
+/** 讲解的正文：素材里一行一段，段里举的例子单独放一块画板；「·」「1.」开头的是列表，换行后和上一行的字对齐 */
+const Points = ({ lines }: { lines: string[] }) => (
+  <div className="flex flex-col gap-5">
+    {lines.map((line, i) => {
       const item = /^(·|\d+\.(?!\d))\s*(.+)$/.exec(line);
       if (item) {
         return (
-          <div key={i} className="flex gap-2">
-            {item[1] === '·'
-              ? <span className="shrink-0 text-ios-secondary" aria-hidden="true">•</span>
-              : <span className="shrink-0 tabular-nums">{item[1]}</span>}
+          <div key={i} className="flex gap-2 text-body">
+            <span className="shrink-0 tabular-nums text-ios-secondary" aria-hidden={item[1] === '·' || undefined}>{item[1] === '·' ? '•' : item[1]}</span>
             <p className="flex-1 min-w-0 text-tidy"><Explained text={item[2]} /></p>
           </div>
         );
       }
-      const heading = line.length <= 30 && /[:：]$/.test(line);
-      return <p key={i} className={heading ? 'mt-1 font-semibold' : 'text-tidy'}><Explained text={line} /></p>;
+      return (
+        <div key={i} className="flex flex-col gap-2.5">
+          {splitPoint(ellipsis(line)).map((part, j) => (
+            typeof part === 'string' ? <p key={j} className="text-body text-tidy"><Explained text={part} /></p> : <Examples key={j} items={part} />
+          ))}
+        </div>
+      );
     })}
   </div>
 );
 
-/** 一条带对错号的中文，英文和说明各占一行。错句后面跟着改对以后的句子 */
-const MarkedText = ({ line }: { line: MarkedLine }) => (
-  <div className="flex items-start gap-2.5 min-w-0">
-    <ResultIcon correct={line.right} className="w-[18px] h-[18px] mt-[5px] desk:mt-[7px]" label={line.right ? 'Right' : 'Wrong'} />
-    <div className="flex-1 min-w-0">
-      <p className="text-[17px] desk:text-xl leading-7 desk:leading-8 text-ios-label" lang="zh-CN"><ZhText text={line.chinese} /></p>
-      {line.fixed && (
-        <p className="text-[17px] desk:text-xl leading-7 desk:leading-8 text-ios-label">
-          <span className="text-ios-secondary" aria-hidden="true">→ </span>
-          <span className="sr-only">Say this instead: </span>
-          <span lang="zh-CN"><ZhText text={line.fixed} /></span>
-        </p>
-      )}
-      {line.english && <p className="text-[15px] desk:text-[17px] leading-snug text-tidy text-ios-secondary">{line.english}</p>}
-      {line.note && <p className="mt-1 text-[15px] desk:text-[17px] leading-snug text-tidy text-ios-label"><Explained text={line.note} /></p>}
-    </div>
+/** 一条搭配：中文在上，意思（错的写为什么不对）在下 */
+const Phrase = ({ phrase }: { phrase: MarkedLine }) => (
+  <div className="min-w-0">
+    <MarkedChinese text={phrase.chinese} right={phrase.right} className="gap-1.5 text-lead narrow:text-body" />
+    {phrase.english && <p className="mt-0.5 text-note text-tidy text-ios-secondary"><Explained text={phrase.english} /></p>}
   </div>
 );
 
-/** 例句：一句一块，中间细线 */
-const Examples = ({ text }: { text: string }) => (
-  <>
-    {parseExamples(text).map(({ line, example }, i) => (
-      <div key={i} className="pt-3 border-t border-ios-separator first:pt-0 first:border-t-0">
-        {example ? <MarkedText line={example} /> : <p className="text-[17px] desk:text-xl leading-7 desk:leading-8 text-ios-label">{line}</p>}
+/** 两个词各占一列，一行是意思对应的两条搭配。不是一边一个的（一行三条）占满一整行 */
+const PhraseTable = ({ rows }: { rows: MarkedLine[][] }) => {
+  const { words, target } = useContext(PairWords);
+  return (
+    <Panel className="px-4 pt-3 pb-4">
+      <div className="grid grid-cols-2 gap-x-4 justify-items-start pb-3" lang="zh-CN">
+        {words.map((word, i) => <span key={i} className={`font-zh text-[20px] leading-[1.7] font-semibold ${i === target ? `px-2 rounded-[10px] ${TARGET}` : ''}`}>{word}</span>)}
+      </div>
+      {rows.map((row, i) => {
+        const pair = alignPhrases(row, words);
+        return (
+          <div key={i} className={`grid gap-x-4 gap-y-3 py-3 last:pb-0 border-t border-ios-separator ${pair ? 'grid-cols-2' : ''}`}>
+            {(pair ?? row).map((phrase, j) => <Phrase key={j} phrase={phrase} />)}
+          </div>
+        );
+      })}
+    </Panel>
+  );
+};
+
+/** 一条常见错误：什么时候会错，红叉、绿勾上下对照，下面是意思和为什么 */
+const MistakeRow = ({ when, wrong, right, note }: Mistake) => (
+  <div className="py-4 first:pt-0 last:pb-0 border-t border-ios-separator first:border-t-0 flex flex-col gap-1.5">
+    {when && <p className="text-note text-tidy text-ios-secondary"><Explained text={when} /></p>}
+    {[...wrong, ...right].map((item, i) => (
+      <div key={i}>
+        <MarkedChinese text={item.chinese} right={i >= wrong.length} />
+        {item.english && <p className="pl-[26px] text-note text-tidy text-ios-secondary"><Explained text={item.english} /></p>}
       </div>
     ))}
-  </>
+    {note && <p className="pl-[26px] text-note text-tidy"><Explained text={note} /></p>}
+  </div>
 );
+
+/**
+ * 一个词性下的几条意思：一行放得下几条就放几条，放不下的整条换到下一行，比一栏还长的那条才在里面折。
+ * 一栏只有十几个字母宽，definition.ts 按整行宽度定的不断行空格在这里去掉
+ */
+const Meanings = ({ text }: { text: string }) => (
+  <p>
+    {text.replace(/\u00a0/g, ' ').split('; ').map((meaning, i, all) => (
+      <React.Fragment key={i}>{i > 0 && ' '}<span className="inline-block"><Explained text={i < all.length - 1 ? `${meaning};` : meaning} /></span></React.Fragment>
+    ))}
+  </p>
+);
+
+const HANZI = /[\u3400-\u9fff]/;
+
+/** 紧挨着空位的那个词；挨着的是标点时为空 */
+const neighbour = (text: string, side: 'before' | 'after'): string => {
+  const runs = splitWords(text);
+  const run = side === 'before' ? runs[runs.length - 1] : runs[0];
+  if (!run || run.word) return run?.text ?? '';
+  const char = side === 'before' ? run.text.slice(-1) : run.text[0];
+  return HANZI.test(char) ? char : '';
+};
+
+/**
+ * 小测的题干。选哪个词要看空位前后是什么（「更 ( ) 你」），所以空位和前后的词不拆到两行，也不会孤零零落在行首；
+ * 前后加起来太长、窄屏一行放不下的，只连前面的词。空位、填上的词和后面的标点交给 Stem 画，
+ * 这里只把它们定成一样宽（两个字加边距）：答完句子不重新折行，也不会从空位的宽窄看出是几个字
+ */
+const QuizStem = ({ text, answer }: { text: string; answer: string | null }) => {
+  const blank = /\s*\(\s*\)\s*/.exec(text);
+  if (!blank) return <Stem text={text} answer={answer} />;
+  const before = text.slice(0, blank.index);
+  const after = text.slice(blank.index + blank[0].length);
+  const left = neighbour(before, 'before');
+  const next = neighbour(after, 'after');
+  const joined = next + (/^[，。！？、；：”’）》…]*/.exec(after.slice(next.length))?.[0] ?? '');
+  const right = left.length + joined.length <= 7 ? joined : '';
+  return (
+    <Spoken text={`${before}${answer || ' (blank) '}${after}`}>
+      <Words text={before.slice(0, before.length - left.length)} />
+      <span className="whitespace-nowrap [&_.inline-block]:w-[2.6em]">{left}<Stem text={`( )${right}`} answer={answer} /></span>
+      <Words text={after.slice(right.length)} />
+    </Spoken>
+  );
+};
+
+/** 白底的圆喇叭：浅灰、浅蓝、浅绿、浅红的底上都看得清 */
+const PlayWord = ({ word }: { word: ConfusableWord }) => (
+  <span className="shrink-0 inline-flex rounded-full bg-ios-surface">
+    <AudioPlayer text={word.hanzi ?? word.pinyin} audioUrl={word.audio || undefined} language="zh-CN" label={`Play ${word.pinyin}`} />
+  </span>
+);
+
+/**
+ * 两个词并排，正在学的那个浅蓝底加蓝圈。拼音、词性、意思都对齐到同一条线（每块画板用外层 grid 的行），长短不一也能横着比。
+ * 字、拼音、意思按画板宽度缩小，不折行、不挤到喇叭；两边一样大。--inner 是画板里面的宽度，电脑上按手机面板算
+ */
+const WordPanels = ({ words, target }: { words: ConfusableWord[]; target: number }) => {
+  const chars = Math.max(...words.map(({ hanzi }) => Array.from(hanzi ?? '').length));
+  const letters = Math.max(...words.map(({ pinyin }) => pinyin.length));
+  // 意思里最长的一个单词（recommendation）：比一栏还宽时整段小一点，不从单词中间断开
+  const longest = Math.max(...words.flatMap(({ definition }) => definition.split(/[\s/]+/)).map(piece => piece.length));
+  return (
+    <div className="mt-5 short:mt-4 grid grid-cols-2 gap-x-3 [--pad:16px] narrow:[--pad:12px] [--sense:17px] narrow:[--sense:15px] [--inner:calc(min(50vw,215px)-26px-2*var(--pad))]">
+      {words.map((word, i) => {
+        const [first, ...rest] = definitionSenses(word.definition);
+        const pinyinSize = { fontSize: `min(19px, calc(var(--inner) / ${(letters * 0.62).toFixed(2)}))` };
+        return (
+          <div key={i} className={`row-span-4 grid grid-rows-subgrid grid-cols-[minmax(0,1fr)] p-[var(--pad)] rounded-panel ${i === target ? TARGET : 'bg-ios-bg'}`}>
+            <div className="-mr-1.5 flex items-center justify-between">
+              {word.hanzi ? (
+                <h2 lang="zh-CN" className="font-zh font-medium whitespace-nowrap leading-[1.25]" style={{ fontSize: `min(36px, calc((var(--inner) - 46px) / ${chars}))` }}>{word.hanzi}</h2>
+              ) : <h2 className="font-semibold whitespace-nowrap" style={pinyinSize}>{word.pinyin}</h2>}
+              <PlayWord word={word} />
+            </div>
+            <p className="mt-1 text-lead font-medium whitespace-nowrap tracking-normal text-ios-pinyin" style={pinyinSize}>{word.hanzi && word.pinyin}</p>
+            <p className="mt-1.5 text-note text-ios-secondary">{first?.pos}</p>
+            <div className="mt-0.5 text-body leading-snug text-tidy" style={{ fontSize: `clamp(14px, calc(var(--inner) / ${(longest * 0.59).toFixed(2)}), var(--sense))` }}>
+              <Meanings text={first?.text ?? ''} />
+              {rest.map((sense, j) => (
+                <React.Fragment key={j}>
+                  <p className="mt-2 text-note text-ios-secondary">{sense.pos}</p>
+                  <Meanings text={sense.text} />
+                </React.Fragment>
+              ))}
+            </div>
+          </div>
+        );
+      })}
+    </div>
+  );
+};
+
+/**
+ * 底栏：主按钮和翻页箭头，样子同 Screen 的 footer。tucked：滚到小测里了，主按钮要带去的那道题就在眼前，
+ * 整条收起来，地方让给题目。按钮还在，只是看不见、Tab 走不到：电脑上回车照样带去下一道没答的
+ */
+const BottomBar = React.forwardRef<HTMLDivElement, { tucked: boolean; children: React.ReactNode }>(({ tucked, children }, ref) => (
+  <div
+    ref={ref}
+    className={`relative z-10 shrink-0 grid transition-[grid-template-rows,visibility] duration-200 ease-out motion-reduce:transition-none ${tucked ? 'grid-rows-[0fr] invisible' : 'grid-rows-[1fr]'} before:pointer-events-none before:absolute before:inset-x-0 before:bottom-full before:h-5 short:before:h-3 before:bg-gradient-to-t before:from-ios-surface before:to-ios-surface/0`}
+  >
+    <div className="min-h-0 overflow-hidden bg-ios-surface">
+      <div className="px-5 pt-1 pb-[calc(var(--safe-b)+0.5rem)]">{children}</div>
+    </div>
+  </div>
+));
+BottomBar.displayName = 'BottomBar';
+
+/** 下一道没答的题：选项还点得动 */
+const nextQuestion = () => Array.from(document.querySelectorAll<HTMLElement>('[data-quiz-question]')).find(q => q.querySelector('[data-state="idle"]:enabled'));
+
+// 点主按钮去下一道时，页面最多滚这么久
+const SCROLL_MS = 1200;
 
 const LEAVE_UNSAVED_PROMPT = 'Some answers are still saving or haven’t been saved yet. Leave anyway? They may be lost.';
 
 /**
  * 辨析题：每题选一次，选完即把题号和所选答案交给后端判分记录（不计入论文表 4.2 的复习次数）。
  * 后端按每道题最近一次作答是否都对决定之后还要不要带出这一对；保存失败的题可以重试。
+ * 刚答的那道，结果从屏幕底部升起来（同练习页），去下一道以后收进题目下面。
  */
-function ContrastQuiz({ pair, locked, onReload, onUnsavedChange, onAnswered }: {
+function ContrastQuiz({ pair, locked, sheetFor, sheetSlot, actions, onResult, onReload, onUnsavedChange, onAnswered }: {
   pair: ConfusablePair;
   /** 正在离开这一页：不再接受作答、重试（离开的提醒已经问过了，这时新答的没有机会再提醒） */
   locked: boolean;
+  /** 哪一道题的结果显示在底部的面板里；没有就是空 */
+  sheetFor: number | null;
+  /** 面板放在哪里：外壳的底栏那一格 */
+  sheetSlot: HTMLElement | null;
+  /** 面板最下面的按钮，就是底栏那一排 */
+  actions: React.ReactNode;
+  onResult: React.Dispatch<React.SetStateAction<number | null>>;
   /** 题目已经更新：重新加载这一对 */
   onReload: () => void;
   /** 有作答正在保存或没存上：外层离开、换一对之前据此先问一句（同练习页） */
@@ -203,10 +405,17 @@ function ContrastQuiz({ pair, locked, onReload, onUnsavedChange, onAnswered }: {
       mountedRef.current = false;
       onUnsavedChange(false);
       onAnswered(0);
+      onResult(null);
     };
-  }, [onUnsavedChange, onAnswered]);
+  }, [onUnsavedChange, onAnswered, onResult]);
   const answeredCount = Object.keys(picked).length;
   useEffect(() => onAnswered(answeredCount), [answeredCount, onAnswered]);
+  // 结果升起来、又长高（没存上的说明、最后的总数）以后内容区矮了一截：刚答的那道别被挡住
+  const sheetState = sheetFor === null ? undefined : saved[sheetFor];
+  useEffect(() => {
+    if (sheetFor === null || !sheetSlot) return;
+    document.querySelector(`[data-quiz-question="${sheetFor}"]`)?.scrollIntoView({ block: 'nearest', behavior: scrollBehavior() });
+  }, [sheetFor, sheetSlot, sheetState]);
 
   if (questions.length === 0) return null;
 
@@ -231,6 +440,8 @@ function ContrastQuiz({ pair, locked, onReload, onUnsavedChange, onAnswered }: {
       const result = await resp.json().catch(() => null);
       if (resp.status === 409) {
         setSaveState(index, 'stale');
+        // 题目改过，这次的对错不算数：收起结果，说明写在题目下面
+        if (mountedRef.current) onResult(shown => (shown === index ? null : shown));
         return;
       }
       // 登录凭证在页面开着时失效了（过期、在别的设备上退出）：重试也一样，要刷新重新登录
@@ -254,6 +465,7 @@ function ContrastQuiz({ pair, locked, onReload, onUnsavedChange, onAnswered }: {
     if (picked[index] || locked) return;
     setPicked(prev => ({ ...prev, [index]: option }));
     setLast(index);
+    onResult(index);
     // 不会是负数（前台时钟单调），仍钳一下：后端拒收负用时，拒了重试也是同一个数
     elapsed.current[index] = Math.max(0, (activeNow() - shownAt.current) / 1000);
     attempts.current[index] = newAttemptId();
@@ -268,89 +480,122 @@ function ContrastQuiz({ pair, locked, onReload, onUnsavedChange, onAnswered }: {
   const anyLocked = questions.some((_, i) => saved[i] === 'locked');
   const correct = questions.filter((_, i) => isRight(i)).length;
 
+  /** 正确的词：大字、拼音、发音，和练习页的结果面板一样。矮屏上拼音跟在字后面，少占一行；
+   *  横过来的手机上不放：题目里填好了，再占一行面板就盖住题目 */
+  const answerWord = (i: number) => {
+    const word = [pair.word1, pair.word2].find(({ hanzi }) => hanzi === answerOf(i));
+    return word && (
+      <div className="flex flat:hidden items-center gap-3">
+        <p className="flex-1 min-w-0 short:flex short:flex-wrap short:items-baseline short:gap-x-2.5">
+          <span lang="zh-CN" className="block font-zh text-[26px] short:text-[24px] leading-tight font-semibold">{word.hanzi}</span>{' '}
+          <span className="block mt-0.5 text-lead font-medium tracking-normal text-ios-pinyin">{word.pinyin}</span>
+        </p>
+        <PlayWord word={word} />
+      </div>
+    );
+  };
+  /** 答完一道题以后的说明：为什么用这个词、没存上时怎么办 */
+  const outcome = (i: number) => (
+    <>
+      {questions[i].explanation && <p className="whitespace-pre-line text-body text-tidy"><Explained text={questions[i].explanation ?? ''} /></p>}
+      {saved[i] === 'switched' && (
+        <QuizNotice
+          text="You signed in or out in another tab, so this answer wasn’t saved."
+          action="Reload"
+          onAction={() => window.location.reload()}
+          onCard={sheetFor === i}
+        />
+      )}
+      {saved[i] === 'expired' && (
+        <QuizNotice
+          text="Your sign-in has expired, so this answer wasn’t saved."
+          action="Reload"
+          onAction={() => window.location.reload()}
+          onCard={sheetFor === i}
+        />
+      )}
+      {saved[i] === 'failed' && (
+        <QuizNotice text="Your answer wasn’t saved." action="Try again" onAction={() => save(i, picked[i])} disabled={locked} onCard={sheetFor === i} />
+      )}
+    </>
+  );
+  const summary = allJudged && (
+    <p className="flex items-start gap-1.5 text-note text-tidy">
+      {correct === questions.length && !anyLocked && <DoneIcon size={20} />}
+      <span>
+        <b className="font-semibold">{correct} of {questions.length} correct.</b>
+        {anyLocked ? ' Just for practice: your answers count once you’ve finished reviewing both words.'
+          : correct < questions.length ? ' This pair will come back next time you practice these words.' : ' Well done!'}
+      </span>
+    </p>
+  );
+
   return (
-    <Section title="Quick check" icon={ListChecks} className="scroll-mt-4 desk:scroll-mt-24 laptop:scroll-mt-[72px]">
-      <Card className="p-4 desk:px-5 desk:py-6 flex flex-col gap-4 text-[15px] desk:text-base leading-snug text-ios-secondary">
-        <p>Choose the word that fits each sentence.</p>
+    // 看完讲解换成动手做：标题和页面开头的大标题一样大，滚过来以后就是这一屏的标题
+    <section aria-label="Quick check" className="mt-12 short:mt-10">
+      <h2 className="text-title short:text-[25px] text-ios-label">Quick check</h2>
+      <p className="mt-1.5 short:mt-1 text-body text-tidy text-ios-secondary">Choose the word that fits each sentence.</p>
+      <div className="mt-5 short:mt-4 flex flex-col gap-10 short:gap-8">
         {questions.map((q, i) => {
           const choice = picked[i];
           const answered = Boolean(choice) && saved[i] !== 'stale';
           return (
-            <div key={i} data-quiz-question={i} tabIndex={-1} className={`outline-none scroll-mt-4 desk:scroll-mt-20 laptop:scroll-mt-14 flex flex-col gap-2.5 ${i > 0 ? 'pt-4 border-t border-ios-separator' : ''}`}>
-              <p className="text-[19px] desk:text-[22px] leading-relaxed text-balance text-ios-label" lang="zh-CN"><Stem text={q.stem} answer={answered ? answerOf(i) : null} /></p>
-              <div data-quiz-options="" className="grid grid-cols-2 gap-2 desk:gap-3">
+            // 横过来的手机上题目在左、选项在右：结果面板升起来以后也都看得见
+            <div key={i} data-quiz-question={i} tabIndex={-1} className="outline-none flex flex-col gap-3 flat:grid flat:grid-cols-2 flat:items-start">
+              <Panel className="px-5 py-5">
+                <p className="text-[24px] short:text-[22px] leading-[1.6] font-medium text-balance" lang="zh-CN"><QuizStem text={q.stem} answer={answered ? answerOf(i) : null} /></p>
+              </Panel>
+              <div data-quiz-options="" className="grid grid-cols-2 gap-3">
                 {q.options.map(option => {
-                  // 同练习页：对的浅绿底、错的浅红底，字仍是黑色
                   const state = !answered ? 'idle' : option === answerOf(i) ? 'right' : option === choice ? 'wrong' : 'other';
                   return (
-                    <button
+                    <OptionTile
                       key={option}
-                      type="button"
+                      // 题目改过的那道答不了了，也变浅
+                      state={state === 'other' || (state === 'idle' && choice) ? 'dimmed' : state}
                       disabled={Boolean(choice) || locked}
                       onClick={() => choose(i, option)}
                       data-state={state}
-                      className={`min-h-12 desk:min-h-14 px-3 inline-flex items-center justify-center gap-1.5 rounded-[14px] text-[19px] desk:text-[22px] font-medium transition-colors focus:outline-none focus-visible:ring-2 focus-visible:ring-ios-tint ${
-                        state === 'right' ? 'bg-ios-green-bg text-ios-label'
-                        : state === 'wrong' ? 'bg-ios-red-bg text-ios-label'
-                        : state === 'other' ? 'bg-ios-bg text-ios-tertiary'
-                        : 'bg-ios-bg text-ios-label enabled:hover:bg-ios-fill'
-                      }`}
                     >
                       <span lang="zh-CN">{option}</span>
-                      {(state === 'right' || state === 'wrong') && (
-                        <ResultIcon correct={state === 'right'} className="w-[18px] h-[18px]" label={state === 'right' ? 'correct answer' : 'your answer, wrong'} />
-                      )}
-                    </button>
+                      {(state === 'right' || state === 'wrong') && <span className="sr-only">{state === 'right' ? ', correct answer' : ', your answer, wrong'}</span>}
+                    </OptionTile>
                   );
                 })}
               </div>
-              {answered && (
-                <p className="flex items-center gap-1.5 font-semibold text-ios-label">
-                  <ResultIcon correct={isRight(i)} className="w-[18px] h-[18px]" />
-                  {isRight(i) ? 'Correct' : `Not quite. The answer is ${answerOf(i)}.`}
-                </p>
+              {answered && sheetFor !== i && (
+                <div className="flex flex-col gap-1.5 flat:col-span-2">
+                  <p className="flex items-center gap-2 text-lead font-bold"><ResultIcon correct={isRight(i)} />{isRight(i) ? 'Correct' : 'Not quite'}</p>
+                  {!isRight(i) && <p className="text-body font-semibold">The answer is <Zh>{answerOf(i)}</Zh>.</p>}
+                  {outcome(i)}
+                </div>
               )}
-              {answered && q.explanation && <p className="whitespace-pre-line leading-relaxed text-tidy"><Explained text={q.explanation} /></p>}
               {saved[i] === 'stale' && (
-                <QuizNotice text="This question was updated." action="Reload" onAction={onReload} disabled={locked} />
-              )}
-              {saved[i] === 'switched' && (
-                <QuizNotice
-                  text="You signed in or out in another tab, so this answer wasn’t saved."
-                  action="Reload"
-                  onAction={() => window.location.reload()}
-                />
-              )}
-              {saved[i] === 'expired' && (
-                <QuizNotice
-                  text="Your sign-in has expired, so this answer wasn’t saved."
-                  action="Reload"
-                  onAction={() => window.location.reload()}
-                />
-              )}
-              {saved[i] === 'failed' && (
-                <QuizNotice text="Your answer wasn’t saved." action="Try again" onAction={() => save(i, choice)} disabled={locked} />
+                <div className="flat:col-span-2">
+                  <QuizNotice text="This question was updated." action="Reload" onAction={onReload} disabled={locked} />
+                </div>
               )}
             </div>
           );
         })}
-        {allJudged && (
-          <p className="pt-4 border-t border-ios-separator flex items-start gap-1.5 font-semibold text-ios-label">
-            {correct === questions.length && !anyLocked && <DoneIcon size={20} />}
-            <span>
-              {correct} of {questions.length} correct.
-              {anyLocked ? ' Just for practice: your answers count once you’ve finished reviewing both words.'
-                : correct < questions.length ? ' This pair will come back next time you practice these words.' : ' Well done!'}
-            </span>
-          </p>
-        )}
-        {/* 选完以后两个选项都禁用，焦点掉了：把对错念给读屏器 */}
-        <p className="sr-only" role="status">
-          {last !== null && saved[last] !== 'stale' && (isRight(last) ? 'Correct.' : `Not quite. The answer is ${answerOf(last)}.`)}
-          {allJudged && ` ${correct} of ${questions.length} correct.`}
-        </p>
-      </Card>
-    </Section>
+      </div>
+      {sheetFor === null && summary}
+      {/* 选完以后两个选项都禁用，焦点掉了：把对错念给读屏器 */}
+      <p className="sr-only" role="status">
+        {last !== null && saved[last] !== 'stale' && (isRight(last) ? 'Correct.' : withLang(`Not quite. The answer is ${answerOf(last)}.`))}
+        {allJudged && ` ${correct} of ${questions.length} correct.`}
+      </p>
+      {sheetFor !== null && sheetSlot && createPortal(
+        <ResultSheet key={sheetFor} correct={isRight(sheetFor)} title={isRight(sheetFor) ? 'Correct' : 'Not quite'} action={actions} data-quiz-result={isRight(sheetFor) ? 'correct' : 'wrong'}>
+          <div className="flex flex-col gap-2">
+            {answerWord(sheetFor)}
+            {outcome(sheetFor)}
+            {summary}
+          </div>
+        </ResultSheet>,
+        sheetSlot
+      )}
+    </section>
   );
 }
 
@@ -467,7 +712,7 @@ export default function ConfusableWordsPage() {
     if (!justExpanded) return;
     setJustExpanded(false);
     differenceRef.current?.focus({ preventScroll: true });
-    differenceRef.current?.scrollIntoView({ block: 'start', behavior: 'smooth' });
+    differenceRef.current?.scrollIntoView({ block: 'start', behavior: scrollBehavior() });
   }, [justExpanded]);
 
   // 小测答了几道。没答完时主按钮先带到下一道没答的：展开后主按钮马上就是「Continue」的话，下面的讲解、小测没看就过去了
@@ -475,17 +720,61 @@ export default function ConfusableWordsPage() {
   const questionCount = currentPair?.questions?.length ?? 0;
   const quizLeft = showAnswer && answered < questionCount;
   const finished = useClickSettle(showAnswer && !quizLeft);
+  // 刚答的那道题的结果，从底部升起来的面板代替底栏。去下一道时先收起来，等题目的位置定下来再滚过去
+  const [resultFor, setResultFor] = useState<number | null>(null);
+  const [resultSlot, setResultSlot] = useState<HTMLElement | null>(null);
+  const [wantsQuestion, setWantsQuestion] = useState(false);
+  // 下一道没答的已经露出来（或者在上面）：底栏收起，滚回讲解再出现
+  const [atQuiz, setAtQuiz] = useState(false);
+  const barRef = useRef<HTMLDivElement>(null);
+  const headingUntil = useRef(0);
   const goToQuestion = () => {
-    const next = Array.from(document.querySelectorAll<HTMLElement>('[data-quiz-question]')).find(q => q.querySelector('[data-state="idle"]:enabled'));
+    // 正往那边滚：马上收起，路上不冒出来又缩回去
+    headingUntil.current = performance.now() + SCROLL_MS;
+    setAtQuiz(true);
+    setResultFor(null);
+    setWantsQuestion(true);
+  };
+  useEffect(() => {
+    if (!wantsQuestion) return;
+    setWantsQuestion(false);
+    const next = nextQuestion();
     if (!next) return;
     // 第一道连同上面的「Quick check」小标题一起露出来
-    (next.dataset.quizQuestion === '0' ? next.closest('section') ?? next : next).scrollIntoView({ block: 'start', behavior: 'smooth' });
+    (next.dataset.quizQuestion === '0' ? next.closest('section') ?? next : next).scrollIntoView({ block: 'start', behavior: scrollBehavior() });
     next.focus({ preventScroll: true });
     // 这一题本来就在屏幕里时页面不会动：选项闪一下，看得出是在这里作答，不像按钮没反应
-    if (!window.matchMedia('(prefers-reduced-motion: reduce)').matches) {
+    if (!reducedMotion()) {
       next.querySelector('[data-quiz-options]')?.animate?.([{ opacity: 1 }, { opacity: 0.3 }, { opacity: 1 }], { duration: 450, delay: 150 });
     }
-  };
+  }, [wantsQuestion]);
+  useEffect(() => {
+    const next = quizLeft && !loading ? nextQuestion() : undefined;
+    const options = next?.querySelector('[data-quiz-options]');
+    if (!next || !options) {
+      setAtQuiz(false);
+      return;
+    }
+    // 结果面板升起来的时候没有底栏
+    if (resultFor !== null) return;
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    const observer = new IntersectionObserver(entries => {
+      clearTimeout(timer);
+      if (entries[entries.length - 1].intersectionRatio >= 0.5) {
+        // 焦点正停在要收起的按钮上（用 Tab 移过去、再滚下来）：交给这道题，不然焦点就丢了
+        if (barRef.current?.contains(document.activeElement)) next.focus({ preventScroll: true });
+        setAtQuiz(true);
+      } else {
+        timer = setTimeout(() => setAtQuiz(false), Math.max(0, headingUntil.current - performance.now()));
+      }
+      // 上边放得很宽：滚过头、一下跳到页尾也算到了
+    }, { root: document.querySelector('[data-screen-scroll]'), rootMargin: '100000px 0px 0px', threshold: 0.5 });
+    observer.observe(options);
+    return () => {
+      clearTimeout(timer);
+      observer.disconnect();
+    };
+  }, [quizLeft, answered, resultFor, currentPair, loading]);
 
   // 换了一对：刚点的按钮还在原处，焦点交给新的内容，读屏器从新的两个词读起
   const contentRef = useRef<HTMLElement>(null);
@@ -571,11 +860,10 @@ export default function ConfusableWordsPage() {
   const done = showAnswer && !quizLeft && !loading && !error;
   const nav = (
     <NavBar
-      title={<><span className="narrow:hidden">Easily confused words</span><span className="hidden narrow:inline">Similar words</span></>}
       // 从练习进来的：练习已经做完、交上去了，左上角是离开这一轮（同练习页），不是退回练习页重做
       left={fromExercise
-        ? <NavButton direction="back" onClick={goHome} aria-label="Back to home">Home</NavButton>
-        : <NavButton direction="back" onClick={goBack}>Back</NavButton>}
+        ? <NavIconButton kind="close" label="Back to home" onClick={goHome} />
+        : <NavIconButton kind="close" label="Back" onClick={goBack} />}
       // Skip 放在右上角：放在主按钮下面的话，做完以后它一消失，主按钮就往下跳一截。加载中、没取到时也要能跳过，不然走不下去
       right={fromExercise ? !done && (
         <NavButton onClick={goOn} aria-label={session.reviewMode ? 'Skip and continue reviewing' : 'Skip and see my progress'}>Skip</NavButton>
@@ -583,13 +871,20 @@ export default function ConfusableWordsPage() {
     />
   );
 
+  // 还没有词对可讲的几种情况，看得见的只有提示：给读屏器一个标题
+  const blankMain = (children: React.ReactNode) => (
+    <main className="flex-1 flex flex-col">
+      <h1 className="sr-only">Easily confused words</h1>
+      {children}
+    </main>
+  );
   if (loading) {
-    return <Screen nav={nav}><Loading>Loading the word pairs…</Loading></Screen>;
+    return <Screen nav={nav}>{blankMain(<Loading>Loading the word pairs…</Loading>)}</Screen>;
   }
   if (error) {
     return (
       <Screen nav={nav}>
-        <LoadError title={error} onRetry={() => void loadConfusablePairs(keepPairRef.current)} buttonRef={primaryButton} />
+        {blankMain(<LoadError title={error} onRetry={() => void loadConfusablePairs(keepPairRef.current)} buttonRef={primaryButton} />)}
       </Screen>
     );
   }
@@ -604,127 +899,138 @@ export default function ConfusableWordsPage() {
           </>
         }
       >
-        <MessageCard icon={<ArrowLeftRight size={34} strokeWidth={2.2} className="mb-1 text-ios-secondary" aria-hidden="true" />} title="No word pairs yet">
-          They appear after you’ve studied both words.
-        </MessageCard>
+        {blankMain(
+          <MessageCard icon={<ArrowLeftRight size={34} strokeWidth={2.2} className="mb-1 text-ios-secondary" aria-hidden="true" />} title="No word pairs yet">
+            They appear after you’ve studied both words.
+          </MessageCard>
+        )}
       </Screen>
     );
   }
 
+  const pairWords = [currentPair.word1, currentPair.word2];
+  const names = pairWords.map(word => word.hanzi ?? word.pinyin);
+  // 正在学的是哪一个：从练习进来的看刚练的是哪一个，平时是这一对的目标词（第一个）
+  const target = fromExercise && session.wordId === currentPair.word2.id ? 1 : 0;
+  const { why, mistakes } = splitReason(currentPair.reason);
   const { points, phrases } = splitDifference(currentPair.difference);
+  // 对的例句单独一组；错的和常见错误放在一起，都是上下对照
+  const examples = parseExamples(currentPair.examples);
+  const wrongExamples = examples.flatMap(({ example }) => (example && !example.right ? [example] : []));
+  const rightExamples = examples.filter(({ example }) => !example || example.right);
+
+  // 两边都有箭头时主按钮窄：小屏上，和横屏时结果面板右边那一格里，字小一号才不折行
+  const compact = browsing ? 'narrow:px-1 narrow:text-note flat:px-1 flat:text-note' : '';
+  // 主按钮和各页在同一处。没展开时看两个词的区别；展开后带去小测、一道道往下；做完了接着看下一对，看完最后一对回首页，
+  // 从练习进来的接着学。一对对看的时候，两边的圆形箭头换一对；主按钮就是「下一对」时右边的箭头收起来。
+  // key 带上词对编号：换了一对就是新按钮，连点「Next pair」的第二下不会落在上面
+  const actions = (!showAnswer || fromExercise || browsing) && (
+    <>
+      <div className="flex items-center gap-3">
+        {browsing && currentIndex > 0 && <PageButton direction="back" label="Previous pair" onClick={handlePrevious} disabled={leaving} />}
+        {!showAnswer ? (
+          <PrimaryButton key={`expand-${currentPair.id}`} ref={primaryButton} onClick={showComparison} className={compact}>See the difference</PrimaryButton>
+        ) : quizLeft ? (
+          <PrimaryButton key={`quiz-${currentPair.id}`} ref={primaryButton} {...settle(goToQuestion)} className={compact}>{answered === 0 ? 'Quick check' : 'Next question'}</PrimaryButton>
+        ) : fromExercise ? (
+          <PrimaryButton key="done" ref={primaryButton} {...finished(goOn)}>{session.reviewMode ? 'Continue reviewing' : 'See my progress'}</PrimaryButton>
+        ) : isLast ? (
+          <PrimaryButton key="home" ref={primaryButton} {...finished(goHome)}>Back to home</PrimaryButton>
+        ) : (
+          <PrimaryButton key={`next-${currentPair.id}`} ref={primaryButton} {...finished(handleNext)} disabled={leaving}>Next pair</PrimaryButton>
+        )}
+        {browsing && !done && !isLast && <PageButton direction="forward" label="Next pair" onClick={handleNext} disabled={leaving} />}
+      </div>
+      <KeyHint>
+        <Key>Enter</Key> {!showAnswer ? 'to compare' : quizLeft ? (answered === 0 ? 'for the quick check' : 'for the next question') : fromExercise ? 'to continue' : isLast ? 'to go home' : 'for the next pair'}
+        {browsing && <>, <Key>←</Key> <Key>→</Key> to change pair</>}
+      </KeyHint>
+    </>
+  );
+  // 没有按钮可放的时候（只有这一对）结果不升起来，直接写在题目下面；换了一对、讲解收起来以后也不留着
+  const sheetFor = showAnswer && actions ? resultFor : null;
 
   return (
-    <Screen
-      nav={nav}
-      footer={(!showAnswer || fromExercise || browsing) && (
-        // 主按钮和各页在同一处。没展开时看两个词的区别；展开后带去小测、一道道往下；做完了接着看下一对，看完最后一对回首页，
-        // 从练习进来的接着学。一对对看的时候，两边的圆形箭头换一对；主按钮就是「下一对」时右边的箭头收起来。
-        // key 带上词对编号：换了一对就是新按钮，连点「Next pair」的第二下不会落在上面
-        <>
-          <div className="flex items-center gap-3">
-            {browsing && currentIndex > 0 && <PageButton direction="back" label="Previous pair" onClick={handlePrevious} disabled={leaving} />}
-            {!showAnswer ? (
-              <PrimaryButton key={`expand-${currentPair.id}`} ref={primaryButton} onClick={showComparison} className={browsing ? 'narrow:px-2 narrow:text-base' : ''}>See the difference</PrimaryButton>
-            ) : quizLeft ? (
-              <PrimaryButton key={`quiz-${currentPair.id}`} ref={primaryButton} {...settle(goToQuestion)} className={browsing ? 'narrow:px-2 narrow:text-base' : ''}>{answered === 0 ? 'Quick check' : 'Next question'}</PrimaryButton>
-            ) : fromExercise ? (
-              <PrimaryButton key="done" ref={primaryButton} {...finished(goOn)}>{session.reviewMode ? 'Continue reviewing' : 'See my progress'}</PrimaryButton>
-            ) : isLast ? (
-              <PrimaryButton key="home" ref={primaryButton} {...finished(goHome)}>Back to home</PrimaryButton>
-            ) : (
-              <PrimaryButton key={`next-${currentPair.id}`} ref={primaryButton} {...finished(handleNext)} disabled={leaving}>Next pair</PrimaryButton>
-            )}
-            {browsing && !done && !isLast && <PageButton direction="forward" label="Next pair" onClick={handleNext} disabled={leaving} />}
-          </div>
-          <KeyHint>
-            <Key>Enter</Key> {!showAnswer ? 'to compare' : quizLeft ? (answered === 0 ? 'for the quick check' : 'for the next question') : fromExercise ? 'to continue' : isLast ? 'to go home' : 'for the next pair'}
-            {browsing && <>, <Key>←</Key> <Key>→</Key> to change pair</>}
-          </KeyHint>
-        </>
-      )}
-    >
-      <main ref={contentRef} tabIndex={-1} className="flex flex-col gap-5 desk:gap-7 laptop:gap-5 outline-none">
-        {/* 两个词并排，同样的白卡、同样的黑字（不用两种颜色区分，免得颜色带上对错的意思） */}
-        <div className="grid grid-cols-2 gap-3 desk:gap-4">
-          {[currentPair.word1, currentPair.word2].map((word, i) => (
-            <Card key={`${currentPair.id}-${i}`} className="min-w-0 p-4 narrow:p-3 desk:p-5 flex flex-col gap-1">
-              <div className="flex items-center justify-between gap-1">
-                <h2
-                  className={`leading-tight text-ios-label ${word.hanzi ? 'font-hanzi whitespace-nowrap' : 'font-semibold'} [--half:min(50vw,215px)] desk:[--half:320px] [--pair:30px] desk:[--pair:38px]`}
-                  // 三四个字的词在手机上按卡片宽度缩小，不折行
-                  style={{ fontSize: word.hanzi ? `min(var(--pair), calc((var(--half) - 6.5rem) / ${Math.max(1, Array.from(word.hanzi).length)}))` : '1.25rem' }}
-                  lang="zh-CN"
-                >
-                  {word.hanzi ?? word.pinyin}
-                </h2>
-                <AudioPlayer text={word.hanzi ?? word.pinyin} audioUrl={word.audio || undefined} language="zh-CN" label={`Play ${word.pinyin}`} />
-              </div>
-              {word.hanzi && <p className="text-[17px] desk:text-xl font-medium text-ios-pinyin">{word.pinyin}</p>}
-              <p className="mt-0.5 text-[15px] desk:text-[17px] leading-snug text-tidy text-ios-secondary">{definitionPlain(word.definition)}</p>
-            </Card>
-          ))}
-        </div>
+    <PairWords.Provider value={{ words: names, target }}>
+      <Screen
+        wide
+        nav={nav}
+        sheet={sheetFor !== null ? <div ref={setResultSlot} className="contents" /> : actions && <BottomBar ref={barRef} tucked={quizLeft && atQuiz}>{actions}</BottomBar>}
+      >
+        {/* 底栏收起时内容一直排到屏幕最下边：最后一题别压在底部的横条上 */}
+        <main ref={contentRef} tabIndex={-1} className={`flex-1 flex flex-col outline-none ${quizLeft ? 'pb-[var(--safe-b)]' : ''}`}>
+          <PageTitle sub={currentPair.tips && <span className="text-ios-label"><Explained text={currentPair.tips} /></span>}>
+            {pairWords.map((word, i) => (
+              <React.Fragment key={i}>{i > 0 && ' or '}{word.hanzi ? <Zh>{word.hanzi}</Zh> : word.pinyin}</React.Fragment>
+            ))}?
+          </PageTitle>
 
-        {/* 先给一句话的规则，后面的讲解都是展开说它 */}
-        {currentPair.tips && (
-          <Section title="In short" icon={Lightbulb}>
-            <Card className="p-4 desk:px-5 desk:py-5">
-              <p className="text-[17px] desk:text-xl font-medium leading-snug text-tidy text-ios-label"><Explained text={currentPair.tips} /></p>
-            </Card>
+          <WordPanels key={currentPair.id} words={pairWords} target={target} />
+
+          <Section title="Why they get mixed up" className="mt-7 short:mt-6">
+            <Points lines={why.slice(0, 1)} />
+            {why.slice(1).map((line, i) => <p key={i} className="text-note text-tidy text-ios-secondary"><Explained text={line} /></p>)}
+            {currentPair.reason_source && <p className="text-note text-tidy text-ios-secondary">Source: {currentPair.reason_source}</p>}
           </Section>
-        )}
 
-        <Section title="Why they get mixed up" icon={HelpCircle}>
-          <Card className="p-4 desk:px-5 desk:py-6"><BodyText lines={(currentPair.reason ?? '').split('\n')} /></Card>
-        </Section>
-
-        {showAnswer && (
-          <>
-            <div ref={differenceRef} tabIndex={-1} className="outline-none scroll-mt-4 desk:scroll-mt-24 laptop:scroll-mt-[72px]">
-              <Section title="The difference" icon={ArrowLeftRight}>
-                <Card className="p-4 desk:px-5 desk:py-6"><BodyText lines={points} /></Card>
-              </Section>
-            </div>
-
-            {/* 每行是意思对应的两条搭配：电脑上左右并排，手机上上下排 */}
-            {phrases.length > 0 && (
-              <Section title="Phrases" icon={Layers}>
-                <Card className="p-4 desk:px-5 desk:py-6 flex flex-col gap-3">
-                  {phrases.map((row, i) => (
-                    <div key={i} className="grid gap-2 desk:grid-cols-2 desk:gap-4 pt-3 border-t border-ios-separator first:pt-0 first:border-t-0">
-                      {row.map((phrase, j) => <MarkedText key={j} line={phrase} />)}
-                    </div>
-                  ))}
-                </Card>
-              </Section>
-            )}
-
-            {currentPair.examples && (
-              <Section title="Example sentences" icon={Quote}>
-                <Card className="p-4 desk:px-5 desk:py-6 flex flex-col gap-3"><Examples text={currentPair.examples} /></Card>
-              </Section>
-            )}
-
-            <ContrastQuiz
-              key={`${userId}-${currentPair.id}`}
-              pair={currentPair}
-              locked={leaving}
-              onReload={() => {
-                // 重新加载会收起这组题：别的题有没存上的先问一句
-                if (confirmSwitch()) void loadConfusablePairs(currentPair.id);
-              }}
-              onUnsavedChange={noteQuizUnsaved}
-              onAnswered={setAnswered}
-            />
-          </>
-        )}
-
-        {currentPair.reason_source && (
-          <p className="px-4 text-center text-sm desk:text-[15px] leading-snug text-balance text-ios-secondary">
-            How often learners mix them up comes from the {currentPair.reason_source}.
-          </p>
-        )}
-      </main>
-    </Screen>
+          {showAnswer && (
+            <>
+              <div ref={differenceRef} tabIndex={-1} className="mt-9 outline-none">
+                <Section title="The difference"><Points lines={points} /></Section>
+              </div>
+              {phrases.length > 0 && <Section title="Phrases" className="mt-9"><PhraseTable rows={phrases} /></Section>}
+              {rightExamples.length > 0 && (
+                <Section title="Example sentences" className="mt-9">
+                  <Panel className="px-5 py-1">
+                    {rightExamples.map(({ line, example }, i) => (
+                      <div key={i} className="py-4 border-t border-ios-separator first:border-t-0">
+                        <p className="text-[20px] leading-[1.75] text-balance"><Chinese ring text={example?.chinese ?? line} /></p>
+                        {example?.english && <p className="mt-0.5 text-note text-tidy text-ios-secondary">{example.english}</p>}
+                        {example?.note && <p className="mt-1 text-note text-tidy"><Explained text={example.note} /></p>}
+                      </div>
+                    ))}
+                  </Panel>
+                </Section>
+              )}
+              {mistakes.length + wrongExamples.length > 0 && (
+                <Section title="Common mistakes" className="mt-9">
+                  <Panel className="px-5 py-5">
+                    {mistakes.map((line, i) => {
+                      const mistake = parseMistake(ellipsis(line));
+                      return mistake ? <MistakeRow key={i} {...mistake} /> : (
+                        <p key={i} className="py-4 first:pt-0 last:pb-0 border-t border-ios-separator first:border-t-0 text-body text-tidy"><Explained text={line.replace(/^·\s*/, '')} /></p>
+                      );
+                    })}
+                    {wrongExamples.map((example, i) => (
+                      <MistakeRow
+                        key={`example-${i}`}
+                        wrong={[example.fixed ? { chinese: example.chinese } : example]}
+                        right={example.fixed ? [{ chinese: example.fixed, english: example.english }] : []}
+                        note={example.note}
+                      />
+                    ))}
+                  </Panel>
+                </Section>
+              )}
+              <ContrastQuiz
+                key={`${userId}-${currentPair.id}`}
+                pair={currentPair}
+                locked={leaving}
+                sheetFor={sheetFor}
+                sheetSlot={resultSlot}
+                actions={actions}
+                onResult={setResultFor}
+                onReload={() => {
+                  // 重新加载会收起这组题：别的题有没存上的先问一句
+                  if (confirmSwitch()) void loadConfusablePairs(currentPair.id);
+                }}
+                onUnsavedChange={noteQuizUnsaved}
+                onAnswered={setAnswered}
+              />
+            </>
+          )}
+        </main>
+      </Screen>
+    </PairWords.Provider>
   );
 }

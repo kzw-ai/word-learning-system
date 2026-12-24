@@ -1,37 +1,6 @@
-/**
- * 移动端优化样式
- * 包含触控优化、性能优化、布局适配等
- */
+/** 触控、表单、焦点框的全站基础样式。颜色、字号、间距都在 Tailwind 类里，外壳和动画在 globals.css */
 
-/* ==================== 触控优化 ==================== */
-
-/* 增加触控区域，提升可点击性 */
-.touch-target {
-  min-width: 44px;
-  min-height: 44px;
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-}
-
-/* 禁用长按弹出菜单 */
-.no-callout {
-  -webkit-touch-callout: none;
-  user-select: none;
-}
-
-/* 优化触控反馈 */
-.touch-feedback {
-  -webkit-tap-highlight-color: rgba(0, 0, 0, 0.1);
-  transition: background-color 0.15s ease;
-}
-
-.touch-feedback:active {
-  background-color: rgba(0, 0, 0, 0.05);
-  transform: scale(0.98);
-}
-
-/* 移除iOS默认样式（不在这里设圆角：属性选择器优先级高过 rounded-* 类，会把全站输入框都压成直角） */
+/* 移除 iOS 默认样式（不在这里设圆角：属性选择器优先级高过 rounded-* 类，会把全站输入框都压成直角） */
 input[type="text"],
 input[type="password"],
 input[type="email"],
@@ -49,108 +18,11 @@ button {
   -webkit-touch-callout: none;
 }
 
-/* 禁用iOS文本大小调整 */
+/* 禁用 iOS 横屏时自动放大文字。根字号在 globals.css 里定死 16px */
 body {
   -webkit-text-size-adjust: 100%;
   -moz-text-size-adjust: 100%;
-  -ms-text-size-adjust: 100%;
   text-size-adjust: 100%;
-}
-
-/* ==================== 滚动优化 ==================== */
-
-/* 平滑滚动 */
-.smooth-scroll {
-  -webkit-overflow-scrolling: touch;
-  scroll-behavior: smooth;
-}
-
-/* 隐藏滚动条但保持功能 */
-.hide-scrollbar {
-  -ms-overflow-style: none;
-  scrollbar-width: none;
-}
-
-.hide-scrollbar::-webkit-scrollbar {
-  display: none;
-}
-
-/* ==================== 手势支持 ==================== */
-
-/* 支持下拉刷新 */
-.pull-to-refresh {
-  overscroll-behavior: contain;
-}
-
-/* 防止过度滚动 */
-.no-overscroll {
-  overscroll-behavior: none;
-}
-
-/* 双指缩放 */
-.pinch-zoom {
-  touch-action: pinch-zoom;
-}
-
-/* 仅允许垂直滚动 */
-.scroll-y-only {
-  touch-action: pan-y;
-  overscroll-behavior-x: none;
-}
-
-/* 仅允许水平滚动 */
-.scroll-x-only {
-  touch-action: pan-x;
-  overscroll-behavior-y: none;
-}
-
-/* ==================== 布局适配 ==================== */
-
-/* 安全区域适配 (iPhone刘海屏等) */
-.safe-area-inset {
-  padding-top: env(safe-area-inset-top);
-  padding-right: env(safe-area-inset-right);
-  padding-bottom: env(safe-area-inset-bottom);
-  padding-left: env(safe-area-inset-left);
-}
-
-.safe-area-top {
-  padding-top: max(env(safe-area-inset-top), 1rem);
-}
-
-.safe-area-bottom {
-  padding-bottom: max(env(safe-area-inset-bottom), 1rem);
-}
-
-/* 根字号保持浏览器默认 16px。此前手机上被设为 14px，Tailwind 的 rem 字号随之
-   整体缩水（text-sm 实际 12.25px、text-xs 10.5px），低于项目约定的 14px 下限。 */
-
-/* ==================== 性能优化 ==================== */
-
-/* GPU加速 */
-.gpu-accelerated {
-  transform: translateZ(0);
-  -webkit-transform: translateZ(0);
-  will-change: transform;
-}
-
-/* 优化动画性能 */
-.optimized-animation {
-  will-change: transform, opacity;
-  backface-visibility: hidden;
-  -webkit-backface-visibility: hidden;
-  perspective: 1000px;
-  -webkit-perspective: 1000px;
-}
-
-/* 电脑上底栏停在窗口底部（见 components/app/Screen.tsx）：用 Tab 移动焦点时把控件滚到底栏上面，不藏在它后面 */
-@media (min-width: 768px) and (min-height: 500px) {
-  html {
-    scroll-padding-bottom: 7rem;
-    /* 滚动条占宽度的系统（Windows、设成始终显示的 Mac）：先留好位置，答完题内容变长时整栏不往左跳。
-       只留右边：两边都留的话，全屏的遮罩（新手引导）左边盖不到，露出一条亮的 */
-    scrollbar-gutter: stable;
-  }
 }
 
 /* 图片不超出容器。不写 image-rendering: crisp-edges：缩小显示的图标会缺笔画、发毛 */
@@ -158,23 +30,6 @@ img {
   max-width: 100%;
   height: auto;
 }
-
-/* ==================== 横屏适配 ==================== */
-
-@media (orientation: landscape) and (max-height: 500px) {
-  /* 横屏时减小垂直间距 */
-  .landscape-compact {
-    padding-top: 0.5rem;
-    padding-bottom: 0.5rem;
-  }
-  
-  /* 横屏时缩小字体 */
-  .landscape-small-text {
-    font-size: 0.875rem;
-  }
-}
-
-/* ==================== 触控友好的表单 ==================== */
 
 /* 输入框默认字号 16px：iOS Safari 聚焦小于 16px 的输入框会自动放大页面。
    只管字号，内边距、圆角交给各输入框自己的 Tailwind 类（以前这里统一加了 12px 内边距、8px 圆角，连复选框也套上）。
@@ -186,10 +41,7 @@ select {
   caret-color: theme('colors.ios.tint'); /* 光标用主色，同 App */
 }
 
-/* 按钮优化
-   注意：不要在这里给 button 设全局 padding/尺寸——
-   会把 Radix 单选框、图标按钮等无内边距组件撑变形，
-   尺寸交由各组件的 Tailwind 类控制 */
+/* 不要在这里给 button 设全局 padding、尺寸：会把图标按钮等没有内边距的组件撑变形，尺寸由各组件的 Tailwind 类控制 */
 button {
   cursor: pointer;
   /* 不写 all：焦点框也会跟着过渡，按 Tab 时先闪一下黑框再变蓝。
@@ -205,121 +57,16 @@ button {
   animation: loading-late 0.2s ease-out 0.25s backwards;
 }
 
-/* ==================== 加载状态优化 ==================== */
-
-/* 骨架屏 */
-.skeleton {
-  background: linear-gradient(
-    90deg,
-    #f0f0f0 25%,
-    #e0e0e0 50%,
-    #f0f0f0 75%
-  );
-  background-size: 200% 100%;
-  animation: skeleton-loading 1.5s ease-in-out infinite;
-}
-
-@keyframes skeleton-loading {
-  0% {
-    background-position: 200% 0;
-  }
-  100% {
-    background-position: -200% 0;
-  }
-}
-
-/* ==================== 暗色模式支持 ==================== */
-
-/* 页面全部按浅色设计、颜色均已写死，暂不支持暗色模式。原先这里在系统暗色时
-   把 body 改成黑底白字，只会让未指定颜色的元素出错，故移除。 */
-
-/* ==================== 无障碍优化 ==================== */
-
-/* 跳过导航链接 */
-.skip-to-content {
-  position: absolute;
-  left: -9999px;
-  z-index: 999;
-  padding: 1rem;
-  background-color: #667eea;
-  color: white;
-  text-decoration: none;
-}
-
-.skip-to-content:focus {
-  left: 50%;
-  transform: translateX(-50%);
-  top: 1rem;
-}
-
-/* 焦点可见性 */
 /* :where() 不占优先级：组件自己画了焦点框（focus-visible:ring-*）或写了 outline-none 的，以组件为准，不画两层 */
 :where(:focus-visible) {
-  outline: 2px solid #2563eb;
+  outline: 2px solid theme('colors.ios.tint');
   outline-offset: 2px;
 }
 
 /* 开关、单选的原生控件是藏起来的，焦点框画在外层 label 上（has-[:focus-visible]）。不认 :has() 的旧浏览器退回这一条 */
 @supports not selector(:has(a)) {
   label:focus-within {
-    outline: 2px solid #2563eb;
+    outline: 2px solid theme('colors.ios.tint');
     outline-offset: 2px;
   }
 }
-
-/* ==================== 网络状态适配 ==================== */
-
-/* 离线模式样式 */
-.offline-indicator {
-  position: fixed;
-  top: 0;
-  left: 0;
-  right: 0;
-  background-color: #fbbf24;
-  color: #78350f;
-  padding: 0.5rem;
-  text-align: center;
-  font-size: 0.875rem;
-  z-index: 1000;
-}
-
-/* ==================== 实用工具类 ==================== */
-
-/* 文本截断 */
-.text-truncate {
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-}
-
-.text-truncate-2 {
-  display: -webkit-box;
-  -webkit-line-clamp: 2;
-  -webkit-box-orient: vertical;
-  overflow: hidden;
-}
-
-/* 响应式显示/隐藏 */
-@media (max-width: 640px) {
-  .hide-mobile {
-    display: none !important;
-  }
-}
-
-@media (min-width: 641px) {
-  .show-mobile {
-    display: none !important;
-  }
-}
-
-/* 防止点击穿透 */
-.prevent-click-through {
-  pointer-events: auto;
-}
-
-/* 启用硬件加速的过渡 */
-.smooth-transition {
-  transition: transform 0.3s cubic-bezier(0.4, 0, 0.2, 1),
-              opacity 0.3s cubic-bezier(0.4, 0, 0.2, 1);
-}
-

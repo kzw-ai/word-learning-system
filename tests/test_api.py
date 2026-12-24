@@ -4528,6 +4528,8 @@ class TestThesisReviewPlan:
         url = f'/api/review/user/{learner}/due?limit=200'
         body = anon_client.get(url, headers=guest_headers(learner)).get_json()
         assert body['data'] == [] and body['nextReviewAt'] is None and 'current' not in body
+        assert body['calendar'] == {'studied': [], 'upcoming': []}
+        assert 'nextWord' not in body, '只有首页要'
 
         def current():
             return anon_client.get(f'{url}&current=1', headers=guest_headers(learner)).get_json()
@@ -4541,6 +4543,8 @@ class TestThesisReviewPlan:
         with app.app_context():
             stored = mod.UserProgress.query.filter_by(user_id=learner, word_id=1).one().next_review_suggested
             assert body['nextReviewAt'] == stored.strftime('%Y-%m-%d %H:%M:%S')
+            assert body['calendar']['upcoming'] == [stored.strftime('%Y-%m-%d %H:%M:00')], '日历上标出要复习的日子'
+            assert body['calendar']['studied'] and all(t[:10] >= '2026' for t in body['calendar']['studied']), '日历上标出练过题的日子'
             mod.UserProgress.query.filter_by(user_id=learner, word_id=1).update(
                 {'next_review_suggested': mod.datetime.utcnow() - mod.timedelta(hours=1)})
             mod.db.session.commit()
@@ -4548,6 +4552,24 @@ class TestThesisReviewPlan:
         assert [r['word_id'] for r in body['data']] == [1] and body['nextReviewAt'] is None, '已经到期的不算下次'
         board = anon_client.get(f'/api/analytics/user/{learner}/dashboard', headers=guest_headers(learner)).get_json()['data']
         assert board['dueWordIds'] == [1] and board['nextReviewAt'] is None, '看板同一口径'
+        assert board['calendar'] == body['calendar'] and body['calendar']['upcoming'] == [], '已经到期的不标成以后的复习'
+
+    def test_home_shows_the_word_the_self_check_will_ask_about(self, app, anon_client):
+        """首页摆出来的下一个新词就是自评页问的那个；只给汉字，不给拼音和意思（自评要问认不认识它）；不算一次推荐"""
+        import json
+        import app_phase as mod
+        from sqlalchemy import text
+        learner = _learner('homenext')
+        headers = guest_headers(learner)
+        def next_word():
+            return anon_client.get(f'/api/review/user/{learner}/due?limit=200&next=1', headers=headers).get_json()['nextWord']
+        first = next_word()
+        assert set(first) == {'wordId', 'word'} and first['word']
+        with app.app_context():
+            assert mod.db.session.execute(text('SELECT COUNT(*) FROM adaptive_recommendation WHERE user_id = :u'), {'u': learner}).scalar() == 0
+        asked = anon_client.get(f'/api/adaptive/recommendation/{learner}', headers=headers,
+                                query_string={'context': json.dumps({'new_only': True})}).get_json()['data']
+        assert (asked['word_id'], asked['word']) == (first['wordId'], first['word'])
 
     def test_word_left_partway_is_offered_again_until_its_first_round_is_done(self, app, anon_client):
         """学到一半去复习别的词、换设备：接着学的位置从学习会话推出，不靠只有一个的学习位置"""

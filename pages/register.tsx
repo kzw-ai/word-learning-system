@@ -1,13 +1,14 @@
 import React, { useEffect, useRef, useState } from 'react';
 import { useRouter } from 'next/router';
 import { focusFirstError, FormError, FormField, FormLink, FormSwitch } from '@/components/app/Form';
-import NavBar, { NavButton } from '@/components/app/NavBar';
+import NavBar, { NavIconButton } from '@/components/app/NavBar';
+import { PageTitle } from '@/components/app/PageTitle';
 import { PrimaryButton } from '@/components/app/PillButton';
 import Screen from '@/components/app/Screen';
-import { MessageCard } from '@/components/app/Section';
 import { ResultIcon } from '@/components/app/icons';
 import { authenticatedFetch } from '@/src/lib/authClient';
 import { useSignIn } from '@/src/hooks/useSignIn';
+import { canGoBackInApp } from '@/src/lib/inAppHistory';
 import { getLoginItem, isLoginExpiredWithBrowser } from '@/src/lib/loginStore';
 import { wasSignedInWhenSignUpStarted } from '@/src/context/LearningContext';
 
@@ -134,16 +135,23 @@ const Register = () => {
 
   if (success) {
     return (
-      <Screen nav={<NavBar title="Sign up" />}>
-        <main className="w-full flex flex-col gap-5">
-          <MessageCard icon={<ResultIcon correct className="w-[34px] h-[34px] desk:w-10 desk:h-10" />} title="You’re signed up!">
-            {guestKept
+      <Screen
+        center
+        nav={<NavBar />}
+        footer={signedIn
+          ? <PrimaryButton onClick={() => router.push('/')}>Continue</PrimaryButton>
+          : <PrimaryButton onClick={() => router.push('/login')}>Sign in</PrimaryButton>}
+      >
+        <main className="flex flex-col items-center">
+          <ResultIcon correct className="pop-in w-11 h-11" />
+          <PageTitle
+            className="mt-4"
+            sub={guestKept
               ? 'Your account is ready, but your progress so far couldn’t be moved into it. It’s still in this browser under your guest profile: sign in to use your new account, and sign out any time to get back to it.'
               : signedIn ? 'You’re signed in, and your progress is saved to your account.' : 'Your account is ready. Sign in to start using it.'}
-          </MessageCard>
-          {signedIn
-            ? <PrimaryButton onClick={() => router.push('/')}>Continue</PrimaryButton>
-            : <PrimaryButton onClick={() => router.push('/login')}>Sign in</PrimaryButton>}
+          >
+            You’re signed up!
+          </PageTitle>
         </main>
       </Screen>
     );
@@ -151,22 +159,29 @@ const Register = () => {
 
   return (
     // 注册请求在路上时不能从这里离开：账号可能已经建好、进度也并进去了，人却不知道，回到首页看到的是空的
-    <Screen nav={<NavBar title="Sign up" left={<NavButton direction="back" disabled={loading} onClick={() => router.push('/')}>Home</NavButton>} />}>
-      <main className="w-full flex flex-col gap-5 pb-[env(safe-area-inset-bottom)] desk:pb-10">
-        <p className="text-[17px] desk:text-lg leading-snug text-balance text-ios-secondary">Create an account to keep your progress on any device.</p>
+    <Screen
+      nav={<NavBar left={<NavIconButton kind="back" label="Back" disabled={loading} onClick={() => (canGoBackInApp() ? router.back() : router.push('/'))} />} />}
+      // 四格填下来，矮屏上跟在表单后面的按钮要滚很远才看到：固定在屏幕底部，出错的话也写在它上面
+      footer={
+        <>
+          {error && <div className="mb-3"><FormError>{error}</FormError></div>}
+          <PrimaryButton type="submit" form="sign-up" loading={loading}>Sign up</PrimaryButton>
+        </>
+      }
+    >
+      <main className="flex-1 flex flex-col gap-5 short:gap-2">
+        <PageTitle sub="Keep your progress on every device.">Sign up</PageTitle>
 
-        <form onSubmit={handleSubmit} noValidate className="flex flex-col gap-5">
-          <div className="flex flex-col gap-4">
+        <form id="sign-up" onSubmit={handleSubmit} noValidate>
+          <div className="flex flex-col gap-4 short:gap-2">
             <FormField id="username" label="Username" value={formData.username} onChange={set('username')} error={fieldErrors.username} autoComplete="username" enterKeyHint="next" required />
             <FormField id="email" label="Email (optional)" type="email" value={formData.email} onChange={set('email')} error={fieldErrors.email} hint="You can sign in with it" autoComplete="email" enterKeyHint="next" />
             <FormField id="password" label="Password" password value={formData.password} onChange={set('password')} error={fieldErrors.password} hint="At least 6 characters" autoComplete="new-password" enterKeyHint="next" required />
             <FormField id="confirmPassword" label="Confirm password" password value={formData.confirmPassword} onChange={set('confirmPassword')} error={fieldErrors.confirmPassword} autoComplete="new-password" enterKeyHint="go" required />
             <FormSwitch id="remember" label="Keep me signed in for 7 days" checked={formData.remember_me} onChange={remember_me => setFormData({ ...formData, remember_me })} />
             {/* 现在没有找回密码：填的时候就说，不等忘了才知道 */}
-            <p className="-mt-1 text-[15px] desk:text-base leading-snug text-tidy text-ios-secondary">Keep your password safe. It can’t be reset yet.</p>
+            <p className="-mt-1.5 short:mt-0 text-note text-balance text-ios-secondary">Keep your password safe. It can’t be reset yet.</p>
           </div>
-          {error && <FormError>{error}</FormError>}
-          <PrimaryButton type="submit" loading={loading}>Sign up</PrimaryButton>
         </form>
 
         <div className="flex flex-col">

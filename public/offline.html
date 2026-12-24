@@ -3,9 +3,9 @@
 <head>
   <meta charset="UTF-8">
   <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
-  <meta name="theme-color" content="#f2f2f7">
+  <meta name="theme-color" content="#ffffff">
   <title>Offline · Word Learning</title>
-  <!-- 断网时由 Service Worker 直接给出：样式都写在这里，不引用别的文件。颜色、圆角、按钮和页面一致（tailwind.config.js） -->
+  <!-- 断网时由 Service Worker 直接给出：样式都写在这里，不引用别的文件。颜色、圆角、按钮照 tailwind.config.js 的 ios-*，那边改了这里也改，并给 service-worker.js 的 CACHE_NAME 升一号 -->
   <style>
     * { margin: 0; padding: 0; box-sizing: border-box; }
     body {
@@ -18,8 +18,8 @@
       justify-content: center;
       gap: 16px;
       font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, 'Helvetica Neue', Arial, sans-serif;
-      background: #f2f2f7;
-      color: #111114;
+      background: #fff;
+      color: #0e1433;
     }
     main {
       width: 100%;
@@ -30,32 +30,26 @@
       align-items: center;
       gap: 8px;
       text-align: center;
-      background: #fff;
-      border-radius: 22px;
+      background: #eff2fa;
+      border-radius: 24px;
     }
-    svg { color: #67676d; margin-bottom: 4px; }
+    svg { color: #5a6180; margin-bottom: 4px; }
     h1 { font-size: 22px; line-height: 1.25; }
-    p { font-size: 17px; line-height: 1.4; color: #67676d; text-wrap: balance; }
+    p { font-size: 17px; line-height: 1.4; color: #5a6180; text-wrap: balance; }
     button {
       width: 100%;
       max-width: 440px;
-      min-height: 52px;
+      min-height: 54px;
       border: 0;
       border-radius: 999px;
-      background: #2563eb;
+      background: #2347e5;
       color: #fff;
       font: inherit;
       font-size: 17px;
       font-weight: 600;
       cursor: pointer;
     }
-    /* 平板、电脑上字大一号、按钮高一点，同各页面 */
-    @media (min-width: 768px) and (min-height: 500px) {
-      h1 { font-size: 26px; }
-      p { font-size: 18px; }
-      button { min-height: 56px; font-size: 18px; }
-    }
-    button:focus-visible { outline: 2px solid #2563eb; outline-offset: 2px; }
+    button:focus-visible { outline: 2px solid #2347e5; outline-offset: 2px; }
   </style>
 </head>
 <body>

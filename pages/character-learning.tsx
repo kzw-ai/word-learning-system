@@ -1,6 +1,7 @@
-import React, { useEffect } from "react";
+import React, { useEffect, useRef } from "react";
 import { useRouter } from "next/router";
 import LearningScreen from '@/components/app/LearningScreen';
+import { Zh } from '@/components/app/PageTitle';
 import { CharacterCards } from '@/components/learning/WordBlocks';
 import { useWordData } from "@/hooks/useWordData";
 import { useFollowingAway, useLearningSession, useStudyingMark } from "@/src/context/LearningSessionContext";
@@ -103,6 +104,9 @@ export default function Component() {
   // 左滑 / → 下一步，右滑 / ← 上一步；词加载出来以后才能翻。单字词正要转去词页时也不翻（会打断那次跳转，多留一条历史）
   useSwipeNavigation(handleNavigate, Boolean(word) && !singleChar);
 
+  // 电脑上按空格听第一个字
+  const firstAudio = useRef<HTMLSpanElement>(null);
+
   // 学习位置恢复完还是空的：没有要学的词，回首页选，不拿 1 号词顶上（同 App）
   if (sessionHydrated && sessionRestored && !learningSession.wordId) return <NoWordNotice />;
 
@@ -111,8 +115,10 @@ export default function Component() {
 
   return (
     <LearningScreen
-      title="Characters"
+      title={word && isRealWordForm(word.hanzi) ? <>Characters in <Zh>{word.hanzi}</Zh></> : 'Characters'}
+      sub={word?.characters?.length ? 'Watch how each one is written.' : undefined}
       word={word}
+      audio={firstAudio}
       module="character"
       entry={learningSession.entryModule}
       skipCharacter={singleChar}
@@ -124,10 +130,9 @@ export default function Component() {
       status={status}
       loadingText="Loading characters…"
       errorTitle="Couldn’t load the characters"
-      pendingWord={learningSession.word}
       onRetry={reloadWord}
     >
-      {word && <CharacterCards word={word} />}
+      {word && <CharacterCards key={word.id} word={word} audio={firstAudio} />}
     </LearningScreen>
   );
 }

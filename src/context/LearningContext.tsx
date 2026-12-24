@@ -897,47 +897,53 @@ export const LearningProvider: React.FC<React.PropsWithChildren<{}>> = ({ childr
     <LearningContext.Provider value={value}>
       {children}
       {(identityChange || expiredToken) && typeof document !== 'undefined' && createPortal(
-        <div
-          role="alertdialog"
-          data-no-swipe=""
-          aria-modal="true"
-          aria-labelledby="identity-change-title"
-          aria-describedby="identity-change-body"
-          ref={overlayRef}
-          // 能纵向滚动、白框 my-auto：空间够时居中，横屏或放大字号放不下时从顶上开始、能滚到按钮
-          className="fixed inset-0 z-[1000] flex flex-col items-center overflow-y-auto bg-ios-label/45 px-6 pt-[max(1rem,env(safe-area-inset-top))] pb-[max(1rem,env(safe-area-inset-bottom))]"
-        >
-          {identityChange ? (
-            <div className="my-auto w-full max-w-[400px] shrink-0 rounded-[22px] bg-ios-surface p-6 flex flex-col gap-3">
-              <h2 id="identity-change-title" className="text-[17px] desk:text-xl font-semibold leading-snug text-balance text-ios-label">
-                {identityChange.signedIn
-                  ? identityChange.username
-                    ? <>Signed in as <span className="break-all">{identityChange.username}</span> in another tab</>
-                    : 'Signed in to another account in another tab'
-                  : 'Signed out in another tab'}
-              </h2>
-              <p id="identity-change-body" className="text-[15px] desk:text-base leading-snug text-tidy text-ios-secondary">
-                {identityChange.signedIn
-                  ? 'Reload this page to continue with that account.'
-                  : 'Reload this page to continue as a guest.'}
-              </p>
-              <PrimaryButton ref={reloadButtonRef} className={`mt-2 ${NO_TOUCH_RING}`} onClick={() => window.location.reload()}>Reload page</PrimaryButton>
+        // 挂在 body 上，不写在外壳里：外壳在 #__next 里，盖着的时候 #__next 整个是 inert（见上），放进去这两个按钮也点不动。
+        // 电脑和平板上照外壳的大小和圆角画（styles/globals.css 的 .app-shell），看着还是盖在手机面板上
+        <div className="fixed inset-0 z-[1000] grid place-items-center">
+          <div
+            role="alertdialog"
+            data-no-swipe=""
+            aria-modal="true"
+            aria-labelledby="identity-change-title"
+            aria-describedby="identity-change-body"
+            ref={overlayRef}
+            // 能纵向滚动、白框 my-auto：空间够时居中，横屏或放大字号放不下时从顶上开始、能滚到按钮
+            className="w-full h-full shell:w-[430px] shell:h-[var(--app-h)] shell:rounded-[44px] flex flex-col items-center overflow-y-auto bg-ios-label/45 px-5 pt-[max(1rem,var(--safe-t))] pb-[max(1rem,var(--safe-b))]"
+          >
+            <div className="my-auto w-full max-w-[400px] shrink-0 rounded-panel bg-ios-surface p-6 flex flex-col gap-2">
+              {identityChange ? (
+                <>
+                  <h2 id="identity-change-title" className="text-headline text-balance text-ios-label">
+                    {identityChange.signedIn
+                      ? identityChange.username
+                        ? <>Signed in as <span className={`[overflow-wrap:anywhere] ${identityChange.username.length > 16 ? 'block text-body' : ''}`}>{identityChange.username}</span> in another tab</>
+                        : 'Signed in to another account in another tab'
+                      : 'Signed out in another tab'}
+                  </h2>
+                  <p id="identity-change-body" className="text-body text-balance text-ios-secondary">
+                    {identityChange.signedIn
+                      ? 'Reload this page to continue with that account.'
+                      : 'Reload this page to continue as a guest.'}
+                  </p>
+                  <PrimaryButton ref={reloadButtonRef} className={`mt-4 ${NO_TOUCH_RING}`} onClick={() => window.location.reload()}>Reload page</PrimaryButton>
+                </>
+              ) : (
+                <>
+                  <h2 id="identity-change-title" className="text-headline text-balance text-ios-label">
+                    Your <span className="whitespace-nowrap">sign-in</span> has expired
+                  </h2>
+                  <p id="identity-change-body" className="text-body text-balance text-ios-secondary">
+                    Sign in again to keep saving your progress to your account. Either way, anything on this page that
+                    hasn’t been saved yet will be lost.
+                  </p>
+                  <div className="mt-4 flex flex-col gap-2.5">
+                    <PrimaryButton ref={reloadButtonRef} className={NO_TOUCH_RING} disabled={signingInAgain} onClick={signInAgain}>Sign in again</PrimaryButton>
+                    <SecondaryButton disabled={signingInAgain} onClick={continueAsGuest}>Continue as a guest</SecondaryButton>
+                  </div>
+                </>
+              )}
             </div>
-          ) : (
-            <div className="my-auto w-full max-w-[400px] shrink-0 rounded-[22px] bg-ios-surface p-6 flex flex-col gap-3">
-              <h2 id="identity-change-title" className="text-[17px] desk:text-xl font-semibold leading-snug text-balance text-ios-label">
-                Your sign-in has expired
-              </h2>
-              <p id="identity-change-body" className="text-[15px] desk:text-base leading-snug text-tidy text-ios-secondary">
-                Sign in again to keep saving your progress to your account. Either way, anything on this page that
-                hasn’t been saved yet will be lost.
-              </p>
-              <div className="mt-2 flex flex-col gap-2">
-                <PrimaryButton ref={reloadButtonRef} className={NO_TOUCH_RING} disabled={signingInAgain} onClick={signInAgain}>Sign in again</PrimaryButton>
-                <SecondaryButton onCard disabled={signingInAgain} onClick={continueAsGuest}>Continue as a guest</SecondaryButton>
-              </div>
-            </div>
-          )}
+          </div>
         </div>,
         document.body
       )}

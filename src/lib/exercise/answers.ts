@@ -1,0 +1,75 @@
+import { gradeHandwriting, loadCharacterData, type HandwritingResult, type Stroke } from '@/src/lib/handwriting';
+
+/** 一次作答的编号：重传沿用同一个，服务器据此认出重复，不多记一条 */
+export const newAttemptId = (): string =>
+  typeof crypto !== 'undefined' && typeof crypto.randomUUID === 'function'
+    ? crypto.randomUUID()
+    : `${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 12)}`;
+
+const HAS_HANZI = /[\u3400-\u9fff]/;
+/** 拉丁字母，带声调的也算（sheng、shēng） */
+const HAS_LATIN = /[a-z\u00c0-\u024f]/i;
+
+/** 答案是汉字，打的却只有拼音，或者汉字里还夹着拼音（「sheng生」）：还没打出字来，不算一次作答 */
+export const needsHanzi = (typed: string, correctAnswer: string): boolean =>
+  Boolean(typed.trim()) && HAS_HANZI.test(correctAnswer) && (!HAS_HANZI.test(typed) || HAS_LATIN.test(typed));
+
+/**
+ * 归一化作答后再比对：去首尾空白、全角转半角、英文统一小写。
+ * 只吸收输入法差异，不放宽正确性判定。
+ */
+export const normaliseAnswer = (value: string): string =>
+  value
+    .trim()
+    .replace(/[！-～]/g, (ch) => String.fromCharCode(ch.charCodeAt(0) - 0xfee0))
+    .replace(/\u3000/g, ' ')
+    .toLowerCase();
+
+/**
+ * 打字作答判分：严格相等比对。此前用双向子串匹配，正确答案「改变」时只写「改」、
+ * 正确答案 'happen; occur' 时只输入 'a' 都会判对，正确率被系统性高估。
+ * alsoCorrect：另一种也对的写法（「师傅 / 师父」的「父」）
+ */
+export const gradeTyped = (typed: string, correctAnswer: string, alsoCorrect: string[] = []): boolean =>
+  [correctAnswer, ...alsoCorrect].some(a => normaliseAnswer(typed) === normaliseAnswer(a));
+
+/** stale：等笔画数据的时候题目换了、离开了页面，结果作废；unavailable：笔画数据取不到，判不了 */
+export type WrittenGrade =
+  | { status: 'graded'; result: HandwritingResult; writtenAs: string }
+  | { status: 'unavailable' }
+  | { status: 'stale' };
+
+/**
+ * 手写判分：按笔画和答案字的标准笔画配对（不限笔顺）；没对上时再和也算对的字比。
+ * 没对上答案字、另一种也对的写法的笔画又取不到时，判不了是不是写的它，不能按错记，算 unavailable
+ */
+export const gradeWritten = async (strokes: Stroke[], correctAnswer: string, alsoCorrect: string[], stillHere: () => boolean): Promise<WrittenGrade> => {
+  const data = await loadCharacterData(correctAnswer).catch(() => null);
+  if (!stillHere()) return { status: 'stale' };
+  if (!data) return { status: 'unavailable' };
+  let result = gradeHandwriting(strokes, data);
+  let writtenAs = correctAnswer;
+  let altMissing = false;
+  for (const alt of alsoCorrect) {
+    if (result.correct) break;
+    const altData = await loadCharacterData(alt).catch(() => null);
+    if (!stillHere()) return { status: 'stale' };
+    if (!altData) altMissing = true;
+    const altResult = altData && gradeHandwriting(strokes, altData);
+    if (altResult?.correct) {
+      result = altResult;
+      writtenAs = alt;
+    }
+  }
+  return !result.correct && altMissing ? { status: 'unavailable' } : { status: 'graded', result, writtenAs };
+};
+
+/** 手写没有识别成具体的字：对了记答案字，错了记笔画配对情况 */
+export const writtenAnswerText = ({ result, writtenAs }: { result: HandwritingResult; writtenAs: string }): string =>
+  result.correct ? writtenAs : `[handwriting ${result.matched}/${result.expected} strokes, ${result.extra} extra]`;
+
+/** 手写判错时说清楚差在哪（同 App）：笔画没写全、多写了，还是形状不对 */
+export const describeHandwriting = ({ matched, expected, extra }: { matched: number; expected: number; extra: number }): string | null => {
+  if (matched < expected) return extra > 0 ? 'Check the stroke count and shape.' : `Matched ${matched} of ${expected} strokes.`;
+  return extra > 0 ? 'Looks like there are extra strokes.' : null;
+};

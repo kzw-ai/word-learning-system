@@ -14,8 +14,10 @@ W5 the late sign-in cannot be revoked (sign-out requests fail): it is revoked wh
 W6 the browser refuses cookies: a sign-in without "keep me signed in" is refused, the account already signed in stays.
 W7 "Sign up" tapped while signed in, the expired sign-in is dropped before the sign-up page shows: no guest merge.
 W8 on the sign-in page, a rejected request finds the sign-in expired: it is not silently dropped there.
+W9 Settings (where signing out now is): a sign-out the server did not confirm keeps the account and says so; another tab
+   signing in as someone else covers the page, and after the reload it is that account that is shown and signed out.
 
-  python3 tests/web/identity.py           # 全部（约 5 分钟），最后一行应为 29/29 passed
+  python3 tests/web/identity.py           # 全部（约 5 分钟），最后一行应为 33/33 passed
   python3 tests/web/identity.py W3        # 只跑这一项
 
 前端地址取 WEB_BASE（默认 http://127.0.0.1:3100），后端取 WEB_API（默认 http://127.0.0.1:5004），
@@ -582,6 +584,62 @@ with sync_playwright() as p:
         kept = page.evaluate("() => localStorage.getItem('session_token')") == token
         check('W8 a rejected request on the sign-in page: checked, but the sign-in is not silently dropped there',
               len(calls) >= 1 and kept, f'validate calls={len(calls)} kept={kept}')
+        ctx.close()
+
+    if not ONLY or 'W9' in ONLY:
+        first, second = new_account(), new_account()
+        ctx = browser.new_context(viewport={'width': 390, 'height': 844}, locale='en-US')
+        page = ctx.new_page()
+        sign_in(page, first)
+        page.wait_for_url(BASE + '/', timeout=15000)
+        page.goto(BASE + '/settings', wait_until='networkidle')
+        page.wait_for_timeout(600)
+        account = page.get_by_role('region', name='Account')
+        sign_out = account.get_by_role('button', name='Sign out', exact=True)
+        shown = lambda name: account.locator('p', has_text='Signed in as').get_by_text(name, exact=True).count() == 1
+        token = lambda pg: pg.evaluate("() => localStorage.getItem('session_token')")
+        valid = lambda value: api('GET', '/api/auth/validate', headers={'X-Session-Token': value}).get('valid')
+        first_token = token(page)
+        ctx.route('**/api/auth/logout', lambda route, request: route.abort())
+        sign_out.click()
+        try:
+            page.get_by_text('Couldn’t sign out').wait_for(timeout=20000)
+            said = True
+        except Exception:
+            said = False
+        check('W9 a sign-out that did not reach the server: says so, the account stays signed in, and it can be tried again',
+              said and shown(first) and token(page) == first_token and valid(first_token) is True
+              and sign_out.count() == 1 and sign_out.is_enabled(), f'said={said} shown={shown(first)}')
+        ctx.unroute('**/api/auth/logout')
+        # another tab signs in as someone else while Settings still shows the first account
+        page2 = ctx.new_page()
+        sign_in(page2, second)
+        page2.wait_for_url(BASE + '/', timeout=15000)
+        second_token = token(page2)
+        dialog = page.get_by_role('alertdialog')
+        try:
+            dialog.wait_for(timeout=10000)
+        except Exception:
+            pass
+        # the page underneath still shows the first account's "Sign out", which would now sign out the other tab's account
+        out_of_reach = page.locator('section[aria-label="Account"] button', has_text='Sign out').evaluate("""row => {
+            const box = row.getBoundingClientRect();
+            const top = document.elementFromPoint(box.x + box.width / 2, box.y + box.height / 2);
+            return !row.contains(top) && row.closest('[inert]') !== null;
+        }""")
+        check('W9 another tab\'s account covers Settings: the old "Sign out" underneath is out of reach',
+              dialog.count() == 1 and dialog.get_by_text(second).count() == 1 and out_of_reach
+              and token(page) == second_token and valid(second_token) is True, f'dialog={dialog.count()} out_of_reach={out_of_reach}')
+        dialog.get_by_role('button', name='Reload page').click()
+        page.wait_for_load_state('networkidle')
+        page.wait_for_timeout(600)
+        check('W9 after the reload Settings shows the other tab\'s account, not the old one', shown(second) and not shown(first))
+        sign_out.click()
+        account.get_by_role('button', name='Sign in', exact=True).wait_for(timeout=15000)
+        cookies = {c['name']: c['value'] for c in ctx.cookies(BASE)}
+        check('W9 signing out there signs out that account and shows a guest',
+              token(page) is None and valid(second_token) is False and not shown(second) and not cookies.get('session_token')
+              and page.evaluate("() => localStorage.getItem('user_id')") is None, f'cookie={bool(cookies.get("session_token"))}')
         ctx.close()
 
     print(f"\n{sum(ok for _, ok in results)}/{len(results)} passed", flush=True)

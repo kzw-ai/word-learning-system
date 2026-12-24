@@ -28,10 +28,10 @@ export default function NetworkStatus() {
   if (!toast) return null;
   const Icon = toast === 'online' ? Wifi : WifiOff;
   return (
-    // 只是提示，不接点击：显示的几秒里也不挡顶栏按钮；避开刘海
-    // 手机上和内容一样宽，整条盖住顶栏那一行：短的一截会把标题盖掉半个
-    <div className="fixed inset-x-0 top-[max(0.25rem,env(safe-area-inset-top))] z-50 flex justify-center px-4 pointer-events-none animate-in fade-in slide-in-from-top-4 duration-200 motion-reduce:animate-none" role="status">
-      <p className="w-full max-w-[440px] desk:w-auto min-h-11 px-5 inline-flex items-center justify-center gap-2 rounded-full bg-ios-label text-[15px] font-semibold text-white">
+    // 只是提示，不接点击：显示的几秒里也不挡顶栏按钮。小胶囊居中，宽度跟着字走：两边的按钮、步骤条的两头都露着；避开刘海。
+    // 深色实底：盖着几个字时一眼看得出是浮在上面的一层，不像页面自己缺了一块
+    <div className="fixed inset-x-0 top-[calc(var(--safe-t)+0.5rem)] z-50 px-16 pointer-events-none animate-in fade-in slide-in-from-top-4 duration-200 motion-reduce:animate-none" role="status">
+      <p className="mx-auto w-fit min-h-9 px-4 flex items-center justify-center gap-2 rounded-full bg-ios-label text-note font-semibold text-white whitespace-nowrap">
         <Icon size={18} strokeWidth={2.4} aria-hidden="true" />
         {toast === 'online' ? 'Back online' : 'You’re offline'}
       </p>

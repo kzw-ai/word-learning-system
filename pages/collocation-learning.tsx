@@ -1,6 +1,7 @@
-import React, { useEffect } from 'react';
+import React, { useEffect, useRef } from 'react';
 import { useRouter } from 'next/router';
 import LearningScreen from '@/components/app/LearningScreen';
+import { Zh } from '@/components/app/PageTitle';
 import { CollocationList } from '@/components/learning/WordBlocks';
 import { useWordData } from '@/hooks/useWordData';
 import { useFollowingAway, useLearningSession, useStudyingMark } from '@/src/context/LearningSessionContext';
@@ -96,6 +97,9 @@ export default function Component() {
   // 左滑 / → 下一步，右滑 / ← 上一步；词加载出来以后才能翻。没有搭配的词正要转去例句页时也不翻（同字页）
   useSwipeNavigation(handleNavigate, Boolean(word) && !noPhrases);
 
+  // 电脑上按空格听第一条
+  const firstAudio = useRef<HTMLSpanElement>(null);
+
   // 学习位置恢复完还是空的：没有要学的词，回首页选，不拿 1 号词顶上（同 App）
   if (sessionHydrated && sessionRestored && !learningSession.wordId) return <NoWordNotice />;
 
@@ -104,8 +108,9 @@ export default function Component() {
 
   return (
     <LearningScreen
-      title="Phrases"
+      title={word && isRealWordForm(word.hanzi) ? <>Phrases with <Zh>{word.hanzi}</Zh></> : 'Phrases'}
       word={word}
+      audio={firstAudio}
       module="collocation"
       entry={learningSession.entryModule}
       skipCharacter={singleChar}
@@ -117,10 +122,9 @@ export default function Component() {
       status={status}
       loadingText="Loading phrases…"
       errorTitle="Couldn’t load the phrases"
-      pendingWord={learningSession.word}
       onRetry={reloadWord}
     >
-      {word && <CollocationList word={word} />}
+      {word && <CollocationList word={word} audio={firstAudio} />}
     </LearningScreen>
   );
 }

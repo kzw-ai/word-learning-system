@@ -114,21 +114,21 @@ const UserSwitcher: React.FC = () => {
   }, [availableUsers, recentContext]);
 
   return (
-    <div className="fixed bottom-24 right-3 z-50 text-sm">
-      {/* 研究/调试用学习控制台，触发器做成低调的圆形玻璃按钮，避免遮挡页面 CTA */}
+    // 研究、调试用，只在开发时有。手机上在标签栏和主按钮的上面，电脑上在手机面板外面，不挡东西
+    <div className="fixed bottom-24 mb-12 right-3 z-50 text-note text-ios-label">
       <div className="flex justify-end">
         <button
           type="button"
           onClick={() => setPanelOpen(!panelOpen)}
           aria-label={panelOpen ? '收起学习控制台' : '打开学习控制台'}
           title="学习控制台"
-          className="w-10 h-10 rounded-full bg-white/70 backdrop-blur-md border border-white/60 shadow-md flex items-center justify-center text-gray-500 hover:text-indigo-600 hover:bg-white/90 hover:shadow-lg transition-all duration-300"
+          className="w-11 h-11 rounded-full bg-ios-fill/80 flex items-center justify-center text-ios-secondary hover:text-ios-label"
         >
           {panelOpen ? <X size={18} /> : <Settings size={18} />}
         </button>
       </div>
       {panelOpen && (
-        <div className="mt-2 w-72 rounded-2xl border border-white/60 bg-white/90 backdrop-blur-md shadow-xl p-4 space-y-4">
+        <div className="mt-2 w-72 max-h-[60vh] overflow-y-auto rounded-panel bg-ios-surface ring-1 ring-ios-separator p-4 space-y-4">
           <div>
             <p className="text-xs text-gray-500 mb-1">当前用户</p>
             <select

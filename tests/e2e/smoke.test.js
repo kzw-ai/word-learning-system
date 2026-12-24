@@ -3,8 +3,8 @@
  * E2E 冒烟测试：页面渲染 + 页面跳转
  *
  * 用系统 Chrome（无头）加载每个页面，捕获 JS 运行时异常、
- * console 错误和失败的网络请求；并真实点击首页入口和
- * 学习链路的前后导航按钮，验证路由跳转正确。
+ * console 错误和失败的网络请求；并真实点击首页的主按钮、标签栏、设置页的入口
+ * 和学习链路的前后导航按钮，验证路由跳转正确。
  *
  * 前置条件（两个服务都在运行）：
  *   python3 app_phase.py     # 后端 :5004
@@ -14,6 +14,8 @@
  * 环境变量: BASE_URL（默认 http://localhost:3000）、CHROME_PATH
  */
 
+const fs = require('fs');
+const path = require('path');
 const puppeteer = require('puppeteer-core');
 
 const BASE = (process.env.BASE_URL || 'http://localhost:3000').replace(/\/$/, '');
@@ -24,24 +26,31 @@ const CHROME =
 const ROUTES = [
   '/', '/character-learning', '/collocation-learning', '/confusable-words',
   '/exercise', '/learning-dashboard',
-  '/login', '/privacy', '/register', '/sentence-learning',
+  '/login', '/privacy', '/register', '/sentence-learning', '/settings',
   '/today-review', '/word-learning', '/word-learning-entrance',
 ];
 
 // 只给开发用的页面：正式构建里要取不到（404）
 const DEV_ROUTES = ['/learning-stats', '/phase-demo', '/system-status', '/time-tracking-demo'];
 
-// 首页各入口的 router.push 目标（对应 pages/index.tsx；
-// 易混词辨析已融入主流程，不是首页入口）
-const HOME_NAV_TARGETS = ['/word-learning-entrance', '/today-review', '/learning-dashboard', '/login'];
+// 底部标签栏：四个主页面都有，点哪个到哪个，当前的那个标出来（对应 components/app/TabBar.tsx）
+const TABS = { Learn: '/', Review: '/today-review', Progress: '/learning-dashboard', Settings: '/settings' };
+
+// 从哪一页点哪个按钮、该到哪里：首页的主按钮，访客在设置页的入口（登录、注册从首页移到了这里）
+const ENTRANCES = [
+  ['/', 'Start my first word', '/word-learning-entrance'],
+  ['/settings', 'Sign up', '/register'],
+  ['/settings', 'Sign in', '/login'],
+  ['/settings', 'Privacy policy', '/privacy'],
+];
 
 // 学习链路页面：每页要能点的按钮（aria-label 或文字）→ 点了之后该到的地方。
-// 顶栏左上角离开，底部 Continue 到下一步，步骤条跳到任意一步（练习页没有步骤条）
+// 顶栏左上角离开，底部主按钮到下一步，步骤条跳到任意一步（练习页没有步骤条）
 const CHAIN_PAGES = {
   '/character-learning': { 'Back to home': '/', 'Continue': '/word-learning', 'Phrases': '/collocation-learning' },
   '/word-learning': { 'Back to home': '/', 'Continue': '/collocation-learning', 'Characters': '/character-learning' },
   '/collocation-learning': { 'Back to home': '/', 'Continue': '/sentence-learning', 'Word': '/word-learning' },
-  '/sentence-learning': { 'Back to home': '/', 'Continue': '/exercise', 'Phrases': '/collocation-learning' },
+  '/sentence-learning': { 'Back to home': '/', 'Start practice': '/exercise', 'Phrases': '/collocation-learning' },
   '/exercise': { 'Back to home': '/' },
 };
 
@@ -103,6 +112,16 @@ async function testPageRendering(browser) {
   }
 }
 
+/** pages/ 里的页面都要在上面两张表里：新加的页面没测、样稿页混进正式构建，都会在这里报出来 */
+function testEveryPageListed() {
+  console.log('\n== 页面都列进了测试 ==');
+  const files = fs.readdirSync(path.join(__dirname, '../../pages')).filter((f) => /^[^_].*\.tsx$/.test(f) && f !== '404.tsx');
+  const routes = files.map((f) => (f === 'index.tsx' ? '/' : `/${f.replace(/\.tsx$/, '')}`));
+  const missing = routes.filter((r) => ![...ROUTES, ...DEV_ROUTES].includes(r));
+  if (missing.length === 0) pass(`${routes.length} 个页面`);
+  else fail('有页面没列进测试（给学习者看的加进 ROUTES，开发页加进 DEV_ROUTES）', missing);
+}
+
 async function testReturningUserHydration(browser) {
   console.log('\n== 老用户回访（localStorage 有历史数据时的水合）==');
   const page = await browser.newPage();
@@ -125,23 +144,60 @@ async function testReturningUserHydration(browser) {
   await page.close();
 }
 
+/** 名字（aria-label 或文字）是 name 的按钮。步骤条的一段叫「Phrases: not started. Go to this step」，写 Phrases 就行 */
+async function findButton(page, name) {
+  const handle = await page.evaluateHandle((t) => [...document.querySelectorAll('button')].find((e) =>
+    [e.getAttribute('aria-label'), e.innerText].some((text) => (text || '').trim() === t || (text || '').startsWith(`${t}: `))), name);
+  return handle.asElement();
+}
+
+async function landsOn(page, target, what) {
+  await page.waitForFunction((t) => window.location.pathname === t, { timeout: 5000 }, target).catch(() => null);
+  await new Promise((r) => setTimeout(r, 700)); // 停在那里，没有又跳走
+  const landed = new URL(page.url()).pathname;
+  if (landed === target) pass(`${what} → ${landed}`);
+  else fail(`${what} 应到 ${target}，实际落在 ${landed}`);
+  return landed === target;
+}
+
 async function testNavigation(browser) {
   console.log('\n== 页面跳转 ==');
   const page = await browser.newPage();
 
-  for (const target of HOME_NAV_TARGETS) {
+  // 新访客的首页会弹新手引导，盖住下面的按钮：记成看过
+  await page.goto(BASE + '/', { waitUntil: 'networkidle2', timeout: 20000 });
+  await page.evaluate(() => localStorage.setItem('learningSystem.onboardingSeen', '1'));
+
+  for (const [from, name, target] of ENTRANCES) {
     try {
-      await page.goto(BASE + '/', { waitUntil: 'networkidle2', timeout: 20000 });
-      await page.evaluate((t) => window.next.router.push(t), target);
-      await new Promise((r) => setTimeout(r, 1000));
-      const landed = new URL(page.url()).pathname;
-      if (landed === target) {
-        pass(`首页 → ${target}`);
-      } else {
-        fail(`首页 → ${target} 实际落在 ${landed}`);
+      await page.goto(BASE + from, { waitUntil: 'networkidle2', timeout: 20000 });
+      const button = await findButton(page, name);
+      if (!button) {
+        fail(`${from} 没有「${name}」按钮`);
+        continue;
       }
+      await button.click(); // 真的用鼠标点：被别的东西盖住就点不到
+      await landsOn(page, target, `${from} [${name}]`);
     } catch (e) {
-      fail(`首页 → ${target} 跳转异常`, [e.message.split('\n')[0]]);
+      fail(`${from} [${name}] 点击异常`, [e.message.split('\n')[0]]);
+    }
+  }
+
+  await page.goto(BASE + '/', { waitUntil: 'networkidle2', timeout: 20000 });
+  for (const name of ['Review', 'Progress', 'Settings', 'Learn']) {
+    try {
+      const tab = await page.evaluateHandle((t) => [...document.querySelectorAll('nav[aria-label="Main"] a')].find((a) => a.innerText.trim() === t), name);
+      if (!tab.asElement()) {
+        fail(`标签栏没有「${name}」（在 ${new URL(page.url()).pathname}）`);
+        continue;
+      }
+      await tab.asElement().click();
+      if (!await landsOn(page, TABS[name], `标签栏 [${name}]`)) continue;
+      await page.waitForSelector('nav[aria-label="Main"] a[aria-current="page"]', { timeout: 5000 });
+      const current = await page.$$eval('nav[aria-label="Main"] a[aria-current="page"]', (els) => els.map((e) => e.innerText.trim()));
+      if (current.join() !== name) fail(`标签栏在 ${TABS[name]} 标的是「${current}」，应是「${name}」`);
+    } catch (e) {
+      fail(`标签栏 [${name}] 点击异常`, [e.message.split('\n')[0]]);
     }
   }
 
@@ -159,23 +215,13 @@ async function testNavigation(browser) {
       try {
         await page.goto(BASE + route, { waitUntil: 'networkidle2', timeout: 20000 });
         await new Promise((r) => setTimeout(r, 400));
-        const clicked = await page.evaluate((t) => {
-          const el = [...document.querySelectorAll('button')].find((e) =>
-            [e.getAttribute('aria-label'), e.innerText].some((text) => (text || '').trim() === t));
-          if (el) el.click();
-          return Boolean(el);
-        }, name);
-        if (!clicked) {
+        const button = await findButton(page, name);
+        if (!button) {
           fail(`${route} 没有「${name}」按钮`);
           continue;
         }
-        await new Promise((r) => setTimeout(r, 1000));
-        const landed = new URL(page.url()).pathname;
-        if (landed === target) {
-          pass(`${route} [${name}] → ${landed}`);
-        } else {
-          fail(`${route} [${name}] 应到 ${target}，实际落在 ${landed}`);
-        }
+        await button.click();
+        await landsOn(page, target, `${route} [${name}]`);
       } catch (e) {
         fail(`${route} [${name}] 点击异常`, [e.message.split('\n')[0]]);
       }
@@ -193,6 +239,7 @@ async function testNavigation(browser) {
 
   const browser = await puppeteer.launch({ executablePath: CHROME, headless: 'new' });
   try {
+    testEveryPageListed();
     await testPageRendering(browser);
     await testReturningUserHydration(browser);
     await testNavigation(browser);

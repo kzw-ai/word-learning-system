@@ -9,6 +9,7 @@
     "build": "next build",
     "start": "next start",
     "test": "python3 -m pytest tests -q",
+    "test:unit": "node --test tests/unit/*.test.js",
     "test:e2e": "node tests/e2e/smoke.test.js",
     "test:e2e:journey": "node tests/e2e/journey.test.js"
   },

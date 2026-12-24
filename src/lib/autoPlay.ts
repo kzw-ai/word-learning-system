@@ -1,7 +1,7 @@
 import { safeGetItem, safeSetItem } from '@/src/lib/guestIdentity';
 
 /**
- * 进单词页、例句页时自动读一遍（2026-12-24）。默认开着，首页「Settings」一组可以关，按设备记。
+ * 进单词页、例句页时自动读一遍（2026-12-24）。默认开着，设置页可以关，按设备记。
  */
 const KEY = 'learningSystem.autoPlay';
 
