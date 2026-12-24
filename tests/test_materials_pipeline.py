@@ -17,6 +17,7 @@ import step7_build as s7  # noqa: E402  # pyrefly: ignore
 import step6b_fill_from_example as s6b  # noqa: E402  # pyrefly: ignore
 import step6d_pair_recheck as s6d  # noqa: E402  # pyrefly: ignore
 import step6e_similar_options as s6e  # noqa: E402  # pyrefly: ignore
+import step6f_content_fixes as s6f  # noqa: E402  # pyrefly: ignore
 
 SPEAKERS = {'王静', '朋友', '售货员'}
 
@@ -333,3 +334,70 @@ class TestSimilarOptions:
         assert s6e.tidy_pinyin(words) == 2
         assert words[0]['examples'][1]['pinyin'] == '一样/yíyàng 难/nán 理解/lǐjiě 。' and words[1]['pinyin'] == 'búguò'
         assert s6e.tidy_pinyin(words) == 0
+
+
+class TestContentFixes:
+    """第 6f 步：搭配、字释义、词释义、例句的勘误"""
+    SNOW = {'sentence': '那场雪很大。', 'pinyin': '那/nà 场/cháng 雪/xuě 很/hěn 大/dà 。', 'translation': 'That was heavy snow.'}
+    GAME = {'sentence': '我看了一场比赛。', 'pinyin': '我/wǒ 看/kàn 了/le 一/yì 场/chǎng 比赛/bǐsài 。', 'translation': 'I watched a match.'}
+    FILM = {'sentence': '这场电影很长。', 'pinyin': '这/zhè 场/chǎng 电影/diànyǐng 很/hěn 长/cháng 。', 'translation': 'This movie is long.'}
+    OLD = {'collocation': '场 雪（二级）', 'translation': 'a snowfall'}
+    KEPT = {'collocation': '场 比赛（三级）', 'translation': 'a match'}
+    NEW = {'collocation': '场 电影（一级）', 'translation': 'a movie', 'source': '维基库', 'mutual_information': 2.5}
+    FIXES = {'场': {
+        'definition': {'old': 'm. spell | m. for exams', 'new': 'm. for games and shows'},
+        'collocations': {'old': [OLD, KEPT], 'new': [NEW, KEPT]},
+        'examples': {'old': [SNOW, GAME], 'new': [FILM, GAME]}}}
+
+    def material(self):
+        return [{'hanzi': '场', 'definition': 'm. spell | m. for exams',
+                 'collocations': [dict(self.OLD, audio='/old.mp3'), dict(self.KEPT, audio='/kept.mp3')],
+                 'examples': [dict(self.SNOW, audio='/snow.mp3'), dict(self.GAME, audio='/game.mp3')],
+                 'senses': [{'example': dict(self.SNOW), 'collocations': [dict(self.OLD)]},
+                            {'example': dict(self.GAME), 'collocations': [dict(self.KEPT)]}]}]
+
+    def test_applies_once_and_keeps_audio_of_unchanged_rows(self):
+        words = self.material()
+        assert s6f.apply_fixes(self.FIXES, words) == (3, [])
+        w = words[0]
+        assert w['definition'] == 'm. for games and shows'
+        assert w['collocations'] == [self.NEW, dict(self.KEPT, audio='/kept.mp3')], '换掉的不留旧录音，没换的沿用'
+        assert w['examples'] == [self.FILM, dict(self.GAME, audio='/game.mp3')]
+        assert [s['example'] for s in w['senses']] == [self.FILM, self.GAME]
+        assert [s['collocations'] for s in w['senses']] == [[self.NEW], [self.KEPT]]
+        assert s6f.apply_fixes(self.FIXES, words) == (0, [])
+
+    def test_translation_only_keeps_audio(self):
+        words = self.material()
+        better = dict(self.SNOW, translation='That was a heavy snowfall.')
+        assert s6f.apply_fixes({'场': {'examples': {'old': [self.SNOW, self.GAME], 'new': [better, self.GAME]}}}, words) == (1, [])
+        assert words[0]['examples'][0] == dict(better, audio='/snow.mp3')
+
+    def test_two_examples_can_trade_places_and_one_can_go(self):
+        words = self.material()
+        trade = {'场': {'examples': {'old': [self.SNOW, self.GAME], 'new': [self.GAME, self.FILM]}}}
+        assert s6f.apply_fixes(trade, words) == (1, []) and s6f.apply_fixes(trade, words) == (0, [])
+        assert [s['example'] for s in words[0]['senses']] == [self.GAME, self.FILM]
+        words = self.material()
+        assert s6f.apply_fixes({'场': {'examples': {'old': [self.SNOW, self.GAME], 'new': [self.GAME]}}}, words) == (1, [])
+        assert [s['example'] for s in words[0]['senses']] == [None, self.GAME]
+
+    def test_changed_material_is_reported_not_overwritten(self):
+        words = self.material()
+        words[0]['definition'] = 'm. something else'
+        changed, notes = s6f.apply_fixes(self.FIXES, words)
+        assert changed == 2 and len(notes) == 1 and 'definition' in notes[0]
+        assert words[0]['definition'] == 'm. something else'
+        assert len(s6f.apply_fixes(self.FIXES, [])[1]) == 3
+
+    def test_unknown_field(self):
+        with pytest.raises(ValueError):
+            s6f.apply_fixes({'场': {'pinyin': {'old': 'a', 'new': 'b'}}}, self.material())
+
+
+def test_answer_in_definition_stem_is_reported():
+    shown = {'question_type': 'definition', 'stem': 'shopping (the activity, e.g. 网上购物)', 'correct_answer': '购物'}
+    fine = {'question_type': 'definition', 'stem': 'two (spoken short form of 两个)', 'correct_answer': '俩'}
+    phrase = {'question_type': 'collocation', 'stem': '( ) 中心', 'correct_answer': '购物'}
+    notes = s7.answer_in_stem([shown, fine, phrase])
+    assert len(notes) == 1 and '购物' in notes[0]

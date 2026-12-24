@@ -26,6 +26,7 @@ import step5_select
 import step6_check_tasks
 import step6d_pair_recheck
 import step6e_similar_options
+import step6f_content_fixes
 
 
 # 第 6c 步选择题干扰项复查的结果（作者审核过），见 制作流程.md。不提交，和各批审核材料放在一起
@@ -90,6 +91,12 @@ def fill_hint(answer, full_pinyin, other_fits):
     if ini and all(not initial(c).startswith(ini) for c in other_fits):
         return ini
     return full_pinyin
+
+
+def answer_in_stem(exercises):
+    """释义题的题干里写着答案（「购物」的题干举例 网上购物）：不用想就能选对，提醒改题干"""
+    return [f"⚠ 释义题的题干里有答案「{q['correct_answer']}」，需要改：{q['stem']}" for q in exercises
+            if q['question_type'] == 'definition' and q['correct_answer'] in q['stem']]
 
 
 def pick_quiz(key, word, other, candidates, checks):
@@ -253,6 +260,11 @@ def main(batch, source=None):
         changed, stale = step6e_similar_options.apply_options({word: picks}, [material])
         notes += ([f'按第 6e 步换了 {changed} 处（选择题的干扰项、搭配）'] if changed else []) + stale
         step6e_similar_options.tidy_pinyin([material])
+        # 第 6f 步的勘误是按前面几步都做完以后的内容记的，所以放在最后
+        fixes = {k: v for k, v in step6f_content_fixes.load(batch, common.REVIEW).items() if k == word}
+        changed, stale = step6f_content_fixes.apply_fixes(fixes, [material])
+        notes += ([f'按第 6f 步勘误改了 {changed} 处'] if changed else []) + stale
+        notes += answer_in_stem(material['exercises'])
         materials.append(material)
         md += checklist_entry(material, sel, notes)
     pairs = []
