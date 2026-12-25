@@ -1,3 +1,4 @@
+import { useEffect, useState } from 'react';
 import { ActivityIndicator, Pressable, StyleSheet, type StyleProp, type ViewStyle } from 'react-native';
 import Text from './Text';
 import { BUTTON_HEIGHT, ios, MAX_SCALE, textStyle } from '@/theme';
@@ -30,21 +31,34 @@ export default function PrimaryButton({
   const guard = useCarriedTapGuard();
   // 提交中（loading）同时也传了 disabled 时仍用主色：灰底上的转圈几乎看不见，像一条空灰条
   const off = disabled && !loading;
+  const press = () => {
+    noteUserActivity();
+    onPress();
+  };
+  // 选完马上点：手机忙的时候两下会排在一起处理，处理到这一下时「选中」还没画出来、按钮还算停用，这一下就丢了
+  // （屏幕上选项已经选中、按钮也变蓝，像是点了没反应）。停用时按下的先记着，等刚才的改动画出来，按钮能用了就算数
+  const [lateTaps, setLateTaps] = useState(0);
+  useEffect(() => {
+    if (lateTaps > 0 && !disabled && !loading) press();
+    // 只在记下这一下之后的那次渲染看一眼：还停用就作罢，不留到以后
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [lateTaps]);
 
   return (
     <Pressable
       onPress={guard(() => {
-        noteUserActivity();
-        onPress();
+        if (off) setLateTaps(taps => taps + 1);
+        else press();
       })}
-      disabled={disabled || loading}
+      // 停用时也收点击（见上），停用由 accessibilityState 告诉读屏器：这里写成 false 会把它盖掉
+      disabled={loading || undefined}
       accessibilityRole="button"
       accessibilityLabel={title}
       accessibilityState={{ disabled: disabled || loading, busy: loading }}
       style={({ pressed }) => [
         styles.shape,
         onBrand ? [styles.onBrand, off && styles.offBrand] : off ? styles.off : styles.on,
-        pressed && (onBrand ? styles.pressedBrand : styles.pressed),
+        pressed && !off && (onBrand ? styles.pressedBrand : styles.pressed),
         style,
       ]}
     >

@@ -1,7 +1,8 @@
 // 源文件：components/learning/HandwritingPad.tsx（网页版，canvas + PointerEvent）。
 // RN 版：react-native-svg + PanResponder 手势采集，坐标仍按 240 见方记录（判分见 handwriting.ts）。
 import React, { useCallback, useEffect, useRef, useState } from 'react';
-import { PanResponder, StyleSheet, View, type LayoutChangeEvent } from 'react-native';
+import { PanResponder, Platform, StyleSheet, View, type LayoutChangeEvent } from 'react-native';
+import { Gesture, GestureDetector } from 'react-native-gesture-handler';
 import Text from '@/components/Text';
 import Svg, { Circle, Line, Path } from 'react-native-svg';
 import type { Point, Stroke } from '@/lib/handwriting';
@@ -71,6 +72,32 @@ export default function HandwritingPad({ strokes, onChange, disabled = false, on
     };
   }, []);
 
+  // 一笔的开始、经过、结束，两个平台共用
+  const pen = useRef({
+    down: (x: number, y: number) => {
+      onWritingChangeRef.current?.(true);
+      // 同步写入 ref，不等 React 渲染提交，避免快写「点」笔画时抬手读到 null 被吞笔
+      const next: Stroke = [toPoint(x, y)];
+      currentStrokeRef.current = next;
+      setCurrentStroke(next);
+    },
+    move: (x: number, y: number) => {
+      const prev = currentStrokeRef.current;
+      if (!prev) return;
+      const p = toPoint(x, y);
+      const last = prev[prev.length - 1];
+      // 太近的点跳过，减少冗余坐标
+      if (Math.hypot(p[0] - last[0], p[1] - last[1]) < 1.5) return;
+      const next: Stroke = [...prev, p];
+      currentStrokeRef.current = next;
+      setCurrentStroke(next);
+    },
+    up: () => {
+      onWritingChangeRef.current?.(false);
+      finishStrokeRef.current(currentStrokeRef.current);
+    },
+  }).current;
+
   const panResponder = useRef(
     PanResponder.create({
       onStartShouldSetPanResponder: () => !disabledRef.current,
@@ -78,39 +105,26 @@ export default function HandwritingPad({ strokes, onChange, disabled = false, on
       // iOS 的 ScrollView 默认回弹，竖向拖动会被它抢走、终止我们的手势（竖笔画丢失）。
       // 不让出手势；外层 ScrollView 也会在写字时 scrollEnabled=false 双保险。
       onPanResponderTerminationRequest: () => false,
-      onPanResponderGrant: evt => {
-        onWritingChangeRef.current?.(true);
-        const { locationX, locationY } = evt.nativeEvent;
-        // 同步写入 ref，不等 React 渲染提交，避免快写「点」笔画时 Release 读到 null 被吞笔
-        const next: Stroke = [toPoint(locationX, locationY)];
-        currentStrokeRef.current = next;
-        setCurrentStroke(next);
-      },
-      onPanResponderMove: evt => {
-        const { locationX, locationY } = evt.nativeEvent;
-        const p = toPoint(locationX, locationY);
-        const prev = currentStrokeRef.current;
-        if (!prev) {
-          currentStrokeRef.current = [p];
-          setCurrentStroke([p]);
-          return;
-        }
-        const last = prev[prev.length - 1];
-        // 太近的点跳过，减少冗余坐标
-        if (Math.hypot(p[0] - last[0], p[1] - last[1]) < 1.5) return;
-        const next: Stroke = [...prev, p];
-        currentStrokeRef.current = next;
-        setCurrentStroke(next);
-      },
-      onPanResponderRelease: () => {
-        onWritingChangeRef.current?.(false);
-        finishStrokeRef.current(currentStrokeRef.current);
-      },
-      onPanResponderTerminate: () => {
-        onWritingChangeRef.current?.(false);
-        finishStrokeRef.current(currentStrokeRef.current);
-      },
+      onPanResponderGrant: ({ nativeEvent }) => pen.down(nativeEvent.locationX, nativeEvent.locationY),
+      onPanResponderMove: ({ nativeEvent }) => pen.move(nativeEvent.locationX, nativeEvent.locationY),
+      onPanResponderRelease: pen.up,
+      onPanResponderTerminate: pen.up,
     })
+  ).current;
+
+  // 安卓：上面那套要等 JS 回应才拦得住滚动，页面高出屏幕一点点（小屏加两行的句子）时，手指一动就被 ScrollView 抢走，
+  // 笔画只剩开头一截，写对也判错。改用原生手势，手指一碰到手写格就归它
+  const androidPan = useRef(
+    Gesture.Pan()
+      .minDistance(0)
+      .maxPointers(1)
+      .shouldCancelWhenOutside(false)
+      .runOnJS(true)
+      .onBegin(({ x, y }) => {
+        if (!disabledRef.current) pen.down(x, y);
+      })
+      .onUpdate(({ x, y }) => pen.move(x, y))
+      .onFinalize(pen.up)
   ).current;
 
   // 高屏上大一号；矮屏上题干和按钮占掉以后有多高就多高，写得下一个字为止；不宽过画板里面（页面、画板左右各留 20）
@@ -119,41 +133,45 @@ export default function HandwritingPad({ strokes, onChange, disabled = false, on
   const largest = Math.min(roomy ? 306 : 272, width - GUTTER * 4);
   const allStrokes = currentStroke ? [...strokes, currentStroke] : strokes;
 
+  const pad = (
+    <View
+      style={styles.pad}
+      onLayout={onLayout}
+      {...(Platform.OS === 'android' ? null : panResponder.panHandlers)}
+      collapsable={false}
+      accessible
+      // 读屏开着时划动是换焦点，写不了字：告诉学习者可以改成打字
+      accessibilityLabel="Handwriting area: write the missing character here, or use “Type instead” below"
+    >
+      <Svg width="100%" height="100%" viewBox={`0 0 ${SIZE} ${SIZE}`} pointerEvents="none">
+        <Grid width={1.8} />
+        {allStrokes.map((stroke, i) =>
+          stroke.length === 1 ? (
+            <Circle key={i} cx={stroke[0][0]} cy={stroke[0][1]} r={4.5} fill={ios.label} />
+          ) : (
+            <Path
+              key={i}
+              d={strokePath(stroke)}
+              stroke={ios.label}
+              strokeWidth={LINE_WIDTH}
+              fill="none"
+              strokeLinecap="round"
+              strokeLinejoin="round"
+            />
+          )
+        )}
+      </Svg>
+      {/* 放在格线上面、带底色：虚线不从字中间穿过 */}
+      {allStrokes.length === 0 && !disabled && (
+        <Text style={styles.placeholder} pointerEvents="none">
+          Write here
+        </Text>
+      )}
+    </View>
+  );
   return (
     <View style={[styles.room, { height: smallest, maxHeight: largest }]}>
-      <View
-        style={styles.pad}
-        onLayout={onLayout}
-        {...panResponder.panHandlers}
-        accessible
-        // 读屏开着时划动是换焦点，写不了字：告诉学习者可以改成打字
-        accessibilityLabel="Handwriting area: write the missing character here, or use “Type instead” below"
-      >
-        <Svg width="100%" height="100%" viewBox={`0 0 ${SIZE} ${SIZE}`} pointerEvents="none">
-          <Grid width={1.8} />
-          {allStrokes.map((stroke, i) =>
-            stroke.length === 1 ? (
-              <Circle key={i} cx={stroke[0][0]} cy={stroke[0][1]} r={4.5} fill={ios.label} />
-            ) : (
-              <Path
-                key={i}
-                d={strokePath(stroke)}
-                stroke={ios.label}
-                strokeWidth={LINE_WIDTH}
-                fill="none"
-                strokeLinecap="round"
-                strokeLinejoin="round"
-              />
-            )
-          )}
-        </Svg>
-        {/* 放在格线上面、带底色：虚线不从字中间穿过 */}
-        {allStrokes.length === 0 && !disabled && (
-          <Text style={styles.placeholder} pointerEvents="none">
-            Write here
-          </Text>
-        )}
-      </View>
+      {Platform.OS === 'android' ? <GestureDetector gesture={androidPan}>{pad}</GestureDetector> : pad}
     </View>
   );
 }
