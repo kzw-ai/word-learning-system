@@ -2302,6 +2302,19 @@ class TestSessionReviewScheduling:
             results[name] = self._progress(app, learner)['count']
         assert len(set(results.values())) == 1, results
 
+    def test_one_wrong_of_four_passes_but_never_climbs(self, app, anon_client):
+        """四道题错一道算通过，不从头再来；但一直停在本档（不受只停一次的限制），全对才升。三道题错一道照旧没通过"""
+        learner = _learner('sm2onewrong')
+        ok, slip = [{}] * 4, [{}, {}, {'correct': False}, {}]
+        result = self._climb(app, anon_client, learner, [
+            ('s-slip-1', 1, ok), ('s-slip-2', 1, ok), ('s-slip-3', 1, slip), ('s-slip-4', 1, slip), ('s-slip-5', 1, slip),
+            ('s-slip-6', 1, ok), ('s-slip-7', 1, [{}, {}, {'correct': False}])])
+        assert [(level, relearning) for level, relearning, _ in result] == [
+            (0, False), (1, False), (1, False), (1, False), (1, False), (2, False), (0, False)]
+        days = [d for _, _, d in result]
+        assert min(days[2:5]) > 5, '不是明天就重来'
+        assert days[5] > days[4] and 0.99 <= days[6] <= 1.01
+
     def test_bad_hesitation_counts_cannot_make_a_failed_session_look_passed(self, app, anon_client):
         """改选次数报成负数、不是数：入库当 0；没通过的一节照样排明天（负数曾能把质量分抬到「答对」）"""
         import app_phase as mod
@@ -2556,8 +2569,8 @@ class TestSessionReviewScheduling:
     @pytest.mark.parametrize('ahead, first, second, after_pair', [
         # 快照第一次记下时就重叠：第二道读会话时第一道还没提交，快照还是空的
         ((), 'q1', 'q2', ('q3', 'q4', 'q5')),
-        # 快照早已记下（前三道），第四、五道重叠
-        (('q1', 'q2', 'q3'), 'q4', 'q5', ()),
+        # 快照早已记下（前两道），第三、四道重叠：先到的 2/3 没通过
+        (('q1', 'q2'), 'q3', 'q4', ('q5',)),
     ], ids=['at-the-first-answer', 'later'])
     def test_overlapping_answers_still_restore_the_schedule(self, app, monkeypatch, ahead, first, second, after_pair):
         """同一节两道题的提交重叠（先到的答错、排了明天；后到的答对）：后到的请求读会话时先到的还没提交。
@@ -3843,8 +3856,12 @@ class TestReviewOnLocalDay:
     @pytest.mark.parametrize('base, days, tz, due', [
         # 北京晚上 11:50 学完：第二天清早 4 点就到，不用等到晚上 11:50
         ('2026-12-20 15:50', 1, -480, '2026-12-20 20:00'),
-        # 北京凌晨 0:30 学完：按当天的日期，第二天 0:30 到（不推到 4 点）
-        ('2026-12-20 16:30', 1, -480, '2026-12-21 16:30'),
+        # 北京凌晨 0:30 学完：比整一天早 4 小时，第二天夜里早一点来也不用等
+        ('2026-12-20 16:30', 1, -480, '2026-12-21 12:30'),
+        ('2026-12-20 16:30', 3, -480, '2026-12-23 12:30'),
+        # 清早 3:59 还算夜里，4 点起排到第二天清早
+        ('2026-12-20 19:59', 1, -480, '2026-12-21 15:59'),
+        ('2026-12-20 20:00', 1, -480, '2026-12-21 20:00'),
         # 北京上午 9 点学完：第二天清早到
         ('2026-12-20 01:00', 1, -480, '2026-12-20 20:00'),
         # 隔几天也一样：当地第 3 天的清早
@@ -3899,6 +3916,13 @@ class TestReviewOnLocalDay:
         state, due = self._practise(app, anon_client, learner, 's-ld-2', '2026-12-21 00:30', self.BEIJING)
         assert state['reviews_done'] == 1, '第二天早上 8:30 复习，算一次'
         assert due == '2026-12-22 20:00', '下一次隔两天，也在清早'
+
+    def test_late_night_learner_can_come_a_little_earlier_the_next_night(self, app, anon_client):
+        learner = _learner('localdaynight')
+        state, due = self._practise(app, anon_client, learner, 's-ln-1', '2026-12-20 17:20', self.BEIJING)
+        assert (state['reviews_done'], due) == (0, '2026-12-21 13:20')
+        state, _ = self._practise(app, anon_client, learner, 's-ln-2', '2026-12-21 17:00', self.BEIJING)
+        assert state['reviews_done'] == 1, '昨晚 1:20 学完，今晚 1:00 就来：算一次复习'
 
     def test_right_after_midnight_is_not_yet_the_next_day(self, app, anon_client):
         learner = _learner('localdaymidnight')
@@ -6599,36 +6623,65 @@ class TestAuthHardening1218:
             assert resp.status_code == 400, payload
             assert resp.get_json()['success'] is False
 
-    def test_dashboard_today_uses_the_local_date(self, anon_client):
-        from datetime import datetime
+    def test_dashboard_today_starts_at_four_in_the_morning(self, anon_client):
+        """「今天」按当地清早 4 点换天：半夜学完马上看，半夜以前学的还算今天；过了 4 点才归零"""
+        from datetime import datetime, timedelta
         now = datetime.utcnow()
-        minutes = now.hour * 60 + now.minute
-        if minutes < 5:
-            pytest.skip('UTC 刚过零点，凑不出「UTC 是今天、本地是昨天」的时间')
-        # getTimezoneOffset() = UTC 减本地（分钟）。本地比 UTC 慢这么多时，UTC 今天零点半分的会话在本地是昨天
-        offset = min(720, minutes - 2)
+
+        def offset_when(hour, minute):
+            """当地正好是几点几分的 getTimezoneOffset()（UTC 减本地，分钟）"""
+            behind = (now.hour * 60 + now.minute - hour * 60 - minute) % 1440
+            return behind if behind <= 720 else behind - 1440
+
         learner = _learner('tzlocal')
         _practised(learner, 1, 2)
-        start = now.replace(hour=0, minute=0, second=30, microsecond=0).isoformat() + 'Z'
+        started = (now - timedelta(minutes=100)).isoformat() + 'Z'
         anon_client.post('/api/learning/session/start', json={
-            'sessionId': 's-tz-local', 'wordId': 2, 'sessionType': 'learning', 'moduleType': 'word',
-            'startTime': start}, headers=guest_headers(learner))
+            'sessionId': 's-tz-local', 'wordId': 1, 'sessionType': 'exercise', 'moduleType': 'exercise',
+            'startTime': started}, headers=guest_headers(learner))
+        assert anon_client.post('/api/learning/exercise/record', json={
+            'sessionId': 's-tz-local', 'questionId': 'definition-1', 'userAnswer': 'x', 'startTime': started, 'endTime': started,
+            'sentAt': now.isoformat() + 'Z'}, headers=guest_headers(learner)).get_json()['success']
         url = f'/api/analytics/user/{learner}/dashboard'
 
-        def words_today(query=''):
-            resp = anon_client.get(url + query, headers=guest_headers(learner))
-            return resp.get_json()['data']['todayStats']['wordsReviewed']
+        def today(offset=''):
+            stats = anon_client.get(f'{url}?tzOffset={offset}', headers=guest_headers(learner)).get_json()['data']['todayStats']
+            return stats['wordsReviewed'], stats['exercisesCompleted']
 
-        assert words_today() == 1
-        assert words_today(f'?tzOffset={offset}') == 0
+        # 100 分钟以前学的
+        assert today(offset_when(12, 0)) == (1, 1)
+        assert today(offset_when(1, 10)) == (1, 1), '前一天 23:30 学的，凌晨 1:10 看还算今天'
+        assert today(offset_when(4, 10)) == (0, 0), '2:30 学的，过了 4 点就是昨天'
+        assert (today(offset_when(5, 35)), today(offset_when(5, 45))) == ((0, 0), (1, 1)), '3:55 学的是昨天，4:05 学的是今天'
         # 不合法的偏移按 UTC
-        assert words_today('?tzOffset=abc') == 1
-        assert words_today('?tzOffset=99999') == 1
+        assert today('abc') == today('99999') == today(0)
         # 看了一对易混淆词的讲解（记在另一个词上）：时长照算，学过的词不多算一个
         anon_client.post('/api/learning/session/start', json={
-            'sessionId': 's-tz-contrast', 'wordId': 1, 'sessionType': 'learning', 'moduleType': 'contrast',
-            'startTime': start}, headers=guest_headers(learner))
-        assert words_today() == 1
+            'sessionId': 's-tz-contrast', 'wordId': 2, 'sessionType': 'learning', 'moduleType': 'contrast',
+            'startTime': started}, headers=guest_headers(learner))
+        assert today(offset_when(12, 0)) == (1, 1)
+
+    def test_dashboard_counts_a_word_due_this_very_second(self, app, anon_client):
+        """到期时刻存着带小数秒，直接按字符串比的话，到期的那一秒里既不算到期、也不算以后到期"""
+        from datetime import datetime, timedelta
+        import app_phase as mod
+        learner = _learner('duesecond')
+        _practised(learner, 1)
+        url = f'/api/analytics/user/{learner}/dashboard'
+        with app.app_context():
+            for _ in range(5):
+                now = datetime.utcnow()
+                time.sleep((1_000_000 - now.microsecond) / 1_000_000 + 0.02)
+                due = datetime.utcnow().replace(microsecond=0)
+                mod.db.session.execute(mod.text(
+                    'UPDATE user_progress SET next_review_suggested = :due WHERE user_id = :id'),
+                                       {'due': f'{due:%Y-%m-%d %H:%M:%S}.000000', 'id': learner})
+                mod.db.session.commit()
+                data = anon_client.get(url, headers=guest_headers(learner)).get_json()['data']
+                if datetime.utcnow() < due + timedelta(seconds=1):
+                    assert data['dueWordIds'] == [1] and data['nextReviewAt'] is None
+                    return
+        pytest.skip('机器太慢，没赶上到期的那一秒')
 
     def test_login_limit_counts_per_real_account(self, client):
         """用户名和邮箱登的是同一个账号：算一份；大小写不同的两个账号（用户名区分大小写）各算各的"""
@@ -7087,6 +7140,17 @@ class TestServerGradesExercises:
             assert self._progress(app, learner) is None, '不入库也不累加进度'
         finally:
             self._delete_word(app, other_id)
+
+    def test_answer_that_cannot_be_stored_as_is_does_not_block_the_queue(self, anon_client):
+        """半个 emoji 存不进库，回 500 的话前端按顺序重传的队列会一直卡在这一条；特别长的截断再存"""
+        learner = _learner('gradesurrogate')
+        sid = 's-grade-surrogate'
+        self._start(anon_client, learner, sid)
+        base = _answer_body(sid, _word_questions(1)[0], False)
+        for number, (answer, stored) in enumerate((('\ud83d好', '?好'), ('字' * 5000, '字' * 500))):
+            resp = self._post(anon_client, learner, {**base, 'userAnswer': answer, 'attemptId': f'odd-{number}'})
+            assert resp.status_code == 200 and resp.get_json()['isCorrect'] is False
+            assert self._rows(sid)[-1][2] == stored
 
     def test_malformed_answers_are_rejected(self, anon_client):
         learner = _learner('grademalformed')

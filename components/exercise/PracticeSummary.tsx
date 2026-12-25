@@ -15,7 +15,7 @@ import type { WordData } from '@/hooks/useWordData';
 import { useClickSettle } from '@/src/hooks/useClickSettle';
 import { definitionPlain } from '@/src/lib/definition';
 import { briefMeaning } from '@/src/lib/exercise/questions';
-import { formatHiddenReviewTime, formatReviewTime, reviewMillis } from '@/src/lib/reviewTime';
+import { formatHiddenReviewTime, formatReviewTime, reviewMillis, nextStudyDay } from '@/src/lib/reviewTime';
 import type { ExerciseQuestionPayload } from '@/src/lib/types';
 
 /** 做完一个词的小结要显示的数据 */
@@ -42,14 +42,13 @@ const plural = (n: number, one: string, many = `${one}s`) => (n === 1 ? one : ma
 const nextReview = (at: string | null, hiddenToday: boolean, today: Date) => {
   const millis = reviewMillis(at);
   if (!at || millis === null) return null;
-  const midnight = (offset: number) => new Date(today.getFullYear(), today.getMonth(), today.getDate() + offset);
   // 复习时答错的词又排在今天，但今天的复习列表不再出现复习过的词：下一次见到它是明天。
   // 收尾拖过了午夜、没记成今天复习过的照实写（今天的列表里还有它）
   if (hiddenToday) {
-    const day = new Date(Math.max(millis, midnight(1).getTime()));
+    const day = new Date(Math.max(millis, nextStudyDay(today).getTime()));
     return { when: formatHiddenReviewTime(at), day };
   }
-  return { when: formatReviewTime(at), day: new Date(Math.max(millis, midnight(0).getTime())) };
+  return { when: formatReviewTime(at), day: new Date(Math.max(millis, new Date(today.getFullYear(), today.getMonth(), today.getDate()).getTime())) };
 };
 
 /**

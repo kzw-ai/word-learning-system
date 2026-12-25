@@ -19,13 +19,14 @@ export const useReviewRound = ({ ready, userId, words, exclude, showSummary }: R
   const [view, setView] = useState<RoundView>({ phase: 'loading' });
   const [actions, setActions] = useState<RoundActions | null>(null);
   const wordsKey = (words ?? []).join();
-  // 这两个只在开始时用一次，中途变了不重来
-  const once = useRef({ exclude, showSummary });
-  once.current = { exclude, showSummary };
+  // 中途变了不重来：showSummary 只在开始时用一次，exclude 用到时问最新的
+  const latest = useRef({ exclude, showSummary });
+  latest.current = { exclude, showSummary };
 
   useEffect(() => {
     if (!ready || !userId) return;
-    const round = createReviewRound({ userId, words: wordsKey ? wordsKey.split(',').map(Number) : undefined, ...once.current });
+    const round = createReviewRound({ userId, words: wordsKey ? wordsKey.split(',').map(Number) : undefined,
+      exclude: () => latest.current.exclude?.() ?? [], showSummary: latest.current.showSummary });
     const update = () => setView(round.getView());
     const stop = round.subscribe(update);
     const { next, check, uncheck, answer, writeAgain, cannotListen, audioFailed, nextRound, takeOver, hasUnsaved, track, start } = round;

@@ -90,7 +90,7 @@ const Review = () => {
   }, [router.isReady, router.query, entry]);
 
   const { view, actions } = useReviewRound({
-    ready: hydrated && entry !== null, userId, words: entry?.words, exclude: reviewedToday(session), showSummary: entry?.summary
+    ready: hydrated && entry !== null, userId, words: entry?.words, exclude: () => reviewedToday(session), showSummary: entry?.summary
   });
   const { openRound, reviewed } = useRoundProgress(userId, session);
   const data = useWordData({ initialWordId: view.phase === 'question' || view.phase === 'material' ? view.word.wordId : null });

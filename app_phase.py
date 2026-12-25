@@ -597,6 +597,8 @@ RELEARNING_INTERVAL_DAYS = 3
 RELEARNING_MIN_GAP = timedelta(days=RELEARNING_INTERVAL_DAYS) - timedelta(hours=4)
 # 复习排到学习者当地那一天的清早几点（见 review_due_at）。不用零点：半夜前刚学完的词，过几分钟就算第二天了
 REVIEW_DAY_START = clock_time(4)
+# 零点到清早答的题，下次复习比整天数早这么多（见 review_due_at）
+LATE_NIGHT_EARLY = timedelta(hours=4)
 # 吃力的通过（见 session_struggled）在同一台阶最多停留几次：再吃力也升一档，习惯性改选的学习者不会一直卡住
 MAX_STRUGGLE_HOLDS = 1
 # 选择题平均每题改选几次算犹豫多；每题最多按 3 次算，免得一道题来回切换就决定整节。
@@ -618,17 +620,22 @@ MODULE_ORDER = ('character', 'word', 'collocation', 'sentence', 'exercise')
 
 
 def review_due_at(base, days, tz_offset):
-    """从 base（UTC）起第 days 天的复习什么时候到：学习者当地那一天的清早（REVIEW_DAY_START），最晚不过整 days 天。
+    """从 base（UTC）起第 days 天的复习什么时候到：学习者当地那一天的清早（REVIEW_DAY_START）；
+    过了零点、不到清早时答的，比整 days 天早 4 小时。
 
     按整天数排的话，晚上 11 点学的词第二天要到晚上 11 点才能复习，白天打开看到「没有要复习的」；
-    只按清早排的话，凌晨一点学的词第二天凌晨一点来又还没到。两个时间取早的，两种习惯都不用等。
+    只按清早排的话，凌晨一点学的词第二天凌晨一点来又还没到。习惯半夜学的人每天的时刻有早有晚，
+    按整天数排也常常差几十分钟没到期、一拖就是一天，所以早 4 小时（和 CONSOLIDATION_MIN_GAP 留的余量一样）。
     tz_offset 是作答时的 getTimezoneOffset()（分钟，UTC 减本地）；旧作答没有，按整天数排。
     排日程（planned_review）和判断这次复习算不算数（review_state）都用它，两边不会对不上"""
     exact = base + timedelta(days=days)
     if tz_offset is None:
         return exact
     shift = timedelta(minutes=tz_offset)
-    return min(exact, datetime.combine((base - shift).date() + timedelta(days=days), REVIEW_DAY_START) + shift)
+    local = base - shift
+    if local.time() < REVIEW_DAY_START:
+        return exact - LATE_NIGHT_EARLY
+    return datetime.combine(local.date() + timedelta(days=days), REVIEW_DAY_START) + shift
 
 
 def review_target(question_type, all_correct, vks_level):
@@ -838,7 +845,8 @@ def review_state(user_id, word_id):
     # （重学台阶上是 RELEARNING_MIN_GAP），才算数：只答一道题就退出、同一天又练一遍都不算（日程也不动，
     # 见 schedule_review_from_session）。没通过的一律回底。
     # 算数的通过里吃力的（不是全对，或选择题改选多，见 session_struggled）在本台阶停留一次、不升，
-    # 仍算一次有效复习（按本台阶重排日程）；同一台阶最多停 MAX_STRUGGLE_HOLDS 次，之后再吃力也升
+    # 仍算一次有效复习（按本台阶重排日程）；同一台阶最多停 MAX_STRUGGLE_HOLDS 次，之后再吃力也升。
+    # 巩固期里有错题的通过不受这个次数限制，一直停在本档：总写不出那个字的词，不能一路升到几个月才见一次
     consolidation_level = 0
     held = 0  # 在当前台阶因吃力已经停留的次数
     last_change_session, last_change_at, last_change_struggled = None, None, False
@@ -872,7 +880,7 @@ def review_state(user_id, word_id):
                                               review_due_at(last_change_at, gap_days, last_change_zone)))):
                 if consolidation_level == CONSOLIDATION_FAILED:
                     consolidation_level, held = CONSOLIDATION_RELEARNING, 0  # 没通过之后的通过：吃力与否都先重学
-                elif struggled and held < MAX_STRUGGLE_HOLDS:
+                elif struggled and (held < MAX_STRUGGLE_HOLDS or (consolidation_level >= 0 and not all(outcomes))):
                     held += 1
                 else:
                     consolidation_level, held = consolidation_level + 1, 0
@@ -1172,9 +1180,10 @@ def session_struggled(answers):
     return bool(choice) and sum(choice) / len(choice) >= HESITANT_MEAN
 
 
-# 一节练习按多少正确率算「答对」进入下一个复习间隔。三四道题的一节里错一道就不算
-# （2/3 < 0.8），明天再复习；题多时允许偶尔失手。
-SESSION_PASS_ACCURACY = 0.8
+# 一节练习按多少正确率算「答对」进入下一个复习间隔：4 道题错 1 道算过（3/4），3 道题错 1 道不算（2/3），明天再复习。
+# 巩固期里有错题的通过停在原来那一档，不升（见 review_state）。
+# 2026-12-25 以前是 0.8，4 道题一道不能错：模拟每天学 3 个新词，正确率 80% 的人第 8 周每天要复习 41 个词，现在约 29 个
+SESSION_PASS_ACCURACY = 0.75
 
 
 def session_first_answers(session):
@@ -1795,6 +1804,11 @@ _GENERATED_QUESTION_ID = re.compile(
     rf'(definition|collocation|sentence)-({_QUESTION_NUMBER})(?:-({_QUESTION_NUMBER}))?')
 
 
+def storable_answer(value):
+    """半个 emoji（落单的代理字符）存不进库，会一直回 500，前端按顺序重传的队列就卡在这一条；换成问号再存，太长的截断"""
+    return value[:500].encode('utf-8', 'replace').decode('utf-8')
+
+
 def normalise_answer(value):
     """与前端 normaliseAnswer 相同：去首尾空白、全角转半角、全角空格转半角、英文统一小写。
     只吸收输入法差异，不放宽判定"""
@@ -1981,6 +1995,8 @@ def record_exercise_result(current_user_id=None, **kwargs):
         if not extra_answer and (
                 not (isinstance(question_id, str) and 0 < len(question_id) <= 50) or not isinstance(user_answer, str)):
             return jsonify({'success': False, 'error': 'questionId and userAnswer must be strings'}), 400
+        if not extra_answer:
+            user_answer = storable_answer(user_answer)
 
         # 验证权限：检查session是否属于当前用户
         session = LearningSession.query.filter_by(session_id=data['sessionId']).first()
@@ -3725,6 +3741,8 @@ def generate_dashboard_data(user_id, time_range, tz_offset_minutes=0):
     cursor = conn.cursor()
     # 库里的时间都是 UTC；SQLite 的日期修饰符把它挪到用户的本地时间再取日期（北京是 '+480 minutes'）
     local_shift = f'{-int(tz_offset_minutes):+d} minutes'
+    # 「今天」从清早 4 点算起，和复习、到期列表的换天一致：半夜学完马上看，前面学的还在
+    study_shift = f'{-int(tz_offset_minutes) - REVIEW_DAY_START.hour * 60:+d} minutes'
 
     try:
         # 时间范围过滤
@@ -3802,7 +3820,7 @@ def generate_dashboard_data(user_id, time_range, tz_offset_minutes=0):
                     AND word_id IN (SELECT word_id FROM user_progress WHERE user_id = ?) THEN word_id END) as words_studied
             FROM learning_session
             WHERE user_id = ? AND DATE(start_time, ?) = DATE('now', ?)
-        """, (user_id, user_id, local_shift, local_shift))
+        """, (user_id, user_id, study_shift, study_shift))
         
         today = cursor.fetchone()
         
@@ -3818,14 +3836,14 @@ def generate_dashboard_data(user_id, time_range, tz_offset_minutes=0):
             WHERE ls.user_id = ? AND DATE(COALESCE(er.answered_at, er.created_at), ?) = DATE('now', ?)
               AND er.id = (SELECT MIN(e2.id) FROM exercise_record e2
                            WHERE e2.session_id = er.session_id AND e2.question_id = er.question_id)
-        """, (user_id, local_shift, local_shift))
+        """, (user_id, study_shift, study_shift))
         
         today_exercises = cursor.fetchone()
         
         # 到期的词。给出词号：今天复习过的词今天不再出现，由前端去掉（记在学习位置里，这里不知道）
         cursor.execute("""
             SELECT word_id FROM user_progress
-            WHERE user_id = ? AND next_review_suggested <= datetime('now')
+            WHERE user_id = ? AND datetime(next_review_suggested) <= datetime('now')
             ORDER BY word_id
         """, (user_id,))
         

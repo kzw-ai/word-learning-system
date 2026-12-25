@@ -1,7 +1,7 @@
 // 一轮的状态怎么变：都是纯函数，收一个 StoredRound、返回新的一个，不碰存储、网络和时钟
 import type { ExerciseQuestionPayload } from '@/src/lib/types';
 import { arrange } from './order';
-import { dueAgainAt } from './plan';
+import { dueAgainAt, PASS_ACCURACY } from './plan';
 import {
   ROUND_FORMAT,
   type ExtraPayload, type MaterialModule, type QuestionMark, type ReviewQuestion, type RoundItemPayload, type RoundProgress,
@@ -288,17 +288,21 @@ export const wordsLeft = (round: StoredRound): number[] => {
 export const isAnswered = (round: StoredRound, wordId: number): boolean =>
   Object.keys(round.marks).some(id => round.questions[id].wordId === wordId);
 
+/** 到现在为止答的论文题，服务器算这一节没通过：答错的占得太多。还没答完的也这样算 */
+const isFailing = (round: StoredRound, wordId: number): boolean => {
+  const firsts = Object.keys(round.marks).filter(id => round.questions[id].wordId === wordId && !isExtra(round.questions[id]))
+    .map(id => round.marks[id].first);
+  return firsts.length > 0 && firsts.filter(Boolean).length / firsts.length < PASS_ACCURACY;
+};
+
 /**
- * 隔了天接着做时要重新来的词：巩固期的词这一轮论文题已经答错过、又到了第二天。这一节已经算没通过，沿用旧会话的话，
- * 今天全对也还是没通过；去掉以后，它今天正好又到期，按新会话进下一轮。学习期的词不看对错，照旧接着做
+ * 隔了天接着做时要重新来的词：巩固期的词这一节没通过、又到了第二天。沿用旧会话的话，今天全对也还是没通过；
+ * 去掉以后，它今天正好又到期，按新会话进下一轮。错了一道仍算通过的已经排到以后，不会再到期，剩下的照旧接着做；学习期的词不看对错，也照旧接着做
  */
 export const wordsToRestart = (round: StoredRound, now: number): number[] =>
   round.words.filter(({ wordId, phase, lastFirstAnswerAt }) =>
-    phase !== 'learning' && lastFirstAnswerAt !== null && now >= dueAgainAt(lastFirstAnswerAt)
-    && Object.keys(round.marks).some(id => {
-      const question = round.questions[id];
-      return question.wordId === wordId && !isExtra(question) && !round.marks[id].first;
-    })).map(word => word.wordId);
+    phase !== 'learning' && lastFirstAnswerAt !== null && now >= dueAgainAt(lastFirstAnswerAt) && isFailing(round, wordId))
+    .map(word => word.wordId);
 
 /** 把一段时间记到一个词头上 */
 export const addTime = (round: StoredRound, wordId: number, activeMs: number, totalMs: number): StoredRound => ({

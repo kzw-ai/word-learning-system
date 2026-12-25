@@ -26,7 +26,7 @@
     "hanzi-writer": "3.7.3",
     "hanzi-writer-data": "2.0.1",
     "lucide-react": "^0.446.0",
-    "next": "^15.5.28",
+    "next": "^15.5.31",
     "react": "18.2.0",
     "react-dom": "18.2.0",
     "react-signature-canvas": "^1.1.0-alpha.2",
