@@ -8,7 +8,7 @@ import Head from 'next/head';
 import UserSwitcher from '@/components/UserSwitcher';
 import NetworkStatus from '@/components/NetworkStatus';
 import StorageWarning from '@/components/StorageWarning';
-import { LearningProvider } from '@/src/context/LearningContext';
+import { LearningProvider, useLearningContext } from '@/src/context/LearningContext';
 import { LearningSessionProvider, useLearningSession } from '@/src/context/LearningSessionContext';
 import { FollowServerMove } from '@/src/hooks/useLearningNavigation';
 import { registerServiceWorker } from '@/src/lib/serviceWorker';
@@ -17,6 +17,7 @@ import { useStageScroll } from '@/src/hooks/useStageScroll';
 import { startInAppHistory } from '@/src/lib/inAppHistory';
 import { APP_SHELL_ID } from '@/src/lib/appShell';
 import { unlockAutoPlayOnFirstTap } from '@/src/lib/autoPlay';
+import { deliverReviewAnswers } from '@/src/lib/reviewRound';
 
 // 浏览器标签页、收藏、历史记录里显示的名字；换页时读屏器也念它。不写的话标签页上只有网址
 const PAGE_TITLES: Record<string, string> = {
@@ -28,6 +29,7 @@ const PAGE_TITLES: Record<string, string> = {
   '/exercise': 'Practice',
   '/learning-dashboard': 'Progress',
   '/today-review': 'Review',
+  '/review': 'Review',
   '/settings': 'Settings',
   '/confusable-words': 'Easily confused words',
   '/login': 'Sign in',
@@ -44,6 +46,15 @@ const PageTitle = ({ pathname }: { pathname: string }) => {
   const word = STUDY_PAGES.includes(pathname) ? session.word : null;
   const parts = [word, PAGE_TITLES[pathname], APP_TITLE].filter(Boolean);
   return <Head><title>{parts.length > 1 ? parts.join(' · ') : `${APP_TITLE}: HSK 3 and HSK 4 vocabulary`}</title></Head>;
+};
+
+/** 混合复习里没交上的作答（断网时答的、答完马上关了页面的）：知道是谁了就补交，不用等再进复习页 */
+const DeliverReviewAnswers = () => {
+  const { userId } = useLearningContext();
+  useEffect(() => {
+    if (userId) deliverReviewAnswers(userId);
+  }, [userId]);
+  return null;
 };
 
 function MyApp({ Component, pageProps, router }: AppProps) {
@@ -82,6 +93,7 @@ function MyApp({ Component, pageProps, router }: AppProps) {
           </div>
         </div>
         <FollowServerMove />
+        <DeliverReviewAnswers />
         {/* 切换测试用户的调试工具：生产环境不显示，它会悬浮遮住各页的主按钮 */}
         {process.env.NODE_ENV !== 'production' && <UserSwitcher />}
       </LearningSessionProvider>

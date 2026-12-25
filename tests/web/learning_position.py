@@ -358,8 +358,8 @@ def signup_leftover_save(browser):
     ok('signed up (the guest position is merged)', wait_until(pg, lambda: guest_state(pg, guest).get('wordId') is None, 15000))
     # 退出账号、网络恢复后（这个访客的页面再打开），留下的保存发出去
     sign_out(pg)
+    log = put_log(ctx)  # 先记再放开：放开的那一瞬间就可能发出去
     ctx.unroute(STATE)
-    log = put_log(ctx)
     pg.goto(BASE + '/')
     ok('the leftover save is sent', wait_until(pg, lambda: any(e['body'].get('clientId') == 'old-tab' for e in log), 15000))
     pg.wait_for_timeout(1000)

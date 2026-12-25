@@ -46,7 +46,7 @@ const DefinitionStem = ({ definition }: { definition: string }) => {
  * 揭晓（revealed）以后空位里放正确答案，答对答错都一样：错的只在选项上标红，学习者最后看到、听到的是对的那条。
  * 只管显示，选了什么、揭晓没有都由外面传进来。横过来的手机左右两栏：左边题干，右边作答
  */
-export default function QuestionCard({ question, word, mode, revealed, selected, copying = false, sentence, sentenceAudioRef, onPlaySentence, children }: {
+export default function QuestionCard({ question, word, mode, revealed, selected, copying = false, sentence, sentenceAudioRef, onPlaySentence, prompt, children }: {
   question: ExerciseQuestionPayload;
   /** 正在练的词。空位是词里的一个字时，折行不拆开这个词 */
   word: string;
@@ -61,9 +61,11 @@ export default function QuestionCard({ question, word, mode, revealed, selected,
   sentence?: AnswerText | null;
   sentenceAudioRef?: React.Ref<HTMLDivElement>;
   onPlaySentence?: () => void;
+  /** 换掉说明和题干：混合复习的听音选词、看词选意思（见 components/review/），版式照选择题 */
+  prompt?: { title: string; stem: React.ReactNode };
   children?: React.ReactNode;
 }) {
-  const title = questionTitle(question.type, mode);
+  const title = prompt?.title ?? questionTitle(question.type, mode);
 
   if (question.type === 'fill_word') {
     const { stem, hint, initialOnly } = parseFillHint(question.question);
@@ -121,11 +123,11 @@ export default function QuestionCard({ question, word, mode, revealed, selected,
       <Instruction className="mb-3 flat:mb-2">{title}</Instruction>
       <Panel className={`shrink-0 flex flex-col justify-center ${isDefinition ? 'p-6 short:px-5 short:py-4' : 'p-5 short:py-4 gap-4 short:gap-3'} ${long ? 'min-h-[130px]' : isDefinition ? 'min-h-[170px] short:min-h-[130px] short:narrow:min-h-[100px]' : 'min-h-[190px] short:min-h-[150px]'} flat:min-h-0 flat:self-start`}>
         {/* 释义题的题干是英文释义，学习者自己读；不给朗读 */}
-        <p lang={isDefinition ? 'en' : 'zh-CN'} data-stem="" className={tiles || isDefinition ? '' : 'text-[24px] short:text-[22px] leading-[1.6] font-medium text-balance'}>
+        {prompt ? <div data-stem="">{prompt.stem}</div> : <p lang={isDefinition ? 'en' : 'zh-CN'} data-stem="" className={tiles || isDefinition ? '' : 'text-[24px] short:text-[22px] leading-[1.6] font-medium text-balance'}>
           {isDefinition ? <DefinitionStem definition={question.question} />
             : tiles ? <PhraseStem stem={question.question} options={question.options} filled={filled} tone={tone} />
               : <Stem text={question.question} answer={filled} tone={tone} word={word} />}
-        </p>
+        </p>}
         {/* 搭配的英文意思：「知道 ( )」后面几乎什么词都能接上，按意思选才只有一个答案 */}
         {question.type === 'collocation' && question.gloss && <p className="text-[20px] short:text-[18px] leading-snug font-medium tracking-[-0.015em] text-tidy" lang="en">{curly(question.gloss)}</p>}
       </Panel>

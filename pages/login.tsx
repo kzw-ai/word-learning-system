@@ -16,6 +16,7 @@ import { useSignIn } from '@/src/hooks/useSignIn';
 import { ensureGuestId, isGuestId } from '@/src/lib/guestIdentity';
 import { canGoBackInApp } from '@/src/lib/inAppHistory';
 import { getLoginItem } from '@/src/lib/loginStore';
+import { forgetReviewData } from '@/src/lib/reviewRound';
 
 /**
  * 浏览器标签页的标题跟着这一页显示的内容走：登录表单是 Sign in，账号页是 Account。
@@ -119,6 +120,10 @@ const Login = () => {
     const result = await signIn(formData);
     busyRef.current = false;
     if (result.status === 'left') return;
+    if (result.status === 'cancelled') {
+      setLoading(false);
+      return;
+    }
     if (result.status === 'failed') {
       setLoading(false);
       if (result.badPassword) badPasswords.current += 1;
@@ -141,9 +146,9 @@ const Login = () => {
     if (signingOut) return;
     setSigningOut(true);
     setError(null);
-    const ok = await signOut();
+    const result = await signOut();
     setSigningOut(false);
-    if (!ok) setError('Couldn’t sign out. Check your connection and try again.');
+    if (result === 'failed') setError('Couldn’t sign out. Check your connection and try again.');
   };
 
   const handleDeleteAccount = async () => {
@@ -160,6 +165,7 @@ const Login = () => {
       const result = await response.json();
       if (response.ok && result.success) {
         setDeleted(true);
+        forgetReviewData(target);
         const current = getLoginItem('session_token') ? getLoginItem('user_id') : null;
         if (!current || current === target) {
           // 清除本地登录态，退回访客身份。等响应时别的标签页重新登了同一个账号也一样清：

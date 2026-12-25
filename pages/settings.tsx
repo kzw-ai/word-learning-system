@@ -37,11 +37,11 @@ const SettingsBody = () => {
     setSigningOut(true);
     setSignOutFailed(false);
     // 服务器确认退出才算退出；成功后身份换成访客，外层按 userId 重建这一页，旧账号的等级不会留下。人留在设置页，看得到已经退出了
-    const ok = await signOut();
+    const result = await signOut();
     // 成功时身份一般已变，这一份已经换掉；但等的时候别的标签页又登录了同一个账号，身份没变，这里要复位，
     // 否则一直停在「Signing out…」
     setSigningOut(false);
-    setSignOutFailed(!ok);
+    setSignOutFailed(result === 'failed');
   };
 
   const go = (path: string) => () => void router.push(path).catch(() => false);

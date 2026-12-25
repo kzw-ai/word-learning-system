@@ -32,7 +32,8 @@ A vocabulary learning website for intermediate learners of Chinese (HSK levels 3
 2. **Five steps**: character → word → collocation → sentence → practice. Single-character words skip the character step, and words without collocations skip the collocation step. Swipe or tap the progress bar to move between steps.
 3. **Practice**: three question types, definition, collocation and fill-in. Fill-in questions are handwritten by default on phones and graded stroke by stroke; on a computer they default to typing, and learners can still switch to writing with the mouse.
 4. **Confusable-word contrast**: a target word and its confusable partner are first learned separately; contrast questions open once both are learned well enough. An HSK 4 word must have finished its learning phase; an HSK 1 to 3 partner must have been learned and reviewed once.
-5. **Today's review and the dashboard**: words due for review are listed under Today's Review; the dashboard shows progress and the recommended next step. Due reviews come first, then new words, balanced across high-, mid- and low-frequency words.
+5. **Mixed review rounds**: words due for review are practiced up to four at a time, with their questions mixed together. A word answered wrong last time shows its study material first, and missed questions come back at the end of the round. Each word also gets one extra question that does not count toward its schedule: pick the word you hear, or pick what a word means. A round can be left at any point and picked up later.
+6. **Today's review and the dashboard**: words due for review are listed under Today's Review; the dashboard shows progress and the recommended next step. Due reviews come first, then new words, balanced across high-, mid- and low-frequency words.
 
 ## 🔄 How reviews are scheduled
 
@@ -200,8 +201,9 @@ End-to-end tests and the browser regression for multi-device learning position a
 | Collocations | `/collocation-learning` | Common collocations |
 | Sentences | `/sentence-learning` | Example sentences |
 | Practice | `/exercise` | Definition, collocation and fill-in questions |
-| Confusable words | `/confusable-words` | Opened from the practice page |
+| Confusable words | `/confusable-words` | Opened from the practice page or a review summary |
 | Today's Review | `/today-review` | Words due for review |
+| Review round | `/review` | A mixed round of up to four due words, then a summary with when each word comes back |
 | Dashboard | `/learning-dashboard` | Progress and the recommended next step |
 | Settings | `/settings` | HSK level, automatic audio, account (sign in, sign up, sign out, delete), privacy policy |
 | Sign in, sign up | `/login`, `/register` | |
@@ -223,6 +225,8 @@ POST /api/auth/account/delete                     # delete the account
 
 GET  /api/adaptive/recommendation/{user_id}       # what to learn next
 GET  /api/review/user/{user_id}/due               # reviews due
+GET  /api/review/user/{user_id}/round             # one mixed review round (up to 4 words)
+GET  /api/review/user/{user_id}/round/status      # can an unfinished round be resumed
 GET  /api/analytics/user/{user_id}/dashboard      # dashboard data
 GET  /api/users/{user_id}/learning-state          # learning position (multi-device)
 PUT  /api/users/{user_id}/learning-state

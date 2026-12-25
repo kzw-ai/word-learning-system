@@ -215,6 +215,8 @@ POST /api/auth/account/delete                     # 删除账号
 
 GET  /api/adaptive/recommendation/{user_id}       # 下一步学什么
 GET  /api/review/user/{user_id}/due               # 到期复习
+GET  /api/review/user/{user_id}/round             # 混合复习的一轮题（最多 4 个词，含听音选词、看词选意思）
+GET  /api/review/user/{user_id}/round/status      # 没做完的一轮还能不能接着做
 GET  /api/analytics/user/{user_id}/dashboard      # 看板数据
 GET  /api/users/{user_id}/learning-state          # 学习位置（多设备）
 PUT  /api/users/{user_id}/learning-state

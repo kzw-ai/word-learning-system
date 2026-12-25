@@ -9,7 +9,9 @@ import { ResultIcon } from '@/components/app/icons';
 import { authenticatedFetch } from '@/src/lib/authClient';
 import { useSignIn } from '@/src/hooks/useSignIn';
 import { canGoBackInApp } from '@/src/lib/inAppHistory';
+import { storedGuestId } from '@/src/lib/guestIdentity';
 import { getLoginItem, isLoginExpiredWithBrowser } from '@/src/lib/loginStore';
+import { moveReviewData } from '@/src/lib/reviewRound';
 import { wasSignedInWhenSignUpStarted } from '@/src/context/LearningContext';
 
 type Field = 'username' | 'email' | 'password' | 'confirmPassword';
@@ -82,6 +84,8 @@ const Register = () => {
 
     busyRef.current = true;
     setLoading(true);
+    // 混合复习存在本机的（没做完的一轮、没交上的作答）在这个访客名下，并了号跟着改
+    const guest = storedGuestId();
     // 点 Sign up 这一刻的登录状态：注册回来时别的标签页登录了别的账号，就不自动登录，请人自己去登
     const signInAtSubmit = signInState();
 
@@ -101,6 +105,7 @@ const Register = () => {
 
       if (result.success) {
         const mergeFailed = result.data?.guest_merge === 'failed';
+        if (guest && ['done', 'none'].includes(result.data?.guest_merge) && result.data?.user_id) moveReviewData(guest, String(result.data.user_id));
         // 直接登录，不用把刚填的再填一遍。访客记录没并进去的先说清楚：登录以后看不到它，会以为丢了
         if (!mergeFailed) {
           const signedInNowWith = await signIn({ username: formData.username, password: formData.password, remember_me: formData.remember_me }, signInAtSubmit);

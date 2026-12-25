@@ -13,6 +13,7 @@ import { ensureGuestId, hasStoredGuestId, safeGetItem, safeRemoveItem, safeSetIt
 import { authenticatedFetch } from '@/src/lib/authClient';
 import { LOGIN_CHECK_EVENT } from '@/src/lib/loginCheck';
 import { clearLoginStorage, getLoginItem, isLoginExpiredWithBrowser, isLoginRemembered, setCookieSafely } from '@/src/lib/loginStore';
+import { confirmReviewSent, forgetReviewData } from '@/src/lib/reviewRound';
 
 // 开发期才允许用 UserSwitcher 切换到任意测试用户（后端也须设 ALLOW_USER_ID_PARAM=1）
 const IS_DEV = process.env.NODE_ENV !== 'production';
@@ -34,6 +35,9 @@ export interface LearningUser {
 }
 
 /* eslint-disable @typescript-eslint/no-unused-vars, no-unused-vars */
+/** done 退出了（或者改跟上了别的标签页新登的账号）；failed 服务器没确认，什么都没动；cancelled 还有作答没交上，他选了先不退 */
+export type SignOutResult = 'done' | 'failed' | 'cancelled';
+
 interface LearningContextValue {
   userId: string;
   setUserId: (_value: string) => void;
@@ -45,10 +49,10 @@ interface LearningContextValue {
   refreshUsers(): Promise<void>;
   /**
    * 退出登录：先让服务器作废这次登录（同时清掉 HttpOnly 的登录 cookie），成功了才清本地、退回访客。
-   * 请求失败（断网、服务器出错）时什么都不动，返回 false：本地先清了的话，服务器那边的 cookie 还在，
+   * 请求失败（断网、服务器出错）时什么都不动，返回 failed：本地先清了的话，服务器那边的 cookie 还在，
    * 刷新后会按 cookie 又认回这个账号。401 表示服务器上已经没有这次登录，照样清本地。
    */
-  signOut(): Promise<boolean>;
+  signOut(): Promise<SignOutResult>;
 }
 /* eslint-enable @typescript-eslint/no-unused-vars, no-unused-vars */
 
@@ -777,27 +781,34 @@ export const LearningProvider: React.FC<React.PropsWithChildren<{}>> = ({ childr
     }
   }, [updateAvailableUsers]);
 
-  const signOut = useCallback(async () => {
+  const signOut = useCallback(async (): Promise<SignOutResult> => {
     const token = getLoginItem('session_token');
+    const account = getLoginItem('user_id');
+    // 混合复习里没交上的作答先交一次，还有交不上的问一句：退出以后就丢了
+    if (account && !await confirmReviewSent(account, 'sign-out')) return 'cancelled';
     try {
-      const response = await authenticatedFetch('/api/auth/logout', { method: 'POST' });
-      if (!response.ok && response.status !== 401) return false;
+      // 指明退出的是点按钮时的那个登录：问的那一会儿别的标签页可能登进了另一个账号，不能把那个新登录作废
+      const response = await authenticatedFetch('/api/auth/logout', { method: 'POST', headers: token ? { 'X-Session-Token': token } : {} });
+      if (!response.ok && response.status !== 401) return 'failed';
     } catch {
-      return false;
+      return 'failed';
     }
     // 等响应期间别的标签页登录了另一个账号（localStorage 各标签页共用）：退出的是旧凭证，
     // 不能把新账号的登录清掉，改为跟上新账号
     const current = getLoginItem('session_token');
     const currentAccount = getLoginItem('user_id');
     if (current && current !== token && currentAccount) {
+      if (account && account !== currentAccount) forgetReviewData(account);
       rewriteSessionCookie();
       setUserId(currentAccount);
-      return true;
+      return 'done';
     }
     clearLocalLogin();
+    // 只在主动退出时清：登录过期自动退回访客的，再登录还能接着做、接着补交
+    if (account) forgetReviewData(account);
     // 用 setUserId 而不是只改状态：开发期刷新会读 learningSystem.userId，要一起换回访客
     setUserId(ensureGuestId());
-    return true;
+    return 'done';
   }, [setUserId]);
 
   // 「登录已过期」提示的两个选择。以访客继续：清掉失效的登录、换成访客（这一页没存上的作答随之放弃）

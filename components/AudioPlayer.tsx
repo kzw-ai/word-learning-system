@@ -10,20 +10,29 @@ interface AudioPlayerProps {
   /** 出现时自动播一遍录音。浏览器不让（刚打开、刷新后还没点过）、没有录音、取不到时不出声也不报错，照常可以点 */
   autoPlay?: boolean;
   showButton?: boolean;
-  /** circle：这一页主角的发音，蓝色实心圆钮，56px；onBrand：深蓝画板里的，白底蓝喇叭，一样大；soft：列表、画板里的发音，浅蓝圆钮，44px；plain：没有底色，放在选项这类已经有底色的地方 */
-  variant?: 'plain' | 'soft' | 'circle' | 'onBrand';
+  /** circle：这一页主角的发音，蓝色实心圆钮，56px；hero：同 circle，72px，听音题的题干只有它；onBrand：深蓝画板里的，白底蓝喇叭，56px；soft：列表、画板里的发音，浅蓝圆钮，44px；plain：没有底色，放在选项这类已经有底色的地方 */
+  variant?: 'plain' | 'soft' | 'circle' | 'hero' | 'onBrand';
   /** 读屏器念的名字：一页有好几个喇叭时要分得出是哪一个 */
   label?: string;
   onPlay?: () => void;
   onEnd?: () => void;
   onError?: (error: Error) => void;
+  /**
+   * 听音题用：只放录音。取不到、放不了、过了 timeoutMs 还没出声，都报 onError，不改用浏览器朗读（系统的声音可能念错，就没法考了）。
+   * 这时 onPlay 是真的出声那一刻；平时是开始播，录音可能还没取到
+   */
+  recordedOnly?: boolean;
+  /** 点了（或自动播）以后最多等多久出声（毫秒）。只和 recordedOnly 一起用 */
+  timeoutMs?: number;
+  /** 没能自动播，但录音没有问题：浏览器不让（还没点过页面），或者页面在后台。等学习者自己点。只和 recordedOnly 一起用 */
+  onBlocked?: () => void;
 }
 
 // 同一时间只有一个按钮在响：点另一个按钮时先停掉正在响（或还在加载）的那个，不叠在一起（同 App）
 let stopCurrentPlayer: (() => void) | null = null;
 
 const release = (audio: HTMLAudioElement) => {
-  audio.oncanplay = audio.onplay = audio.onended = audio.onerror = null;
+  audio.oncanplay = audio.onplay = audio.onplaying = audio.onended = audio.onerror = null;
   audio.pause();
 };
 
@@ -45,6 +54,9 @@ export default function AudioPlayer({
   onPlay,
   onEnd,
   onError,
+  recordedOnly = false,
+  timeoutMs,
+  onBlocked,
 }: AudioPlayerProps) {
   const [isPlaying, setIsPlaying] = useState(false);
   const [isLoading, setIsLoading] = useState(false);
@@ -56,6 +68,12 @@ export default function AudioPlayer({
   const attemptRef = useRef(0);
   const fellBackRef = useRef(-1);
   const mountedRef = useRef(true);
+  const timeoutRef = useRef<ReturnType<typeof setTimeout>>();
+  // 出过声的是第几次播放：放到一半缓冲再接着放，不重复报
+  const startedRef = useRef(-1);
+  // 只放录音时的几个回调，总是叫最近一次渲染给的
+  const latest = useRef({ onPlay, onBlocked, onError });
+  latest.current = { onPlay, onBlocked, onError };
 
   // 自动播放用的是全站共用的播放器：播完、停掉、浏览器不让放，都马上还回去。留着的话，学习者的第一下点按会给它换上
   // 一小段无声（见 autoPlay.ts），这个喇叭以后放的就都是无声
@@ -69,6 +87,7 @@ export default function AudioPlayer({
   // 停掉这个按钮的播放（正在响、还在加载、已经改用朗读都算），按钮回到没点过的样子
   const stopSelf = useCallback(() => {
     attemptRef.current += 1;
+    clearTimeout(timeoutRef.current);
     if (audioRef.current) {
       audioRef.current.pause();
       audioRef.current.currentTime = 0;
@@ -85,7 +104,9 @@ export default function AudioPlayer({
   }, [giveBackShared]);
 
   useEffect(() => {
-    if (autoPlay && audioUrl && document.visibilityState !== 'hidden') handlePlay(true);
+    if (!autoPlay || !audioUrl) return;
+    if (document.visibilityState !== 'hidden') handlePlay(true);
+    else latest.current.onBlocked?.();
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [autoPlay, text]);
 
@@ -95,6 +116,7 @@ export default function AudioPlayer({
   useEffect(() => {
     return () => {
       attemptRef.current += 1;
+      clearTimeout(timeoutRef.current);
       if (audioRef.current) {
         release(audioRef.current);
         audioRef.current = null;
@@ -181,6 +203,16 @@ export default function AudioPlayer({
     window.speechSynthesis.speak(utterance);
   };
 
+  /** 只放录音时放不出来：丢掉这个播放器（再点就重新取），报给外面 */
+  const failRecording = (attempt: number, cause: Error) => {
+    if (!mountedRef.current || attempt !== attemptRef.current) return;
+    stopSelf();
+    if (audioRef.current) release(audioRef.current);
+    audioRef.current = null;
+    setHasError(true);
+    latest.current.onError?.(cause);
+  };
+
   /** auto：自动播的。学习者没有点，放不出来就回到没点过的样子，不标红、不改用朗读 */
   const playWithAudioFile = (auto: boolean) => {
     if (!audioUrl) {
@@ -194,17 +226,27 @@ export default function AudioPlayer({
       audioRef.current = created;
 
       created.oncanplay = () => {
-        setIsLoading(false);
+        if (!recordedOnly) setIsLoading(false);
       };
 
       // 第二次起播放的是已经缓冲好的文件（停止后回到开头再点），浏览器不一定再发 canplay：
       // 开始播放就收起加载状态，否则按钮一直转圈、点不了
       created.onplay = () => {
         // 刚点就被停掉（马上点了另一个按钮）：这个事件是之前排上的，已经不在响了
-        if (created.paused) return;
+        if (created.paused || recordedOnly) return;
         setIsPlaying(true);
         setIsLoading(false);
         onPlay?.();
+      };
+
+      // 只放录音的，出了声才算开始：之前一直转圈
+      created.onplaying = () => {
+        if (created.paused || !recordedOnly || startedRef.current === attemptRef.current) return;
+        startedRef.current = attemptRef.current;
+        clearTimeout(timeoutRef.current);
+        setIsPlaying(true);
+        setIsLoading(false);
+        latest.current.onPlay?.();
       };
 
       created.onended = () => {
@@ -217,7 +259,24 @@ export default function AudioPlayer({
     // 文件取不到（还没部署到服务器、早期的占位地址）：改用浏览器朗读，按钮不至于失灵。
     // 每次播放重新绑定，记住这是哪一次播放、哪个元素：旧元素迟到的错误不能清掉新元素、再回退一次
     const audio = audioRef.current;
+    const blocked = () => {
+      if (!mountedRef.current || attempt !== attemptRef.current) return;
+      stopSelf();
+      latest.current.onBlocked?.();
+    };
+    if (recordedOnly && timeoutMs) {
+      clearTimeout(timeoutRef.current);
+      timeoutRef.current = setTimeout(() => {
+        // 切到后台了（锁屏、接电话）：不是录音的问题，回来再点
+        if (document.visibilityState === 'hidden') blocked();
+        else failRecording(attempt, new Error('The recording took too long'));
+      }, timeoutMs);
+    }
     audio.onerror = () => {
+      if (recordedOnly) {
+        failRecording(attempt, new Error('Failed to load audio'));
+        return;
+      }
       if (auto) {
         if (attempt === attemptRef.current) stopSelf();
         return;
@@ -227,11 +286,16 @@ export default function AudioPlayer({
     };
 
     audio.play().then(() => {
-      if (mountedRef.current && attempt === attemptRef.current) setIsLoading(false);
+      if (mountedRef.current && attempt === attemptRef.current && !recordedOnly) setIsLoading(false);
     }).catch((error) => {
       if (!mountedRef.current || attempt !== attemptRef.current) return;
       // 用户主动打断播放（又点了一次）不算失败
       if (error?.name === 'AbortError') return;
+      if (recordedOnly) {
+        if (auto && error?.name === 'NotAllowedError') blocked();
+        else failRecording(attempt, error);
+        return;
+      }
       if (auto) {
         stopSelf();
         return;
@@ -297,7 +361,8 @@ export default function AudioPlayer({
   }
 
   const onBrand = variant === 'onBrand';
-  const circle = variant === 'circle' || onBrand;
+  const hero = variant === 'hero';
+  const circle = variant === 'circle' || hero || onBrand;
   const label = isPlaying ? 'Stop' : playLabel;
 
   return (
@@ -308,19 +373,19 @@ export default function AudioPlayer({
       aria-disabled={isLoading || undefined}
       aria-busy={isLoading || undefined}
       className={`shrink-0 inline-flex items-center justify-center rounded-full transition-transform motion-safe:active:scale-95 focus:outline-none focus-visible:ring-2 focus-visible:ring-ios-tint focus-visible:ring-offset-2 ${circle
-        ? `w-14 h-14 ${onBrand ? 'bg-ios-surface hover:bg-ios-tint-bg focus-visible:ring-white focus-visible:ring-offset-ios-tint' : hasError ? 'bg-ios-red-bg' : 'bg-ios-tint hover:bg-ios-tint-pressed'}`
+        ? `${hero ? 'w-[72px] h-[72px]' : 'w-14 h-14'} ${onBrand ? 'bg-ios-surface hover:bg-ios-tint-bg focus-visible:ring-white focus-visible:ring-offset-ios-tint' : hasError ? 'bg-ios-red-bg' : 'bg-ios-tint hover:bg-ios-tint-pressed'}`
         : variant === 'soft' ? `w-11 h-11 ${hasError ? 'bg-ios-red-bg' : 'bg-ios-tint-bg hover:bg-[#d8e1ff]'}` : 'w-11 h-11 hover:bg-ios-tint-bg'} ${hasError ? 'text-ios-red' : circle && !onBrand ? 'text-white' : 'text-ios-tint'}`}
       title={label}
       aria-label={label}
     >
       {isLoading ? (
-        <Loader2 size={circle ? 22 : 20} className="animate-spin" aria-hidden="true" />
+        <Loader2 size={hero ? 28 : circle ? 22 : 20} className="animate-spin" aria-hidden="true" />
       ) : isPlaying ? (
-        <Square size={circle ? 18 : 16} fill="currentColor" aria-hidden="true" />
+        <Square size={hero ? 24 : circle ? 18 : 16} fill="currentColor" aria-hidden="true" />
       ) : hasError ? (
-        <AlertCircle size={circle ? 22 : 20} aria-hidden="true" />
+        <AlertCircle size={hero ? 28 : circle ? 22 : 20} aria-hidden="true" />
       ) : (
-        <SpeakerIcon size={circle ? 28 : 22} />
+        <SpeakerIcon size={hero ? 38 : circle ? 28 : 22} />
       )}
     </button>
   );

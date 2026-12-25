@@ -28,6 +28,12 @@ const remember = (word: WordData) => {
   if (recentWords.size > RECENT_LIMIT) recentWords.delete(recentWords.keys().next().value as number);
 };
 
+/** 先取着：混合复习一轮几个词，答完一道题马上要用下一个词的拼音、搭配；途中断网也还有得用 */
+export const prefetchWord = async (wordId: number): Promise<void> => {
+  if (recentWords.has(wordId)) return;
+  await fetchWord(wordId).then(raw => remember(normaliseWord(raw))).catch(() => undefined);
+};
+
 export interface UseWordDataOptions {
   initialWordId?: number | null;
 }

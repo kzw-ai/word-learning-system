@@ -18,7 +18,7 @@ export default function PracticeNav({ exitLabel, onExit, states, at, total, agai
       left={<NavIconButton kind="close" label={exitLabel} onClick={onExit} />}
       center={<PracticeBar states={states} label={`So far: ${count('right')} right, ${count('wrong') + count('again')} missed`} data-round-progress="" />}
       right={again
-        ? <NavNote label={`Once more: ${at} of ${total}`}>Once more · {at}/{total}</NavNote>
+        ? <NavNote label={`Again: ${at} of ${total}`}>Again · {at}/{total}</NavNote>
         : <NavNote label={`Question ${at} of ${total}`}>{at} of {total}</NavNote>}
     />
   );
