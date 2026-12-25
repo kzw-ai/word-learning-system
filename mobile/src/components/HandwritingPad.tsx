@@ -1,6 +1,6 @@
 // 源文件：components/learning/HandwritingPad.tsx（网页版，canvas + PointerEvent）。
 // RN 版：react-native-svg + 原生手势采集，坐标仍按 240 见方记录（判分见 handwriting.ts）。
-import React, { useCallback, useEffect, useRef, useState } from 'react';
+import React, { useCallback, useEffect, useImperativeHandle, useRef, useState, type Ref } from 'react';
 import { StyleSheet, View, type LayoutChangeEvent } from 'react-native';
 import { Gesture, GestureDetector } from 'react-native-gesture-handler';
 import Text from '@/components/Text';
@@ -21,25 +21,39 @@ const Grid = ({ width }: { width: number }) => (
   </>
 );
 
+export interface PenHandle {
+  /** 正在写的这一笔不要了（写着的时候点了撤销、清空）。没有正在写的返回 false */
+  discard: () => boolean;
+}
+
+/**
+ * 等在这之前写的笔画都记下。手势的事件是一条条单独排队的，和按钮的点按不在一处：手机忙的时候写完最后一笔马上点 Check，
+ * 先处理到的是 Check，「抬笔」还排在后面。排到队尾再看，前面的就都到了
+ */
+export const penSettled = () => new Promise<void>(resolve => { setTimeout(resolve, 0); });
+
 interface HandwritingPadProps {
   /** 已写下的笔画（父组件持有，CHECK 时拿去判分） */
   strokes: Stroke[];
-  onChange: (strokes: Stroke[]) => void;
+  /** 写完一笔，接在当时最新的笔画后面：手机忙的时候两笔排在一起处理，照画出来的那份改会丢 */
+  onChange: (update: (strokes: Stroke[]) => Stroke[]) => void;
+  /** 只管样子：空格子上还写不写「Write here」 */
   disabled?: boolean;
+  /** 现在还收不收新的一笔，落笔的那一刻问（不等画出来） */
+  accepts: () => boolean;
   /** 手指在手写格上 / 离开（用于外层 ScrollView 关滚动，避免 iOS 回弹抢手势） */
   onWritingChange?: (writing: boolean) => void;
+  ref?: Ref<PenHandle>;
 }
 
 const strokePath = (stroke: Stroke) =>
   stroke.map(([x, y], i) => `${i === 0 ? 'M' : 'L'}${x.toFixed(1)} ${y.toFixed(1)}`).join(' ');
 
-export default function HandwritingPad({ strokes, onChange, disabled = false, onWritingChange }: HandwritingPadProps) {
+export default function HandwritingPad({ strokes, onChange, disabled = false, accepts, onWritingChange, ref }: HandwritingPadProps) {
   const [currentStroke, setCurrentStroke] = useState<Stroke | null>(null);
-  const strokesRef = useRef(strokes);
-  strokesRef.current = strokes;
   const currentStrokeRef = useRef<Stroke | null>(null);
-  const disabledRef = useRef(disabled);
-  disabledRef.current = disabled;
+  const acceptsRef = useRef(accepts);
+  acceptsRef.current = accepts;
   const sizeRef = useRef(SIZE);
   const onWritingChangeRef = useRef(onWritingChange);
   onWritingChangeRef.current = onWritingChange;
@@ -57,11 +71,7 @@ export default function HandwritingPad({ strokes, onChange, disabled = false, on
   const finishStroke = useCallback(
     (stroke: Stroke | null) => {
       currentStrokeRef.current = null;
-      if (stroke && stroke.length > 0) {
-        // 当场记下，不等画出来：手机忙的时候两笔排在一起处理，下一笔要接在这一笔后面，不然这一笔就丢了
-        strokesRef.current = [...strokesRef.current, stroke];
-        onChange(strokesRef.current);
-      }
+      if (stroke && stroke.length > 0) onChange(strokes => [...strokes, stroke]);
       setCurrentStroke(null);
     },
     [onChange]
@@ -69,9 +79,19 @@ export default function HandwritingPad({ strokes, onChange, disabled = false, on
   const finishStrokeRef = useRef(finishStroke);
   finishStrokeRef.current = finishStroke;
 
-  // 卸载时确保恢复外层 ScrollView 滚动，避免手指未松开就切换模式导致页面锁死
+  useImperativeHandle(ref, () => ({
+    discard: () => {
+      const writing = currentStrokeRef.current !== null;
+      currentStrokeRef.current = null;
+      setCurrentStroke(null);
+      return writing;
+    },
+  }), []);
+
+  // 卸载时确保恢复外层 ScrollView 滚动，避免手指未松开就切换模式导致页面锁死；写到一半的不留给下一道题
   useEffect(() => {
     return () => {
+      currentStrokeRef.current = null;
       onWritingChangeRef.current?.(false);
     };
   }, []);
@@ -111,10 +131,14 @@ export default function HandwritingPad({ strokes, onChange, disabled = false, on
       .shouldCancelWhenOutside(false)
       .runOnJS(true)
       .onBegin(({ x, y }) => {
-        if (!disabledRef.current) pen.down(x, y);
+        if (acceptsRef.current()) pen.down(x, y);
       })
       .onUpdate(({ x, y }) => pen.move(x, y))
-      .onFinalize(pen.up)
+      .onFinalize(({ x, y }, lifted) => {
+        // 写得很快的短笔中间只来得及报一两个点：正常抬手时补上抬手的位置。被系统打断的不补，那时的位置不是写到的地方
+        if (lifted) pen.move(x, y);
+        pen.up();
+      })
   ).current;
 
   // 高屏上大一号；矮屏上题干和按钮占掉以后有多高就多高，写得下一个字为止；不宽过画板里面（页面、画板左右各留 20）

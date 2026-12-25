@@ -1,10 +1,9 @@
-import type { RefObject } from 'react';
-import { ActivityIndicator, Platform, Pressable, StyleSheet, View, type StyleProp, type ViewStyle } from 'react-native';
+import { ActivityIndicator, Pressable, StyleSheet, type StyleProp, type ViewStyle } from 'react-native';
 import Text from './Text';
+import TouchFill from './TouchFill';
 import { BUTTON_HEIGHT, ios, MAX_SCALE, textStyle } from '@/theme';
 import { useNoteUserActivity } from '@/context/LearningSessionContext';
 import { useCarriedTapGuard } from '@/hooks/useTapSettle';
-import { useWhenDrawn } from '@/hooks/useWhenDrawn';
 
 /**
  * 主按钮（同网页）：蓝色胶囊形、高 54，文字句首大写。一屏只有一个，各页都在屏幕底部同一处。
@@ -15,7 +14,7 @@ export default function PrimaryButton({
   onPress,
   disabled = false,
   loading = false,
-  chosen,
+  decides = false,
   onBrand = false,
   style,
 }: {
@@ -25,10 +24,10 @@ export default function PrimaryButton({
   /** 提交中：按钮保持主色，文字换成转圈，不能再点 */
   loading?: boolean;
   /**
-   * 选了、写了才能点的（Check）：现在选好没有，点选项的那一刻就写进去，不等画出来。
-   * 手机忙的时候处理到这一下时按钮可能还没画成可点，靠它知道算不算数；算数的等画出来再执行（见 useWhenDrawn）
+   * 选了、写了才能点的（Check）：停用着也把点按交给 onPress，由它当场判断算不算数（见 useLatestState）；停用只管样子和读屏器。
+   * 手机忙的时候处理到这一下时，按钮可能还没画成可点，按画出来的样子丢掉就白点了
    */
-  chosen?: RefObject<boolean>;
+  decides?: boolean;
   onBrand?: boolean;
   style?: StyleProp<ViewStyle>;
 }) {
@@ -42,20 +41,14 @@ export default function PrimaryButton({
     noteUserActivity();
     onPress();
   };
-  // 传了 chosen 的：画出来以后还停用着（别的原因）就作罢，不留到以后
-  const pressWhenDrawn = useWhenDrawn(() => {
-    if (!disabled && !loading) press();
-  });
 
   return (
     <Pressable
       onPress={event => {
-        if (!chosen) {
-          if (!off) guard(press)(event);
-        } else if (chosen.current) guard(pressWhenDrawn)(event);
+        if (decides || !off) guard(press)(event);
       }}
-      // 传了 chosen 的停用时也收点击，停用由 accessibilityState 告诉读屏器：这里写成 false 会把它盖掉
-      disabled={loading || (disabled && !chosen) || undefined}
+      // decides 的停用时也收点击，停用由 accessibilityState 告诉读屏器：这里写成 false 会把它盖掉
+      disabled={loading || (disabled && !decides) || undefined}
       accessibilityRole="button"
       accessibilityLabel={title}
       accessibilityState={{ disabled: disabled || loading, busy: loading }}
@@ -66,8 +59,7 @@ export default function PrimaryButton({
         style,
       ]}
     >
-      {/* 安卓上停用的按钮自己收不到点击，只有里面的东西收得到：不垫这一层，只有点在字上才算 */}
-      {Platform.OS === 'android' && chosen && <View style={StyleSheet.absoluteFill} collapsable={false} />}
+      {decides && <TouchFill />}
       {loading ? (
         <ActivityIndicator color={onBrand ? ios.tint : ios.surface} />
       ) : (

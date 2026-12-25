@@ -21,6 +21,7 @@ import { getLocal, setLocal } from '@/lib/storage';
 import { isRealWordForm } from '@/lib/wordForm';
 import { useLearningContext } from '@/context/LearningContext';
 import { todayReviewKey, useLearningSession } from '@/context/LearningSessionContext';
+import { useLatestState } from '@/hooks/useLatestState';
 import { useReaderFocus } from '@/hooks/useReaderFocus';
 import { moduleRouteMap } from '@/hooks/useLearningNavigation';
 import { questionsLeftText, useRoundProgress } from '@/hooks/useRoundProgress';
@@ -59,13 +60,11 @@ export default function WordLearningEntrance() {
   // 推荐接口失败：说明没取到，给「Try again」
   const [loadFailed, setLoadFailed] = useState(false);
   const [reloadKey, setReloadKey] = useState(0);
-  const [selected, setSelected] = useState('');
-  // 点选项的那一刻就记（见 PrimaryButton 的 chosen）；画出来以后以画的为准
-  const chosenRef = useRef(false);
-  chosenRef.current = selected !== '';
+  // 点 Continue 时从 ref 读当时最新的（见 useLatestState）
+  const [selected, setSelected, selectedRef] = useLatestState('');
   // 用户已经在这个词上手动选过：学习位置随后变了（服务器上的学习位置晚到）也不动这个选择，换了要问的词才重新预选（同网页）
   const pickedForRef = useRef<number | null>(null);
-  const [submitting, setSubmitting] = useState(false);
+  const [submitting, setSubmitting, submittingRef] = useLatestState(false);
   const [caughtUp, setCaughtUp] = useState<{ nextReviewAt: string | null } | null>(null);
   // 今天到期的词；null = 还没取到。全部存着、显示时再去掉今天复习过的（同首页）
   const [allDue, setAllDue] = useState<{ word_id: number; word: string }[] | null>(null);
@@ -121,7 +120,7 @@ export default function WordLearningEntrance() {
     pickedForRef.current = null;
     setSettled(false);
     setLoadFailed(false);
-  }, [userId]);
+  }, [userId, setSelected, setSubmitting]);
 
   // 页面重新获得焦点时复位「提交中」状态：防止上一轮 setSubmitting(true) 后跳转未完成，
   // 回来时按钮一直转圈、发不出请求（网页版换页整页重载，RN 不会）。
@@ -135,7 +134,7 @@ export default function WordLearningEntrance() {
         return true;
       });
       return () => sub.remove();
-    }, [])
+    }, [setSubmitting])
   );
 
   useEffect(() => {
@@ -284,7 +283,7 @@ export default function WordLearningEntrance() {
     if (pickedForRef.current !== null && pickedForRef.current !== askedWordId) pickedForRef.current = null;
     if (pickedForRef.current === askedWordId) return;
     setSelected(session.wordId === askedWordId ? session.vksLevel ?? '' : '');
-  }, [wordReadyForCurrentUser, askedWordId, session.wordId, session.vksLevel]);
+  }, [wordReadyForCurrentUser, askedWordId, session.wordId, session.vksLevel, setSelected]);
 
   const tracking = useComprehensiveTracking({
     userId,
@@ -295,8 +294,9 @@ export default function WordLearningEntrance() {
   });
 
   const handleContinue = async () => {
-    if (!selected || !targetWord || !wordShown || !wordReadyForCurrentUser || submitting) return;
-    const opt = learningOptions.find(o => o.value === selected);
+    const level = selectedRef.current;
+    if (!level || !targetWord || !wordShown || !wordReadyForCurrentUser || submittingRef.current) return;
+    const opt = learningOptions.find(o => o.value === level);
     if (!opt) return;
     const startUserId = userIdRef.current;
     const mySeq = ++submitSeqRef.current;
@@ -312,7 +312,7 @@ export default function WordLearningEntrance() {
       const recommendationId = targetWord.recommendationId ?? null;
 
       tracking.trackEvent('vks_test_complete', 'entrance', {
-        selectedLevel: selected,
+        selectedLevel: level,
         resolvedModule,
         recommendationId,
         userId: startUserId,
@@ -327,7 +327,7 @@ export default function WordLearningEntrance() {
         word: resolvedWord,
         module: resolvedModule,
         entryModule: resolvedModule,
-        vksLevel: selected,
+        vksLevel: level,
         recommendationId,
         reviewMode: null,
         lastUpdated: new Date().toISOString(),
@@ -512,7 +512,7 @@ export default function WordLearningEntrance() {
   return (
     <Screen
       nav={nav}
-      footer={<PrimaryButton title="Continue" onPress={handleContinue} disabled={!selected || !wordShown || !wordReadyForCurrentUser} chosen={chosenRef} loading={submitting} />}
+      footer={<PrimaryButton title="Continue" onPress={handleContinue} disabled={!selected || !wordShown || !wordReadyForCurrentUser} decides loading={submitting} />}
     >
       <View style={short ? styles.questionShort : styles.question}>
         <Text ref={heading} style={[styles.title, short && styles.titleShort, tight && styles.titleTight]} accessibilityRole="header" {...tidyText}>How well do you know this word?</Text>
@@ -547,10 +547,9 @@ export default function WordLearningEntrance() {
             faceStyle={styles.optionFace}
             textStyle={[styles.optionText, { fontSize: tight ? 15 : short ? 16 : 17, lineHeight }]}
             onPress={() => {
-              if (!canChoose || !targetWord) return;
+              if (!canChoose || !targetWord || submittingRef.current) return;
               pickedForRef.current = targetWord.id;
               setSelected(option.value);
-              chosenRef.current = true;
             }}
           >
             {option.text}

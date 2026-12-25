@@ -1,27 +1,28 @@
-import { useState, type ComponentRef, type Ref } from 'react';
+import { useRef, useState, type ComponentRef, type Ref } from 'react';
 import { Pressable, StyleSheet, TextInput, View } from 'react-native';
-import HandwritingPad from '@/components/HandwritingPad';
+import HandwritingPad, { type PenHandle } from '@/components/HandwritingPad';
 import NoticeLine from '@/components/NoticeLine';
 import Text from '@/components/Text';
+import TouchFill from '@/components/TouchFill';
 import type { FillMode } from '@/lib/exercise/questions';
 import type { Stroke } from '@/lib/handwriting';
 import { hapticLight } from '@/lib/haptics';
 import { caret, ios, MAX_SCALE, radius, textStyle, useScreenClass, zhFont } from '@/theme';
 
-/** 画板里的小按钮（撤销、清空、换输入方式）：白色小胶囊 */
+/** 画板里的小按钮（撤销、清空、换输入方式）：白色小胶囊。disabled 只管样子和读屏器，点按照样交给 onPress 当场判断（同 PrimaryButton 的 decides） */
 const ToolButton = ({ title, disabled = false, onPress }: { title: string; disabled?: boolean; onPress: () => void }) => {
   const { narrow } = useScreenClass();
   return (
     <Pressable
-      style={({ pressed }) => [styles.tool, narrow && styles.toolNarrow, pressed && styles.toolPressed]}
-      disabled={disabled}
+      style={({ pressed }) => [styles.tool, narrow && styles.toolNarrow, pressed && !disabled && styles.toolPressed]}
       accessibilityRole="button"
       accessibilityState={{ disabled }}
       onPress={() => {
-        hapticLight();
+        if (!disabled) hapticLight();
         onPress();
       }}
     >
+      <TouchFill />
       <Text style={[styles.toolText, disabled && styles.toolTextOff]} maxFontSizeMultiplier={MAX_SCALE.button}>{title}</Text>
     </Pressable>
   );
@@ -30,7 +31,8 @@ const ToolButton = ({ title, disabled = false, onPress }: { title: string; disab
 interface FillAnswerProps {
   mode: FillMode;
   strokes: Stroke[];
-  onStrokes: (strokes: Stroke[]) => void;
+  /** 写完一笔、撤销、清空：照当时最新的笔画改 */
+  onStrokes: (update: (strokes: Stroke[]) => Stroke[]) => void;
   /** 手指在手写格上时外面不滚动 */
   onWritingChange: (writing: boolean) => void;
   text: string;
@@ -40,6 +42,10 @@ interface FillAnswerProps {
   onTypeInstead: () => void;
   onWriteInstead: () => void;
   locked: boolean;
+  /** 现在锁着没有，点下去的那一刻问：手机忙的时候点了 Check 又点 Undo，处理到 Undo 时屏幕上还没画成锁着 */
+  isLocked: () => boolean;
+  /** 锁着时手写格还收不收：点 Check 那一刻还没处理到的笔画要收进来（见 penSettled） */
+  acceptsPen: () => boolean;
   /** 只打了拼音：提示要打汉字 */
   needHanzi: boolean;
   /** 笔画数据取不到、判不了手写：说明为什么改成打字 */
@@ -95,27 +101,39 @@ function TypeField({ text, onText, onSubmit, locked, autoFocus, onFocusChange, i
  * 填字题的作答区（同网页 FillAnswer），放在题目画板里：手写格（撤销、清空），或者打字的输入框，两种随时能换。
  * 写了什么、打了什么由外面拿着；locked 是正在判分，这时不能再改：结果面板显示的笔迹、输入方式要和判的那份一致
  */
-export default function FillAnswer({ mode, strokes, onStrokes, onWritingChange, text, onText, onSubmit, onTypeInstead, onWriteInstead, locked, needHanzi, writeUnavailable, autoFocus, onFocusChange, inputRef }: FillAnswerProps) {
+export default function FillAnswer({ mode, strokes, onStrokes, onWritingChange, text, onText, onSubmit, onTypeInstead, onWriteInstead, locked, isLocked, acceptsPen, needHanzi, writeUnavailable, autoFocus, onFocusChange, inputRef }: FillAnswerProps) {
   const { short } = useScreenClass();
+  const pen = useRef<PenHandle>(null);
+  const unlessLocked = (run: () => void) => () => {
+    if (!isLocked()) run();
+  };
   if (mode === 'write') {
     const empty = locked || strokes.length === 0;
+    // 「抬笔」还没处理到的那一笔就是刚写的：撤掉它，前面的不动
+    const undo = () => {
+      if (!pen.current?.discard()) onStrokes(now => now.slice(0, -1));
+    };
+    const clear = () => {
+      pen.current?.discard();
+      onStrokes(() => []);
+    };
     return (
       <View style={[styles.area, short && styles.areaShort]}>
-        <HandwritingPad strokes={strokes} onChange={onStrokes} disabled={locked} onWritingChange={onWritingChange} />
+        <HandwritingPad ref={pen} strokes={strokes} onChange={onStrokes} disabled={locked} accepts={acceptsPen} onWritingChange={onWritingChange} />
         <View style={styles.tools}>
-          <ToolButton title="Undo" disabled={empty} onPress={() => onStrokes(strokes.slice(0, -1))} />
-          <ToolButton title="Clear" disabled={empty} onPress={() => onStrokes([])} />
-          <ToolButton title="Type instead" disabled={locked} onPress={onTypeInstead} />
+          <ToolButton title="Undo" disabled={empty} onPress={unlessLocked(undo)} />
+          <ToolButton title="Clear" disabled={empty} onPress={unlessLocked(clear)} />
+          <ToolButton title="Type instead" disabled={locked} onPress={unlessLocked(onTypeInstead)} />
         </View>
       </View>
     );
   }
   return (
     <View style={[styles.area, styles.areaType, short && styles.areaTypeShort]}>
-      <TypeField text={text} onText={onText} onSubmit={onSubmit} locked={locked} autoFocus={autoFocus} onFocusChange={onFocusChange} inputRef={inputRef} />
+      <TypeField text={text} onText={value => { if (!isLocked()) onText(value); }} onSubmit={onSubmit} locked={locked} autoFocus={autoFocus} onFocusChange={onFocusChange} inputRef={inputRef} />
       {needHanzi && <NoticeLine>Type a Chinese character, not pinyin.</NoticeLine>}
       {writeUnavailable && <NoticeLine>Couldn’t check handwriting right now. Type the character instead.</NoticeLine>}
-      <ToolButton title="Write instead" disabled={locked} onPress={onWriteInstead} />
+      <ToolButton title="Write instead" disabled={locked} onPress={unlessLocked(onWriteInstead)} />
     </View>
   );
 }

@@ -111,7 +111,8 @@ export interface UseExerciseTimerReturn {
   getActiveSeconds: () => number;
   /** 从前台读数 mark 到现在这段不算进这道题的用时（等判分、等数据的时间） */
   excludeSince: (mark: number) => void;
-  hesitationCount: number;
+  /** 这道题改选了几次；改选的那一刻就算上，不等画出来 */
+  getHesitationCount: () => number;
   isAnswered: boolean;
   startTime: Date | null;
   endTime: Date | null;
@@ -122,7 +123,7 @@ export interface UseExerciseTimerReturn {
 export const useExerciseTimer = (): UseExerciseTimerReturn => {
   const [startTime, setStartTime] = useState<Date | null>(null);
   const [endTime, setEndTime] = useState<Date | null>(null);
-  const [hesitationCount, setHesitationCount] = useState(0);
+  const hesitationsRef = useRef(0);
   const [isAnswered, setIsAnswered] = useState(false);
 
   // 这道题开始时前台时钟的读数：用时只算 App 在前台的时间。开始时间本身照实记（作答记录里的开始、结束是钟点）
@@ -133,13 +134,15 @@ export const useExerciseTimer = (): UseExerciseTimerReturn => {
     activeStartRef.current = activeNow();
     setStartTime(now);
     setEndTime(null);
-    setHesitationCount(0);
+    hesitationsRef.current = 0;
     setIsAnswered(false);
   }, []);
 
   const recordHesitation = useCallback(() => {
-    setHesitationCount(prev => prev + 1);
+    hesitationsRef.current += 1;
   }, []);
+
+  const getHesitationCount = useCallback(() => hesitationsRef.current, []);
 
   const submitAnswer = useCallback(() => {
     if (!isAnswered && startTime) {
@@ -174,7 +177,7 @@ export const useExerciseTimer = (): UseExerciseTimerReturn => {
     getResponseTime,
     getActiveSeconds,
     excludeSince,
-    hesitationCount,
+    getHesitationCount,
     isAnswered,
     startTime,
     endTime,

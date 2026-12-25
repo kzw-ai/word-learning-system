@@ -23,9 +23,8 @@ export default function NoticeLine({ children, onRetry, detail, detailLabel, sty
   const message = /[.!?…]$/.test(children) ? children : `${children}.`;
   // 末行不只剩一个词（系统的折行策略管不到每一种）
   const shown = message.replace(/(\S+ \S+ \S+) (\S+)$/, '$1\u00a0$2');
-  useEffect(() => {
-    announce(detailLabel ? `${message} ${detailLabel}` : message);
-  }, [message, detailLabel]);
+  // 收起来了还没念的就不念了：不然已经换到下一题，才听到上一题的「Not quite」
+  useEffect(() => announce(detailLabel ? `${message} ${detailLabel}` : message), [message, detailLabel]);
   return (
     <View style={[styles.row, style]} accessibilityRole={onRetry ? undefined : 'alert'}>
       <View style={[styles.icon, { minHeight: textStyle.note.lineHeight * scale }]}>
@@ -47,9 +46,7 @@ export default function NoticeLine({ children, onRetry, detail, detailLabel, sty
 /** 只是说一声、没有出错的（换了一道题、少了几个词）：图标是灰的，不和「答错了」一个样（同网页 InfoLine） */
 export function InfoLine({ children, style }: { children: string; style?: StyleProp<ViewStyle> }) {
   const scale = useTextScale(textStyle.note.fontSize);
-  useEffect(() => {
-    announce(children);
-  }, [children]);
+  useEffect(() => announce(children), [children]);
   return (
     <View style={[styles.row, style]} accessible>
       <View style={[styles.icon, { minHeight: textStyle.note.lineHeight * scale }]}>

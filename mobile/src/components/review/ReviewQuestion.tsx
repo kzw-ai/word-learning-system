@@ -14,7 +14,8 @@ import Screen from '@/components/Screen';
 import SecondaryButton from '@/components/SecondaryButton';
 import Text from '@/components/Text';
 import { useTapSettle } from '@/hooks/useTapSettle';
-import { useWhenDrawn } from '@/hooks/useWhenDrawn';
+import { useLatestState } from '@/hooks/useLatestState';
+import { penSettled } from '@/components/HandwritingPad';
 import type { WordData } from '@/hooks/useWordData';
 import { announceResult } from '@/lib/announce';
 import { describeHandwriting, gradeTyped, gradeWritten, needsHanzi, writtenAnswerText } from '@/lib/exercise/answers';
@@ -78,28 +79,35 @@ export default function ReviewQuestion({ view, actions, word, fillMode, onFillMo
   const { question, stage, result, eliminated, progress, repeat } = view;
   // key 的最后两段是第几次交、到了哪一步：同一道题里再选、看结果时，作答还留着
   const step = view.key.split(':').slice(0, -2).join(':');
-  const [stored, setDraft] = useState<Draft>(() => emptyDraft(step));
-  const draft = stored.step === step ? stored : emptyDraft(step);
-  const change = (part: Partial<Draft>) => setDraft(now => ({ ...(now.step === step ? now : emptyDraft(step)), ...part }));
+  // 点 Check、改选、撤销时用 latest() 读当时最新的，不用画出来的 draft（见 useLatestState）
+  const [stored, setDraft, storedRef] = useLatestState<Draft>(() => emptyDraft(step));
+  const ofThisStep = (kept: Draft) => (kept.step === step ? kept : emptyDraft(step));
+  const draft = ofThisStep(stored);
+  const latest = () => ofThisStep(storedRef.current);
+  const change = (part: Partial<Draft>) => setDraft(now => ({ ...ofThisStep(now), ...part }));
 
   const revealed = stage === 'result';
   const isFill = question.type === 'fill_word';
   const listening = question.type === 'listen';
   const mode: FillMode = draft.writeUnavailable ? 'type' : fillMode;
   const writing = isFill && mode === 'write';
+  const writingRef = useRef(writing);
+  writingRef.current = writing;
   const correct = result?.correct === true;
   // 揭晓以后以交上去的为准
   const selected = revealed && !isFill ? result?.answer ?? '' : draft.selected;
   const hasAnswer = isFill ? (writing ? draft.strokes.length > 0 : draft.text.trim().length > 0) : draft.selected.length > 0;
-  // 选了、写了的那一刻就记（见 PrimaryButton 的 chosen）；画出来以后以画的为准
-  const chosenRef = useRef(false);
-  chosenRef.current = hasAnswer;
   const practice = asPractice(question);
   const info: WordData = word ?? { characters: [], collocations: [], examples: [], ...view.word, id: view.word.wordId, hanzi: view.word.word } as WordData;
 
   // 正在判手写（第一次要等笔画数据）：锁住作答区，判的是点 Check 时的那一份
   const [grading, setGrading] = useState(false);
   const gradingRef = useRef(false);
+  /** 正在判，或者这一步已经过去了（判完了、换了一道），屏幕还没画出来：作答不能再改、不能再交 */
+  const isLocked = () => gradingRef.current || actions.check().key !== view.key;
+  /** 点了 Check，正等着排在后面的笔画进来（见 penSettled） */
+  const settlingRef = useRef(false);
+  const acceptsPen = () => settlingRef.current || !isLocked();
   const keyRef = useRef(view.key);
   keyRef.current = view.key;
   const mountedRef = useRef(true);
@@ -115,7 +123,7 @@ export default function ReviewQuestion({ view, actions, word, fillMode, onFillMo
   const optionsRef = useRef<ComponentRef<typeof View>>(null);
   const inputRef = useRef<ComponentRef<typeof TextInput>>(null);
   // 手指在手写格上时外面不滚动
-  const [penDown, setPenDown] = useState(false);
+  const [penDown, setPenDown, penDownRef] = useLatestState(false);
   const [inputFocused, setInputFocused] = useState(false);
   // 自己点了 Type instead、Type it again：输入框一出来就弹出键盘。只管这一次，下一题不自己弹
   const [openKeyboard, setOpenKeyboard] = useState(false);
@@ -144,38 +152,50 @@ export default function ReviewQuestion({ view, actions, word, fillMode, onFillMo
   const said = stage === 'answer' ? notice ?? (view.note && noteText(view.note)) : null;
 
   const choose = (option: string) => {
-    if (draft.selected === option) return;
-    if (draft.selected) actions.track('answer_change', 'option-change', { questionId: question.id, from: draft.selected, to: option, hesitationCount: draft.hesitations + 1 });
-    actions.track('selection_change', 'exercise-option', { oldValue: draft.selected, newValue: option });
-    change({ selected: option, hesitations: draft.hesitations + (draft.selected ? 1 : 0) });
-    chosenRef.current = true;
+    const now = latest();
+    if (now.selected === option || isLocked()) return;
+    if (now.selected) actions.track('answer_change', 'option-change', { questionId: question.id, from: now.selected, to: option, hesitationCount: now.hesitations + 1 });
+    actions.track('selection_change', 'exercise-option', { oldValue: now.selected, newValue: option });
+    change({ selected: option, hesitations: now.hesitations + (now.selected ? 1 : 0) });
   };
 
   const submit = async () => {
     // 登录失效提示开着（键盘的 Done、读屏还能点到底下）：先等学习者在提示里选
-    if (revealed || gradingRef.current || isExpiredPromptVisible()) return;
-    if (!hasAnswer) return;
+    if (revealed || isLocked() || isExpiredPromptVisible()) return;
+    // 刚换了输入方式、屏幕还没画出来：这一下点的是换之前的，不能拿另一份草稿去判
+    if (isFill && writingRef.current !== writing) return;
+    // 点下去的这一刻是什么就交什么
+    const now = latest();
+    const write = writing;
+    // 正写着的那一笔也算写了：手机忙的时候「抬笔」排在这一下后面
+    if (!(isFill ? (write ? now.strokes.length > 0 || penDownRef.current : now.text.trim()) : now.selected)) return;
     // 只打了拼音，或者汉字里还夹着拼音：不判分，提示要打汉字，选中打错的，直接打汉字就换掉它
-    if (isFill && !writing && needsHanzi(draft.text, question.correctAnswer)) {
+    if (isFill && !write && needsHanzi(now.text, question.correctAnswer)) {
       hapticWarning();
       change({ needHanzi: true });
-      inputRef.current?.setSelection(0, draft.text.length);
+      inputRef.current?.setSelection(0, now.text.length);
       return;
     }
     actions.track('button_click', 'submit-button', { buttonText: 'CHECK', questionId: question.id });
     onNotice(null);
     // 用时在点 Check 这一刻定下，等笔画数据的时间不算
     const mark = actions.check();
-    const { hesitations } = draft;
-    let answer = draft.selected;
+    const { hesitations } = now;
+    let answer = now.selected;
     let isCorrect: boolean | undefined;
     let hint: string | null = null;
-    if (writing) {
+    if (write) {
       const { key } = view;
+      const here = () => mountedRef.current && keyRef.current === key;
       gradingRef.current = true;
       setGrading(true);
-      setPenDown(false);
-      const graded = await gradeWritten(draft.strokes, question.correctAnswer, question.options, () => mountedRef.current && keyRef.current === key);
+      settlingRef.current = true;
+      await penSettled();
+      settlingRef.current = false;
+      const { strokes } = latest();
+      // 只有正写着的那一笔，又没写成（被系统打断）：当没点
+      const graded = strokes.length > 0 && here()
+        ? await gradeWritten(strokes, question.correctAnswer, question.options, here) : { status: 'stale' as const };
       gradingRef.current = false;
       if (mountedRef.current) setGrading(false);
       if (graded.status === 'stale') return;
@@ -188,7 +208,7 @@ export default function ReviewQuestion({ view, actions, word, fillMode, onFillMo
       isCorrect = graded.result.correct;
       hint = isCorrect ? null : describeHandwriting(graded.result);
     } else if (isFill) {
-      answer = draft.text.trim();
+      answer = now.text.trim();
       isCorrect = gradeTyped(answer, question.correctAnswer, question.options);
     }
     const outcome = actions.answer({ answer, correct: isCorrect, hesitations, mark });
@@ -232,8 +252,6 @@ export default function ReviewQuestion({ view, actions, word, fillMode, onFillMo
 
   // Check 和答完以后的 Continue、Write it again 在底栏同一个位置
   const settle = useTapSettle(revealed);
-  // 键盘上的 Done
-  const submitWhenDrawn = useWhenDrawn(() => void submit());
   // 填字题答错：先照着再写一遍，也可以直接往下
   const copyFirst = isFill && !correct;
   const prompt = listening
@@ -264,7 +282,7 @@ export default function ReviewQuestion({ view, actions, word, fillMode, onFillMo
           onPress={() => void submit()}
           loading={grading}
           disabled={!hasAnswer}
-          chosen={chosenRef}
+          decides
         />
       )}
       sheet={revealed && result && (
@@ -325,12 +343,14 @@ export default function ReviewQuestion({ view, actions, word, fillMode, onFillMo
             )}
           </>
         ) : !revealed && (
+          // 一道题一份：手指还没抬起时题被换掉（刚在别的设备上做过了），写到一半的不带到下一道
           <FillAnswer
+            key={step}
             mode={mode}
             strokes={draft.strokes}
-            onStrokes={strokes => {
-              change({ strokes });
-              chosenRef.current = strokes.length > 0;
+            onStrokes={update => {
+              // 已经拿去判的那份不再变：结果面板里的笔迹要和判的一致
+              if (acceptsPen()) change({ strokes: update(latest().strokes) });
             }}
             onWritingChange={setPenDown}
             text={draft.text}
@@ -338,21 +358,24 @@ export default function ReviewQuestion({ view, actions, word, fillMode, onFillMo
               // 打字没有触摸事件：自己说一声在学
               noteReviewActivity();
               change({ text, needHanzi: false });
-              chosenRef.current = text.trim().length > 0;
             }}
-            onSubmit={submitWhenDrawn}
+            onSubmit={() => void submit()}
             onTypeInstead={() => {
               setPenDown(false);
+              writingRef.current = false;
               setOpenKeyboard(true);
               onFillMode('type');
               change({ writeUnavailable: false, needHanzi: false });
             }}
             onWriteInstead={() => {
+              writingRef.current = true;
               setInputFocused(false);
               onFillMode('write');
               change({ writeUnavailable: false, needHanzi: false });
             }}
             locked={grading}
+            isLocked={isLocked}
+            acceptsPen={acceptsPen}
             needHanzi={draft.needHanzi}
             writeUnavailable={draft.writeUnavailable}
             autoFocus={openKeyboard}

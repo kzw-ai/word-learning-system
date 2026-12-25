@@ -32,7 +32,8 @@ import { useLearningContext } from '@/context/LearningContext';
 import { reviewedToday, todayReviewKey, useFollowingAway, useLearningSession, useStudyingMark } from '@/context/LearningSessionContext';
 import { useComprehensiveTracking } from '@/hooks/useTimeTracking';
 import { useTapSettle } from '@/hooks/useTapSettle';
-import { useWhenDrawn } from '@/hooks/useWhenDrawn';
+import { useLatestState } from '@/hooks/useLatestState';
+import { penSettled } from '@/components/HandwritingPad';
 import { useWordData } from '@/hooks/useWordData';
 import { addBackListener, isExpiredPromptVisible } from '@/lib/expiredPrompt';
 import { flushOutbox, recordOutcome } from '@/lib/answerOutbox';
@@ -82,9 +83,10 @@ export default function Exercise() {
   // 原始题数：一轮最后追加「再考一遍」的题时，用来区分原轮与再考轮
   const [baseCount, setBaseCount] = useState(0);
   const [index, setIndex] = useState(0);
-  const [selected, setSelected] = useState('');
-  const [fillAnswer, setFillAnswer] = useState('');
-  const [fillMode, setFillMode] = useState<FillMode>(preferredFillMode);
+  // 作答用到的几样都带 ref：点 Check、改选、撤销时从 ref 读当时最新的（见 useLatestState）
+  const [selected, setSelected, selectedRef] = useLatestState('');
+  const [fillAnswer, setFillAnswer, fillAnswerRef] = useLatestState('');
+  const [fillMode, setFillMode, fillModeRef] = useLatestState<FillMode>(preferredFillMode);
   // 打字只打了拼音（或汉字里还夹着拼音）就点了 Check：不判分，提示要打汉字。记下是哪串字，改了就收起提示
   const [rejectedText, setRejectedText] = useState<string | null>(null);
   const fillInputRef = useRef<ComponentRef<typeof TextInput>>(null);
@@ -92,16 +94,16 @@ export default function Exercise() {
   // 只复位这种被迫的改打字，学习者自己点的 Type instead 照旧
   const [writeUnavailable, setWriteUnavailable] = useState(false);
   const forcedTypeRef = useRef(false);
-  const [handStrokes, setHandStrokes] = useState<Stroke[]>([]);
-  const [writing, setWriting] = useState(false);
+  const [handStrokes, setHandStrokes, handStrokesRef] = useLatestState<Stroke[]>([]);
+  const [writing, setWriting, writingRef] = useLatestState(false);
   const [inputFocused, setInputFocused] = useState(false);
   // 自己点了 Type instead 或 Type it again：输入框一出来就聚焦、弹出键盘。只管这一次，下一题不自己弹
   const [openKeyboard, setOpenKeyboard] = useState(false);
-  const [showFeedback, setShowFeedback] = useState(false);
+  const [showFeedback, setShowFeedback, showFeedbackRef] = useLatestState(false);
   const [isCorrect, setIsCorrect] = useState(false);
   // 答错再练（对齐网页版）：选择题第一次选错先划掉这一项再选一次；填字题写错可照着再写一遍；
   // 第一次就答错的题记进 repeatQueueRef，一轮最后再考一次（选项打乱顺序）
-  const [eliminated, setEliminated] = useState<string[]>([]);
+  const [eliminated, setEliminated, eliminatedRef] = useLatestState<string[]>([]);
   const [copyMode, setCopyMode] = useState(false);
   const [handwritingHint, setHandwritingHint] = useState<string | null>(null);
   const attemptsRef = useRef<Record<string, number>>({});
@@ -314,7 +316,7 @@ export default function Exercise() {
       forcedTypeRef.current = false;
       setFillMode(preferredFillMode());
     }
-  }, []);
+  }, [setSelected, setFillAnswer, setHandStrokes, setWriting, setShowFeedback, setEliminated, setFillMode]);
 
   useEffect(() => {
     // 等服务器上的学习位置恢复完（最多 3 秒）再取题：先取会把本地旧位置的更新时间刷成现在，
@@ -436,9 +438,11 @@ export default function Exercise() {
 
   const needHanzi = isFill && !isWriting && !showFeedback && rejectedText !== null && rejectedText === fillAnswer;
   const hasAnswer = isFill ? (isWriting ? handStrokes.length > 0 : fillAnswer.trim().length > 0) : selected.length > 0;
-  // 选了、写了的那一刻就记（见 PrimaryButton 的 chosen）；画出来以后以画的为准
-  const chosenRef = useRef(false);
-  chosenRef.current = hasAnswer;
+  /** 这道题正在判、已经判完：作答不能再改 */
+  const isLocked = () => submittingRef.current || showFeedbackRef.current;
+  /** 点了 Check，正等着排在后面的笔画进来（见 penSettled） */
+  const settlingRef = useRef(false);
+  const acceptsPen = () => settlingRef.current || !isLocked();
   // 填字题答完：作答区收起，题目回到顶上，看得到填好的整句（选择题滚到哪由 AnswerSheet 定）
   useEffect(() => {
     if (showFeedback && isFill) scrollRef.current?.scrollTo({ y: 0, animated: false });
@@ -448,16 +452,24 @@ export default function Exercise() {
   answerPendingRef.current = !showFeedback && (selected.length > 0 || fillAnswer.trim().length > 0 || handStrokes.length > 0);
 
   const handleSubmit = async () => {
-    if (!current || !hasAnswer || showFeedback || submittingRef.current || finishingRef.current || followingAway) return;
+    if (!current || isLocked() || finishingRef.current || followingAway) return;
+    // 刚换了输入方式、屏幕还没画出来：这一下点的是换之前的，不能拿另一份草稿去判
+    if (isFill && fillModeRef.current !== fillMode) return;
+    // 点下去的这一刻是什么就交什么
+    const write = isWriting;
+    const typed = fillAnswerRef.current;
+    const picked = selectedRef.current;
+    // 正写着的那一笔也算写了：手机忙的时候「抬笔」排在这一下后面
+    if (!(isFill ? (write ? handStrokesRef.current.length > 0 || writingRef.current : typed.trim()) : picked)) return;
     // 登录失效提示开着（键盘的 Done、读屏还能点到底下）：先等学习者在提示里选
     if (isExpiredPromptVisible()) return;
     // 只打了拼音，或者汉字里还夹着拼音（「sheng生」）：不判分，提示要打汉字（同网页）。
     // 输入框里的字不动：拼音键盘还没选字的，候选还在，接着选就行
-    if (isFill && !isWriting && needsHanzi(fillAnswer, current.correctAnswer)) {
+    if (isFill && !write && needsHanzi(typed, current.correctAnswer)) {
       hapticWarning();
-      setRejectedText(fillAnswer);
+      setRejectedText(typed);
       // 选中打错的（同网页）：直接打汉字就换掉，不会接成「sheng生」
-      fillInputRef.current?.setSelection(0, fillAnswer.length);
+      fillInputRef.current?.setSelection(0, typed.length);
       return;
     }
     const submitUserId = userIdRef.current;
@@ -472,13 +484,13 @@ export default function Exercise() {
 
     submittingRef.current = true;
     setSubmitting(true);
-    setWriting(false);
     try {
       const startTime = tracking.exerciseTimer.startTime;
       // 用时在点 Check 这一刻定下：手写判分要等笔画数据，等的时候切到后台、等下载都不算进这道题
       const endTime = new Date();
       // 作答算哪天和用时一样在这一刻定：手写判分等下载跨过午夜的，仍是昨天的作答
       const answerDay = todayReviewKey();
+      const hesitations = tracking.exerciseTimer.getHesitationCount();
       const activeSeconds = tracking.exerciseTimer.getActiveSeconds();
       const waitFrom = activeNow();
 
@@ -487,9 +499,16 @@ export default function Exercise() {
       let written: Extract<WrittenGrade, { status: 'graded' }> | null = null;
 
       if (isFill) {
-        if (isWriting) {
+        if (write) {
+          settlingRef.current = true;
+          await penSettled();
+          settlingRef.current = false;
+          if (isSubmitStale()) return;
+          const strokes = handStrokesRef.current;
+          // 只有正写着的那一笔，又没写成（被系统打断）：当没点
+          if (strokes.length === 0) return;
           // 手写：按笔画和答案字的标准笔画配对判分（不限笔顺）
-          const grade = await gradeWritten(handStrokes, current.correctAnswer, current.options ?? [], () => !isSubmitStale());
+          const grade = await gradeWritten(strokes, current.correctAnswer, current.options ?? [], () => !isSubmitStale());
           if (grade.status === 'stale') return;
           if (grade.status === 'unavailable') {
             // 取不到笔画数据：这道题改打字作答，说明原因；接着计时，等数据的这段不算进用时
@@ -503,12 +522,12 @@ export default function Exercise() {
           correct = grade.result.correct;
           userAnswer = writtenAnswerText(grade);
         } else {
-          userAnswer = fillAnswer.trim();
+          userAnswer = typed.trim();
           correct = gradeTyped(userAnswer, current.correctAnswer, current.options ?? []);
         }
       } else {
-        userAnswer = selected;
-        correct = selected === current.correctAnswer;
+        userAnswer = picked;
+        correct = picked === current.correctAnswer;
       }
 
       if (isSubmitStale()) return;
@@ -530,10 +549,10 @@ export default function Exercise() {
       }
 
       // 选择题第一次选错：先不揭晓，划掉这一项再选一次（剩下至少两项才有得选）
-      const canChooseAgain = !isFill && !correct && eliminated.length === 0 && current.options.length - 1 >= 2;
+      const canChooseAgain = !isFill && !correct && eliminatedRef.current.length === 0 && current.options.length - 1 >= 2;
       if (canChooseAgain) {
         hapticWarning();
-        setEliminated([selected]);
+        setEliminated([picked]);
         setSelected('');
         setStreak(0);
         setResults(prev => {
@@ -585,8 +604,8 @@ export default function Exercise() {
         isCorrect: correct,
         startTime: startTime ?? new Date(),
         endTime,
-        hesitationCount: tracking.exerciseTimer.hesitationCount,
-        confidenceLevel: tracking.exerciseTimer.hesitationCount === 0 ? 5 : Math.max(1, 5 - tracking.exerciseTimer.hesitationCount),
+        hesitationCount: hesitations,
+        confidenceLevel: Math.max(1, 5 - hesitations),
         attemptCount,
         attemptId: newAttemptId(),
         responseTimeSeconds: activeSeconds,
@@ -818,8 +837,6 @@ export default function Exercise() {
 
   // Check 和答完以后的 Continue、Write it again 在底栏同一个位置
   const settle = useTapSettle(showFeedback);
-  // 键盘上的 Done
-  const submitWhenDrawn = useWhenDrawn(() => void handleSubmit());
   // 已经从小结离开：跳转途中旧页面还收点按，第二下不再跳一次、也不跳到别处
   const summaryLeftRef = useRef(false);
   useEffect(() => {
@@ -915,7 +932,7 @@ export default function Exercise() {
           if (needHanzi || (eliminated.length > 0 && !showFeedback)) scrollRef.current?.scrollToEnd({ animated: true });
         },
       }}
-      footer={<PrimaryButton title="Check" onPress={handleSubmit} disabled={!hasAnswer || submitting || finishing || followingAway} chosen={chosenRef} loading={submitting} />}
+      footer={<PrimaryButton title="Check" onPress={handleSubmit} disabled={!hasAnswer || submitting || finishing || followingAway} decides loading={submitting} />}
       sheet={showFeedback && (
         <AnswerSheet
           question={current}
@@ -968,19 +985,22 @@ export default function Exercise() {
             optionAudio={current.optionAudio}
             wrongOf={option => wrongOption(current, option)}
             onChoose={option => {
+              // 手机忙的时候，点了 Check 以后又点的：已经在看结果的、刚划掉的那一项不再收
+              if (isLocked() || eliminatedRef.current.includes(option)) return;
               // 已经选了一项又改选别的：记一次犹豫（同网页），上报的信心由犹豫次数推出
-              if (selected && selected !== option) tracking.exerciseTimer.recordHesitation();
+              if (selectedRef.current && selectedRef.current !== option) tracking.exerciseTimer.recordHesitation();
               setSelected(option);
-              chosenRef.current = true;
             }}
           />
         ) : !showFeedback && (
+          // 一道题一份：手指还没抬起时题被换掉，写到一半的不带到下一道
           <FillAnswer
+            key={`${roundId}:${index}`}
             mode={fillMode}
             strokes={handStrokes}
-            onStrokes={strokes => {
-              setHandStrokes(strokes);
-              chosenRef.current = strokes.length > 0;
+            onStrokes={update => {
+              // 已经拿去判的那份不再变：结果面板里的笔迹要和判的一致
+              if (acceptsPen()) setHandStrokes(update);
             }}
             onWritingChange={setWriting}
             text={fillAnswer}
@@ -988,12 +1008,11 @@ export default function Exercise() {
             onText={text => {
               setFillAnswer(text);
               setRejectedText(null);
-              chosenRef.current = text.trim().length > 0;
             }}
             onSubmit={() => {
               // 键盘上的 Done 不经过 Check 按钮：自己告诉学习位置「用户动了」
               noteUserActivity();
-              submitWhenDrawn();
+              void handleSubmit();
             }}
             onTypeInstead={() => {
               setWriting(false);
@@ -1009,6 +1028,8 @@ export default function Exercise() {
               rememberFillMode('write');
             }}
             locked={submitting}
+            isLocked={isLocked}
+            acceptsPen={acceptsPen}
             needHanzi={needHanzi}
             writeUnavailable={writeUnavailable}
             autoFocus={openKeyboard}
