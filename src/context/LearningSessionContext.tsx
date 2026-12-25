@@ -3,6 +3,7 @@ import { isIdentityCurrent, useLearningContext } from '@/src/context/LearningCon
 import { fetchLearningState, httpStatus, isPermanentHttpError, saveLearningState } from '@/src/lib/apiClient';
 import type { SaveLearningStateResult, SaveOrigin } from '@/src/lib/apiClient';
 import { getLoginItem, LOGIN_SAVED_EVENT } from '@/src/lib/loginStore';
+import { studyDay } from '@/src/lib/reviewRound/plan';
 
 export interface LearningSessionState {
   wordId?: number | null;
@@ -1544,15 +1545,12 @@ export const LearningSessionProvider: React.FC<React.PropsWithChildren<{}>> = ({
   );
 };
 
-const localDateKey = (d: Date = new Date()) => {
-  return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
-};
+/** 复习上的「今天」：清早 4 点换天（见 studyDay），和服务器排复习的时刻一致。「今天复习过」、到期列表是哪天取的都按它比 */
+export const todayReviewKey = (d: Date = new Date()) => studyDay(d.getTime());
 
 /** 今天已复习过的词；记录不是今天的就视为空 */
 export const reviewedToday = (session: LearningSessionState): number[] =>
-  session.reviewDate === localDateKey() ? session.reviewedWordIds ?? [] : [];
-
-export const todayReviewKey = localDateKey;
+  session.reviewDate === todayReviewKey() ? session.reviewedWordIds ?? [] : [];
 
 /** 学完一个词之后去哪：复习模式回到复习列表，否则去学习看板 */
 export const afterWordRoute = (session: LearningSessionState) =>
