@@ -204,12 +204,21 @@ const TWO_A_ROW = {
   meaning: 'col-span-3 pr-1.5 pb-1 narrow:col-span-1 narrow:col-start-2 narrow:p-0',
   audio: 'narrow:row-span-2',
 };
+// 六个字母的拼音（窗 chuāng）在 360 宽的手机上也放不下，会压到喇叭上：375 以下就一行一个
+const TWO_A_ROW_LONG = {
+  grid: 'grid-cols-2 [@media(max-width:374px)]:grid-cols-1',
+  character: '[@media(max-width:374px)]:row-span-2',
+  meaning: 'col-span-3 pr-1.5 pb-1 [@media(max-width:374px)]:col-span-1 [@media(max-width:374px)]:col-start-2 [@media(max-width:374px)]:p-0',
+  audio: '[@media(max-width:374px)]:row-span-2',
+};
+const LONG_PINYIN = /[^\s\d]{6}/;
 
 /** 词页下面的逐字拆解：两个字、四个字一行两个，三个字一行一个。单字词拆不出字，不显示 */
 export function CharacterBreakdown({ word }: { word: WordData }) {
   const characters = word.characters ?? [];
   if (characters.length === 0) return null;
-  const place = characters.length % 2 === 1 ? ONE_A_ROW : TWO_A_ROW;
+  const long = characters.some(item => LONG_PINYIN.test(toneMarks(item.pinyin)));
+  const place = characters.length % 2 === 1 ? ONE_A_ROW : long ? TWO_A_ROW_LONG : TWO_A_ROW;
   return (
     <section aria-label="Characters" className={`grid gap-2.5 ${place.grid}`}>
       {characters.map((item, i) => (
