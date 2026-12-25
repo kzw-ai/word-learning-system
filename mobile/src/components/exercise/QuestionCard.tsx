@@ -73,7 +73,8 @@ export default function QuestionCard({ turn, question, word, mode, revealed, sel
   children?: ReactNode;
 }) {
   const { short, narrow } = useScreenClass();
-  const start = useReaderFocus(turn);
+  // 揭晓以后焦点归结果面板：照着写完一遍再交，turn 也变了，不能又移回题目上
+  const start = useReaderFocus(revealed ? null : turn);
   const title = prompt?.title ?? questionTitle(question.type, mode);
 
   if (question.type === 'fill_word') {

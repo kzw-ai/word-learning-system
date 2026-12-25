@@ -89,7 +89,11 @@ beforeEach(() => {
   mockSheet.props = null;
 });
 afterEach(() => { globalThis.IS_REACT_ACT_ENVIRONMENT = true; });
-const wait = (ms = 100) => new Promise(resolve => setTimeout(resolve, ms));
+/** 等一会儿，再把已经排着的都做完：机器忙的时候，光等时间不够它画出来 */
+const wait = async (ms = 100) => {
+  await new Promise(resolve => setTimeout(resolve, ms));
+  for (let i = 0; i < 30; i += 1) await new Promise(resolve => setImmediate(resolve));
+};
 
 /** 屏幕上现在的按钮、选项、输入框。点的都是取出来那一刻画着的，手机忙的时候就是这样 */
 const screenOf = root => {
