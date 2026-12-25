@@ -58,7 +58,7 @@ export default function Review() {
   }));
   // 刚问过、现在做不了混合复习（十分钟内），也没有没做完的一轮：直接逐词，不再问一遍
   const [offAlready] = useState(() => !entry.summary && roundsOff() && !unfinishedRound(userId));
-  const { view, actions } = useReviewRound({ ready: hydrated && !offAlready, userId, words: entry.words, exclude: reviewedToday(session), showSummary: entry.summary });
+  const { view, actions } = useReviewRound({ ready: hydrated && !offAlready, userId, words: entry.words, exclude: () => reviewedToday(session), showSummary: entry.summary });
   const { openRound, reviewed, stillDue } = useRoundProgress(userId, session);
   const startWordReview = useWordReview();
   const studying = view.phase === 'question' || view.phase === 'material';

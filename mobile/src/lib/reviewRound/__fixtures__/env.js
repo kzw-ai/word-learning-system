@@ -1,6 +1,6 @@
 // 网页版 tests/unit/review_round_env.js 的移植，改动两边要一起改。
 // 混合复习单元测试用的假环境：时钟、本机存储、后端。后端照 app_phase.py 的 review_state 写了最要紧的几条规则：
-// 每节每题只认先到的一次；学习期每种题型练满一次减一次、到期才算；巩固期一节对八成才算通过，没通过排到明天
+// 每节每题只认先到的一次；学习期每种题型练满一次减一次、到期才算；巩固期一节对七成五才算通过，没通过排到明天
 const { ReviewRoundController } = require('../controller');
 const { AnswerOutbox } = require('../outbox');
 const { LocalStore } = require('../storage');
@@ -94,9 +94,11 @@ exports.fakeStorage = () => {
   return storage;
 };
 
+/** 同后端 review_due_at：当地那天清早 4 点；零点到 4 点答的早 4 小时 */
 const dueAt = (base, days) => {
   const date = new Date(base);
-  return Math.min(base + days * DAY, new Date(date.getFullYear(), date.getMonth(), date.getDate() + days, 4).getTime());
+  if (date.getHours() < 4) return base + days * DAY - 4 * HOUR;
+  return new Date(date.getFullYear(), date.getMonth(), date.getDate() + days, 4).getTime();
 };
 
 /** words：{ 12: { phase, remaining: {definition, collocation, fill_word}, wrong, noMeaning, pending } }，一开始都到期 */
@@ -144,12 +146,15 @@ exports.fakeServer = (time, words) => {
         }
         return;
       }
-      if (answers.filter(r => r.ok).length / answers.length < 0.8) {
+      // 同后端 SESSION_PASS_ACCURACY：4 道错 1 道算通过，留在原档；全对才升
+      if (answers.filter(r => r.ok).length / answers.length < 0.75) {
         level = -1;
         due = dueAt(last, 1);
       } else if (first >= due && answers.length >= 4) {
-        level += 1;
-        due = dueAt(last, 7 * (level + 1));
+        // 没通过之后的第一次通过：不管错没错一道，隔 3 天再来
+        const relearning = level < 0;
+        if (relearning || answers.every(r => r.ok)) level += 1;
+        due = dueAt(last, relearning ? 3 : 7 * (level + 1));
       }
     });
     return { remaining, due, reviews, level, lastWrong };

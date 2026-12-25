@@ -51,6 +51,8 @@ test('第二天清早 4 点又到期；零点到 4 点做的，过 20 小时', (
   assert.equal(dueAgainAt(at(25, 1)), at(25, 21), '凌晨一点做的，当天夜里再来就到了');
 });
 
+// 改夏令时那一天的换天只在网页版测：jest 里改不了时区
+
 const adjacent = (words, last) => words.filter((word, i) => word === (i ? words[i - 1] : last)).length;
 
 /** 一段的所有排法 */
