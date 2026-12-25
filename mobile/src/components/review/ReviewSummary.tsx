@@ -21,7 +21,7 @@ import { hapticSuccess } from '@/lib/haptics';
 import type { ContrastLink, RoundView, WordSummary } from '@/lib/reviewRound';
 import { formatHiddenReviewTime, formatReviewTime, reviewMillis } from '@/lib/reviewTime';
 import type { ExerciseQuestionPayload } from '@/lib/types';
-import { ios, textStyle, useScreenClass, zhFont } from '@/theme';
+import { ios, textStyle, useScale, useScreenClass, zhFont } from '@/theme';
 
 type SummaryView = Extract<RoundView, { phase: 'summary' }>;
 
@@ -63,6 +63,8 @@ const Done = ({ size }: { size: number }) => (
 /** 一个词：错了几道、拼音和意思（回头看一眼，写得下几条写几条）。dated：几个词下次不是同一天，右边写各自哪天，错了几道挪到意思后面 */
 function WordRow({ word, reviewed, dated, first }: { word: WordSummary; reviewed: number[]; dated: boolean; first: boolean }) {
   const { narrow } = useScreenClass();
+  // 和绿勾一样跟着系统字号放大，几行字才对得齐
+  const mark = 24 * useScale(1.3);
   const { missed, fixed } = word;
   const when = dated ? nextTime(word, reviewed) : null;
   const missedNote = missed > 0 ? `Missed\u00a0${missed}` : null;
@@ -77,7 +79,7 @@ function WordRow({ word, reviewed, dated, first }: { word: WordSummary; reviewed
       accessibilityLabel={[word.word, word.pinyin, meaning, verdict, missedNote, when && `Next review: ${asLabel(when)}`].filter(Boolean).join(', ')}
     >
       <View>
-        {fine ? <Icon name="correct" size={24} maxScale={1.3} color={ios.green} /> : <View style={styles.more}><Icon name="replay" size={14} maxScale={1.3} color={ios.surface} /></View>}
+        {fine ? <Icon name="correct" size={24} maxScale={1.3} color={ios.green} /> : <View style={[styles.more, { width: mark, height: mark, borderRadius: mark / 2 }]}><Icon name="replay" size={14} maxScale={1.3} color={ios.surface} /></View>}
       </View>
       <View style={styles.flex}>
         <View style={styles.wordHead}>
@@ -172,27 +174,27 @@ export default function ReviewSummary({ view, reviewed, kept, exitLabel, onExit,
       <PageTitle sub={sub || undefined}>{done ? 'Reviews done for today' : `${count} reviewed`}</PageTitle>
       {/* 一句最要紧的：下次什么时候来。查不到就写第一次答对了几道 */}
       <Panel tone="brand" style={[styles.next, short && styles.nextShort, narrow && styles.nextNarrow]}>
+        {/* 三种各给一个 key：同一个 View 接着用的话，安卓不清掉上一种的读屏标签，查完了还念「Loading」 */}
         {loading ? (
-          <View accessible accessibilityLabel="Loading your next review">
+          <View key="loading" accessible accessibilityLabel="Loading your next review">
             <Blank width={96} height={16} />
             <Blank width={160} height={32} top={10} />
             <Blank width={192} height={16} top={13} />
           </View>
         ) : next ? (
-          // 都做完了的徽章放右边：标题那里查完才换，放在标题上下面的都会跳。窄屏上小一号，最后一句占满整行，日期才放得下一行
-          <View accessible>
+          // 都做完了的徽章放在日期右边：标题那里查完才换，放在标题上下面的都会跳
+          <View key="next" accessible>
             <View style={styles.nextRow}>
               <View style={styles.flex}>
                 <Text style={styles.nextNote}>Next review</Text>
                 <Text style={[styles.nextDay, narrow && styles.nextDayNarrow]} numberOfLines={1} adjustsFontSizeToFit minimumFontScale={0.6}>{next.day}</Text>
-                {!narrow && comesBack}
               </View>
               {done && <Done size={narrow ? 48 : 64} />}
             </View>
-            {narrow && comesBack}
+            {comesBack}
           </View>
         ) : (
-          <View accessible>
+          <View key="tries" accessible>
             <Text style={styles.nextDay}>{firstTries}</Text>
             <Lead>right on the first try</Lead>
           </View>
@@ -248,7 +250,7 @@ const styles = StyleSheet.create({
   words: { marginTop: 12 },
   word: { marginLeft: 16, paddingRight: 16, minHeight: 64, paddingVertical: 10, flexDirection: 'row', alignItems: 'center', gap: 14 },
   wordDivider: { borderTopWidth: 1, borderTopColor: ios.separator },
-  more: { width: 24, height: 24, borderRadius: 12, backgroundColor: ios.amberBar, alignItems: 'center', justifyContent: 'center' },
+  more: { backgroundColor: ios.amberBar, alignItems: 'center', justifyContent: 'center' },
   wordHead: { flexDirection: 'row', alignItems: 'baseline', justifyContent: 'space-between', gap: 12 },
   wordZh: { ...zhFont(500), fontSize: 26, lineHeight: 33, flexShrink: 1 },
   wordZhNarrow: { fontSize: 23, lineHeight: 30 },

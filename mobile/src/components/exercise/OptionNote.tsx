@@ -6,7 +6,7 @@ import { Gloss } from '@/components/exercise/Gloss';
 import { curly } from '@/lib/definition';
 import { plainOption } from '@/lib/exercise/questions';
 import type { ExerciseQuestionPayload } from '@/lib/types';
-import { ios, textStyle } from '@/theme';
+import { ios, textStyle, useScale } from '@/theme';
 
 /** 选错的那一项：它是哪个词、什么意思。byMeaning：选项本来就是英文意思（看词选意思），要说的是它是哪个词的 */
 export interface WrongOption {
@@ -38,9 +38,10 @@ export function OptionNote({ option: { word, meaning, byMeaning }, style }: { op
 
 /** 结果面板里「哪个词是什么意思」的一行，行首的小勾小叉说清是对的那个还是选错的那个。spoken：给读屏器念的这一行 */
 export function MarkedLine({ correct, spoken, children }: { correct: boolean; spoken: string; children: ReactNode }) {
+  const scale = useScale();
   return (
     <View style={styles.line} accessible accessibilityLabel={`${correct ? 'Correct answer' : 'You picked'}: ${spoken}`}>
-      <View style={styles.mark}>
+      <View style={[styles.mark, { minHeight: NOTE_LINE * scale }]}>
         <Icon name={correct ? 'correct' : 'wrong'} size={16} maxScale={1.3} color={correct ? ios.green : ios.red} />
       </View>
       <View style={styles.text}>{children}</View>
@@ -56,6 +57,6 @@ const styles = StyleSheet.create({
   word: { color: ios.label, fontWeight: '500' },
   line: { flexDirection: 'row', alignItems: 'flex-start', gap: 6 },
   // 和第一行字对齐
-  mark: { minHeight: NOTE_LINE, justifyContent: 'center' },
+  mark: { justifyContent: 'center' },
   text: { flex: 1, minWidth: 0 },
 });

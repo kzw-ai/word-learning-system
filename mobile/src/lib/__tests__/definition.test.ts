@@ -1,4 +1,4 @@
-import { definitionParts, definitionPlain, definitionSenses, keepMeanings, splitMeanings, tidyDefinition } from '../definition';
+import { definitionParts, definitionPlain, definitionSenses, keepMeanings, splitAsides, splitMeanings, tidyDefinition } from '../definition';
 
 describe('tidyDefinition', () => {
   it('去掉量词、反义词，繁简并列只留简体', () => {
@@ -54,6 +54,26 @@ describe('splitMeanings', () => {
     Object.entries(cases).forEach(([text, meanings]) => {
       expect(splitMeanings(text)).toEqual(meanings);
       expect(meanings.join('; ')).toBe(text);
+    });
+  });
+});
+
+describe('splitAsides', () => {
+  it('括号里的补充拆出来，去掉以后还通顺；整条都是括号、括号没写全、套着的不拆', () => {
+    const cases: Record<string, string> = {
+      'to receive (praise, an education, punishment etc)': 'to receive',
+      '(of weather, environment, etc.) warm': 'warm',
+      'within (a time or range), as in 三天内 (within three days)': 'within, as in 三天内',
+      'to know (sb) well': 'to know well',
+      carefully: 'carefully',
+      '(classifier used before a noun)': '(classifier used before a noun)',
+      'to fix (a price': 'to fix (a price',
+      'point (in a (hard) game)': 'point (in a (hard) game)',
+    };
+    Object.entries(cases).forEach(([text, short]) => {
+      const parts = splitAsides(text);
+      expect(parts.join('')).toBe(text);
+      expect(parts.filter((_, i) => i % 2 === 0).join('')).toBe(short);
     });
   });
 });

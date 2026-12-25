@@ -3,7 +3,7 @@ import { Pressable, StyleSheet, View, type StyleProp, type ViewStyle } from 'rea
 import Icon from './Icon';
 import Text from './Text';
 import { announce } from '@/lib/announce';
-import { ios, textStyle, tidyText } from '@/theme';
+import { ios, textStyle, tidyText, useScale } from '@/theme';
 
 /**
  * 出错、提醒的一行：红色只在图标上，旁边的字是黑的（同网页 NoticeLine）。
@@ -18,6 +18,7 @@ export default function NoticeLine({ children, onRetry, detail, detailLabel, sty
   detailLabel?: string;
   style?: StyleProp<ViewStyle>;
 }) {
+  const scale = useScale();
   // 服务器给的句子有的没句号，补上
   const message = /[.!?…]$/.test(children) ? children : `${children}.`;
   // 末行不只剩一个词（系统的折行策略管不到每一种）
@@ -27,7 +28,7 @@ export default function NoticeLine({ children, onRetry, detail, detailLabel, sty
   }, [message, detailLabel]);
   return (
     <View style={[styles.row, style]} accessibilityRole={onRetry ? undefined : 'alert'}>
-      <View style={styles.icon}>
+      <View style={[styles.icon, { minHeight: textStyle.note.lineHeight * scale }]}>
         <Icon name="warning" size={17} color={ios.red} />
       </View>
       <View style={styles.body}>
@@ -45,12 +46,13 @@ export default function NoticeLine({ children, onRetry, detail, detailLabel, sty
 
 /** 只是说一声、没有出错的（换了一道题、少了几个词）：图标是灰的，不和「答错了」一个样（同网页 InfoLine） */
 export function InfoLine({ children, style }: { children: string; style?: StyleProp<ViewStyle> }) {
+  const scale = useScale();
   useEffect(() => {
     announce(children);
   }, [children]);
   return (
     <View style={[styles.row, style]} accessible>
-      <View style={styles.icon}>
+      <View style={[styles.icon, { minHeight: textStyle.note.lineHeight * scale }]}>
         <Icon name="info" size={17} color={ios.secondary} />
       </View>
       <View style={styles.body}>
@@ -63,7 +65,7 @@ export function InfoLine({ children, style }: { children: string; style?: StyleP
 const styles = StyleSheet.create({
   row: { flexDirection: 'row', alignItems: 'flex-start', gap: 6 },
   // 和第一行字对齐
-  icon: { minHeight: textStyle.note.lineHeight, justifyContent: 'center' },
+  icon: { justifyContent: 'center' },
   body: { flexShrink: 1, flexDirection: 'row', flexWrap: 'wrap', columnGap: 6 },
   text: { ...textStyle.note, fontWeight: '600', flexShrink: 1 },
   retry: { color: ios.tint },
