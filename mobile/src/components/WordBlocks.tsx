@@ -69,9 +69,9 @@ export function DefinitionBlock({ definition }: { definition: string }) {
 /** 去掉声调：字宽表里只有不带声调的字母，两种一样宽 */
 const plainLetters = (pinyin: string) => pinyin.normalize('NFD').replace(/[\u0300-\u036f]/g, '');
 
-/** 一行两块时每个拼音都放得下：每块去掉两边的留白、汉字、喇叭和它们中间的空，剩下的才是拼音的。scale：系统字号的倍数 */
+/** 一行两块时每个拼音都放得下：每块去掉两边的留白、汉字、喇叭和它们中间的空，剩下的才是拼音的，多留 1（各处取整以后，正好放得下的 kuàng 也会断开）。scale：系统字号的倍数 */
 export const pinyinFitsInPairs = (pinyins: string[], width: number, scale: number): boolean =>
-  17 * scale * Math.max(...pinyins.map(pinyin => longestWord(plainLetters(toneMarks(pinyin)), 600))) < (width - 2 * GUTTER - 10) / 2 - 22 - 30 * scale - 20 - 44;
+  17 * scale * Math.max(...pinyins.map(pinyin => longestWord(plainLetters(toneMarks(pinyin)), 600))) < (width - 2 * GUTTER - 10) / 2 - 22 - 30 * scale - 20 - 44 - 1;
 
 /**
  * 逐字拆解：两个字、四个字一行两块，意思排在下面；三个字、窄屏、系统字号调大时一行一块，意思跟在拼音下面。

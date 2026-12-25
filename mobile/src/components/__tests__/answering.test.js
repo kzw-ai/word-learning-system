@@ -113,6 +113,15 @@ const screenOf = root => {
     button: title => press(by(props => props.accessibilityRole === 'button' && props.accessibilityLabel === title, title)),
     tool: title => press(all().find(node => node.props.accessibilityRole === 'button' && !node.props.accessibilityLabel && textOf(node).includes(title))),
     option: text => press(by(props => props.accessibilityRole === 'radio' && String(props.accessibilityLabel).startsWith(text), text)),
+    /** 手指按下选项，返回抬手：按下以后屏幕变了，抬手时用的是新画的那一份 */
+    hold: text => {
+      const tile = () => by(props => props.accessibilityRole === 'radio' && String(props.accessibilityLabel).startsWith(text), text).props;
+      const event = { persist: () => undefined, stopPropagation: () => undefined, currentTarget: { measure: () => undefined }, nativeEvent: { pageX: 0, pageY: 0, timestamp: 0 } };
+      tile().onResponderGrant(event);
+      return () => tile().onResponderRelease(event);
+    },
+    /** 选中的那一项 */
+    chosen: () => all().filter(({ props }) => props.accessibilityRole === 'radio' && (props.accessibilityState?.checked || props.accessibilityState?.selected)).map(({ props }) => props.accessibilityLabel.split(',')[0]),
     input: () => by(props => props.accessibilityLabel === 'Type the missing character', 'input').props,
   };
 };
@@ -226,6 +235,25 @@ describe.each([['练习页', exercisePage], ['混合复习', reviewPage]])('%s',
     page.button('Check')();
     await wait();
     expect(page.sent()).toEqual(['难过', '高兴']);
+  });
+
+  test('选错点了 Check，手指又按在刚划掉的那一项上：不会重新选上', async () => {
+    const page = await open(CHOICE);
+    const lift = page.hold('难过');
+    lift();
+    await wait();
+    const check = page.button('Check');
+    const again = page.hold('难过');
+    check();
+    await wait();
+    expect(page.sent()).toEqual(['难过']);
+    again();
+    await wait();
+    expect(page.chosen()).toEqual([]);
+    // 按别的照常选上
+    page.hold('高兴')();
+    await wait();
+    expect(page.chosen()).toEqual(['高兴']);
   });
 
   test('写完最后一笔马上点 Check：最后一笔也算，连点只交一条', async () => {

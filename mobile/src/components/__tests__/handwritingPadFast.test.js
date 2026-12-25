@@ -57,3 +57,25 @@ test('被系统打断的一笔：留下写到的那一截，不连到打断时�
   });
   expect(latest).toEqual([[[10, 20], [40, 20]]]);
 });
+
+test('打断之前先报了很远的位置：末尾落在格子外面的去掉，写到的都留着', async () => {
+  await mount();
+  await React.act(async () => {
+    mockPen.onBegin({ x: 10, y: 20 });
+    mockPen.onUpdate({ x: 153, y: 127 });
+    mockPen.onUpdate({ x: 380, y: 700 });
+    mockPen.onUpdate({ x: 543, y: 983 });
+    mockPen.onFinalize({ x: 543, y: 983 }, false);
+  });
+  expect(latest).toEqual([[[10, 20], [153, 127]]]);
+});
+
+test('自己写出格子再抬手：照样留着', async () => {
+  await mount();
+  await React.act(async () => {
+    mockPen.onBegin({ x: 200, y: 200 });
+    mockPen.onUpdate({ x: 255, y: 255 });
+    mockPen.onFinalize({ x: 260, y: 260 }, true);
+  });
+  expect(latest).toEqual([[[200, 200], [255, 255], [260, 260]]]);
+});

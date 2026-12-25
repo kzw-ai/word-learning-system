@@ -152,7 +152,8 @@ export default function ReviewQuestion({ view, actions, word, fillMode, onFillMo
 
   const choose = (option: string) => {
     const now = latest();
-    if (now.selected === option || isLocked()) return;
+    // 手指按着的时候那一项刚被划掉：抬手时按钮不看自己停用了没有，在这里挡住
+    if (now.selected === option || eliminated.includes(option) || isLocked()) return;
     if (now.selected) actions.track('answer_change', 'option-change', { questionId: question.id, from: now.selected, to: option, hesitationCount: now.hesitations + 1 });
     actions.track('selection_change', 'exercise-option', { oldValue: now.selected, newValue: option });
     change({ selected: option, hesitations: now.hesitations + (now.selected ? 1 : 0) });

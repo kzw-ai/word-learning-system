@@ -118,9 +118,12 @@ export default function HandwritingPad({ strokes, onChange, disabled = false, ac
       currentStrokeRef.current = next;
       setCurrentStroke(next);
     },
-    up: () => {
+    up: (lifted: boolean) => {
       onWritingChangeRef.current?.(false);
-      finishStrokeRef.current(currentStrokeRef.current);
+      const stroke = currentStrokeRef.current?.slice() ?? null;
+      // 切到别的 App 时，iOS 打断之前会先报一两个很远的位置：去掉末尾落在格子外面的，不拉出一条斜线
+      if (stroke && !lifted) while (stroke.length > 1 && stroke[stroke.length - 1].some(at => at < 0 || at > SIZE)) stroke.pop();
+      finishStrokeRef.current(stroke);
     },
   }).current;
 
@@ -139,7 +142,7 @@ export default function HandwritingPad({ strokes, onChange, disabled = false, ac
       .onFinalize(({ x, y }, lifted) => {
         // 写得很快的短笔中间只来得及报一两个点：正常抬手时补上抬手的位置。被系统打断的不补，那时的位置不是写到的地方
         if (lifted) pen.move(x, y);
-        pen.up();
+        pen.up(lifted);
       })
   ).current;
 

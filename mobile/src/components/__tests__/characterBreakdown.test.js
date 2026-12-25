@@ -14,6 +14,8 @@ test.each([
   [375, ['gāo', 'xìng'], true],
   [390, ['yáng', 'guāng'], false],
   [390, ['shī', 'wàng'], true],
+  [390, ['qíng', 'kuàng'], false],
+  [390, ['jīng', 'cháng'], true],
   [402, ['chuāng', 'hu'], false],
   [412, ['chuāng', 'hu'], true],
   [440, ['chuāng', 'hu'], true],
