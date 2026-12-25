@@ -60,6 +60,9 @@ export default function WordLearningEntrance() {
   const [loadFailed, setLoadFailed] = useState(false);
   const [reloadKey, setReloadKey] = useState(0);
   const [selected, setSelected] = useState('');
+  // 点选项的那一刻就记（见 PrimaryButton 的 chosen）；画出来以后以画的为准
+  const chosenRef = useRef(false);
+  chosenRef.current = selected !== '';
   // 用户已经在这个词上手动选过：学习位置随后变了（服务器上的学习位置晚到）也不动这个选择，换了要问的词才重新预选（同网页）
   const pickedForRef = useRef<number | null>(null);
   const [submitting, setSubmitting] = useState(false);
@@ -509,7 +512,7 @@ export default function WordLearningEntrance() {
   return (
     <Screen
       nav={nav}
-      footer={<PrimaryButton title="Continue" onPress={handleContinue} disabled={!selected || !wordShown || !wordReadyForCurrentUser} loading={submitting} />}
+      footer={<PrimaryButton title="Continue" onPress={handleContinue} disabled={!selected || !wordShown || !wordReadyForCurrentUser} chosen={chosenRef} loading={submitting} />}
     >
       <View style={short ? styles.questionShort : styles.question}>
         <Text ref={heading} style={[styles.title, short && styles.titleShort, tight && styles.titleTight]} accessibilityRole="header" {...tidyText}>How well do you know this word?</Text>
@@ -547,6 +550,7 @@ export default function WordLearningEntrance() {
               if (!canChoose || !targetWord) return;
               pickedForRef.current = targetWord.id;
               setSelected(option.value);
+              chosenRef.current = true;
             }}
           >
             {option.text}

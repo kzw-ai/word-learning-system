@@ -89,6 +89,10 @@ export default function ReviewQuestion({ view, actions, word, fillMode, onFillMo
   const correct = result?.correct === true;
   // 揭晓以后以交上去的为准
   const selected = revealed && !isFill ? result?.answer ?? '' : draft.selected;
+  const hasAnswer = isFill ? (writing ? draft.strokes.length > 0 : draft.text.trim().length > 0) : draft.selected.length > 0;
+  // 选了、写了的那一刻就记（见 PrimaryButton 的 chosen）；画出来以后以画的为准
+  const chosenRef = useRef(false);
+  chosenRef.current = hasAnswer;
   const practice = asPractice(question);
   const info: WordData = word ?? { characters: [], collocations: [], examples: [], ...view.word, id: view.word.wordId, hanzi: view.word.word } as WordData;
 
@@ -143,12 +147,13 @@ export default function ReviewQuestion({ view, actions, word, fillMode, onFillMo
     if (draft.selected) actions.track('answer_change', 'option-change', { questionId: question.id, from: draft.selected, to: option, hesitationCount: draft.hesitations + 1 });
     actions.track('selection_change', 'exercise-option', { oldValue: draft.selected, newValue: option });
     change({ selected: option, hesitations: draft.hesitations + (draft.selected ? 1 : 0) });
+    chosenRef.current = true;
   };
 
   const submit = async () => {
     // 登录失效提示开着（键盘的 Done、读屏还能点到底下）：先等学习者在提示里选
     if (revealed || gradingRef.current || isExpiredPromptVisible()) return;
-    if (!(isFill ? (writing ? draft.strokes.length > 0 : draft.text.trim()) : draft.selected)) return;
+    if (!hasAnswer) return;
     // 只打了拼音，或者汉字里还夹着拼音：不判分，提示要打汉字，选中打错的，直接打汉字就换掉它
     if (isFill && !writing && needsHanzi(draft.text, question.correctAnswer)) {
       hapticWarning();
@@ -255,7 +260,8 @@ export default function ReviewQuestion({ view, actions, word, fillMode, onFillMo
           title="Check"
           onPress={() => void submit()}
           loading={grading}
-          disabled={isFill ? (writing ? draft.strokes.length === 0 : !draft.text.trim()) : !draft.selected}
+          disabled={!hasAnswer}
+          chosen={chosenRef}
         />
       )}
       sheet={revealed && result && (
@@ -319,13 +325,17 @@ export default function ReviewQuestion({ view, actions, word, fillMode, onFillMo
           <FillAnswer
             mode={mode}
             strokes={draft.strokes}
-            onStrokes={strokes => change({ strokes })}
+            onStrokes={strokes => {
+              change({ strokes });
+              chosenRef.current = strokes.length > 0;
+            }}
             onWritingChange={setPenDown}
             text={draft.text}
             onText={text => {
               // 打字没有触摸事件：自己说一声在学
               noteReviewActivity();
               change({ text, needHanzi: false });
+              chosenRef.current = text.trim().length > 0;
             }}
             onSubmit={() => void submit()}
             onTypeInstead={() => {

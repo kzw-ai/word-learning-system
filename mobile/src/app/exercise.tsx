@@ -435,6 +435,9 @@ export default function Exercise() {
 
   const needHanzi = isFill && !isWriting && !showFeedback && rejectedText !== null && rejectedText === fillAnswer;
   const hasAnswer = isFill ? (isWriting ? handStrokes.length > 0 : fillAnswer.trim().length > 0) : selected.length > 0;
+  // 选了、写了的那一刻就记（见 PrimaryButton 的 chosen）；画出来以后以画的为准
+  const chosenRef = useRef(false);
+  chosenRef.current = hasAnswer;
   // 填字题答完：作答区收起，题目回到顶上，看得到填好的整句（选择题滚到哪由 AnswerSheet 定）
   useEffect(() => {
     if (showFeedback && isFill) scrollRef.current?.scrollTo({ y: 0, animated: false });
@@ -909,7 +912,7 @@ export default function Exercise() {
           if (needHanzi || (eliminated.length > 0 && !showFeedback)) scrollRef.current?.scrollToEnd({ animated: true });
         },
       }}
-      footer={<PrimaryButton title="Check" onPress={handleSubmit} disabled={!hasAnswer || submitting || finishing || followingAway} loading={submitting} />}
+      footer={<PrimaryButton title="Check" onPress={handleSubmit} disabled={!hasAnswer || submitting || finishing || followingAway} chosen={chosenRef} loading={submitting} />}
       sheet={showFeedback && (
         <AnswerSheet
           question={current}
@@ -965,19 +968,24 @@ export default function Exercise() {
               // 已经选了一项又改选别的：记一次犹豫（同网页），上报的信心由犹豫次数推出
               if (selected && selected !== option) tracking.exerciseTimer.recordHesitation();
               setSelected(option);
+              chosenRef.current = true;
             }}
           />
         ) : !showFeedback && (
           <FillAnswer
             mode={fillMode}
             strokes={handStrokes}
-            onStrokes={setHandStrokes}
+            onStrokes={strokes => {
+              setHandStrokes(strokes);
+              chosenRef.current = strokes.length > 0;
+            }}
             onWritingChange={setWriting}
             text={fillAnswer}
             // 一改字就收起提示：再用拼音键盘打同样的字母、还没选字时不提前说「要打汉字」
             onText={text => {
               setFillAnswer(text);
               setRejectedText(null);
+              chosenRef.current = text.trim().length > 0;
             }}
             onSubmit={() => {
               // 键盘上的 Done 不经过 Check 按钮：自己告诉学习位置「用户动了」

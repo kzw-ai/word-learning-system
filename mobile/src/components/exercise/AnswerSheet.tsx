@@ -13,6 +13,7 @@ import { curly, definitionPlain } from '@/lib/definition';
 import { normaliseAnswer } from '@/lib/exercise/answers';
 import { answerPhrase, answerSentence, firstSense, type AnswerText, type FillMode } from '@/lib/exercise/questions';
 import type { Stroke } from '@/lib/handwriting';
+import { latinWidth } from '@/lib/textWidth';
 import type { ExerciseQuestionPayload } from '@/lib/types';
 import { GUTTER, ios, radius, textStyle, tidyText, useScreenClass, useTextScale, zhFont } from '@/theme';
 
@@ -122,10 +123,11 @@ export default function AnswerSheet({ question, wordLabel, word, definition, cor
     });
   }, [clearOf, left, measured, onCovered]);
 
-  // 自己写的字和标准写法并排对照，右边是词和拼音。系统字号调大、右边剩不下一个词的宽度时，词整块换到下面，不把拼音从中间断开
+  // 自己写的字和标准写法并排对照，右边是词和拼音。右边放不下拼音（gāosùgōnglù）时，词整块换到下面，不把拼音从中间断开
   const pair = narrow ? 72 : 88;
   const column = (label: number) => Math.max(pair, label * scale) + 16;
-  const below = width - GUTTER * 2 - column(92) - column(72) < 80 * scale;
+  const pinyinWidth = Math.max(0, ...(word?.pinyin ?? '').split(/\s+/).map(latinWidth)) * textStyle.body.fontSize * 1.04;
+  const below = width - GUTTER * 2 - column(92) - column(72) < Math.max(80, pinyinWidth) * scale;
   const typed = fill?.mode === 'type' ? fill.text.trim() : '';
   const own = fill && (
     fill.mode === 'write' && fill.strokes.length > 0 ? <HandwritingThumb strokes={fill.strokes} size={pair} result={correct ? 'correct' : 'wrong'} />

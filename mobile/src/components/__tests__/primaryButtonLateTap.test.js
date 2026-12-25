@@ -11,12 +11,14 @@ const PrimaryButton = require('../PrimaryButton').default;
 globalThis.IS_REACT_ACT_ENVIRONMENT = true;
 
 /** 一个选项加一个 Check。返回的 taps 是现在屏幕上这两个按钮的点击，要在重新渲染以前先取出来 */
-const mount = async submit => {
+const mount = async (submit, withChosen = true) => {
   const Page = () => {
     const [selected, setSelected] = React.useState('');
+    const chosen = React.useRef(false);
+    chosen.current = selected !== '';
     return React.createElement(React.Fragment, null,
-      React.createElement(Pressable, { testID: 'option', onPress: () => setSelected('呼') }),
-      React.createElement(PrimaryButton, { title: 'Check', disabled: !selected, onPress: () => submit(selected) }));
+      React.createElement(Pressable, { testID: 'option', onPress: () => { setSelected('呼'); chosen.current = true; } }),
+      React.createElement(PrimaryButton, { title: 'Check', disabled: !selected, chosen: withChosen ? chosen : undefined, onPress: () => submit(selected) }));
   };
   const root = createRoot();
   await React.act(async () => { root.render(React.createElement(Page)); });
@@ -50,4 +52,29 @@ test('没选就点：不交；之后再选也不会自己交上去；读屏器�
   expect(check().props.accessibilityState.disabled).toBe(false);
   await React.act(async () => click(check()));
   expect(submit.mock.calls).toEqual([['呼']]);
+});
+
+test('先点 Check 才点选项，两下在同一批里处理：不替学习者交', async () => {
+  const submit = jest.fn();
+  const { option, check, click } = await mount(submit);
+  const [first, second] = [check(), option()];
+  await React.act(async () => {
+    click(first);
+    click(second);
+  });
+  expect(submit).not.toHaveBeenCalled();
+});
+
+test('安卓：停用的按钮自己收不到点击，里面垫一层铺满的来收', async () => {
+  const { Platform } = require('react-native');
+  const was = Platform.OS;
+  Platform.OS = 'android';
+  try {
+    const layer = page => page.check().queryAll(node => node.props.collapsable === false && node.props.style?.position === 'absolute');
+    expect(layer(await mount(jest.fn()))).toHaveLength(1);
+    // 不用等选择的按钮（Continue、加载中的）停用了就是停用，不垫
+    expect(layer(await mount(jest.fn(), false))).toHaveLength(0);
+  } finally {
+    Platform.OS = was;
+  }
 });

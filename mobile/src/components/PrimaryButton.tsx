@@ -1,5 +1,5 @@
-import { useEffect, useState } from 'react';
-import { ActivityIndicator, Pressable, StyleSheet, type StyleProp, type ViewStyle } from 'react-native';
+import { useEffect, useState, type RefObject } from 'react';
+import { ActivityIndicator, Platform, Pressable, StyleSheet, View, type StyleProp, type ViewStyle } from 'react-native';
 import Text from './Text';
 import { BUTTON_HEIGHT, ios, MAX_SCALE, textStyle } from '@/theme';
 import { useNoteUserActivity } from '@/context/LearningSessionContext';
@@ -14,6 +14,7 @@ export default function PrimaryButton({
   onPress,
   disabled = false,
   loading = false,
+  chosen,
   onBrand = false,
   style,
 }: {
@@ -22,6 +23,11 @@ export default function PrimaryButton({
   disabled?: boolean;
   /** 提交中：按钮保持主色，文字换成转圈，不能再点 */
   loading?: boolean;
+  /**
+   * 选了、写了才能点的（Check）：现在选好没有，点选项的那一刻就写进去，不等画出来。
+   * 手机忙的时候「选项、Check」两下排在一起处理，处理到 Check 时按钮还没画成可点，靠它知道这一下算数
+   */
+  chosen?: RefObject<boolean>;
   onBrand?: boolean;
   style?: StyleProp<ViewStyle>;
 }) {
@@ -35,23 +41,22 @@ export default function PrimaryButton({
     noteUserActivity();
     onPress();
   };
-  // 选完马上点：手机忙的时候两下会排在一起处理，处理到这一下时「选中」还没画出来、按钮还算停用，这一下就丢了
-  // （屏幕上选项已经选中、按钮也变蓝，像是点了没反应）。停用时按下的先记着，等刚才的改动画出来，按钮能用了就算数
-  const [lateTaps, setLateTaps] = useState(0);
+  // 已经选好、按钮还没画成可点时按下的（见 chosen）：等画出来再执行，交的才是刚选的
+  const [earlyTaps, setEarlyTaps] = useState(0);
   useEffect(() => {
-    if (lateTaps > 0 && !disabled && !loading) press();
-    // 只在记下这一下之后的那次渲染看一眼：还停用就作罢，不留到以后
+    if (earlyTaps > 0 && !disabled && !loading) press();
+    // 只在记下这一下之后的那次渲染看一眼：还停用（别的原因）就作罢，不留到以后
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [lateTaps]);
+  }, [earlyTaps]);
 
   return (
     <Pressable
-      onPress={guard(() => {
-        if (off) setLateTaps(taps => taps + 1);
-        else press();
-      })}
-      // 停用时也收点击（见上），停用由 accessibilityState 告诉读屏器：这里写成 false 会把它盖掉
-      disabled={loading || undefined}
+      onPress={event => {
+        if (!off) guard(press)(event);
+        else if (chosen?.current) guard(() => setEarlyTaps(taps => taps + 1))(event);
+      }}
+      // 传了 chosen 的停用时也收点击，停用由 accessibilityState 告诉读屏器：这里写成 false 会把它盖掉
+      disabled={loading || (disabled && !chosen) || undefined}
       accessibilityRole="button"
       accessibilityLabel={title}
       accessibilityState={{ disabled: disabled || loading, busy: loading }}
@@ -62,6 +67,8 @@ export default function PrimaryButton({
         style,
       ]}
     >
+      {/* 安卓上停用的按钮自己收不到点击，只有里面的东西收得到：不垫这一层，只有点在字上才算 */}
+      {Platform.OS === 'android' && chosen && <View style={StyleSheet.absoluteFill} collapsable={false} />}
       {loading ? (
         <ActivityIndicator color={onBrand ? ios.tint : ios.surface} />
       ) : (
