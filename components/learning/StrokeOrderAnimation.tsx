@@ -132,7 +132,7 @@ export default function StrokeOrderAnimation({ character, size = 110, autoPlay =
         onClick={() => { if (status !== 'loading') (failed ? setAttempt(n => n + 1) : play()); }}
         aria-disabled={status === 'loading' || undefined}
         // 看着 36px 高，上下各外扩 4px，点按的地方有 44px
-        className="relative before:absolute before:inset-x-0 before:-inset-y-1 h-9 px-3 inline-flex items-center gap-1 rounded-full text-note font-semibold text-ios-tint hover:text-ios-tint-pressed aria-disabled:opacity-40 focus:outline-none focus-visible:ring-2 focus-visible:ring-ios-tint"
+        className="relative before:absolute before:inset-x-0 before:-inset-y-1 h-9 px-3 inline-flex items-center gap-1 whitespace-nowrap rounded-full text-note font-semibold text-ios-tint hover:text-ios-tint-pressed aria-disabled:opacity-40 focus:outline-none focus-visible:ring-2 focus-visible:ring-ios-tint"
       >
         <RotateCcw size={14} strokeWidth={2.4} aria-hidden="true" /> {failed ? 'Try again' : 'Replay'}
       </button>}

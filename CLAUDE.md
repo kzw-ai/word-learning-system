@@ -127,6 +127,15 @@ word learning system/
 1. 编辑 `app_phase.py` 或相关 Python 文件
 2. 运行 `pm2 restart learn-backend`
 
+### 混合复习的应急开关
+复习时几个词混着出题（`/api/review/.../round`，规则见 `docs/core/开发文档.md`）。线上出问题时不用发版、不用重启：
+```bash
+cd "/home/coder/word learning system"
+touch data/review_rounds_off   # 马上退回逐词复习
+rm data/review_rounds_off      # 恢复
+```
+新题的素材（短释义、不能同题的词）在 `data/review_questions.json`，改了以后跑 `python3 scripts/check_review_round.py <词库副本.db>` 核对。
+
 ### 用户身份（不要在生产环境放开）
 - 身份只认两种凭证：登录 session token，或未登录访客的 `guest_id` cookie（前端首次访问自动生成，见 `src/lib/guestIdentity.ts`）
 - 请求里的 `user_id`（URL / query / body）**不是**身份。只有设置环境变量 `ALLOW_USER_ID_PARAM=1` 时才被接受，用于本地开发切换测试用户（右下角 UserSwitcher）和 pytest

@@ -457,7 +457,7 @@ def t_review_leave_by_tab(browser):
     answers = due(page, [review(1, '发生'), review(6, '发现')])
     page.goto(BASE + '/today-review')
     ok('review: the word just reviewed is not listed again', wait_until(page, lambda: page.locator('[data-review-word]').count() == 1)
-       and page.locator('[data-review-word="发现"]').count() == 1 and page.get_by_role('button', name='Continue reviewing').count() == 1)
+       and page.locator('[data-review-word="发现"]').count() == 1 and page.get_by_role('button', name='Start reviewing').count() == 1)
     mode = lambda: (local(page, guest) or {}).get('reviewMode')
     before = mode()
     tab(page, 'Progress')
@@ -470,7 +470,7 @@ def t_review_leave_by_tab(browser):
 
 
 def t_review_starting(browser):
-    """首页的 Review 带着 next=1 过来、列表还没到：没有标签栏（它和首页的主按钮在同一处，连点的第二下会落在上面），
+    """/review 带着 ?word= 送回来逐词复习、列表还没到：没有标签栏（它和上一页的主按钮在同一处，连点的第二下会落在上面），
     左上角能退出，退出以后列表才到也不开始复习。平常打开这一页时标签栏照旧"""
     ctx, page, guest = ready(browser, clock=False)
     held = []
@@ -480,7 +480,7 @@ def t_review_starting(browser):
     page.get_by_text('Loading your reviews').wait_for()
     page.wait_for_timeout(300)
     ok('review: the tab bar is there while the list loads', tabs.count() == 1)
-    page.goto(BASE + '/today-review?next=1')
+    page.goto(BASE + '/today-review?word=6')
     ok('review: not while the first review is about to start',
        wait_until(page, lambda: page.get_by_role('button', name='Back to home').count() == 1) and tabs.count() == 0 and text(page, 'Loading your reviews'))
     wait_until(page, lambda: len(held) > 1)

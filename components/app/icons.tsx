@@ -1,5 +1,5 @@
 import React from 'react';
-import { AlertCircle } from 'lucide-react';
+import { AlertCircle, Info } from 'lucide-react';
 
 /** 喇叭（Material Symbols 的 volume_up，Apache 2.0；和 App 安卓版同一个图标） */
 export const SpeakerIcon = ({ size = 22 }: { size?: number }) => (
@@ -30,6 +30,14 @@ export const FlameIcon = ({ size = 16 }: { size?: number }) => (
 export const NoticeLine = ({ children, className = '', ...props }: React.HTMLAttributes<HTMLParagraphElement>) => (
   <p {...props} className={`flex items-start gap-1.5 text-note font-semibold text-ios-label ${className}`}>
     <AlertCircle size={18} strokeWidth={2.4} className="shrink-0 mt-px text-ios-red" aria-hidden="true" />
+    <span className="text-balance">{children}</span>
+  </p>
+);
+
+/** 只是说一声、没有出错的（换了一道题、少了几个词）：图标是灰的，不和「答错了」一个样 */
+export const InfoLine = ({ children, className = '', ...props }: React.HTMLAttributes<HTMLParagraphElement>) => (
+  <p {...props} className={`flex items-start gap-1.5 text-note font-semibold text-ios-label ${className}`}>
+    <Info size={18} strokeWidth={2.4} className="shrink-0 mt-px text-ios-secondary" aria-hidden="true" />
     <span className="text-balance">{children}</span>
   </p>
 );

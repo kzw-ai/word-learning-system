@@ -14,10 +14,11 @@ import { DoneIcon } from '@/components/app/icons';
 import WordTiles from '@/components/learning/WordTiles';
 import { authenticatedFetch, sendRecommendationFeedback } from '@/src/lib/authClient';
 import { useLearningContext } from '@/src/context/LearningContext';
-import { reviewedToday, todayReviewKey, useLearningSession, useNotStudyingPage } from '@/src/context/LearningSessionContext';
+import { todayReviewKey, useLearningSession, useNotStudyingPage } from '@/src/context/LearningSessionContext';
 import { shownDay, useForegroundRefresh, type FetchState } from '@/src/hooks/useForegroundRefresh';
 import { useAnswerKeys } from '@/src/hooks/useAnswerKeys';
 import { moduleRouteMap } from '@/src/hooks/useLearningNavigation';
+import { useRoundProgress } from '@/src/hooks/useRoundProgress';
 import { atPosition, atStudyStep, partwayWord, resumePosition, type UnfinishedWord } from '@/src/lib/resume';
 import { formatReviewTime, laterToday } from '@/src/lib/reviewTime';
 import { calendarDates, weekLabel, type StudyCalendar } from '@/src/lib/studyCalendar';
@@ -211,12 +212,21 @@ const LearningDashboardBody = () => {
   const unfinishedWord = partwayWord(session, session.wordId ? { wordId: session.wordId, practiced: !hereNow } : null, unfinished);
   // 推荐的就是它（该学新词了，或者它练到一半已经到期）：主卡写接着学，不从自评重来
   const partway = unfinishedWord !== null && unfinishedWord.wordId === recommendation?.word_id;
+  const isReview = !partway && ['urgent_review', 'scheduled_review'].includes(recommendation?.type ?? '');
+  // 今天复习过的词今天不再出现，服务器可能还把它排在现在（刚答错的）：不算到期，和首页、今日复习一致。
+  // 本机有没做完的一轮时，主卡先说它：这几个词服务器多半已经不算到期，推荐里看不到
+  const { openRound, reviewed, stillDue } = useRoundProgress(userId, session);
   const continueWord = (word: UnfinishedWord) => {
     if (!atPosition(session, word)) updateSession(resumePosition(word));
     router.push(moduleRouteMap[word.module]).catch(() => false);
   };
 
   const startRecommendedLearning = () => {
+    if (openRound) {
+      sendRecommendationFeedback(userId, recommendation?.recommendationId, isReview, 'review');
+      router.push('/review').catch(() => false);
+      return;
+    }
     if (!recommendation?.word_id) return;
     // 推荐是昨天取的（页面一直开着过了午夜，还没来得及重取）：不开始旧的，重新取今天的
     if (recommendationDayRef.current !== todayReviewKey()) {
@@ -249,6 +259,12 @@ const LearningDashboardBody = () => {
     sendRecommendationFeedback(userId, recommendation.recommendationId, true,
       `${recommendation.recommended_module}:${recommendation.word_id}`);
 
+    // 到期的几个词一轮，混着复习：最该复习的（就是推荐的这个）排在前面
+    if (isReview) {
+      router.push('/review').catch(() => false);
+      return;
+    }
+
     updateSession({
       wordId: recommendation.word_id,
       word: recommendation.word,
@@ -267,8 +283,6 @@ const LearningDashboardBody = () => {
       collocation: '/collocation-learning',
       sentence: '/sentence-learning',
       exercise: '/exercise',
-      urgent_review: '/exercise',
-      scheduled_review: '/exercise',
       new_learning: '/word-learning'
     };
 
@@ -295,16 +309,16 @@ const LearningDashboardBody = () => {
   const levelStudied = levelProgress?.studied ?? overall?.studiedWords ?? 0;
 
   const mastery = overall?.averageMastery ?? 0;
-  // 今天复习过的词今天不再出现，服务器可能还把它排在现在（刚答错的）：不算到期，和首页、今日复习一致。旧接口只给总数
-  const reviewed = reviewedToday(session);
+  // 旧接口只给总数
   const dueWordIds = dashboardData?.dueWordIds;
-  const due = dueWordIds ? dueWordIds.filter(id => !reviewed.includes(id)).length : dashboardData?.dueReviews ?? 0;
+  const due = dueWordIds ? stillDue(dueWordIds).length : dashboardData?.dueReviews ?? 0;
   const today = dashboardData?.todayStats;
   const nextReviewTime = recommendation?.next_review_at ? formatReviewTime(recommendation.next_review_at) : null;
   // 到期的都是今天复习过的：下一次见到是明天（同自评页）。一个到期的都没有时，是取数以后才到期的，照写现在
   const nextReview = nextReviewTime === 'now' && dueWordIds?.length && due === 0 ? 'tomorrow' : nextReviewTime;
 
-  const isNewWord = Boolean(recommendation?.word_id) && !['urgent_review', 'scheduled_review'].includes(recommendation?.type ?? '');
+  // 主卡就是在推荐新词
+  const isNewWord = Boolean(recommendation?.word_id) && !['urgent_review', 'scheduled_review'].includes(recommendation?.type ?? '') && !openRound;
   // 一题都没做过时没有正确率可说：写「–」，不写 0%（像是全答错了）
   const todayStats = [
     { key: 'Words studied', value: today && String(today.wordsReviewed), label: today?.wordsReviewed === 1 ? 'word studied' : 'words studied' },
@@ -396,7 +410,7 @@ const LearningDashboardBody = () => {
           {error && !recommendation && !statsFailed && <LoadError title="Couldn’t load your next word" onRetry={reloadAll} />}
 
           {/* 暂时没有任务：不显示开始按钮。学完是成就，暖橙色图标 */}
-          {recommendation && !recommendation.word_id && (nextReview === 'now' ? (
+          {recommendation && !recommendation.word_id && !openRound && (nextReview === 'now' ? (
             // 新词学完了，但有词已经到期：不能说「全部完成」（同自评页）
             <MessageCard title="No new words left">Check today’s review for words that are due.</MessageCard>
           ) : (
@@ -406,10 +420,20 @@ const LearningDashboardBody = () => {
           ))}
 
           {/* 推荐的下一个词：学什么、为什么、从哪开始，和这一屏唯一的主按钮。还没取到时占着同样大的位置 */}
-          {(recommendation?.word_id || (loading && !recommendation)) && (
+          {(openRound || recommendation?.word_id || (loading && !recommendation)) && (
             // 快捷键说明跟着上面的按钮，离下面的列表远一点
             <div className="mouse:mb-2">
-              <Panel tone="brand" className="p-5 flex flex-wrap items-center gap-x-4 gap-y-3">
+              <Panel tone="brand" className="p-5 flex flex-wrap items-center gap-x-4 gap-y-3" data-open-round={openRound ? '' : undefined}>
+                {openRound ? (
+                  <>
+                    <span className="shrink-0 text-[60px] leading-[0.8] font-bold tabular-nums tracking-[-0.03em]">{openRound.questionsLeft}</span>
+                    <p className="flex-1 min-w-0">
+                      <span className="block text-headline narrow:text-lead">{openRound.questionsLeft === 1 ? 'question left' : 'questions left'}</span>
+                      <span className="mt-0.5 block text-note text-balance">In the review you started</span>
+                    </p>
+                  </>
+                ) : (
+                  <>
                 <span className="shrink-0 max-w-full" style={{ width: Array.from(recommendation?.word ?? '--').length * 69 - 5 }} data-recommended-word="">
                   {recommendation?.word ? <WordTiles word={recommendation.word} max={64} /> : <Blank onBrand className="h-16" />}
                 </span>
@@ -420,7 +444,7 @@ const LearningDashboardBody = () => {
                       <p className="text-lead font-semibold">{partway ? 'Partway through' : getTypeLabel(recommendation.type)}</p>
                       {!partway && recommendation.reason && <p className="text-balance">{recommendation.reason}</p>}
                       {/* 新词先做 VKS 自评，从哪一步学由自评决定 */}
-                      <p className="text-balance">{partway ? 'Pick up where you left off' : planLine(recommendation.type === 'new_learning' ? 'entrance' : recommendation.recommended_module)}</p>
+                      <p className="text-balance">{partway ? 'Pick up where you left off' : isReview && due > 1 ? `One of ${due} words due` : planLine(recommendation.type === 'new_learning' ? 'entrance' : recommendation.recommended_module)}</p>
                     </>
                   ) : (
                     <>
@@ -429,9 +453,11 @@ const LearningDashboardBody = () => {
                     </>
                   )}
                 </div>
-                <PrimaryButton ref={startButton} onBrand className="mt-1" disabled={!recommendation} onClick={startRecommendedLearning}>{partway ? 'Continue' : 'Start now'}</PrimaryButton>
+                  </>
+                )}
+                <PrimaryButton ref={startButton} onBrand className="mt-1" disabled={!recommendation && !openRound} onClick={startRecommendedLearning}>{openRound ? 'Continue your review' : partway ? 'Continue' : 'Start now'}</PrimaryButton>
               </Panel>
-              <KeyHint><Key>Enter</Key> to {partway ? 'continue' : 'start'}</KeyHint>
+              <KeyHint><Key>Enter</Key> to {openRound || partway ? 'continue' : 'start'}</KeyHint>
             </div>
           )}
 
@@ -449,7 +475,7 @@ const LearningDashboardBody = () => {
             />
             {/* 上面推荐的就是新词、就是学到一半的词时不再放一个「学新词」：两个按钮去的是同一个地方。
                 上面推荐的是复习、又有学到一半的词：这里是接着学它，不另开一个新词 */}
-            {!isNewWord && !partway && !(loading && !recommendation) && (
+            {!isNewWord && (!partway || openRound) && !(loading && !recommendation) && (
               <ListRow
                 icon={BookOpen}
                 label={<span className="block narrow:text-note">{unfinishedWord ? <>Continue <Zh>{unfinishedWord.word}</Zh></> : 'Learn a new word'}</span>}

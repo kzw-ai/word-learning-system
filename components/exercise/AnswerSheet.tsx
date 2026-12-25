@@ -1,6 +1,8 @@
-import React from 'react';
+import React, { useImperativeHandle, useRef } from 'react';
 import AudioPlayer from '@/components/AudioPlayer';
 import { FlameIcon } from '@/components/app/icons';
+import { fitGloss, Gloss, useGlossFit } from '@/components/exercise/Gloss';
+import { MarkedLine, OptionNote, wrongOption } from '@/components/exercise/OptionNote';
 import ZhText from '@/components/ZhText';
 import { HandwritingThumb } from '@/components/learning/HandwritingPad';
 import ResultSheet from '@/components/learning/ResultSheet';
@@ -8,30 +10,23 @@ import StrokeOrderAnimation from '@/components/learning/StrokeOrderAnimation';
 import type { WordData } from '@/hooks/useWordData';
 import { curly, definitionPlain } from '@/src/lib/definition';
 import { normaliseAnswer } from '@/src/lib/exercise/answers';
-import { answerPhrase, answerSentence, briefMeaning, type AnswerText, type FillMode } from '@/src/lib/exercise/questions';
+import { answerPhrase, answerSentence, briefMeaning, isHanzi, type AnswerText, type FillMode } from '@/src/lib/exercise/questions';
 import type { Stroke } from '@/src/lib/handwriting';
 import type { ExerciseQuestionPayload } from '@/src/lib/types';
 
 /** 自己写的字和标准写法并排对照，两个方格一样大（--pair 在下面按屏幕定，横过来的手机上小一号） */
 const PAIR = 'var(--pair)';
 
-/** 题目里已经写着英文时，矮屏的面板只写第一条意思，后面几条收起来：少一行，选项就不会被顶走。分号在括号里的不拆 */
-const splitGloss = (text: string): [string, string] => {
-  const at = text.indexOf('; ');
-  const first = text.slice(0, at);
-  return at < 0 || first.split('(').length !== first.split(')').length ? [text, ''] : [first, text.slice(at)];
-};
-
-/** 正确的那一条：中文、拼音、英文，右边是发音。brief 是矮屏上只写哪一部分英文，和收起来的那部分 */
-const AnswerLine = ({ answer, brief, label, onPlay }: { answer: AnswerText; brief?: [string, string]; label: string; onPlay: () => void }) => (
+/** 正确的那一条：中文、拼音、英文，右边是发音。lines 是英文最多几行（见 Gloss），整句的翻译不限 */
+const AnswerLine = ({ answer, lines, label, onPlay }: { answer: AnswerText; lines?: string; label: string; onPlay: () => void }) => (
   <div className="flex items-center gap-3">
     <div className="flex-1 min-w-0">
       {/* 整句比一条搭配长得多，字小一号 */}
       <p className={`font-semibold text-balance ${Array.from(answer.text).length > 10 ? 'text-[20px] leading-snug' : 'text-[26px] short:text-[24px] leading-tight'}`} lang="zh-CN"><ZhText text={answer.text} /></p>
       {answer.pinyin && <p className="mt-0.5 text-lead leading-snug font-medium tracking-normal text-ios-pinyin">{answer.pinyin}</p>}
       {answer.translation && (
-        <p className={`text-body leading-snug text-tidy text-ios-label ${brief ? 'line-clamp-3 short:line-clamp-1' : ''}`}>
-          {brief ? <>{curly(brief[0])}{brief[1] && <span className="short:hidden">{curly(brief[1])}</span>}</> : curly(answer.translation)}
+        <p className="text-body leading-snug text-tidy text-ios-label">
+          {lines ? <Gloss text={answer.translation} className={lines} /> : curly(answer.translation)}
         </p>
       )}
     </div>
@@ -40,6 +35,37 @@ const AnswerLine = ({ answer, brief, label, onPlay }: { answer: AnswerText; brie
     </span>
   </div>
 );
+
+/**
+ * 面板高了，上面的选项可能放不下：先收起「一轮末尾还会考」（data-comes-back），几处英文意思再写短一点，
+ * 最后收起选错的那个词（data-option-note），正确答案不收。没有选错的那一行时，末尾还会考的那句不收：面板本来就矮。
+ * 量的是从头看的时候最后一个选项露不露得全。直接改样式：页面紧接着就要把选项滚到看得见的地方，得先定下来
+ */
+const fitSheet = (sheet: HTMLElement) => {
+  const note = sheet.querySelector<HTMLElement>('[data-option-note]');
+  const comesBack = note && sheet.querySelector<HTMLElement>('[data-comes-back]');
+  const glosses = Array.from(sheet.querySelectorAll<HTMLElement>('[data-gloss]'));
+  const hide = (line: HTMLElement | null, hidden: boolean) => {
+    if (line) line.style.display = hidden ? 'none' : '';
+  };
+  hide(note, false);
+  hide(comesBack, false);
+  glosses.forEach(gloss => fitGloss(gloss));
+  const page = sheet.parentElement?.querySelector('[data-screen-scroll]');
+  const options = page?.querySelectorAll('button[aria-pressed]');
+  const body = sheet.firstElementChild;
+  if (!page || !options?.length || !body) return;
+  // 选项下面留 12px：滚到看得见时也留这么多（OptionGrid 的 scroll-my-3），少于它还是会挪
+  const tooTall = () => options[options.length - 1].getBoundingClientRect().bottom - page.getBoundingClientRect().bottom + page.scrollTop > -12
+    || body.scrollHeight > body.clientHeight + 1;
+  const shorter = [
+    () => hide(comesBack, true),
+    () => glosses.forEach(gloss => fitGloss(gloss, 2)),
+    () => glosses.forEach(gloss => fitGloss(gloss, 1)),
+    () => hide(note, true)
+  ];
+  shorter.forEach((step) => { if (tooTall()) step(); });
+};
 
 /**
  * 答完一题的结果面板：对错、正确的词或整条搭配（整句）和发音；填字题是自己写的字和标准笔顺对照。
@@ -58,11 +84,13 @@ const AnswerSheet = React.forwardRef<HTMLDivElement, {
   streak: number;
   /** 这一轮最后还会再考它 */
   comesBack: boolean;
+  /** 选择题里选错的那一项（第二次才选对的，是第一次选的）：说一句它是什么意思 */
+  wrongPick?: string;
   /** 填字题交上去的那份答案：手写的笔迹，或者打的字 */
   fill?: { mode: FillMode; strokes: Stroke[]; text: string; hint: string | null };
   onPlay: (id: string) => void;
   action: React.ReactNode;
-}>(({ question, wordLabel, word, definition, correct, retried, streak, comesBack, fill, onPlay, action }, ref) => {
+}>(({ question, wordLabel, word, definition, correct, retried, streak, comesBack, wrongPick, fill, onPlay, action }, ref) => {
   const meaning = definitionPlain(definition);
   // 顺带提一句这个词的意思时只写第一条：面板每高一行，上面的选项就可能被顶走
   const brief = briefMeaning(definition);
@@ -85,9 +113,21 @@ const AnswerSheet = React.forwardRef<HTMLDivElement, {
       ) : null
   );
 
+  const sense = (phrase || sentence) && (!complete || (phrase && !correct)) && brief && (
+    <Gloss
+      className={complete ? '[--lines:1]' : '[--lines:2]'}
+      before={<><span className="font-zh font-medium text-ios-label" lang="zh-CN">{wordLabel}</span>{!complete && word?.pinyin ? ` ${word.pinyin}` : ''}: </>}
+      text={brief}
+    />
+  );
+  const wrong = wrongOption(question, wrongPick);
+  const sheetRef = useRef<HTMLDivElement>(null);
+  useImperativeHandle(ref, () => sheetRef.current as HTMLDivElement);
+  useGlossFit(sheetRef, fitSheet);
+
   return (
     <ResultSheet
-      ref={ref}
+      ref={sheetRef}
       tabIndex={-1}
       data-feedback={correct ? 'correct' : 'wrong'}
       correct={correct}
@@ -107,17 +147,17 @@ const AnswerSheet = React.forwardRef<HTMLDivElement, {
       {!correct && (
         <p className="sr-only">
           {fill ? 'The answer is ' : `Correct answer: ${String.fromCharCode(65 + question.options.indexOf(question.correctAnswer))}. `}
-          <span lang="zh-CN">{question.correctAnswer}</span>
+          <span lang={isHanzi(question.correctAnswer) ? 'zh-CN' : 'en'}>{question.correctAnswer}</span>
         </p>
       )}
       <div className="flex flex-col gap-2 short:gap-1.5">
-        {/* 搭配的英文题目里就有：矮屏上只写第一条，这个词本身的意思也不写，少把选项顶上去 */}
-        {phrase && <AnswerLine answer={phrase} brief={question.gloss ? splitGloss(phrase.translation) : undefined} label="Play the phrase" onPlay={() => onPlay('answer-phrase')} />}
+        {/* 搭配的英文题目里就有：矮屏上只写一行，这个词本身的意思也不写，少把选项顶上去 */}
+        {phrase && <AnswerLine answer={phrase} lines={question.gloss ? '[--lines:3] short:[--lines:1]' : undefined} label="Play the phrase" onPlay={() => onPlay('answer-phrase')} />}
         {sentence && <AnswerLine answer={sentence} label="Play the sentence" onPlay={() => onPlay('answer-sentence')} />}
         {question.type === 'definition' && (
           <AnswerLine
             answer={{ text: wordLabel, pinyin: word?.pinyin ?? '', translation: meaning, audio: word?.audio || undefined }}
-            brief={[brief, meaning.slice(brief.length)]}
+            lines="[--lines:3] short:[--lines:2] flat:[--lines:1]"
             label="Play the word"
             onPlay={() => onPlay('answer-word')}
           />
@@ -139,17 +179,16 @@ const AnswerSheet = React.forwardRef<HTMLDivElement, {
               <div className="flex-1 basis-[88px] min-w-0 pt-0.5">
                 <p className="text-[24px] leading-tight font-semibold" lang="zh-CN">{wordLabel}</p>
                 {word?.pinyin && <p className="mt-0.5 text-body leading-snug font-medium tracking-normal text-ios-pinyin">{word.pinyin}</p>}
-                <p className="text-note leading-snug text-tidy text-ios-label line-clamp-3 narrow:line-clamp-2 flat:line-clamp-1">{briefMeaning(definition, true)}</p>
+                <p className="text-note leading-snug text-tidy text-ios-label"><Gloss className="[--lines:3] narrow:[--lines:2] flat:[--lines:1]" text={briefMeaning(definition, true)} /></p>
               </div>
             </div>
           </>
         )}
-        {(phrase || sentence) && (!complete || (phrase && !correct)) && brief && (
-          <p className={`text-note leading-snug text-ios-secondary ${complete ? 'line-clamp-1 short:hidden' : 'line-clamp-2'}`}>
-            <span className="font-semibold text-ios-label" lang="zh-CN">{wordLabel}</span>{!complete && word?.pinyin ? ` ${word.pinyin}` : ''}: {brief}
-          </p>
-        )}
-        {comesBack && <p className="text-note text-ios-secondary">You’ll see this one again at the end.</p>}
+        {/* 这个词本身的意思，和选错的那个词上下两行：行首一个勾、一个叉。答对了、没选错过时只有上面这一行，不用标 */}
+        {sense && (correct && !wrong ? <p className="text-note leading-snug text-ios-secondary">{sense}</p>
+          : <MarkedLine correct className={complete ? 'short:hidden' : ''}>{sense}</MarkedLine>)}
+        {wrong && <MarkedLine correct={false} data-option-note=""><OptionNote option={wrong} /></MarkedLine>}
+        {comesBack && <p className="text-note text-ios-secondary" data-comes-back="">You’ll see this one again at the end.</p>}
       </div>
     </ResultSheet>
   );

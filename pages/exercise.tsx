@@ -16,6 +16,7 @@ import { NoticeLine } from '@/components/app/icons';
 import AnswerSheet from '@/components/exercise/AnswerSheet';
 import FillAnswer from '@/components/exercise/FillAnswer';
 import OptionGrid from '@/components/exercise/OptionGrid';
+import { wrongOption } from '@/components/exercise/OptionNote';
 import PracticeNav from '@/components/exercise/PracticeNav';
 import PracticeSummary, { type PracticeResult } from '@/components/exercise/PracticeSummary';
 import QuestionCard from '@/components/exercise/QuestionCard';
@@ -23,28 +24,17 @@ import NoWordNotice from '@/components/learning/NoWordNotice';
 import type { QuestionState } from '@/components/learning/PracticeBar';
 import { useLeaveGuard } from '@/src/hooks/useLeaveGuard';
 import { describeHandwriting, gradeTyped, gradeWritten, needsHanzi, newAttemptId, writtenAnswerText } from '@/src/lib/exercise/answers';
+import { hasMouse, isDesk, preferredFillMode, rememberFillMode } from '@/src/lib/exercise/fillMode';
 import { answerSentence, isHanzi, shuffled, type FillMode, type RoundQuestion } from '@/src/lib/exercise/questions';
 import { loadCharacterData, type HandwritingResult, type Stroke } from '@/src/lib/handwriting';
 import { activeNow } from '@/src/lib/activeClock';
+import { reviewedInRounds, stillToReview, unfinishedRound } from '@/src/lib/reviewRound';
 import type { ExerciseData } from '@/utils/timeTracker';
 import { useAnswerKeys } from '@/src/hooks/useAnswerKeys';
 import { useClickSettle } from '@/src/hooks/useClickSettle';
 
-const isDesk = () => window.matchMedia('(min-width: 768px) and (min-height: 500px)').matches;
-const hasMouse = () => window.matchMedia('(hover: hover) and (pointer: fine)').matches;
 /** 滚的是 Screen 中间那一块，不是整页 */
 const scrollToTop = () => document.querySelector('[data-screen-scroll]')?.scrollTo(0, 0);
-
-/** 填字题用手写还是打字：学习者选过就按选的（记在本机）。没选过时手机、平板默认手写（论文 3.2 节），电脑上用鼠标不好写，默认打字 */
-const preferredFillMode = (): FillMode => {
-  try {
-    const saved = localStorage.getItem('fill-input-mode');
-    if (saved === 'type' || saved === 'write') return saved;
-  } catch {
-    /* 读不了就按设备 */
-  }
-  return isDesk() && hasMouse() ? 'type' : 'write';
-};
 
 const LEAVE_UNSAVED_PROMPT = 'Some of your answers haven’t been saved yet. Leave anyway? They may be lost.';
 // 作答传不上之后多久内的新作答不逐题重试前面没存上的（见 lastRecordFailAtRef，同 App）
@@ -80,11 +70,7 @@ const Exercise = () => {
   const chooseFillMode = (mode: FillMode) => {
     setWriteUnavailable(false);
     setFillMode(mode);
-    try {
-      localStorage.setItem('fill-input-mode', mode);
-    } catch {
-      /* 存不了就只在这一页有效 */
-    }
+    rememberFillMode(mode);
   };
   const [showFeedback, setShowFeedback] = useState(false);
   const [isCorrect, setIsCorrect] = useState(false);
@@ -803,14 +789,16 @@ const Exercise = () => {
     }
   };
 
-  /** 复习时：今天还有几个到期的词没复习（同复习列表：今天复习过的不算）。查不到、等太久为 null */
+  /** 复习时：今天还有几个词没复习（同复习列表：今天复习过的不算，混合复习里没做完的也算）。查不到、等太久为 null */
   const fetchDueLeft = async (owner: { userId: string; wordId: number }, reviewed: number[]): Promise<number | null> => {
     const controller = new AbortController();
     const timer = setTimeout(() => controller.abort(), NEXT_REVIEW_WAIT_MS);
     try {
       const result = await fetchJson<{ success: boolean; data: { word_id: number }[] }>(
         `/api/review/user/${owner.userId}/due?limit=200`, { cache: 'no-store', signal: controller.signal });
-      return result.data.filter(item => !reviewed.includes(item.word_id)).length;
+      return stillToReview(unfinishedRound(owner.userId), result.data.map(item => item.word_id), reviewed)
+        // 刚做完的这个词正好也在没做完的轮里（混合复习中途关掉了）：不算
+        .filter(id => id !== owner.wordId || !reviewed.includes(id)).length;
     } catch {
       return null;
     } finally {
@@ -898,7 +886,7 @@ const Exercise = () => {
     const [nextReviewAt, level, dueLeft] = await Promise.all([
       fetchNextReview(owner),
       learningSession.reviewMode ? null : fetchLevelProgress(owner),
-      learningSession.reviewMode ? fetchDueLeft(owner, reviewed) : null
+      learningSession.reviewMode ? fetchDueLeft(owner, [...reviewed, ...reviewedInRounds(owner.userId)]) : null
     ]);
     if (!alive()) return false;
     setSummary({
@@ -1060,6 +1048,7 @@ const Exercise = () => {
           retried={retried}
           streak={streak}
           comesBack={!isRepeat && firstTryRef.current[currentQuestion.originIndex] === false}
+          wrongPick={isFill ? undefined : isCorrect ? eliminated[0] : selectedOption}
           fill={isFill ? { mode: fillMode, strokes: handStrokes, text: fillInAnswer, hint: handwritingHint } : undefined}
           onPlay={playAudio}
           action={(
@@ -1104,6 +1093,7 @@ const Exercise = () => {
             eliminated={eliminated}
             revealed={showFeedback}
             optionAudio={currentQuestion.optionAudio}
+            wrongOf={option => wrongOption(currentQuestion, option)}
             onChoose={handleOptionChange}
             onPlay={index => playAudio(`option-${index}`)}
             gridRef={optionsRef}

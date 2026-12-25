@@ -5,9 +5,10 @@ import {
 } from '@/src/context/LearningContext';
 import { ensureGuestId } from '@/src/lib/guestIdentity';
 import { canKeepSessionSignIn, getLoginItem, saveLogin } from '@/src/lib/loginStore';
+import { confirmReviewSent, forgetReviewData } from '@/src/lib/reviewRound';
 
-/** left：请求回来时已经离开了这一页，什么也不用做 */
-export type SignInResult = { status: 'signed-in' } | { status: 'failed'; error: string; badPassword?: boolean } | { status: 'left' };
+/** left：请求回来时已经离开了这一页，什么也不用做；cancelled：原来的账号还有作答没交上，他选了先不换 */
+export type SignInResult = { status: 'signed-in' } | { status: 'failed'; error: string; badPassword?: boolean } | { status: 'left' | 'cancelled' };
 
 /** 某一刻的登录状态：登录请求回来时和它比，看中间有没有被别的标签页的登录、退出超过 */
 export interface SignInState {
@@ -95,6 +96,14 @@ export const useSignIn = () => {
     }
     // 原来登着的账号：saveLogin 失败时会连它的凭证一起清掉，之后就读不到是谁了，先记下
     const previousAccount = getLoginItem('user_id');
+    // 换登另一个账号：原账号在这台电脑上等于退出了，没交上的复习作答先交（这时请求还带着它的凭证）
+    if (previousAccount && previousAccount !== String(result.data.user_id)) {
+      const goOn = await confirmReviewSent(previousAccount, 'switch', () => mountedRef.current);
+      if (!goOn || overtaken(since)) {
+        void revokeSignIn(result.data.session_token);
+        return goOn ? failed(OVERTAKEN) : mountedRef.current ? { status: 'cancelled' } : { status: 'left' };
+      }
+    }
     // 保存登录凭证（没勾保持登录的，关浏览器即失效，见 loginStore）
     if (!saveLogin(result.data, remember_me)) {
       // 本地存不进去，服务器却已经下发了登录 cookie：页面按访客显示，请求却按 cookie 认成这个账号。
@@ -103,13 +112,17 @@ export const useSignIn = () => {
       // saveLogin 失败时已清掉本机的登录（原先登着的账号也在内）：页面跟着退回访客，不能还显示原账号
       clearLocalLogin();
       // 原账号也一起退出了：和正常退出一样，不把它的学习位置留在这台电脑上
-      if (previousAccount) forgetAccountLocally(previousAccount);
+      if (previousAccount) {
+        forgetAccountLocally(previousAccount);
+        forgetReviewData(previousAccount);
+      }
       setUserId(ensureGuestId());
       return failed('This browser is blocking site storage, so you can’t stay signed in. Allow site data and try again.');
     }
     // 直接换登了另一个账号：原账号在这台电脑上等于退出了，同样不留它的学习位置和「今天先跳过复习」
     if (previousAccount && previousAccount !== String(result.data.user_id)) {
       forgetAccountLocally(previousAccount);
+      forgetReviewData(previousAccount);
       try {
         localStorage.removeItem('review-first-skipped');
       } catch {

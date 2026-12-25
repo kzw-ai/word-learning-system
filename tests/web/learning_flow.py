@@ -559,7 +559,7 @@ with sync_playwright() as p:
         page.evaluate("() => { const b = document.querySelector('[data-feedback-continue]'); b.click(); b.click(); }")
         page.wait_for_timeout(2500)
         print('T3 base', [(q['type'], q['id']) for q in base], 'text:', page.locator('body').inner_text()[:300].replace('\n', ' | '))
-        repeat = page.get_by_text(re.compile(r'Once more')).count()
+        repeat = page.get_by_text(re.compile(r'Again · ')).count()
         check('T3 double Continue shows the repeat question', '/exercise' in page.url and repeat > 0,
               f'url={page.url} repeat_label={repeat}')
         page.context.close()
@@ -619,7 +619,7 @@ with sync_playwright() as p:
             return n;
         }""")
         page.wait_for_timeout(1500)
-        repeat = page.get_by_text(re.compile(r'Once more')).count() > 0
+        repeat = page.get_by_text(re.compile(r'Again · ')).count() > 0
         shows_answer = page.get_by_text(re.compile(r'(Copy|Type) this character:')).count() > 0
         check('T3c last base question is fill-in with "again" button', has_copy and base[-1]['type'] == 'fill_word',
               base[-1]['type'])
@@ -745,9 +745,8 @@ with sync_playwright() as p:
         page = ctx.new_page()
         page.clock.install()
         questions = capture_questions(page)
-        page.goto(BASE + '/today-review', wait_until='networkidle')
-        page.get_by_role('button', name='Start reviewing').click()
-        page.wait_for_load_state('networkidle')
+        # 逐词复习：混合复习关着、第一次练习没做完的词走这里（「Start reviewing」去的是 /review，见 review_round.py）
+        page.goto(BASE + '/today-review?word=1', wait_until='networkidle')
         page.wait_for_timeout(1500)
         print('T5 after Review:', page.url, [b.strip() for b in page.locator('button').all_inner_texts()][:12])
         go_to_exercise(page)
@@ -793,9 +792,8 @@ with sync_playwright() as p:
         page = ctx.new_page()
         page.clock.install()
         questions = capture_questions(page)
-        page.goto(BASE + '/today-review', wait_until='networkidle')
-        page.get_by_role('button', name='Start reviewing').click()
-        page.wait_for_load_state('networkidle')
+        # 逐词复习：混合复习关着、第一次练习没做完的词走这里（「Start reviewing」去的是 /review，见 review_round.py）
+        page.goto(BASE + '/today-review?word=1', wait_until='networkidle')
         page.wait_for_timeout(1500)
         go_to_exercise(page)
         page.wait_for_timeout(800)
@@ -804,7 +802,7 @@ with sync_playwright() as p:
         for i, q in enumerate(qlist):
             answer(page, q, correct=(i < len(qlist) - 1))
             next_question(page)
-        repeat_shown = page.get_by_text(re.compile(r'Once more')).count() > 0
+        repeat_shown = page.get_by_text(re.compile(r'Again · ')).count() > 0
         # the repeat round is answered after midnight
         tomorrow = datetime.now().astimezone() + timedelta(days=1)
         page.clock.set_system_time(tomorrow)

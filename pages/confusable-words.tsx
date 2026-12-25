@@ -613,6 +613,10 @@ export default function ConfusableWordsPage() {
   const [showAnswer, setShowAnswer] = useState(false);
   // 从练习流程带入时（?pair=<id>&from=exercise）定位到对应组并提供“继续主线”出口
   const fromExercise = router.query.from === 'exercise';
+  // 从混合复习的小结进来（&from=review）：看完回小结
+  const fromReview = router.query.from === 'review';
+  // 两种都只看带来的这一对
+  const single = fromExercise || fromReview;
   // 以前做过这一对的辨析题、没全对才再带出（&revisit=1）：直接展开讲解
   const revisit = router.query.revisit === '1';
 
@@ -680,7 +684,7 @@ export default function ConfusableWordsPage() {
     wordId: currentPair?.word1.id ?? 0,
     sessionKey: currentPair?.id,
     moduleType: 'contrast',
-    sessionType: session.reviewMode ? 'review' : 'learning',
+    sessionType: session.reviewMode || fromReview ? 'review' : 'learning',
     idleCapSeconds: CONTRAST_IDLE_CAP_SECONDS,
     // 加载另一对的过程中、加载出错时，页面上已经不是这一对：结束它的会话
     ready: !!currentPair && !loading && !error,
@@ -820,9 +824,11 @@ export default function ConfusableWordsPage() {
     // 站内后退走 beforePopState，由 useLeaveGuard 问；这里先问，确认过的不再问第二遍
     if (confirmLeave()) (canGoBackInApp() ? router.back() : router.push('/'));
   };
-  // 复习中：直接开始下一个到期的词，都复习完了停在那一页（同小结）
+  // 混合复习回小结：平时退回上一页就是它，直接打开这个网址的去小结的地址。逐词复习中接着复习（同练习页的小结）
   const goOn = () => {
-    if (confirmLeave()) router.push(session.reviewMode ? '/today-review?next=1' : '/learning-dashboard');
+    if (!confirmLeave()) return;
+    if (fromReview) (canGoBackInApp() ? router.back() : router.replace('/review?summary=1'));
+    else router.push(session.reviewMode ? '/today-review?next=1' : '/learning-dashboard');
   };
   const goHome = () => {
     if (!confirmLeave()) return;
@@ -830,8 +836,8 @@ export default function ConfusableWordsPage() {
     if (session.reviewMode) updateSession({ reviewMode: null });
     router.push('/');
   };
-  // 从练习进来只看这一对，不显示上一对、下一对，免得把人带离主线（同 App）
-  const browsing = !fromExercise && pairs.length > 1;
+  // 从练习、复习进来只看这一对，不显示上一对、下一对，免得把人带离主线（同 App）
+  const browsing = !single && pairs.length > 1;
   const isLast = currentIndex === pairs.length - 1;
 
   // 电脑上回车等于点主按钮；一对对看的时候左右键换一对
@@ -863,7 +869,7 @@ export default function ConfusableWordsPage() {
       // 从练习进来的：练习已经做完、交上去了，左上角是离开这一轮（同练习页），不是退回练习页重做
       left={fromExercise
         ? <NavIconButton kind="close" label="Back to home" onClick={goHome} />
-        : <NavIconButton kind="close" label="Back" onClick={goBack} />}
+        : <NavIconButton kind="close" label={fromReview ? 'Back to your results' : 'Back'} onClick={fromReview ? goOn : goBack} />}
       // Skip 放在右上角：放在主按钮下面的话，做完以后它一消失，主按钮就往下跳一截。加载中、没取到时也要能跳过，不然走不下去
       right={fromExercise ? !done && (
         <NavButton onClick={goOn} aria-label={session.reviewMode ? 'Skip and continue reviewing' : 'Skip and see my progress'}>Skip</NavButton>
@@ -924,7 +930,7 @@ export default function ConfusableWordsPage() {
   // 主按钮和各页在同一处。没展开时看两个词的区别；展开后带去小测、一道道往下；做完了接着看下一对，看完最后一对回首页，
   // 从练习进来的接着学。一对对看的时候，两边的圆形箭头换一对；主按钮就是「下一对」时右边的箭头收起来。
   // key 带上词对编号：换了一对就是新按钮，连点「Next pair」的第二下不会落在上面
-  const actions = (!showAnswer || fromExercise || browsing) && (
+  const actions = (!showAnswer || single || browsing) && (
     <>
       <div className="flex items-center gap-3">
         {browsing && currentIndex > 0 && <PageButton direction="back" label="Previous pair" onClick={handlePrevious} disabled={leaving} />}
@@ -932,8 +938,8 @@ export default function ConfusableWordsPage() {
           <PrimaryButton key={`expand-${currentPair.id}`} ref={primaryButton} onClick={showComparison} className={compact}>See the difference</PrimaryButton>
         ) : quizLeft ? (
           <PrimaryButton key={`quiz-${currentPair.id}`} ref={primaryButton} {...settle(goToQuestion)} className={compact}>{answered === 0 ? 'Quick check' : 'Next question'}</PrimaryButton>
-        ) : fromExercise ? (
-          <PrimaryButton key="done" ref={primaryButton} {...finished(goOn)}>{session.reviewMode ? 'Continue reviewing' : 'See my progress'}</PrimaryButton>
+        ) : single ? (
+          <PrimaryButton key="done" ref={primaryButton} {...finished(goOn)}>{fromReview ? 'Back to your results' : session.reviewMode ? 'Continue reviewing' : 'See my progress'}</PrimaryButton>
         ) : isLast ? (
           <PrimaryButton key="home" ref={primaryButton} {...finished(goHome)}>Back to home</PrimaryButton>
         ) : (
@@ -942,7 +948,7 @@ export default function ConfusableWordsPage() {
         {browsing && !done && !isLast && <PageButton direction="forward" label="Next pair" onClick={handleNext} disabled={leaving} />}
       </div>
       <KeyHint>
-        <Key>Enter</Key> {!showAnswer ? 'to compare' : quizLeft ? (answered === 0 ? 'for the quick check' : 'for the next question') : fromExercise ? 'to continue' : isLast ? 'to go home' : 'for the next pair'}
+        <Key>Enter</Key> {!showAnswer ? 'to compare' : quizLeft ? (answered === 0 ? 'for the quick check' : 'for the next question') : single ? 'to continue' : isLast ? 'to go home' : 'for the next pair'}
         {browsing && <>, <Key>←</Key> <Key>→</Key> to change pair</>}
       </KeyHint>
     </>

@@ -1,6 +1,5 @@
 import React, { useEffect, useRef } from 'react';
 import AudioPlayer from '@/components/AudioPlayer';
-import ZhText from '@/components/ZhText';
 import Calendar, { weeksTo } from '@/components/app/Calendar';
 import { Key, KeyHint } from '@/components/app/KeyHint';
 import { Stat } from '@/components/app/Meter';
@@ -9,12 +8,13 @@ import { PageTitle, Zh } from '@/components/app/PageTitle';
 import { PrimaryButton, SecondaryButton } from '@/components/app/PillButton';
 import Screen from '@/components/app/Screen';
 import { Panel, Section } from '@/components/app/Section';
+import MissedRow from '@/components/exercise/MissedRow';
 import PracticeBar from '@/components/learning/PracticeBar';
 import WordTiles from '@/components/learning/WordTiles';
 import type { WordData } from '@/hooks/useWordData';
 import { useClickSettle } from '@/src/hooks/useClickSettle';
-import { curly, definitionPlain } from '@/src/lib/definition';
-import { answerPhrase, answerSentence, briefMeaning } from '@/src/lib/exercise/questions';
+import { definitionPlain } from '@/src/lib/definition';
+import { briefMeaning } from '@/src/lib/exercise/questions';
 import { formatHiddenReviewTime, formatReviewTime, reviewMillis } from '@/src/lib/reviewTime';
 import type { ExerciseQuestionPayload } from '@/src/lib/types';
 
@@ -50,22 +50,6 @@ const nextReview = (at: string | null, hiddenToday: boolean, today: Date) => {
     return { when: formatHiddenReviewTime(at), day };
   }
   return { when: formatReviewTime(at), day: new Date(Math.max(millis, midnight(0).getTime())) };
-};
-
-/** 一道第一次就答错的题：中文，和考的是什么 */
-const MissedRow = ({ question, word, wordLabel, definition }: { question: ExerciseQuestionPayload; word: WordData | null; wordLabel: string; definition: string }) => {
-  const answer = answerPhrase(question, word) ?? answerSentence(question, word) ?? { text: wordLabel, translation: definition };
-  return (
-    <li className="ml-4 pr-4 min-h-[56px] py-2.5 flex items-center gap-3 border-t border-ios-separator first:border-t-0">
-      <div className="flex-1 min-w-0">
-        <p className="text-[18px] leading-snug font-medium text-balance" lang="zh-CN"><ZhText text={answer.text} /></p>
-        {answer.translation && <p className="text-note leading-snug text-ios-secondary line-clamp-2">{curly(answer.translation)}</p>}
-      </div>
-      <span className="shrink-0 text-note text-ios-secondary">
-        {{ definition: 'Meaning', collocation: 'Phrase', choose_word: 'Sentence', fill_word: 'Writing' }[question.type]}
-      </span>
-    </li>
-  );
 };
 
 /**

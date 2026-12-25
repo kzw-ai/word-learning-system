@@ -12,10 +12,11 @@ import { ListRow, Panel, Section } from '@/components/app/Section';
 import { DoneIcon } from '@/components/app/icons';
 import { authenticatedFetch } from '@/src/lib/authClient';
 import { useLearningContext } from '@/src/context/LearningContext';
-import { reviewedToday, todayReviewKey, useLearningSession, useNotStudyingPage } from '@/src/context/LearningSessionContext';
+import { todayReviewKey, useLearningSession, useNotStudyingPage } from '@/src/context/LearningSessionContext';
 import { useAnswerKeys } from '@/src/hooks/useAnswerKeys';
 import { shownDay, useForegroundRefresh, type FetchState } from '@/src/hooks/useForegroundRefresh';
 import { moduleRouteMap } from '@/src/hooks/useLearningNavigation';
+import { questionsLeftText, useRoundProgress } from '@/src/hooks/useRoundProgress';
 import { partwayWord, resumePosition, type UnfinishedWord } from '@/src/lib/resume';
 import { formatReviewTime, laterToday, reviewMillis } from '@/src/lib/reviewTime';
 import { calendarDates, type StudyCalendar } from '@/src/lib/studyCalendar';
@@ -46,9 +47,13 @@ const reviewNote = ({ reviews_remaining: remaining, missed_last_time: missed }: 
 /** 今天学一个词，第几天回来复习：同后端的 LEARNING_PHASE_INTERVALS 和开头说明第 3 页的图。次数按自评和第一次练习定，2 到 6 次 */
 const PLAN_DAYS = [1, 3, 5, 8, 11, 14];
 
-/** 离开这三页就是主动结束这一轮复习（底部标签栏）；去学习页是开始复习，不算 */
+/** 去这三页就是主动结束逐词复习（底部标签栏）；去学习页是开始复习，不算 */
 const OTHER_TABS = ['/', '/learning-dashboard', '/settings'];
 
+/**
+ * 今天要复习的词。复习在 /review 做，几个词一轮（见 pages/review.tsx）；进不了混合轮的词（第一次练习还没做完、混合复习关着）
+ * 由那边带着 ?word=<词号> 送回来，从这里进学习页、练习页逐词做，做完再接着下一个（学习位置里的 reviewMode）
+ */
 const TodayReview = () => {
   const router = useRouter();
   const { userId } = useLearningContext();
@@ -73,9 +78,13 @@ const TodayReview = () => {
   currentUserRef.current = userId;
   // 点了开始复习、正在跳走：不能在跳走前据列表判定「复习做完了」而清掉复习模式
   const leavingRef = useRef(false);
-  // 隐藏今天已经复习完的词（练习页做完时记下，只在当天有效；中途退出的词不隐藏）
-  const reviewed = reviewedToday(session);
-  const reviews = dueReviews.filter((r) => !reviewed.includes(r.word_id));
+  // 今天已经复习完的词不再列出；没做完的那一轮里剩下的排在最前（答过题的已经不在服务器的到期列表上）
+  const { openRound, reviewed, stillDue } = useRoundProgress(userId, session);
+  const reviews = stillDue(dueReviews.map(({ word_id: id }) => id)).map(id => {
+    const started = openRound?.words.find(({ wordId }) => wordId === id);
+    const item = dueReviews.find(({ word_id: wordId }) => wordId === id);
+    return { id, word: started?.word ?? item?.word ?? '', note: started ? 'Started' : item && reviewNote(item) };
+  });
 
   // 列表是哪天（本机日期）发的请求取到的；还没取到、重新加载中是 null
   const loadedDayRef = useRef<string | null>(null);
@@ -195,11 +204,16 @@ const TodayReview = () => {
     // calendar 每次重取列表都是新的：列表重取了，个数也重取
   }, [userId, nothingDue, scheduled, calendar]);
 
-  const startReview = (review: ReviewItem, replace = false) => {
-    if (reloadIfOutdated()) return Promise.resolve(false);
+  /** 去混合复习：不给词就从到期的里挑一轮，有没做完的一轮就接着做；点了单个词只复习它 */
+  const startRound = (wordId?: number) => {
+    if (reloadIfOutdated()) return;
+    void router.push(wordId === undefined ? '/review' : `/review?words=${wordId}`).catch(() => false);
+  };
+
+  /** 逐词复习这一个：从该看的那一步开始 */
+  const startOneByOne = (review: ReviewItem) => {
     leavingRef.current = true;
-    // reviewMode：学完这个词后回到本页，接着复习列表里剩下的词。
-    // 复习过的词 SM-2 会推后下次复习时间，重新拉取时自然不在列表里了。
+    // reviewMode：做完这个词以后接着复习，不去看板
     updateSession({
       wordId: review.word_id,
       word: review.word,
@@ -221,7 +235,7 @@ const TodayReview = () => {
     };
 
     const route = moduleRoutes[review.recommended_module] || moduleRoutes.word;
-    return (replace ? router.replace(route) : router.push(route)).catch(() => false);
+    return router.replace(route).catch(() => false);
   };
 
   const partway = partwayWord(session, currentWord, unfinished);
@@ -240,29 +254,28 @@ const TodayReview = () => {
   // 今天晚些时候还有要复习的：只说现在没有，不说今天的都做完了（首页、看板这时写的是「Next at 8:25 PM」）
   const later = laterToday(nextReviewAt);
 
-  // 首页的「Review 3 words」、小结的「Next word」带着 next=1 过来：取到列表就直接开始第一个，不用每个词都在列表上再点一次。
-  // 只在进来的这一次；用 replace，浏览器后退回到首页，不会回到这里又被带走。跳不成就停在列表上
+  // 从别处直接过来的，都只在进来的这一次，用 replace：浏览器后退不会回到这里又被带走。跳不成、列表上没有这个词就停在列表上。
+  // ?word=12：/review 送回来逐词复习的词，取到列表就开始；?next=1：逐词做完一个词，接着复习（下一个能不能进混合轮由 /review 看）
+  const wantedWord = router.isReady ? Number(router.query.word) || null : null;
   const wantsNext = router.isReady && router.query.next === '1';
   const autoStartRef = useRef(false);
   // 转圈时点了左上角的退出：列表这时才到也不开始复习
   const quitRef = useRef(false);
   const [autoStartOver, setAutoStartOver] = useState(false);
   const listReady = !loading && loadedFor === userId && !error;
-  const starting = wantsNext && !autoStartOver && (!listReady || reviews.length > 0) && !error;
+  const starting = (wantsNext || wantedWord !== null) && !autoStartOver && !error;
   useEffect(() => {
-    if (!wantsNext || !listReady || !hydrated || autoStartRef.current) return;
+    if (!starting || !hydrated || autoStartRef.current || (wantedWord !== null && !listReady)) return;
     autoStartRef.current = true;
-    if (reviews.length === 0) {
-      setAutoStartOver(true);
-      return;
-    }
-    void startReview(reviews[0], true).then(moved => {
+    const review = dueReviews.find(item => item.word_id === wantedWord);
+    const moving = wantedWord === null ? router.replace('/review').catch(() => false) : review ? startOneByOne(review) : Promise.resolve(false);
+    void moving.then(moved => {
       if (moved || quitRef.current) return;
       leavingRef.current = false;
       setAutoStartOver(true);
     });
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [wantsNext, listReady, hydrated, reviews.length]);
+  }, [starting, wantedWord, listReady, hydrated]);
 
   const quitStarting = () => {
     quitRef.current = true;
@@ -308,7 +321,7 @@ const TodayReview = () => {
   const today = new Date();
   const tomorrow = new Date(today.getFullYear(), today.getMonth(), today.getDate() + 1);
   // 今天复习过、答错了的词服务器排在现在，今天不再出现：下一次见到它是明天（同看板）
-  const backTomorrow = dueReviews.length > reviews.length;
+  const backTomorrow = dueReviews.some(item => reviewed.includes(item.word_id));
   const comingUp = [...(backTomorrow ? [tomorrow] : []), ...calendarDates(calendar).next.filter(day => day >= tomorrow)];
   const comingUpNames = Array.from(new Set(comingUp.map(day => day.toLocaleDateString('en-US', { month: 'short', day: 'numeric' }))));
   // 有到期的词时画两周，要不要第三周看最晚的在哪；没有时画三周。最早的在三周以后，就画到看得见它为止
@@ -356,11 +369,8 @@ const TodayReview = () => {
       nav={<div className="flat:hidden"><NavBar /></div>}
       footer={reviews.length > 0 ? (
         <>
-          {/* 底部只留一个主按钮：从第一个到期词开始 */}
-          <PrimaryButton ref={primaryButton} onClick={() => void startReview(reviews[0])}>
-            {session.reviewMode ? 'Continue reviewing' : 'Start reviewing'}
-          </PrimaryButton>
-          <KeyHint><Key>Enter</Key> to {session.reviewMode ? 'continue' : 'start'}</KeyHint>
+          <PrimaryButton ref={primaryButton} onClick={() => startRound()}>{openRound ? 'Continue your review' : 'Start reviewing'}</PrimaryButton>
+          <KeyHint><Key>Enter</Key> to {openRound ? 'continue' : 'start'}</KeyHint>
         </>
       ) : !error ? (
         <>
@@ -390,17 +400,18 @@ const TodayReview = () => {
               <span className={`shrink-0 leading-[0.8] font-bold tabular-nums tracking-[-0.03em] ${reviews.length > 99 ? 'text-[52px]' : 'text-[84px] short:text-[68px] narrow:text-[60px]'}`}>{reviews.length}</span>
               <p className="min-w-0">
                 <span className="block text-headline narrow:text-lead">{reviews.length === 1 ? 'word is due' : 'words are due'}</span>
-                {reviews.length > 1 && <span className="mt-0.5 block text-note text-balance">{reviews.length === 2 ? 'Hardest one first.' : 'Hardest ones first.'}</span>}
+                {openRound ? <span className="mt-0.5 block text-note text-balance">{questionsLeftText(openRound)}</span>
+                  : reviews.length > 1 && <span className="mt-0.5 block text-note text-balance">{reviews.length === 2 ? 'Hardest one first.' : 'Hardest ones first.'}</span>}
               </p>
             </Panel>
             {/* 每个到期的词一行，整行可点。不写掌握度和逾期几天：看着泄气，也不影响要做什么 */}
             <Panel className="mt-3">
-              {reviews.map((review, index) => (
+              {reviews.map(review => (
                 <ListRow
-                  key={`${review.word_id}-${index}`}
+                  key={review.id}
                   label={<span lang="zh-CN" className="block py-1 font-zh font-medium text-[28px] narrow:text-[24px] leading-tight whitespace-nowrap">{review.word}</span>}
-                  detail={reviewNote(review) && <span className="text-note">{reviewNote(review)}</span>}
-                  onClick={() => void startReview(review)}
+                  detail={review.note && <span className="text-note">{review.note}</span>}
+                  onClick={() => startRound(review.id)}
                   data-review-word={review.word}
                 />
               ))}

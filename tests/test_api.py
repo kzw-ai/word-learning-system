@@ -5932,6 +5932,30 @@ class TestAudio:
         assert mod.shown_options(['过（助词）', '过（动词）', '家'], '家', {})[0] == ['家', '过（动词）', '过（助词）']
         assert mod.shown_options(['等（动词）', '家'], '等（动词）', {})[0] == ['家', '等（动词）']
 
+    def test_wrong_options_carry_their_meaning(self, client, tmp_path, monkeypatch):
+        """别的选项带上自己的意思（选错时告诉学习者）：答案自己、多音字、虚词、素材里没有的不带；填词题没有选项；素材不在也能出题"""
+        import json
+        import app_phase as mod
+        path = tmp_path / 'review_questions.json'
+        path.write_text(json.dumps({'version': 'v1', 'gloss': {'顺利': 'smooth', '难': 'difficult', '得': 'must', '把': 'x'},
+                                    'fillerGloss': {'书': 'book'}, 'noMeaning': ['把'], 'pinyinHint': {'得': 'děi'}},
+                                   ensure_ascii=False), encoding='utf-8')
+        monkeypatch.setattr(mod, 'REVIEW_QUESTIONS_PATH', str(path))
+        options = ['顺利', '难', '书（名词）', '得', '把', '没有的词']
+        assert mod.option_meanings(options, '顺利') == {'难': 'difficult', '书（名词）': 'book'}
+        url = '/api/learning/word/1/exercises?limit=10'
+        questions = client.get(url).get_json()['data']['questions']
+        assert all(isinstance(q['optionMeaning'], dict) and q['correctAnswer'] not in q['optionMeaning'] for q in questions)
+        other = next(o for q in questions if q['type'] == 'definition' for o in q['options'] if o != q['correctAnswer'])
+        path.write_text(json.dumps({'version': 'v2', 'gloss': {other: 'another word'}}, ensure_ascii=False), encoding='utf-8')
+        questions = client.get(url).get_json()['data']['questions']
+        for q in questions:
+            has = q['type'] != 'fill_word' and other in q['options']
+            assert q['optionMeaning'] == ({other: 'another word'} if has else {})
+        path.unlink()
+        questions = client.get(url).get_json()['data']['questions']
+        assert questions and all(q['optionMeaning'] == {} for q in questions)
+
     def test_answer_option_uses_the_words_own_audio(self, app, client, tmp_path, monkeypatch):
         """选项就是这个词本身时用词自己的发音：清单按选项原文配音，单个多音字只能按最常用的读音
         （三级的「还」学的是 huán，清单里的「还」读 hái）"""
@@ -7076,3 +7100,673 @@ class TestServerGradesExercises:
             resp = self._post(anon_client, learner, body)
             assert resp.status_code == 400 and resp.get_json()['success'] is False, body
         assert self._rows(sid) == []
+
+
+# ================================================
+# 混合复习
+# ================================================
+
+# 词、拼音、释义、等级；每个词都有录音。只有「顺利」有搭配和例句（学习期要复习搭配、填词），
+# 别的词只出释义题：第一次练习答对就达标，进巩固期
+ROUND_WORDS = (
+    ('顺利', 'shùnlì', 'adj. smooth; going well', 4), ('顺便', 'shùnbiàn', 'adv. on the way', 4),
+    ('水平', 'shuǐpíng', 'n. level', 4), ('睡觉', 'shuìjiào', 'v. to sleep', None),
+    ('生活', 'shēnghuó', 'n. life', 4), ('意思', 'yìsi', 'n. meaning', 4),
+    ('得', 'děi / dé', 'aux. must', 4), ('买', 'mǎi', 'v. to buy', 3), ('写', 'xiě', 'v. to write', 3),
+    ('把', 'bǎ', 'prep. (disposal)', 3), ('喝', 'hē', 'v. to drink', 3), ('的', 'de', 'part. of', 3),
+)
+ROUND_MATERIALS = {
+    'version': 'pytest-1',
+    'gloss': {'顺利': 'smooth; going well', '顺便': 'on the way', '水平': 'level', '睡觉': 'to sleep', '生活': 'life',
+              '意思': 'meaning', '得': 'must', '买': 'to buy', '写': 'to write', '喝': 'to drink'},
+    'fillerGloss': {}, 'noMeaning': ['把'], 'noExtra': ['的'], 'pinyinHint': {'得': 'děi'},
+    'meaningConflicts': [], 'listenConflicts': [],
+}
+
+
+class _RoundCase:
+    """混合复习测试共用的词和素材"""
+
+    @pytest.fixture(autouse=True, scope='class')
+    def _words(self, request, app):
+        import json
+        import app_phase as mod
+        with app.app_context():
+            ids = {}
+            for index, (hanzi, pinyin, definition, level) in enumerate(ROUND_WORDS):
+                word = mod.Word(pinyin=pinyin, definition=definition, hsk_level=level, audio=f'/api/audio/{index:016x}.mp3')
+                mod.db.session.add(word)
+                mod.db.session.flush()
+                ids[hanzi] = word.id
+                for char in hanzi:
+                    mod.db.session.add(mod.Character(character=char, pinyin='', definition='', audio='', word_id=word.id))
+                items = [('definition', definition, [hanzi, '甲', '乙', '丙'])]
+                if hanzi == '顺利':
+                    items += [('collocation', '工作 ( )', ['顺利', '甲', '乙', '丙']),
+                              ('collocation', '( ) 完成', ['顺利', '甲', '乙', '丙']), ('fill_word', '一切都很顺 ( ) 。', None)]
+                for slide, (kind, stem, options) in enumerate(items):
+                    mod.db.session.add(mod.ExerciseItem(
+                        word_id=word.id, question_type=kind, stem=stem, source_deck='pytest-round', source_slide=slide,
+                        options_json=json.dumps(options, ensure_ascii=False) if options else None,
+                        correct_answer='利' if kind == 'fill_word' else hanzi))
+            mod.db.session.commit()
+        request.cls.IDS = ids
+        yield
+        from sqlalchemy import text
+        with app.app_context():
+            for word_id in ids.values():
+                for sql in ("DELETE FROM extra_exercise_record WHERE word_id = :w",
+                            "DELETE FROM exercise_record WHERE session_id IN "
+                            "(SELECT session_id FROM learning_session WHERE word_id = :w)",
+                            "DELETE FROM learning_session WHERE word_id = :w", "DELETE FROM user_progress WHERE word_id = :w",
+                            "DELETE FROM exercise_item WHERE word_id = :w", "DELETE FROM character WHERE word_id = :w",
+                            "DELETE FROM word WHERE id = :w"):
+                    mod.db.session.execute(text(sql), {'w': word_id})
+            mod.db.session.commit()
+
+    @pytest.fixture(autouse=True)
+    def _materials(self, tmp_path, monkeypatch):
+        import app_phase as mod
+        self.materials_path = tmp_path / 'review_questions.json'
+        self._write_materials()
+        monkeypatch.setattr(mod, 'REVIEW_QUESTIONS_PATH', str(self.materials_path))
+        monkeypatch.setattr(mod, 'REVIEW_ROUNDS_OFF_FILE', str(tmp_path / 'review_rounds_off'))
+        # 删掉的测试词，词号会被别的测试的新词再用：词库索引不能带过去
+        monkeypatch.setitem(mod._review_lexicon_cache, 'key', None)
+
+    def _write_materials(self, **changes):
+        import json
+        self.materials_path.write_text(json.dumps({**ROUND_MATERIALS, **changes}, ensure_ascii=False), encoding='utf-8')
+
+    def _start(self, client, learner, session_id, word, **body):
+        resp = client.post('/api/learning/session/start', json={
+            'sessionId': session_id, 'wordId': self.IDS[word], 'sessionType': 'exercise', 'moduleType': 'exercise',
+            'startTime': '2026-01-01T10:00:00', **body}, headers=guest_headers(learner))
+        assert resp.status_code == 200, resp.get_json()
+
+    def _practise(self, client, learner, session_id, word, wrong=(), only=None, **body):
+        """做一节单词练习：wrong 里的题型答错，only 是只答这些题型"""
+        self._start(client, learner, session_id, word, **body)
+        questions = client.get(f'/api/learning/word/{self.IDS[word]}/exercises', headers=guest_headers(learner)
+                               ).get_json()['data']['questions']
+        for q in questions:
+            if only is None or q['type'] in only:
+                resp = client.post('/api/learning/exercise/record',
+                                   json=_answer_body(session_id, q, q['type'] not in wrong, **_sent()),
+                                   headers=guest_headers(learner)).get_json()
+                assert resp['isCorrect'] is (q['type'] not in wrong), resp
+
+    def _round(self, client, learner, *words, **params):
+        ids = ','.join(str(self.IDS.get(w, w)) for w in words)
+        resp = client.get(f'/api/review/user/{learner}/round', query_string={'words': ids, **params},
+                          headers=guest_headers(learner))
+        assert resp.status_code == 200, resp.get_json()
+        return resp.get_json()
+
+    def _extra_body(self, session_id, word, kind='listen', correct=True, **changes):
+        answer = word if kind == 'listen' else ROUND_MATERIALS['gloss'][word]
+        others = ['甲乙', '丙丁', '戊己']
+        return {'sessionId': session_id, 'questionId': f'{kind}-{self.IDS[word]}', 'questionType': kind,
+                'options': [others[0], answer, *others[1:]], 'selectedAnswer': answer if correct else others[0],
+                'startTime': '2026-01-01T10:00:00', **_sent(), **changes}
+
+    def _record(self, client, learner, body):
+        return client.post('/api/learning/exercise/record', json=body, headers=guest_headers(learner))
+
+    def _extra_rows(self, app, session_id):
+        import app_phase as mod
+        with app.app_context():
+            rows = mod.ExtraExerciseRecord.query.filter_by(session_id=session_id).order_by(mod.ExtraExerciseRecord.id).all()
+            return [{c.name: getattr(r, c.name) for c in r.__table__.columns} for r in rows]
+
+
+class TestReviewRound(_RoundCase):
+    """取一轮的题（/round）、续做前的核对（/round/status）"""
+
+    def test_same_questions_as_single_word_practice(self, app, anon_client):
+        """一轮里每个词考哪些题，和现在单词复习时一道不多一道不少"""
+        learner = _learner('roundsame')
+        # 顺利：E 档，搭配、填词各复习 2 次，释义答对不复习；填词先复习完一次，再看剩下的
+        self._practise(anon_client, learner, 's-rsame-1', '顺利', initialLevel='E')
+        self._practise(anon_client, learner, 's-rsame-2', '水平')
+        for days, only in ((0, None), (30, {'fill_word'}), (30, {'fill_word'}), (30, {'collocation'}), (30, {'collocation'})):
+            if days:
+                _wait_until_due(learner, days)
+                self._practise(anon_client, learner, f's-rsame-3-{len(only)}-{time.monotonic_ns()}', '顺利', only=only)
+            items = self._round(anon_client, learner, '顺利', '水平')['data']
+            assert [item['word'] for item in items] == ['顺利', '水平']
+            for item in items:
+                single = anon_client.get(f"/api/learning/word/{item['wordId']}/exercises?limit=5&options=4",
+                                         headers=guest_headers(learner)).get_json()['data']['questions']
+                assert [q['id'] for q in item['questions']] == [q['id'] for q in single]
+                for q, s in zip(item['questions'], single):
+                    assert q.keys() == s.keys() and sorted(q['options']) == sorted(s['options'])
+        types = [q['type'] for q in items[0]['questions']]
+        assert types == ['definition', 'collocation', 'collocation', 'fill_word'], '(前提) 最后已达标，巩固期出全部题型'
+
+    def test_word_fields_match_the_due_list(self, app, anon_client):
+        learner = _learner('roundfields')
+        self._practise(anon_client, learner, 's-rf-1', '顺利', wrong={'collocation'}, initialLevel='E')
+        self._practise(anon_client, learner, 's-rf-2', '水平')
+        for number, wrong in enumerate((set(), {'definition'}, set())):
+            self._practise(anon_client, learner, f's-rf-3-{number}', '意思', wrong=wrong)
+            _wait_until_due(learner)
+        due = {r['word_id']: r for r in anon_client.get(f'/api/review/user/{learner}/due?limit=50',
+                                                        headers=guest_headers(learner)).get_json()['data']}
+        reply = self._round(anon_client, learner, '顺利', '水平', '意思')
+        assert reply['success'] is True and reply['enabled'] is True and reply['version'] == 'pytest-1'
+        shunli, shuiping, yisi = reply['data']
+        assert (shunli['wordId'], shunli['pinyin'], shunli['definition'], shunli['audio']) == \
+            (self.IDS['顺利'], 'shùnlì', 'adj. smooth; going well', '/api/audio/0000000000000000.mp3')
+        assert (shunli['phase'], shunli['missedTypes'], shunli['reviewsRemaining']) == ('learning', ['collocation'], 6)
+        assert {q['type'] for q in shunli['questions']} == {'collocation', 'fill_word'}
+        assert (shuiping['phase'], shuiping['missedTypes'], shuiping['reviewsRemaining']) == ('consolidation', [], 0)
+        assert (yisi['phase'], yisi['missedTypes']) == ('relearning', []), '没通过之后又通过了一次'
+        for item in reply['data']:
+            assert item['recommendedModule'] == due[item['wordId']]['recommended_module']
+            assert item['reviewsRemaining'] == due[item['wordId']]['reviews_remaining']
+
+    def test_words_not_ready_for_a_round_are_left_out(self, app, anon_client):
+        learner, other = _learner('roundskip'), _learner('roundskipother')
+        self._practise(anon_client, learner, 's-rk-1', '水平')
+        self._practise(anon_client, learner, 's-rk-2', '顺利', only={'definition'})  # 搭配、填词的第一次练习还没做
+        self._practise(anon_client, other, 's-rk-3', '意思')
+        words = lambda *asked: [item['word'] for item in self._round(anon_client, learner, *asked)['data']]
+        assert words('顺利', '意思', '生活', 999999, '水平') == [], '最多看前 4 个'
+        assert words('顺利', '意思', 999999, '水平') == ['水平'], '没练完第一次的、别人的、不存在的都略过'
+        assert words('水平', '水平') == ['水平']
+        assert words('abc', '', '-1', '水平') == ['水平'] and words('0', '9' * 30, '１') == [] and words() == []
+        # 按给的先后
+        self._practise(anon_client, learner, 's-rk-4', '生活')
+        assert words('生活', '水平') == ['生活', '水平'] and words('水平', '生活') == ['水平', '生活']
+
+    def test_only_your_own_round(self, app, anon_client):
+        learner = _learner('roundowner')
+        for path in ('round?words=1', 'round/status?sessions=1:&since=2026-01-01T00:00:00Z'):
+            resp = anon_client.get(f'/api/review/user/{learner}/{path}', headers=guest_headers(OTHER_GUEST))
+            assert resp.status_code == 403 and resp.get_json()['code'] == 'PERMISSION_DENIED'
+            assert app.test_client().get(f'/api/review/user/{learner}/{path}').status_code == 401
+
+    def test_taking_a_round_writes_nothing(self, app, anon_client):
+        import sqlite3
+        learner = _learner('roundreadonly')
+        self._practise(anon_client, learner, 's-ro-1', '水平')
+        def dump():
+            conn = sqlite3.connect(app.config['SQLALCHEMY_DATABASE_URI'].replace('sqlite:///', ''))
+            try:
+                return list(conn.iterdump())
+            finally:
+                conn.close()
+        before = dump()
+        assert self._round(anon_client, learner, '水平')['data'][0]['extra']
+        assert dump() == before
+
+    def test_extra_questions(self, app, anon_client):
+        learner = _learner('roundextra')
+        for number, word in enumerate(('水平', '得', '把', '的')):
+            self._practise(anon_client, learner, f's-rx-{number}', word)
+        reply = self._round(anon_client, learner, '水平', '得', '把', '的')
+        shuiping, dei, ba, de = (item['extra'] for item in reply['data'])
+        listen, meaning = shuiping['listen'], shuiping['meaning']
+        number = self.IDS['水平']
+        assert shuiping['preferred'] == ('listen', 'meaning')[number % 2], '没考过的按词号奇偶'
+        assert (listen['id'], listen['type'], listen['answer']) == (f'listen-{number}', 'listen', '水平')
+        assert listen['audio'] == f"/api/audio/{2:016x}.mp3"
+        index = {hanzi: i for i, (hanzi, *_) in enumerate(ROUND_WORDS)}
+        for option in listen['options']:
+            assert option['audio'] == f"/api/audio/{index[option['text']]:016x}.mp3", '用词库里这个词自己的录音'
+            assert option['meaning'] == ROUND_MATERIALS['gloss'].get(option['text']), '选错了要告诉学习者选的是什么意思'
+        assert all(ROUND_MATERIALS['gloss'][o['word']] == o['text'] for o in meaning['options']), '每个意思是哪个词的'
+        assert (meaning['id'], meaning['type'], meaning['stem'], meaning['pinyin'], meaning['answer']) == \
+            (f'meaning-{number}', 'meaning', '水平', None, 'level')
+        for question in (listen, meaning):
+            texts = [o['text'] for o in question['options']]
+            assert len(set(texts)) == 4 and question['answer'] in texts
+        assert dei['meaning']['pinyin'] == 'děi', '多音字题目带拼音，写短释义对应的那个读音'
+        assert ba['meaning'] is None and ba['listen'] and ba['preferred'] == 'listen', '虚词只考听音'
+        assert de is None
+        # 当天到期的词太多时前端带 extras=0：只有论文三种题
+        plain = self._round(anon_client, learner, '水平', '得', extras=0)['data']
+        assert [item['extra'] for item in plain] == [None, None]
+        assert [[q['id'] for q in item['questions']] for item in plain] == \
+            [[q['id'] for q in item['questions']] for item in reply['data'][:2]]
+
+    def test_which_extra_question_comes_next(self, app, anon_client):
+        """上次答错的那种再考一次，答对了换另一种；这一轮末尾的重考不算"""
+        learner = _learner('roundprefer')
+        self._practise(anon_client, learner, 's-rp-0', '水平')
+        preferred = lambda: self._round(anon_client, learner, '水平')['data'][0]['extra']['preferred']
+        for number, (kind, correct, expected) in enumerate((
+                ('listen', True, 'meaning'), ('meaning', False, 'meaning'), ('meaning', True, 'listen'),
+                ('listen', False, 'listen'))):
+            sid = f's-rp-{number + 1}'
+            self._start(anon_client, learner, sid, '水平')
+            assert self._record(anon_client, learner, self._extra_body(sid, '水平', kind, correct)).get_json()['recorded'] is True
+            if not correct:
+                retry = self._extra_body(sid, '水平', kind, True, isRetry=True)
+                assert self._record(anon_client, learner, retry).get_json()['recorded'] is True
+            assert preferred() == expected, (kind, correct)
+        # 别人考过的不影响；补传到的旧作答按真正答的时间排，不盖掉最近一次
+        self._start(anon_client, learner, 's-rp-late', '水平')
+        late = self._extra_body('s-rp-late', '水平', 'meaning', False, **_sent(hours_ago=5))
+        assert self._record(anon_client, learner, late).get_json()['recorded'] is True
+        assert preferred() == 'listen'
+
+    @pytest.mark.parametrize('broken', [None, '{"version": "x"', '{"version": "x", "gloss": []}'])
+    def test_no_extra_questions_without_materials(self, app, anon_client, broken):
+        learner = _learner('roundnomaterial')
+        self._practise(anon_client, learner, f's-rn-{time.monotonic_ns()}', '水平')
+        if broken is None:
+            self.materials_path.unlink()
+        else:
+            self.materials_path.write_text(broken, encoding='utf-8')
+        reply = self._round(anon_client, learner, '水平')
+        assert reply['enabled'] is True and reply['version'] is None
+        assert reply['data'][0]['extra'] is None and reply['data'][0]['questions'], '论文的题照常出'
+
+    def test_trouble_with_extra_questions_does_not_stop_the_round(self, app, anon_client, monkeypatch, capsys):
+        import app_phase as mod
+        learner = _learner('roundtrouble')
+        self._practise(anon_client, learner, 's-rt-1', '水平')
+        def boom(*args):
+            raise RuntimeError('no such thing')
+        with monkeypatch.context() as patched:
+            patched.setattr(mod, 'last_extra_answers', boom)
+            item = self._round(anon_client, learner, '水平')['data'][0]
+        assert item['extra'] is None and item['questions']
+        assert '新题没配出来' in capsys.readouterr().err
+        monkeypatch.setattr(mod, 'EXTRA_EXERCISE_SCHEMA_READY', False)
+        assert self._round(anon_client, learner, '水平')['data'][0]['extra'] is None, '作答存不了就不出'
+
+    def test_one_broken_word_does_not_take_the_others_down(self, app, anon_client, monkeypatch, capsys):
+        import app_phase as mod
+        learner = _learner('roundbroken')
+        for i, word in enumerate(('水平', '顺利')):
+            self._practise(anon_client, learner, f's-rb-{i}', word)
+        real = mod.word_exercise_set
+        def broken(word, *args):
+            if word.id == self.IDS['水平']:
+                raise ValueError('bad options')
+            return real(word, *args)
+        monkeypatch.setattr(mod, 'word_exercise_set', broken)
+        reply = self._round(anon_client, learner, '水平', '顺利')
+        assert [item['wordId'] for item in reply['data']] == [self.IDS['顺利']]
+        assert '取不到这个词的题' in capsys.readouterr().err
+
+    def test_switched_off(self, app, anon_client, tmp_path):
+        """data/review_rounds_off：放上这个文件马上退回逐词复习，不用重启；已经开始的一轮照样能交作答"""
+        learner = _learner('roundoff')
+        self._practise(anon_client, learner, 's-roff-1', '水平')
+        status = {'query_string': {'sessions': f"{self.IDS['水平']}:", 'since': '2026-01-01T00:00:00Z'},
+                  'headers': guest_headers(learner)}
+        switch = tmp_path / 'review_rounds_off'
+        for enabled in (True, False, True):
+            switch.unlink(missing_ok=True) if enabled else switch.touch()
+            reply = self._round(anon_client, learner, '水平')
+            assert reply['success'] is True and reply['enabled'] is enabled and bool(reply['data']) is enabled
+            assert anon_client.get(f'/api/review/user/{learner}/round/status', **status).get_json()['enabled'] is enabled
+            self._start(anon_client, learner, f's-roff-x{enabled}', '水平')
+            assert self._record(anon_client, learner, self._extra_body(f's-roff-x{enabled}', '水平')).get_json()['recorded'] is True
+
+    def test_word_list_is_not_reread_every_time(self, app, anon_client, monkeypatch):
+        import app_phase as mod
+        learner = _learner('roundcache')
+        self._practise(anon_client, learner, 's-rc-1', '水平')
+        built, real = [], mod.review_round.Lexicon
+        monkeypatch.setattr(mod.review_round, 'Lexicon', lambda *args: built.append(1) or real(*args))
+        for _ in range(3):
+            self._round(anon_client, learner, '水平')
+        assert len(built) == 1
+        monkeypatch.setattr(mod, 'REVIEW_LEXICON_SECONDS', 0)
+        self._round(anon_client, learner, '水平')
+        assert len(built) == 2, '隔一阵重读'
+
+    # ---- 续做前的核对 ----
+
+    def _status(self, client, learner, since, **sessions):
+        reply = client.get(f'/api/review/user/{learner}/round/status', query_string={
+            'sessions': ','.join(f'{self.IDS[w]}:{sid}' for w, sid in sessions.items()), 'since': since,
+        }, headers=guest_headers(learner))
+        assert reply.status_code == 200, reply.get_json()
+        names = {str(self.IDS[w]): w for w in sessions}
+        return {names[k]: v['superseded'] for k, v in reply.get_json()['data'].items()}
+
+    def test_superseded(self, app, anon_client):
+        learner, other = _learner('roundstatus'), _learner('roundstatusother')
+        for number, word in enumerate(('水平', '生活', '意思')):
+            self._practise(anon_client, learner, f's-rs-old-{number}', word)
+        time.sleep(0.01)
+        since = self._round(anon_client, learner, '水平', '生活', '意思')['startedAt']
+        assert since.endswith('Z')
+        asked = {'水平': 's-rs-new', '生活': '', '意思': ''}
+        everyone = lambda: self._status(anon_client, learner, since, **asked)
+        assert everyone() == {'水平': False, '生活': False, '意思': False}, '这一轮开始之前做的不算'
+        # 这一轮自己的会话里答的不算
+        self._practise(anon_client, learner, 's-rs-new', '水平')
+        assert everyone() == {'水平': False, '生活': False, '意思': False}
+        # 建了会话、没答题不算；别人答的不算
+        self._start(anon_client, learner, 's-rs-opened', '生活')
+        self._practise(anon_client, other, 's-rs-other', '生活')
+        assert everyone()['生活'] is False
+        # 断网时在这一轮开始之前答的、现在才传上来：按真正答的时间，不算
+        self._start(anon_client, learner, 's-rs-late', '意思')
+        question = _word_questions(self.IDS['意思'])[0]
+        self._record(anon_client, learner, _answer_body('s-rs-late', question, True, **_sent(hours_ago=3)))
+        assert everyone()['意思'] is False
+        # 在旧会话里接着答、换了设备新开一节，都算；没建过会话的词也认得出
+        self._record(anon_client, learner, _answer_body('s-rs-late', question, True, **_sent()))
+        self._practise(anon_client, learner, 's-rs-phone', '水平')
+        assert everyone() == {'水平': True, '生活': False, '意思': True}
+
+    def test_answers_from_old_clients_also_supersede(self, app, anon_client):
+        """旧 App 不报发送时间（answered_at 为空）：按服务器收到的时间"""
+        learner = _learner('roundstatusold')
+        self._practise(anon_client, learner, 's-ros-1', '水平')
+        time.sleep(0.01)
+        since = self._round(anon_client, learner, '水平')['startedAt']
+        self._start(anon_client, learner, 's-ros-2', '水平')
+        self._record(anon_client, learner, _answer_body('s-ros-2', _word_questions(self.IDS['水平'])[0], True))
+        assert self._status(anon_client, learner, since, 水平='s-ros-round') == {'水平': True}
+
+    def test_status_needs_a_time(self, anon_client):
+        learner = _learner('roundstatusbad')
+        for since in ('', 'yesterday', '2026-01-01'):
+            resp = anon_client.get(f'/api/review/user/{learner}/round/status', query_string={'sessions': '1:', 'since': since},
+                                   headers=guest_headers(learner))
+            assert resp.status_code == 400 and resp.get_json()['success'] is False
+        ok = anon_client.get(f'/api/review/user/{learner}/round/status',
+                             query_string={'sessions': 'x:1,,3', 'since': '2026-01-01T00:00:00Z'},
+                             headers=guest_headers(learner)).get_json()
+        assert ok['success'] is True and ok['data'] == {'3': {'superseded': False}}, '不是词号的略过'
+
+
+class TestExtraExerciseRecord(_RoundCase):
+    """两种新题的作答：后端判分、单独存、不影响排期，存不了时也不回错误码"""
+
+    def test_server_grades_and_stores(self, app, anon_client):
+        import json
+        learner, sid = _learner('extrastore'), 's-ex-1'
+        self._start(anon_client, learner, sid, '水平')
+        body = self._extra_body(sid, '水平', 'listen', True, attemptId='ex-1', isCorrect=False, tzOffset=-480,
+                                responseTimeSeconds=3.5, materialVersion='older')
+        reply = self._record(anon_client, learner, body)
+        assert reply.status_code == 200
+        assert reply.get_json() == {'success': True, 'recorded': True, 'isCorrect': True}, '不信客户端报的对错'
+        body = self._extra_body(sid, '水平', 'meaning', False, attemptId='ex-2', isCorrect=True, isRetry=True,
+                                correctAnswer='level')
+        assert self._record(anon_client, learner, body).get_json()['isCorrect'] is False
+        first, second = self._extra_rows(app, sid)
+        assert (first['word_id'], first['question_type'], first['selected'], first['is_correct'], first['is_retry']) == \
+            (self.IDS['水平'], 'listen', '水平', True, False)
+        assert json.loads(first['options']) == ['甲乙', '水平', '丙丁', '戊己'], '按显示的顺序'
+        assert (first['time_spent_seconds'], first['tz_offset'], first['attempt_id'], first['material_version']) == \
+            (3.5, -480, 'ex-1', 'older')
+        assert abs((first['created_at'] - first['answered_at']).total_seconds()) < 1
+        assert (second['question_type'], second['is_correct'], second['is_retry']) == ('meaning', False, True)
+        assert second['material_version'] == 'pytest-1', '没报出题时的版本就记现在的'
+
+    def test_answers_sent_the_way_the_practice_page_does(self, app, anon_client):
+        """练习页的字段名：userAnswer、attemptCount、isFirstAttempt、endTime 和 sentAt；没有 startTime 也能存"""
+        learner, sid = _learner('extranames'), 's-exn-1'
+        self._start(anon_client, learner, sid, '水平')
+        body = self._extra_body(sid, '水平', 'listen', False, isFirstAttempt=True, **_sent(hours_ago=2))
+        body['userAnswer'] = body.pop('selectedAnswer')
+        del body['startTime']
+        assert self._record(anon_client, learner, body).get_json()['isCorrect'] is False
+        body.update(userAnswer='水平', isFirstAttempt=False)
+        assert self._record(anon_client, learner, body).get_json()['isCorrect'] is True
+        body.pop('isFirstAttempt')
+        assert self._record(anon_client, learner, body).get_json()['recorded'] is True
+        rows = self._extra_rows(app, sid)
+        assert [r['is_retry'] for r in rows] == [False, True, True], '这一节里已经有过一条的，没标也是重考'
+        assert 1.99 < (rows[0]['created_at'] - rows[0]['answered_at']).total_seconds() / 3600 < 2.01
+
+    def test_retry_that_arrives_first_does_not_turn_the_first_answer_into_a_retry(self, app, anon_client):
+        """前端说了是不是重考就照它的：首答补传得晚，也还是首答，「上次答错的再考一次」要靠它"""
+        learner, sid = _learner('extraorder'), 's-exo-1'
+        self._start(anon_client, learner, sid, '水平')
+        self._record(anon_client, learner, self._extra_body(sid, '水平', 'listen', True, attemptId='o-2', isRetry=True))
+        self._record(anon_client, learner, self._extra_body(sid, '水平', 'listen', False, attemptId='o-1', isRetry=False))
+        assert [(r['attempt_id'], r['is_retry']) for r in self._extra_rows(app, sid)] == [('o-2', True), ('o-1', False)]
+
+    def test_account_deleted_while_the_answer_is_on_its_way(self, app, anon_client, monkeypatch):
+        """请求读到会话以后、写进去之前，账号删掉了：不留下没有主人的记录"""
+        import app_phase as mod
+        from sqlalchemy import text
+        learner, sid = _learner('extragone'), 's-exg-1'
+        self._start(anon_client, learner, sid, '水平')
+        real = mod.review_round.load_materials
+        def deleted_meanwhile(path):
+            with mod.db.engine.begin() as other:
+                other.execute(text('DELETE FROM learning_session WHERE session_id = :s'), {'s': sid})
+            return real(path)
+        monkeypatch.setattr(mod.review_round, 'load_materials', deleted_meanwhile)
+        reply = self._record(anon_client, learner, self._extra_body(sid, '水平', 'listen', attemptId='g-1'))
+        assert reply.status_code == 200 and reply.get_json() == {'success': True, 'recorded': False, 'reason': 'SESSION_GONE'}
+        assert self._extra_rows(app, sid) == []
+
+    def test_whatever_goes_wrong_is_not_an_error(self, app, anon_client, monkeypatch, capsys):
+        """旧 App 的补传队列收到带 code 的 400、409、422 或 500 就停住：和新题有关的失败一律 200、recorded 为假"""
+        import app_phase as mod
+        learner, sid = _learner('extrafail'), 's-exf-1'
+        self._start(anon_client, learner, sid, '水平')
+        good = self._extra_body(sid, '水平', 'meaning')
+        texts = good['options']
+        number = self.IDS['水平']
+        cases = [(reason, {**good, **changes}) for reason, changes in [
+            ('UNKNOWN_QUESTION', {'questionId': 'meaning-999999'}),           # 不存在的词
+            ('UNKNOWN_QUESTION', {'questionId': f"listen-{self.IDS['顺利']}"}),  # 和会话的词不一致
+            ('UNKNOWN_QUESTION', {'questionId': 'meaning-'}),
+            ('UNKNOWN_QUESTION', {'questionId': 'listen-abc'}),
+            ('UNKNOWN_QUESTION', {'questionId': f'listen-0{number}'}),
+            ('UNKNOWN_QUESTION', {'questionId': f'listen-{number}-1'}),
+            ('UNKNOWN_QUESTION', {'questionId': 'listen-' + '9' * 80}),
+            ('UNKNOWN_QUESTION', {'questionId': None}),
+            ('UNKNOWN_QUESTION', {'questionId': f'definition-{number}'}),     # 题型是新题，题号不是
+            ('INVALID_OPTIONS', {'options': None}),
+            ('INVALID_OPTIONS', {'options': texts[:3]}),
+            ('INVALID_OPTIONS', {'options': [*texts, 'more']}),
+            ('INVALID_OPTIONS', {'options': [texts[0], texts[0], *texts[2:]]}),
+            ('INVALID_OPTIONS', {'options': [*texts[:3], 4]}),
+            ('INVALID_OPTIONS', {'options': [*texts[:3], 'x' * 201]}),
+            ('INVALID_OPTIONS', {'options': [{'text': t} for t in texts]}),
+            ('INVALID_OPTIONS', {'selectedAnswer': 'not an option'}),
+            ('INVALID_OPTIONS', {'selectedAnswer': None}),
+            ('INVALID_OPTIONS', {'selectedAnswer': 3}),
+            # 短释义改过，现在的答案不在当时的选项里
+            ('QUESTION_CHANGED', {'options': ['old gloss', *texts[2:], texts[0]], 'selectedAnswer': 'old gloss'}),
+            ('QUESTION_CHANGED', {'correctAnswer': 'old gloss'}),
+        ]]
+        def check(reason, body):
+            reply = self._record(anon_client, learner, body)
+            assert reply.status_code == 200, (reason, body)
+            assert reply.get_json() == {'success': True, 'recorded': False, 'reason': reason}, body
+        for case in cases:
+            check(*case)
+        with monkeypatch.context() as patched:
+            patched.setattr(mod, 'EXTRA_EXERCISE_SCHEMA_READY', False)
+            check('NOT_READY', good)
+        self.materials_path.unlink()  # 素材没了：看词选意思判不了，听音选词照样判得了
+        check('QUESTION_CHANGED', good)
+        self._write_materials()
+        # 表没了、数据库出错
+        with app.app_context():
+            mod.db.session.execute(mod.text('ALTER TABLE extra_exercise_record RENAME TO extra_away'))
+            mod.db.session.commit()
+        try:
+            check('SERVER_ERROR', {**good, 'attemptId': 'gone-1'})
+            check('SERVER_ERROR', good)
+        finally:
+            with app.app_context():
+                mod.db.session.execute(mod.text('ALTER TABLE extra_away RENAME TO extra_exercise_record'))
+                mod.db.session.commit()
+        assert self._extra_rows(app, sid) == []
+        assert self._record(anon_client, learner, {**good, 'attemptId': 'gone-1'}).get_json()['recorded'] is True
+
+    def test_session_problems_answer_as_before(self, app, anon_client):
+        learner = _learner('extrasession')
+        self._start(anon_client, learner, 's-exs-1', '水平')
+        missing = self._record(anon_client, learner, self._extra_body('s-exs-none', '水平'))
+        assert missing.status_code == 404 and missing.get_json()['code'] == 'SESSION_NOT_FOUND'
+        foreign = self._record(anon_client, _learner('extrasessionother'), self._extra_body('s-exs-1', '水平'))
+        assert foreign.status_code == 403 and foreign.get_json()['code'] == 'PERMISSION_DENIED'
+        assert self._record(anon_client, learner, {**self._extra_body('s-exs-1', '水平'), 'sessionId': None}).status_code == 400
+        assert self._extra_rows(app, 's-exs-1') == []
+
+    def test_resent_answers_are_stored_once(self, app, anon_client):
+        import threading
+        learner, sid = _learner('extradup'), 's-exd-1'
+        self._start(anon_client, learner, sid, '水平')
+        body = self._extra_body(sid, '水平', attemptId='dup-1')
+        assert self._record(anon_client, learner, body).get_json()['recorded'] is True
+        again = self._record(anon_client, learner, {**body, 'options': None}).get_json()
+        assert again['success'] is True and again['duplicate'] is True
+        # 现场发送和后台补传同时到达
+        body, replies, gate = {**body, 'attemptId': 'dup-2'}, [], threading.Barrier(6)
+        def send():
+            client = app.test_client()
+            gate.wait()
+            replies.append(self._record(client, learner, body))
+        threads = [threading.Thread(target=send) for _ in range(6)]
+        for thread in threads:
+            thread.start()
+        for thread in threads:
+            thread.join()
+        assert all(r.status_code == 200 and (r.get_json().get('recorded') is True or r.get_json().get('duplicate') is True)
+                   for r in replies), [r.get_json() for r in replies]
+        assert [r['attempt_id'] for r in self._extra_rows(app, sid)] == ['dup-1', 'dup-2']
+
+    def _everything_about(self, app, client, learner, tz=-480):
+        """排期、掌握度、到期列表、看板、推荐看得到的全部状态（会话的内部编号除外，两个学习者各不相同）"""
+        import app_phase as mod
+        with app.app_context():
+            word_ids = [w for (w,) in mod.db.session.query(mod.UserProgress.word_id).filter_by(user_id=learner)]
+            states = {w: mod.review_state(learner, w) for w in word_ids}
+            planned = {w: mod.planned_review(state) for w, state in states.items()}
+            for state in states.values():
+                del state['last_session'], state['last_change_session']
+            progress = [{c.name: getattr(p, c.name) for c in p.__table__.columns
+                         if c.name not in ('id', 'user_id', 'created_at', 'updated_at', 'first_studied')}
+                        for p in mod.UserProgress.query.filter_by(user_id=learner).order_by(mod.UserProgress.word_id)]
+        due = client.get(f'/api/review/user/{learner}/due?limit=50', headers=guest_headers(learner)).get_json()
+        dashboard = client.get(f'/api/analytics/user/{learner}/dashboard?tzOffset={tz}',
+                               headers=guest_headers(learner)).get_json()
+        assert due['success'] and dashboard['success']
+        return {'states': states, 'planned': planned, 'progress': progress, 'due': due, 'dashboard': dashboard}
+
+    def test_schedule_mastery_and_dashboard_ignore_extra_questions(self, app, anon_client, monkeypatch):
+        """同样的作答，一个学习者中间插进新题的作答（有对有错、有重考），另一个没有：
+        插入前后、以及之后每一步，复习进度、日程、到期列表、掌握度、看板都完全相同"""
+        import datetime as real
+        import app_phase as mod
+
+        now = [real.datetime.utcnow().replace(microsecond=0) - real.timedelta(minutes=5)]
+
+        class Clock(real.datetime):
+            """两个学习者的每次作答在同一时刻：服务器时间由测试拨"""
+            @classmethod
+            def utcnow(cls):
+                return now[0]
+        monkeypatch.setattr(mod, 'datetime', Clock)
+        with_extra, without = _learner('extraneutral1'), _learner('extraneutral2')
+        steps = [('顺利', {'collocation'}), ('水平', ()), ('生活', {'definition'}),
+                 ('顺利', ()), ('水平', {'definition'}), ('顺利', {'fill_word'}), ('水平', ()), ('水平', ())]
+        for number, (word, wrong) in enumerate(steps):
+            now[0] += real.timedelta(seconds=20)
+            for learner in (with_extra, without):
+                self._practise(anon_client, learner, f's-exq-{learner[-13:]}-{number}', word, wrong=wrong,
+                               initialLevel='D', tzOffset=-480)
+            before = self._everything_about(app, anon_client, with_extra)
+            sid = f's-exq-{with_extra[-13:]}-{number}'
+            for kind, correct in (('listen', False), ('meaning', True), ('listen', True)):
+                reply = self._record(anon_client, with_extra, self._extra_body(sid, word, kind, correct, tzOffset=-480))
+                assert reply.get_json()['recorded'] is True
+            assert self._everything_about(app, anon_client, with_extra) == before, '插入新题作答前后'
+            assert self._everything_about(app, anon_client, without) == before, '和没做过新题的学习者'
+            # 过两天再做下一节：有的到期了、有的还没到
+            for learner in (with_extra, without):
+                _wait_until_due(learner, 2)
+        assert before['dashboard']['data']['todayStats']['exercisesCompleted'] == 1, '看板的题数不算新题'
+        assert len(self._extra_rows(app, sid)) == 3, '(前提) 新题的作答确实存了'
+
+    def test_deleting_the_account_deletes_extra_answers(self, app, client):
+        import app_phase as mod
+        def new_account(name):
+            reg = client.post('/api/auth/register', json={'username': name, 'password': 'secret123'}).get_json()
+            assert reg['success'], reg
+            token = client.post('/api/auth/login', json={'username': name, 'password': 'secret123'}
+                                ).get_json()['data']['session_token']
+            client.delete_cookie('session_token')
+            headers, sid = {'X-Session-Token': token}, f's-exdel-{name}'
+            assert client.post('/api/learning/session/start', json={
+                'sessionId': sid, 'wordId': self.IDS['水平'], 'sessionType': 'exercise', 'moduleType': 'exercise',
+                'startTime': '2026-01-01T10:00:00'}, headers=headers).status_code == 200
+            assert client.post('/api/learning/exercise/record', json=self._extra_body(sid, '水平'),
+                               headers=headers).get_json()['recorded'] is True
+            return headers, sid
+        gone, gone_sid = new_account('extra_gone')
+        _, kept_sid = new_account('extra_kept')
+        assert client.post('/api/auth/account/delete', headers=gone).status_code == 200
+        # 按会话号直接查：先删会话的话，这里就剩下没人认领的记录
+        assert self._extra_rows(app, gone_sid) == []
+        assert len(self._extra_rows(app, kept_sid)) == 1, '别人的不动'
+        # 新题作答表没建成的库照样能删账号
+        no_table, _ = new_account('extra_no_table')
+        with app.app_context():
+            mod.db.session.execute(mod.text('ALTER TABLE extra_exercise_record RENAME TO extra_away'))
+            mod.db.session.commit()
+        try:
+            assert client.post('/api/auth/account/delete', headers=no_table).status_code == 200
+        finally:
+            with app.app_context():
+                mod.db.session.execute(mod.text('ALTER TABLE extra_away RENAME TO extra_exercise_record'))
+                mod.db.session.commit()
+
+    def test_extra_answers_follow_a_guest_into_the_account(self, app, anon_client):
+        import app_phase as mod
+        guest, sid = _learner('extramerge'), 's-exm-1'
+        self._practise(anon_client, guest, sid, '水平')
+        assert self._record(anon_client, guest, self._extra_body(sid, '水平', 'listen', False)).get_json()['recorded'] is True
+        reg = anon_client.post('/api/auth/register', json={'username': 'extra_merged', 'password': 'secret123'},
+                               headers=guest_headers(guest)).get_json()
+        assert reg['data']['guest_merge'] == 'done', reg
+        account = reg['data']['user_id']
+        with app.app_context():
+            word_id = self.IDS['水平']
+            assert mod.last_extra_answers(account, [word_id]) == {word_id: ('listen', False)}
+            assert mod.last_extra_answers(guest, [word_id]) == {}
+        # 注册以后接着做同一轮：这节的作答记到账号名下
+        token = anon_client.post('/api/auth/login', json={'username': 'extra_merged', 'password': 'secret123'}
+                                 ).get_json()['data']['session_token']
+        anon_client.delete_cookie('session_token')
+        headers = {'X-Session-Token': token}
+        body = self._extra_body(sid, '水平', 'listen', True, isRetry=True)
+        assert anon_client.post('/api/learning/exercise/record', json=body, headers=headers).get_json()['recorded'] is True
+        item = anon_client.get(f'/api/review/user/{account}/round?words={word_id}', headers=headers).get_json()['data'][0]
+        assert item['extra']['preferred'] == 'listen', '上次答错的那种再考一次'
+
+    def test_table_is_created_at_startup(self, app, anon_client, monkeypatch, tmp_path, capsys):
+        import sqlite3
+        import app_phase as mod
+        assert anon_client.get('/api/stats').get_json()['data']['extraExerciseSchema'] is True
+        # 旧库：没有这张表。启动时 create_all 建表、ensure 补索引；重复执行没有影响
+        with app.app_context():
+            mod.db.session.execute(mod.text('ALTER TABLE extra_exercise_record RENAME TO extra_away'))
+            for index in ('uq_extra_exercise_attempt', 'ix_extra_exercise_session'):
+                mod.db.session.execute(mod.text(f'DROP INDEX {index}'))
+            mod.db.session.commit()
+            mod.db.create_all()
+            mod.ensure_extra_exercise_table()
+            mod.ensure_extra_exercise_table()
+            indexes = {row[1]: row[2] for row in mod.db.session.execute(mod.text('PRAGMA index_list(extra_exercise_record)'))}
+            assert indexes == {'uq_extra_exercise_attempt': 1, 'ix_extra_exercise_session': 0}
+            mod.db.session.execute(mod.text('DROP TABLE extra_away'))
+            mod.db.session.commit()
+        assert mod.EXTRA_EXERCISE_SCHEMA_READY is True
+        # 表没建成：只是新题用不了，统计接口报出来
+        monkeypatch.setattr(mod, 'EXTRA_EXERCISE_SCHEMA_READY', True)
+        sqlite3.connect(tmp_path / 'empty.db').close()
+        mod.ensure_extra_exercise_table(str(tmp_path / 'empty.db'))
+        assert 'extra_exercise_record 没建好' in capsys.readouterr().err
+        stats = anon_client.get('/api/stats').get_json()['data']
+        assert stats['extraExerciseSchema'] is False and stats['learningSessionSchema'] is True

@@ -16,7 +16,8 @@ import { stopPendingLoad } from '@/src/lib/stopPendingLoad';
 import { authenticatedFetch, sendRecommendationFeedback } from '@/src/lib/authClient';
 import { isIdentityCurrent, useLearningContext } from '@/src/context/LearningContext';
 import { safeGetItem } from '@/src/lib/guestIdentity';
-import { reviewedToday, todayReviewKey, useLearningSession } from '@/src/context/LearningSessionContext';
+import { todayReviewKey, useLearningSession } from '@/src/context/LearningSessionContext';
+import { questionsLeftText, useRoundProgress } from '@/src/hooks/useRoundProgress';
 import { resumePosition, STUDY_STEPS, type UnfinishedWord } from '@/src/lib/resume';
 import { formatReviewTime, reviewMillis } from '@/src/lib/reviewTime';
 import { fetchWord } from '@/src/lib/apiClient';
@@ -150,6 +151,7 @@ export default function Component() {
 }
 
 function EntranceBody() {
+  const { userId } = useLearningContext();
   const { session: learningSession, hydrated: sessionHydrated, updateSession: updateLearningSession } = useLearningSession();
   // 最新的学习位置：提交自评后等结束会话的时候，服务器上的位置可能换了词（见 handleContinue）
   const sessionRef = useRef(learningSession);
@@ -180,8 +182,12 @@ function EntranceBody() {
   // 今天到期的词；null = 还没取到。全部存着、显示时再去掉今天复习过的（同首页）：取到时本机的学习位置可能还没恢复出来，
   // 当时就去掉的话，刷新这一页会把今天复习过的词又算成到期
   const [allDue, setAllDue] = useState<{ word_id: number; word: string }[] | null>(null);
-  const reviewedIds = reviewedToday(learningSession);
-  const due = allDue === null ? null : allDue.filter(({ word_id: id }) => !reviewedIds.includes(id));
+  // 没做完的一轮里剩下的词也算（答过题的已经不在服务器的列表上），同首页
+  const { openRound, stillDue } = useRoundProgress(userId, learningSession);
+  const due = allDue === null ? null : stillDue(allDue.map(({ word_id: id }) => id)).map(id => ({
+    word_id: id,
+    word: openRound?.words.find(({ wordId }) => wordId === id)?.word ?? allDue.find(({ word_id: wordId }) => wordId === id)?.word ?? ''
+  }));
   const dueCount = due === null ? null : due.length;
   // 往后要复习的日子（UTC 时间，同一个接口给的），都学完了的时候画在日历上
   const [upcoming, setUpcoming] = useState<string[]>([]);
@@ -193,7 +199,6 @@ function EntranceBody() {
     if (safeGetItem(REVIEW_FIRST_SKIPPED_KEY) === todayReviewKey()) setReviewChoiceMade(true);
   }, []);
   const router = useRouter();
-  const { userId } = useLearningContext();
 
   // Next 正在整页跳转（目标页代码加载失败或超时：它先发 routeChangeError，再 location.href 跳过去，
   // 同时那次 router.replace/push 返回 false）。不论是「继续」还是顶栏发起的，进行中都不接受「继续」
@@ -395,8 +400,7 @@ function EntranceBody() {
   const chooseReviewFirst = (choice: 'review' | 'new') => {
     trackEvent('review_first_choice', 'entrance', { choice, dueCount });
     if (choice === 'review') {
-      // next=1：到那边直接开始第一个，不用在列表上再点一次（同首页的「Review 3 words」）
-      void leaveTo('/today-review?next=1');
+      void leaveTo('/review');
       return;
     }
     try {
@@ -809,7 +813,7 @@ function EntranceBody() {
         nav={nav}
         center={plain}
         footer={checking ? undefined : count > 0 || dueFailed ? (
-          <PrimaryButton ref={continueButton} onClick={() => void leaveTo(count > 0 ? '/today-review?next=1' : '/today-review')}>{count > 0 ? `Review ${dueText}` : 'Go to today’s review'}</PrimaryButton>
+          <PrimaryButton ref={continueButton} onClick={() => void leaveTo(count > 0 ? '/review' : '/today-review')}>{openRound ? 'Continue your review' : count > 0 ? `Review ${dueText}` : 'Go to today’s review'}</PrimaryButton>
         ) : (
           // 不能停在这里没路走：去看板看进度
           <PrimaryButton ref={continueButton} onClick={() => void leaveTo('/learning-dashboard')}>See my progress</PrimaryButton>
@@ -857,17 +861,18 @@ function EntranceBody() {
         footer={
           <>
             <div className="flex flex-col flat:flex-row-reverse gap-2.5">
-              <PrimaryButton ref={continueButton} onClick={() => chooseReviewFirst('review')}>Review first</PrimaryButton>
-              <SecondaryButton onClick={() => chooseReviewFirst('new')}>
+              {/* 横过来时两个按钮并排：主按钮宽一点，「Continue your review」不折行 */}
+              <PrimaryButton ref={continueButton} className="flat:w-auto flat:flex-1" onClick={() => chooseReviewFirst('review')}>{openRound ? 'Continue your review' : 'Review first'}</PrimaryButton>
+              <SecondaryButton className="flat:w-auto flat:px-6" onClick={() => chooseReviewFirst('new')}>
                 {resuming ? <>Continue <Zh>{resume.word}</Zh></> : 'Learn a new word'}
               </SecondaryButton>
             </div>
-            <KeyHint><Key>Enter</Key> to review first</KeyHint>
+            <KeyHint><Key>Enter</Key> to {openRound ? 'continue' : 'review first'}</KeyHint>
           </>
         }
       >
         <main data-review-first className="flex-1 flex flex-col">
-          <PageTitle sub={dueCount === 1 ? 'Now is the best time to review it, just before you’d forget.' : 'Now is the best time to review them, just before you’d forget.'}>
+          <PageTitle sub={openRound ? questionsLeftText(openRound) : dueCount === 1 ? 'Now is the best time to review it, just before you’d forget.' : 'Now is the best time to review them, just before you’d forget.'}>
             {dueText} {dueCount === 1 ? 'is' : 'are'} due for review
           </PageTitle>
           <DueWords words={dueForms} />

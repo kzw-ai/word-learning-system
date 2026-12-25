@@ -131,7 +131,7 @@ def t_keys_wrong_option(browser):
     page.keyboard.press('Enter')
     wait_until(page, lambda: feedback(page) == 'correct', 5000)
     enter_next(page)
-    ok('wrong: the question comes back once more', wait_until(page, lambda: P.text(page, 'Once more · 1/1') and feedback(page) is None, 5000))
+    ok('wrong: the question comes back once more', wait_until(page, lambda: P.text(page, 'Again · 1/1') and feedback(page) is None, 5000))
     answer = next(i for i, label in enumerate(option_names(page), 1) if '发生' in label)
     page.keyboard.press(str(answer))
     page.keyboard.press('Enter')
@@ -300,7 +300,7 @@ def t_enter_after_failed_save(browser):
         wait_until(page, lambda: feedback(page) == 'wrong', 5000)
         page.locator('[data-feedback-continue]').click()
         if again:
-            wait_until(page, lambda: P.text(page, 'Once more') and feedback(page) is None, 5000)
+            wait_until(page, lambda: P.text(page, 'Again · ') and feedback(page) is None, 5000)
     ok('unsaved: says the answers weren’t saved', wait_until(page, lambda: page.locator('[data-save-error]').count() == 1, 15000))
     ok('unsaved: the button and the key hint say Enter tries again', page.get_by_role('button', name='Try again', exact=True).count() == 1
        and re.match(r'Enter\s+try again', page.locator('kbd').first.locator('xpath=..').inner_text()) is not None)
@@ -649,7 +649,7 @@ def t_summary(browser):
     summary = page.locator('[data-summary]')
     ok('summary: shows after the last question', wait_until(page, lambda: summary.count() == 1, 8000) and page.url.endswith('/exercise'))
     shown = summary.inner_text()
-    ok('summary: counts first answers only (not the second try or Once more)', re.search(r'1 of 2\s+right on the first try', shown) is not None
+    ok('summary: counts first answers only (not the second try or Again)', re.search(r'1 of 2\s+right on the first try', shown) is not None
        and 'You missed 1 of 2 questions' in shown)
     ok('summary: the next review', '发生 comes back on Jan 1' in shown.replace('\u00a0', ' ') and 'Tuesday, January 1' in shown)
     page.keyboard.press('Space')

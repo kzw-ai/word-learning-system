@@ -1,0 +1,280 @@
+"""混合复习两种新题的选项规则（review_round.py），以及仓库里素材文件的格式。接口的测试在 test_api.py 的 TestReviewRound"""
+import json
+import os
+import random
+import sys
+from pathlib import Path
+
+import pytest
+
+PROJECT_ROOT = Path(__file__).resolve().parent.parent
+sys.path.insert(0, str(PROJECT_ROOT))
+import review_round as rr  # noqa: E402
+
+
+@pytest.mark.parametrize('spelling, expected', [
+    ('shùnlì', ('s', 'un')),     # 平翘舌按一样算
+    ('cānjiā', ('c', 'an')),
+    ('chángchéng', ('c', 'an')),  # 前后鼻音按一样算
+    ('dànǎo', ('d', 'a')),       # 不是 dan + ao
+    ("dá'àn", ('d', 'a')),
+    ("nǚ'ér", ('n', 'ü')),
+    ('yuányīn', ('y', 'üan')),    # j、q、x、y 后面的 u 是 ü
+    ('jùzi', ('j', 'ü')),
+    ('xuéxí', ('x', 'üe')),
+    ('shùxué', ('s', 'u')),
+    ('shìjiè', ('s', '-i')),      # 知、资、日这些音节的 i 和 qǐ 的 i 不是一个音
+    ('zìjǐ', ('z', '-i')),
+    ('rìjì', ('r', '-i')),
+    ('qǐchuáng', ('q', 'i')),
+    ("ǒu'ěr", ('', 'ou')),
+    ('ěrduo', ('', 'er')),
+    ('？', ('', '')),
+])
+def test_first_syllable(spelling, expected):
+    assert rr.first_syllable(spelling) == expected
+
+
+def test_readings():
+    entry = rr.make_entry('只', 'zhǐ / zhī')
+    assert entry.readings == {'zhǐ', 'zhī'} and entry.toneless == {'zhi'}
+    assert rr.make_entry('长江', 'Chángjiāng').readings == {'chángjiāng'}
+    assert rr.make_entry('更好', 'gèng hǎo').readings == {'gènghǎo'}
+    assert rr.make_entry('女', 'nǚ').toneless == {'nü'}, 'ü 的两点不是声调'
+
+
+def test_parts_of_speech():
+    assert rr.parts_of_speech('n. science; knowledge | adj. scientific') == ['n', 'adj']
+    assert rr.parts_of_speech('adj./adv. on time') == ['adj', 'adv']
+    assert rr.parts_of_speech('m. classifier for games, films etc.') == ['m']
+    assert rr.parts_of_speech('happen; occur') == []
+
+
+def test_gloss_fragments():
+    assert rr.gloss_fragments('to bring; to lead (sb)') == {'bring', 'lead (sb)'}
+    assert rr.gloss_fragments('The  end; an idea;') == {'end', 'idea'}
+    assert rr.gloss_fragments('total') == {'total'}, '不是开头的 to 加空格就不去'
+
+
+MATERIALS = {
+    'version': 'v1',
+    'gloss': {'顺利': 'smooth; going well', '顺便': 'on the way', '水平': 'level', '睡觉': 'to sleep', '生活': 'life',
+              '意思': 'meaning', '意见': 'opinion; view', '看法': 'view', '得': 'must', '买': 'to buy', '卖': 'to sell',
+              '辆': 'measure word: cars', '张': 'measure word: flat things', '位': 'measure word: people',
+              '条': 'measure word: long things', '高速公路': 'highway', '不得不': 'to have to'},
+    'fillerGloss': {'好看': 'good-looking', '次': 'measure word: times'},
+    'noMeaning': ['把'], 'noExtra': ['的'], 'pinyinHint': {'得': 'děi'},
+    'meaningConflicts': [['看法', '意思']],
+    'listenConflicts': [['顺利', '生活']],
+}
+ROWS = [
+    # 词号、汉字、拼音、释义、录音、等级
+    (1, '顺利', 'shùnlì', 'adj. smooth', 'a1', 4), (2, '顺便', 'shùnbiàn', 'adv. on the way', 'a2', 4),
+    (3, '水平', 'shuǐpíng', 'n. level', 'a3', 4), (4, '睡觉', 'shuìjiào', 'v. to sleep', 'a4', None),
+    (5, '生活', 'shēnghuó', 'n. life', 'a5', 4), (6, '意思', 'yìsi', 'n. meaning', 'a6', 4),
+    (7, '意见', 'yìjiàn', 'n. opinion', 'a7', 4), (8, '看法', 'kànfǎ', 'n. view', 'a8', 4),
+    (9, '得', 'děi / dé', 'aux. must', 'a9', 4), (10, '买', 'mǎi', 'v. to buy', 'a10', 3), (11, '卖', 'mài', 'v. to sell', 'a11', 3),
+    (12, '辆', 'liàng', 'm. classifier', 'a12', 3), (13, '张', 'zhāng', 'm. classifier', 'a13', 3),
+    (14, '位', 'wèi', 'm. classifier', 'a14', 3), (15, '条', 'tiáo', 'm. classifier', 'a15', 4),
+    (16, '高速公路', 'gāosù gōnglù', 'n. highway', 'a16', 4), (17, '不得不', 'bùdébù', 'adv. have to', 'a17', 4),
+    (18, '的', 'de', 'part. of', 'a18', 3), (19, '把', 'bǎ', 'prep. (disposal)', 'a19', 3),
+    (20, '没录音', 'méi lùyīn', 'n. silent', '', 4),
+]
+
+
+def _questions(learned=(), round_words=(), rows=ROWS, pairs=((6, 7),), seed=0, **changes):
+    lexicon = rr.Lexicon(rows, pairs)
+    return rr.ExtraQuestions(rr.Materials({**MATERIALS, **changes}), lexicon, [lexicon.by_word[w] for w in learned],
+                             round_words, random.Random(seed))
+
+
+def _texts(question):
+    return [option['text'] for option in question['options']]
+
+
+def _many(word_id, kind, times=60, **kwargs):
+    """同一个词出很多次（随机），每次的选项"""
+    return [_texts(_questions(seed=seed, **kwargs).for_word(word_id)[kind]) for seed in range(times)]
+
+
+def test_question_shapes():
+    extra = _questions().for_word(9)
+    listen, meaning = extra['listen'], extra['meaning']
+    assert (listen['id'], listen['type'], listen['audio'], listen['answer']) == ('listen-9', 'listen', 'a9', '得')
+    assert {o['text']: o['audio'] for o in listen['options']}['得'] == 'a9', '词库里的词用自己的录音'
+    assert (meaning['id'], meaning['type'], meaning['stem'], meaning['answer']) == ('meaning-9', 'meaning', '得', 'must')
+    assert meaning['pinyin'] == 'děi', '多音字带拼音：词库里有两个读音，只写短释义对应的那个'
+    assert _questions().for_word(1)['meaning']['pinyin'] is None
+    for question in (listen, meaning):
+        assert len(set(_texts(question))) == 4 and question['answer'] in _texts(question)
+
+
+def test_answer_position_varies():
+    assert len({options.index('顺利') for options in _many(1, 'listen')}) == 4
+
+
+def test_words_without_extra_questions():
+    questions = _questions()
+    assert questions.for_word(18) is None, 'noExtra'
+    assert questions.for_word(19)['meaning'] is None and questions.for_word(19)['listen'], 'noMeaning 只考听音'
+    assert questions.for_word(19)['preferred'] == 'listen'
+    assert questions.for_word(20) is None, '没有录音、素材里也没有英文'
+    assert questions.for_word(999) is None
+    four = questions.for_word(16)
+    assert four['listen'] is None and four['meaning'], '四个字的词凑不够同样字数的选项：不出，不拿别的长度硬凑'
+
+
+def test_meaning_conflicts():
+    for options in _many(8, 'meaning'):  # 看法 view
+        assert 'opinion; view' not in options, '有相同的英文片段'
+        assert 'meaning' not in options, '素材里标了不能同题的'
+    for options in _many(6, 'meaning'):  # 意思
+        assert 'opinion; view' not in options, '易混淆词对里的一对'
+    # 干扰项之间也不能有相同的片段、不能是标了不能同题的一对
+    for options in _many(1, 'meaning', times=200):
+        assert not {'opinion; view', 'view'} <= set(options)
+        assert not {'meaning', 'view'} <= set(options)
+
+
+def test_conflicts_cover_words_with_the_same_gloss():
+    """名单写了「顺便」不能配「睡觉」；「生活」的英文和「睡觉」一字不差，学习者看到的是同一个选项，也不能配"""
+    gloss = {**MATERIALS['gloss'], '生活': 'to rest', '睡觉': 'to rest'}
+    for options in _many(2, 'meaning', gloss=gloss, meaningConflicts=[['顺便', '睡觉']]):
+        assert 'to rest' not in options
+
+
+def test_measure_words_only_go_with_measure_words():
+    for options in _many(12, 'meaning'):
+        assert all(text.startswith('measure word') for text in options)
+    # 别的词不强求；量词不够 3 个就不出
+    few = [row for row in ROWS if row[1] not in ('位', '条')]
+    assert _questions(rows=few).for_word(12)['meaning'] is None
+    # 补位的低级词按英文里写没写 measure word 算
+    questions = _questions(rows=[row for row in ROWS if row[1] != '条'])
+    assert 'measure word: times' in _texts(questions.for_word(12, [questions.entry('次'), questions.entry('好看')])['meaning'])
+
+
+def test_listen_options_have_the_same_length_and_different_sounds():
+    rows = ROWS + [(21, '顺力', 'shùnlì', 'n. (同音)', 'a21', 4), (22, '麦', 'mài', 'n. wheat', 'a22', 4),
+                   (23, '埋', 'mái', 'v. to bury', 'a23', 4), (24, '喝', 'hē', 'v. to drink', 'a24', 4),
+                   (25, '吃', 'chī', 'v. to eat', 'a25', 4)]
+    for options in _many(1, 'listen', rows=rows):
+        assert all(len(text) == 2 for text in options)
+        assert '顺力' not in options, '同音'
+        assert '生活' not in options, '素材里标了不能同题的'
+    for word_id, limit in ((10, 2), (24, 1)):  # 答案是「买」时可以有一个只差声调的；是「喝」时，「买卖埋麦」最多来一个
+        for options in _many(word_id, 'listen', rows=rows, times=100):
+            assert len(set(options) & {'买', '卖', '麦', '埋'}) <= limit, '两个干扰项同音或只差声调，学习者就知道都不是答案'
+            assert '的' not in options, '虚词不当选项'
+
+
+def test_listen_prefers_similar_first_syllable():
+    near = {'顺便', '水平', '睡觉'}  # 声母 sh；生活不能同题，其余三个听开头就能排除
+    for options in _many(1, 'listen'):
+        assert set(options) == near | {'顺利'}
+
+
+def test_one_distractor_starts_like_the_answer():
+    """听音题：学过的词开头都不像时，从别处找一个像的，另外两个仍用学过的；找不到像的也照样出"""
+    learned = ('意思', '意见', '看法')
+    for options in _many(3, 'listen', learned=learned):  # 水平
+        assert len(set(options) & set(learned)) == 2 and len(set(options) & {'顺利', '顺便', '睡觉', '生活'}) == 1
+    for options in _many(3, 'listen', learned=(*learned, '睡觉')):
+        assert '睡觉' in options and len(set(options) & set(learned)) == 2, '学过的里面有像的就用学过的'
+    lonely = [row for row in ROWS if row[1] in ('水平', *learned)]
+    assert _questions(rows=lonely).for_word(3)['listen']
+
+
+def test_meaning_prefers_learned_words_of_the_same_kind():
+    """选意思：先用学过的同词性的词，再用现成的干扰项；学过、但词性不同的排在后面，不然只有答案的词性对得上"""
+    # 意思、意见是易混淆词对里的一对，只能放一个；睡觉是动词
+    seen = {tuple(sorted(set(options) - {'level', 'life', 'highway'}))
+            for options in _many(3, 'meaning', learned=('生活', '高速公路', '意思', '意见', '睡觉'))}
+    assert seen == {('meaning',), ('opinion; view',)}, '够 3 个就只用这些；随机取，不总是同样几个'
+    for seed in range(30):
+        questions = _questions(learned=('生活', '睡觉', '顺便'), seed=seed)
+        own = [questions.entry(word) for word in ('意思', '好看')]
+        assert set(_texts(questions.for_word(3, own)['meaning'])) == {'level', 'life', 'meaning', 'good-looking'}
+        # 现成的、同等级同词性的都没有时，再用学过的别的词
+        questions = _questions(rows=[row for row in ROWS if row[1] in ('水平', '买', '卖', '睡觉', '得', '不得不')],
+                               learned=('睡觉', '买'), seed=seed)
+        assert {'to sleep', 'to buy'} <= set(_texts(questions.for_word(3)['meaning']))
+
+
+def test_brackets_do_not_give_the_answer_away():
+    """答案带括号时，有带括号的干扰项就放一个；没有也照样出"""
+    gloss = {**MATERIALS['gloss'], '水平': 'level (of ability)', '买': 'to buy (things)'}
+    for options in _many(3, 'meaning', gloss=gloss, learned=('生活', '意思', '高速公路')):
+        assert 'to buy (things)' in options
+        assert len(set(options) & {'life', 'meaning', 'highway'}) == 2
+    gloss['买'] = 'to buy'
+    for options in _many(3, 'meaning', times=5, gloss=gloss):
+        assert len(options) == 4
+
+
+def test_at_most_one_word_from_the_same_round():
+    """只学过这一轮四个词的人：每题最多放一个同一轮的词，不然四道题选项一样，最后一道能用排除法"""
+    numbers = {row[1]: row[0] for row in ROWS}
+    for kind, round_words in (('listen', ('顺利', '顺便', '水平', '睡觉')), ('meaning', ('水平', '生活', '意思', '高速公路'))):
+        words = {MATERIALS['gloss'][w] if kind == 'meaning' else w for w in round_words}
+        for seed in range(30):
+            questions = _questions(learned=round_words, round_words=round_words, seed=seed)
+            for word in round_words:
+                question = questions.for_word(numbers[word])[kind]
+                assert len(words & set(_texts(question)) - {question['answer']}) == 1
+
+
+def test_own_distractors_come_before_the_word_list():
+    questions = _questions()
+    own = [questions.entry('好看'), questions.entry('意思'), questions.entry('生活')]
+    extra = questions.for_word(1, own)
+    assert set(_texts(extra['meaning'])) == {'smooth; going well', 'good-looking', 'meaning', 'life'}
+    assert '好看' not in _texts(extra['listen']), '不知道读音的查不了同音，不进听音题'
+    questions = _questions(fillerPinyin={'好看': 'hǎokàn'})
+    filler = questions.entry('好看', audio='f1')
+    listen = questions.for_word(1, [filler, *own[1:]])['listen']
+    assert {'text': '好看', 'audio': 'f1', 'meaning': 'good-looking'} in listen['options'], '素材给了拼音就能用'
+
+
+def test_preferred_type():
+    both = ['listen', 'meaning']
+    assert {rr.preferred_type(n, None, both) for n in (1, 2)} == set(both), '没考过的按词号奇偶'
+    assert rr.preferred_type(1, ('listen', False), both) == 'listen', '答错的那种再考一次'
+    assert rr.preferred_type(1, ('listen', True), both) == 'meaning'
+    assert rr.preferred_type(1, ('meaning', True), both) == 'listen'
+    assert rr.preferred_type(1, ('listen', True), ['listen']) == 'listen', '只出得了一种就考那种'
+    assert rr.preferred_type(1, None, []) is None
+
+
+def test_bad_materials(tmp_path, capsys):
+    path = tmp_path / 'review_questions.json'
+    assert rr.load_materials(str(path)) is None, '文件不在'
+    good = json.dumps(MATERIALS, ensure_ascii=False)
+    for number, broken in enumerate((
+            good[:50], '[]', 'null', '{}', json.dumps({**MATERIALS, 'version': 3}), json.dumps({**MATERIALS, 'gloss': []}),
+            json.dumps({**MATERIALS, 'gloss': {}}), json.dumps({**MATERIALS, 'gloss': {'看': 1}}),
+            json.dumps({**MATERIALS, 'gloss': {'看': ' '}}), json.dumps({**MATERIALS, 'noExtra': '的'}), json.dumps({**MATERIALS, 'pinyinHint': ['得']}),
+            json.dumps({**MATERIALS, 'meaningConflicts': [['看法']]}), json.dumps({**MATERIALS, 'listenConflicts': {'重': '种'}}))):
+        path.write_text(broken, encoding='utf-8')
+        os.utime(path, (number, number))
+        capsys.readouterr()
+        assert rr.load_materials(str(path)) is None, broken
+        assert rr.load_materials(str(path)) is None
+        assert capsys.readouterr().err.count('素材用不了') == 1, '同一份坏文件只报一次'
+    path.write_text(good, encoding='utf-8')
+    materials = rr.load_materials(str(path))
+    assert materials.version == 'v1', '换成好的不用重启'
+    assert rr.load_materials(str(path)) is materials, '没改过不重读'
+
+
+def test_materials_in_the_repository():
+    path = PROJECT_ROOT / 'data' / 'review_questions.json'
+    materials = rr.load_materials(str(path))
+    assert materials is not None, '仓库里的素材文件格式不对'
+    data = json.loads(path.read_text(encoding='utf-8'))
+    # 名单里的词两边都要写对：写错一个字，这条规则就悄悄不起作用
+    known = set(data['gloss']) | set(data['fillerGloss']) | set(data['noMeaning']) | set(data['noExtra'])
+    for key in ('meaningConflicts', 'listenConflicts'):
+        assert {word for pair in data[key] for word in pair} <= known, key
+        assert all(a != b for a, b in data[key]), key
+    assert set(data['pinyinHint']) <= known

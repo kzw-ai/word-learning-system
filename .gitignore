@@ -47,3 +47,6 @@ docs/安全审计报告.md
 
 # 手写笔画数据：构建时从 hanzi-writer-data 复制（scripts/copy_hanzi_data.js）
 /public/hanzi-data/
+
+# 应急开关：线上有这个文件就关掉混合复习（见 app_phase.py 的 review_rounds_enabled）
+/data/review_rounds_off

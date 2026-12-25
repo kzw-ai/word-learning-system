@@ -44,6 +44,29 @@ export const definitionParts = (raw: string | null | undefined): string[] =>
 export const keepMeanings = (text: string): string =>
   text.split('; ').map(meaning => (meaning.length <= 18 ? meaning.replace(/ /g, '\u00a0') : meaning)).join('; ');
 
+/** 按「; 」拆成一条一条的意思，分号在括号里的不拆。接回去（「; 」连着）和原来一样 */
+export const splitMeanings = (text: string): string[] => {
+  const meanings: string[] = [];
+  let open = '';
+  text.split('; ').forEach((piece) => {
+    const whole = open ? `${open}; ${piece}` : piece;
+    const closed = whole.split('(').length <= whole.split(')').length;
+    if (closed) meanings.push(whole);
+    open = closed ? '' : whole;
+  });
+  return open ? [...meanings, open] : meanings;
+};
+
+/**
+ * 一条意思里括号里的补充拆出来：单数下标的是括号（连同前面的空格），去掉它们剩下的还是通顺的
+ * （「classifier for things with mouths」「 (people, wells, etc.)」）。整条都在括号里的、括号套括号的不拆
+ */
+export const splitAsides = (meaning: string): string[] => {
+  const parts = meaning.split(/(^\([^()]*\)\s*|\s*\([^()]*\))/);
+  const rest = parts.filter((_, i) => i % 2 === 0).join('');
+  return /[()]/.test(rest) || !rest.trim() ? [meaning] : parts;
+};
+
 /** 词性写全称：「aux.」「m.」「part.」这些缩写，英文不是母语的学习者多半不认识 */
 const POS_NAMES: Record<string, string> = {
   n: 'noun', v: 'verb', adj: 'adjective', adv: 'adverb', m: 'measure word', conj: 'conjunction', prep: 'preposition',

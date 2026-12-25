@@ -1,6 +1,8 @@
-import React from 'react';
+import React, { useRef } from 'react';
 import AudioPlayer from '@/components/AudioPlayer';
 import { NoticeLine } from '@/components/app/icons';
+import { useGlossFit } from '@/components/exercise/Gloss';
+import { OptionNote, type WrongOption } from '@/components/exercise/OptionNote';
 import { OptionTile, type OptionState } from '@/components/learning/OptionTile';
 import { hasLongOptions, isHanzi } from '@/src/lib/exercise/questions';
 
@@ -10,13 +12,15 @@ const SPOKEN: Partial<Record<OptionState, string>> = { right: '(correct answer)'
  * 选择题的选项：两列大方块，有英文或四个字以上的排成一列。第一次选错先不揭晓，划掉那一项（eliminated）再选一次；
  * 揭晓（revealed）以后几个选项都留着，标出正确的和选错的
  */
-export default function OptionGrid({ options, answer, selected, eliminated, revealed, optionAudio, onChoose, onPlay, gridRef, noticeRef, answerAudioRef }: {
+export default function OptionGrid({ options, answer, selected, eliminated, revealed, optionAudio, wrongOf, onChoose, onPlay, gridRef, noticeRef, answerAudioRef }: {
   options: string[];
   answer: string;
   selected: string;
   eliminated: string[];
   revealed: boolean;
   optionAudio?: Record<string, string>;
+  /** 选错的那一项是什么词、什么意思，写在「再选一个」下面 */
+  wrongOf: (option: string) => WrongOption | null;
   onChoose: (option: string) => void;
   onPlay?: (index: number) => void;
   gridRef?: React.Ref<HTMLDivElement>;
@@ -26,6 +30,11 @@ export default function OptionGrid({ options, answer, selected, eliminated, reve
   answerAudioRef?: React.Ref<HTMLDivElement>;
 }) {
   const long = hasLongOptions(options);
+  const wrong = eliminated.length > 0 && !revealed ? wrongOf(eliminated[eliminated.length - 1]) : null;
+  const wrongRef = useRef<HTMLDivElement>(null);
+  useGlossFit(wrongRef);
+  // 三个字的词在窄屏上：字小一号，答完以后喇叭、勾叉不压在字上
+  const tight = !long && options.some(option => Array.from(option).length > 2);
   const stateOf = (option: string): OptionState => {
     if (revealed && option === answer) return 'right';
     if (revealed && option === selected) return 'wrong';
@@ -35,7 +44,7 @@ export default function OptionGrid({ options, answer, selected, eliminated, reve
   };
   return (
     <>
-      <div ref={gridRef} className={`scroll-my-3 grid gap-3 ${long ? 'short:gap-2.5' : 'grid-cols-2'}`}>
+      <div ref={gridRef} className={`scroll-my-3 grid gap-3 ${long ? 'short:gap-2.5 flat:gap-1.5' : 'grid-cols-2'}`}>
         {options.map((option, index) => {
           const state = stateOf(option);
           const letter = String.fromCharCode(65 + index);
@@ -52,7 +61,7 @@ export default function OptionGrid({ options, answer, selected, eliminated, reve
                 disabled={revealed || state === 'tried'}
                 onClick={() => onChoose(option)}
                 aria-pressed={option === selected}
-                className={long ? '!min-h-[54px] short:!min-h-[48px] !py-1.5' : undefined}
+                className={long ? '!min-h-[54px] short:!min-h-[48px] flat:!min-h-[40px] !py-1.5 flat:!py-1' : tight ? 'narrow:!text-[20px]' : undefined}
               >
                 {/* 选项的中文要用中文语音读，所以不用 aria-label（它整条按英文读） */}
                 <span className="sr-only">{letter}. </span>
@@ -77,7 +86,12 @@ export default function OptionGrid({ options, answer, selected, eliminated, reve
       </div>
       {eliminated.length > 0 && !revealed && (
         <div ref={noticeRef} tabIndex={-1} className="mt-4 outline-none scroll-mb-5">
-          <NoticeLine role="status" className="px-1">Not quite. Try another one.</NoticeLine>
+          <div ref={wrongRef}>
+            <NoticeLine role="status" className="px-1">
+              Not quite. Try another one.
+              {wrong && <span className="block mt-0.5 font-normal text-ios-secondary" data-wrong-option=""><OptionNote option={wrong} /></span>}
+            </NoticeLine>
+          </div>
         </div>
       )}
     </>

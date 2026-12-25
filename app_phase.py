@@ -16,7 +16,9 @@ import json
 import math
 import random
 import sqlite3
+import time
 import rate_limit
+import review_round
 from api_errors import INTERNAL_ERROR_MESSAGE, error_summary as _error_summary, internal_error as _internal_error
 import hashlib
 import threading
@@ -266,6 +268,27 @@ class ExerciseRecord(db.Model):
     # 作答时学习者当地和 UTC 差几分钟（getTimezoneOffset()：UTC 减本地，北京是 -480）：下次复习按当地的日期排
     # （见 review_due_at）。旧版客户端没报时为空，按整天数排
     tz_offset = db.Column(db.Integer)
+
+class ExtraExerciseRecord(db.Model):
+    """混合复习里两种新题（听音选词 listen、看词选意思 meaning）的作答。单独一张表：复习次数、掌握度、排期、看板
+    都从 exercise_record 推出，新题不算在里面，混在一起就得处处筛掉。按会话归属：访客注册时会话转给账号，它跟着走"""
+    __tablename__ = 'extra_exercise_record'
+    id = db.Column(db.Integer, primary_key=True)
+    session_id = db.Column(db.String(100), nullable=False)
+    word_id = db.Column(db.Integer, db.ForeignKey('word.id'), nullable=False)
+    question_type = db.Column(db.String(10), nullable=False)
+    options = db.Column(db.Text, nullable=False)  # JSON 数组：当时四个选项的文字，按显示的顺序
+    selected = db.Column(db.String(200), nullable=False)
+    is_correct = db.Column(db.Boolean, nullable=False)
+    is_retry = db.Column(db.Boolean, nullable=False, default=False)  # 答错后这一轮末尾再考的
+    time_spent_seconds = db.Column(db.Float)
+    # 以下几列同 exercise_record
+    attempt_id = db.Column(db.String(64))
+    answered_at = db.Column(db.DateTime)
+    created_at = db.Column(db.DateTime, nullable=False, default=datetime.utcnow)
+    tz_offset = db.Column(db.Integer)
+    # 出题时素材文件（data/review_questions.json）的版本
+    material_version = db.Column(db.String(40))
 
 class UserProgress(db.Model):
     __tablename__ = 'user_progress'
@@ -1397,6 +1420,8 @@ def home():
             "GET  /api/adaptive/recommendation/<user_id> - 获取个性化推荐",
             "POST /api/adaptive/feedback - 记录推荐反馈",
             "GET  /api/review/user/<user_id>/due - 获取到期复习内容",
+            "GET  /api/review/user/<user_id>/round - 混合复习的一轮题",
+            "GET  /api/review/user/<user_id>/round/status - 没做完的一轮还能不能接着做",
             "GET  /api/analytics/user/<user_id>/dashboard - 获取学习dashboard",
             "GET  /api/stats - 系统统计"
         ]
@@ -1512,6 +1537,18 @@ def shown_options(options, correct_answer, audio):
     named = [(p if o != correct_answer and plain.count(p) == 1 else o, o) for o, p in zip(options, plain)]
     random.shuffle(named)
     return [name for name, _ in named], {name: audio[o] for name, o in named if isinstance(o, str) and o in audio}
+
+
+def option_meanings(options, correct_answer):
+    """选项里别的词是什么意思 {选项: 短释义}：选错了告诉学习者选的那个词的意思，光说「不对」学不到东西。
+    素材里没有的词（四级以外的、没有词义的虚词）、多音字（短释义只对得上一个读音，看不出选项指哪个）不带；
+    素材文件不在时一个也不带，题照常出"""
+    materials = review_round.load_materials(REVIEW_QUESTIONS_PATH)
+    if materials is None:
+        return {}
+    names = {o: _OPTION_NOTE.sub('', o) for o in options if isinstance(o, str) and o != correct_answer}
+    return {option: materials.gloss[name] for option, name in names.items()
+            if name in materials.gloss and name not in materials.pinyin_hint}
 
 
 _LEVEL_NOTE = re.compile(r'（[^）]*）')
@@ -1819,6 +1856,117 @@ def grade_exercise_answer(word_id, question_id, user_answer):
     return question_type, correct_answer, is_correct
 
 
+# ---- 混合复习的两种新题（听音选词、看词选意思）的作答 ----
+EXTRA_QUESTION_TYPES = review_round.EXTRA_QUESTION_TYPES
+_EXTRA_QUESTION_ID = re.compile(rf'({"|".join(EXTRA_QUESTION_TYPES)})-({_QUESTION_NUMBER})')
+EXTRA_OPTION_MAX_LENGTH = 200
+
+
+def is_extra_answer(data):
+    """这条作答是不是新题的。题号写坏了的也算：和新题有关的失败要走 record_extra_answer，不能回错误码"""
+    question_id = data.get('questionId')
+    return (data.get('questionType') in EXTRA_QUESTION_TYPES
+            or isinstance(question_id, str) and question_id.startswith(tuple(f'{t}-' for t in EXTRA_QUESTION_TYPES)))
+
+
+def record_extra_answer(session, data, received_at):
+    """存一次新题作答，后端判对错；不碰 exercise_record、进度和排期。
+
+    存不了的（认不出的题、选项不合格、素材改过、表没建好、出错）一律答 200 recorded: false，不用错误码：
+    手机 App 的补传队列收到带 code 的 400、409、422 或 500 就停在这一条，连论文三种题的作答也传不上来。
+    新题只是附加练习，少记一条没关系"""
+    def not_recorded(reason):
+        print(f"⚠️  新题作答不入库（{reason}）: {str(data.get('questionId'))[:60]!r}")
+        return jsonify({'success': True, 'recorded': False, 'reason': reason})
+
+    session_id, word_id = session.session_id, session.word_id
+    try:
+        if not EXTRA_EXERCISE_SCHEMA_READY:
+            return not_recorded('NOT_READY')
+        attempt_id = data.get('attemptId')
+        if not (isinstance(attempt_id, str) and 0 < len(attempt_id) <= 64):
+            attempt_id = None
+
+        def already_recorded():
+            return attempt_id is not None and ExtraExerciseRecord.query.filter_by(
+                session_id=session_id, attempt_id=attempt_id).first() is not None
+
+        duplicate = {'success': True, 'duplicate': True, 'message': 'Exercise already recorded'}
+        if already_recorded():
+            return jsonify(duplicate)
+
+        match = _EXTRA_QUESTION_ID.fullmatch(str(data.get('questionId')))
+        hanzi = get_word_hanzi(word_id)
+        if not match or int(match.group(2)) != word_id or not hanzi:
+            return not_recorded('UNKNOWN_QUESTION')
+        question_type = match.group(1)
+
+        options = data.get('options')
+        selected = data.get('selectedAnswer')
+        if selected is None:
+            selected = data.get('userAnswer')  # 练习页一直用的字段名
+        if not (isinstance(options, list) and len(options) == 1 + review_round.DISTRACTORS
+                and all(isinstance(o, str) and 0 < len(o) <= EXTRA_OPTION_MAX_LENGTH for o in options)
+                and len(set(options)) == len(options)
+                and isinstance(selected, str) and selected in options):
+            return not_recorded('INVALID_OPTIONS')
+
+        materials = review_round.load_materials(REVIEW_QUESTIONS_PATH)
+        if question_type == 'listen':
+            answer = hanzi
+        else:
+            answer = materials.gloss.get(hanzi) if materials else None
+        # 出题以后短释义改过（或这个词不再考意思）：现在的答案不在当时的选项里，按哪个判都不对
+        claimed = data.get('correctAnswer')
+        if answer not in options or (isinstance(claimed, str) and claimed != answer):
+            return not_recorded('QUESTION_CHANGED')
+
+        version = data.get('materialVersion')
+        if not (isinstance(version, str) and 0 < len(version) <= 40):
+            version = materials.version if materials else None
+        is_correct = selected == answer
+        # 前端说了是不是重考就照它的；没说时按一节只考一道新题推断：这节里已经有过一条的是重考
+        if isinstance(data.get('isRetry'), bool):
+            is_retry = data['isRetry']
+        elif isinstance(data.get('isFirstAttempt'), bool):
+            is_retry = not data['isFirstAttempt']
+        else:
+            is_retry = ExtraExerciseRecord.query.filter_by(session_id=session_id).first() is not None
+        db.session.add(ExtraExerciseRecord(
+            session_id=session_id,
+            word_id=word_id,
+            question_type=question_type,
+            options=json.dumps(options, ensure_ascii=False),
+            selected=selected,
+            is_correct=is_correct,
+            is_retry=is_retry,
+            time_spent_seconds=seconds_value(data.get('responseTimeSeconds')),
+            attempt_id=attempt_id,
+            answered_at=answered_at_value(data.get('endTime') or data.get('answeredAt'), data.get('sentAt'), received_at),
+            created_at=received_at,
+            tz_offset=tz_offset_value(data.get('tzOffset')),
+            material_version=version,
+        ))
+        try:
+            db.session.flush()
+        except IntegrityError:
+            # 同一次作答的两个重传同时到达，另一个先插进去了
+            db.session.rollback()
+            if already_recorded():
+                return jsonify(duplicate)
+            raise
+        # 会话是拿到写锁之前读的：排队等锁的时候账号可能刚删掉。会话没了就不留这一条，不然成了没有主人的记录
+        if LearningSession.query.filter_by(session_id=session_id).with_entities(LearningSession.session_id).first() is None:
+            db.session.rollback()
+            return not_recorded('SESSION_GONE')
+        db.session.commit()
+        return jsonify({'success': True, 'recorded': True, 'isCorrect': is_correct})
+    except Exception as e:
+        db.session.rollback()
+        print(f"❌ 新题作答没存上（{session_id}）: {_error_summary(e)}", file=sys.stderr)
+        return not_recorded('SERVER_ERROR')
+
+
 @app.route('/api/learning/exercise/record', methods=['POST'])
 @require_authentication(allow_url_param=True)
 def record_exercise_result(current_user_id=None, **kwargs):
@@ -1829,7 +1977,9 @@ def record_exercise_result(current_user_id=None, **kwargs):
         if not isinstance(data, dict) or not isinstance(data.get('sessionId'), str):
             return jsonify({'success': False, 'error': 'sessionId is required'}), 400
         question_id, user_answer = data.get('questionId'), data.get('userAnswer')
-        if not (isinstance(question_id, str) and 0 < len(question_id) <= 50) or not isinstance(user_answer, str):
+        extra_answer = is_extra_answer(data)
+        if not extra_answer and (
+                not (isinstance(question_id, str) and 0 < len(question_id) <= 50) or not isinstance(user_answer, str)):
             return jsonify({'success': False, 'error': 'questionId and userAnswer must be strings'}), 400
 
         # 验证权限：检查session是否属于当前用户
@@ -1848,7 +1998,10 @@ def record_exercise_result(current_user_id=None, **kwargs):
                 'error': 'You can only record answers in your own sessions',
                 'code': 'PERMISSION_DENIED'
             }), 403
-        
+
+        if extra_answer:
+            return record_extra_answer(session, data, received_at)
+
         # 作答编号：同一次作答的重传带同一个编号，已经记过就直接答「存好了」
         attempt_id = data.get('attemptId')
         if not (isinstance(attempt_id, str) and 0 < len(attempt_id) <= 64):
@@ -2126,6 +2279,10 @@ FIXED_DISTRACTORS = {
     '所以': ['但是', '虽然', '如果'],
 }
 
+# 一节练习几道题、选择题几个选项（练习页一直按这两个数取）。混合复习用同样的数，出的题才和单词复习时一道不差
+EXERCISE_QUESTION_LIMIT = 5
+EXERCISE_OPTION_COUNT = 4
+
 
 @app.route('/api/learning/word/<int:word_id>/exercises', methods=['GET'])
 def get_word_exercises(word_id):
@@ -2135,20 +2292,14 @@ def get_word_exercises(word_id):
         return jsonify({'success': False, 'error': 'Word not found'}), 404
 
     try:
-        question_limit = max(1, min(int(request.args.get('limit', 5)), 10))
+        question_limit = max(1, min(int(request.args.get('limit', EXERCISE_QUESTION_LIMIT)), 10))
     except (TypeError, ValueError):
-        question_limit = 5
+        question_limit = EXERCISE_QUESTION_LIMIT
 
     try:
-        desired_option_count = max(2, min(int(request.args.get('options', 4)), 6))
+        desired_option_count = max(2, min(int(request.args.get('options', EXERCISE_OPTION_COUNT)), 6))
     except (TypeError, ValueError):
-        desired_option_count = 4
-
-    def get_word_hanzi(w):
-        chars = Character.query.filter_by(word_id=w.id).order_by(Character.id.asc()).all()
-        return ''.join([c.character for c in chars]) if chars else w.pinyin
-
-    base_hanzi = get_word_hanzi(word)
+        desired_option_count = EXERCISE_OPTION_COUNT
 
     # 没有 character 行的词，get_word_hanzi 会回退到 pinyin 列，正确答案就成了
     # 'fāshēng'、'突然 tūrán' 这类畸形串。干扰项已被过滤成纯汉字，正确答案反而
@@ -2172,6 +2323,22 @@ def get_word_exercises(word_id):
         raise
     except Exception as e:
         print(f"⚠️  读取复习计划失败: {_error_summary(e)}")
+
+    data = word_exercise_set(word, review_types, question_limit, desired_option_count)
+    if data is None:
+        return jsonify({'success': False, 'error': 'No exercises available for this word'}), 404
+    return jsonify({'success': True, 'data': data})
+
+
+def word_exercise_set(word, review_types, question_limit=EXERCISE_QUESTION_LIMIT,
+                      desired_option_count=EXERCISE_OPTION_COUNT):
+    """这个词的一组练习题（单词练习接口和混合复习共用）。review_types：只出这些题型，None 是全出。
+    调用前先确认词有单字记录；一道题也出不了时返回 None"""
+    def get_word_hanzi(w):
+        chars = Character.query.filter_by(word_id=w.id).order_by(Character.id.asc()).all()
+        return ''.join([c.character for c in chars]) if chars else w.pinyin
+
+    base_hanzi = get_word_hanzi(word)
 
     # 优先使用现成的题（论文课件、四级三级批次）：干扰项逐题挑过，
     # 填词题挖的也是词中一个字。查不到才回落到下面的程序生成逻辑。
@@ -2202,23 +2369,21 @@ def get_word_exercises(word_id):
                              if item.question_type == 'definition' else item.stem),
                 'options': options,
                 'optionAudio': audio,
+                'optionMeaning': {} if item.question_type == 'fill_word' else option_meanings(options, item.correct_answer),
                 'correctAnswer': item.correct_answer,
                 'feedback': f"正确答案：{item.correct_answer}（选自{item.source_deck}）"
             }
             if item.question_type == 'collocation':
                 question['gloss'] = collocation_gloss(glosses, item.stem, item.correct_answer)
             questions.append(question)
-        return jsonify({
-            'success': True,
-            'data': {
-                'wordId': word.id,
-                'word': base_hanzi,
-                'definition': word.definition,
-                'questions': questions,
-                'source': 'authored',
-                'reviewTypes': sorted(review_types) if review_types else None
-            }
-        })
+        return {
+            'wordId': word.id,
+            'word': base_hanzi,
+            'definition': word.definition,
+            'questions': questions,
+            'source': 'authored',
+            'reviewTypes': sorted(review_types) if review_types else None
+        }
 
     def build_options():
         if base_hanzi in FIXED_DISTRACTORS:
@@ -2274,6 +2439,7 @@ def get_word_exercises(word_id):
         'question': hide_answer(word.definition, base_hanzi),
         'options': definition_options,
         'optionAudio': answer_audio(option_audio(definition_options), definition_options, word),
+        'optionMeaning': option_meanings(definition_options, base_hanzi),
         'correctAnswer': base_hanzi,
         'feedback': f"正确答案：{base_hanzi}。释义：{word.definition}"
     })
@@ -2295,6 +2461,7 @@ def get_word_exercises(word_id):
             'question': placeholder,
             'options': options,
             'optionAudio': answer_audio(option_audio(options), options, word),
+            'optionMeaning': option_meanings(options, base_hanzi),
             'correctAnswer': base_hanzi,
             'gloss': collocation.translation or None,
             'feedback': f"原搭配：{collocation.collocation}；翻译：{collocation.translation}"
@@ -2333,20 +2500,17 @@ def get_word_exercises(word_id):
     questions = pick_questions(questions, question_limit, lambda q: q['type'])
 
     if not questions:
-        return jsonify({'success': False, 'error': 'No exercises available for this word'}), 404
+        return None
 
-    return jsonify({
-        'success': True,
-        'data': {
-            'wordId': word.id,
-            'word': base_hanzi,
-            'definition': word.definition,
-            'options': options,
-            'questionCount': len(questions),
-            'questions': questions,
-            'reviewTypes': sorted(review_types) if review_types else None
-        }
-    })
+    return {
+        'wordId': word.id,
+        'word': base_hanzi,
+        'definition': word.definition,
+        'options': options,
+        'questionCount': len(questions),
+        'questions': questions,
+        'reviewTypes': sorted(review_types) if review_types else None
+    }
 
 
 @app.route('/api/users', methods=['GET'])
@@ -3107,6 +3271,205 @@ def get_due_reviews(user_id, current_user_id=None, **kwargs):
     except Exception as e:
         return _internal_error('review/due', e)
 
+# ---- 混合复习：一轮最多 4 个到期的词，题目混在一起做，每个词仍各是一节学习会话 ----
+ROUND_MAX_WORDS = 4
+# 新题的素材（短释义、不能同题的词），键是汉字词。文件不在或坏了时两种新题都不出，其余照常
+REVIEW_QUESTIONS_PATH = os.path.join(basedir, 'data', 'review_questions.json')
+# 词库索引在内存里留多久（秒）。词库只在启动时和手动跑脚本时变，不必每次取题都读一遍全表
+REVIEW_LEXICON_SECONDS = 600
+_review_lexicon_cache = {'key': None, 'read_at': 0.0, 'lexicon': None}
+
+
+# 有这个文件就关掉混合复习。用文件不用环境变量：线上 touch 一下马上生效，不用重启（PM2 改环境变量要重建进程，容易弄丢密钥）
+REVIEW_ROUNDS_OFF_FILE = os.path.join(basedir, 'data', 'review_rounds_off')
+
+
+def review_rounds_enabled():
+    """混合复习开没开。线上出问题时 touch data/review_rounds_off 关掉，删掉这个文件恢复；关着时前端退回逐词复习，
+    不用等网页和 App 发版。已经开始的一轮照样能交作答"""
+    return not os.path.exists(REVIEW_ROUNDS_OFF_FILE)
+
+
+def review_lexicon():
+    """词库索引（review_round.Lexicon），隔 REVIEW_LEXICON_SECONDS 或加了新词（最大词号变了）才重读"""
+    key = db.session.query(func.max(Word.id)).scalar()
+    cached = _review_lexicon_cache
+    if cached['key'] == key and time.monotonic() - cached['read_at'] < REVIEW_LEXICON_SECONDS:
+        return cached['lexicon']
+    hanzi = {}
+    for word_id, character in db.session.query(Character.word_id, Character.character).order_by(Character.id):
+        hanzi[word_id] = hanzi.get(word_id, '') + character
+    lexicon = review_round.Lexicon(
+        [(word_id, hanzi[word_id], *rest) for word_id, *rest in db.session.query(
+            Word.id, Word.pinyin, Word.definition, Word.audio, Word.hsk_level) if word_id in hanzi],
+        db.session.query(ConfusablePair.word1_id, ConfusablePair.word2_id).all())
+    cached.update(key=key, read_at=time.monotonic(), lexicon=lexicon)
+    return lexicon
+
+
+def last_extra_answers(user_id, word_ids):
+    """这些词上次考新题的 {词号: (题型, 对错)}，看第一次作答，不看这一轮末尾的重考"""
+    rows = (db.session.query(LearningSession.word_id, ExtraExerciseRecord.question_type, ExtraExerciseRecord.is_correct)
+            .join(ExtraExerciseRecord, ExtraExerciseRecord.session_id == LearningSession.session_id)
+            .filter(LearningSession.user_id == user_id, LearningSession.word_id.in_(word_ids),
+                    ExtraExerciseRecord.is_retry.is_(False))
+            .order_by(func.coalesce(ExtraExerciseRecord.answered_at, ExtraExerciseRecord.created_at),
+                      ExtraExerciseRecord.id).all())
+    return {word_id: (question_type, is_correct) for word_id, question_type, is_correct in rows}
+
+
+def definition_distractors(word_ids):
+    """这些词释义题里现成的干扰项 {词号: [汉字词]}"""
+    found = {}
+    for word_id, options, answer in (
+            db.session.query(ExerciseItem.word_id, ExerciseItem.options_json, ExerciseItem.correct_answer)
+            .filter(ExerciseItem.word_id.in_(word_ids), ExerciseItem.question_type == 'definition')
+            .order_by(ExerciseItem.id)):
+        found.setdefault(word_id, []).extend(
+            _OPTION_NOTE.sub('', o) for o in json.loads(options or '[]') if isinstance(o, str) and o != answer)
+    return found
+
+
+def round_extras(user_id, items, materials):
+    """给一轮里的词配新题 {词号: 新题}。新题是附加的：哪里出错都只是这一轮没有新题，论文三种题照常做"""
+    if not items or materials is None or not EXTRA_EXERCISE_SCHEMA_READY:
+        return {}
+    try:
+        lexicon = review_lexicon()
+        word_ids = [item['wordId'] for item in items]
+        learned = [lexicon.by_id[word_id]
+                   for (word_id,) in db.session.query(UserProgress.word_id).filter_by(user_id=user_id)
+                   if word_id in lexicon.by_id]
+        distractors = definition_distractors(word_ids)
+        for item in items:
+            distractors.setdefault(item['wordId'], FIXED_DISTRACTORS.get(item['word'], []))
+        audio = option_audio({name for names in distractors.values() for name in names})
+        last = last_extra_answers(user_id, word_ids)
+        builder = review_round.ExtraQuestions(materials, lexicon, learned, [item['word'] for item in items])
+        return {word_id: builder.for_word(
+                    word_id, [builder.entry(name, audio.get(name, '')) for name in distractors[word_id]],
+                    last.get(word_id))
+                for word_id in word_ids}
+    except Exception as e:
+        db.session.rollback()
+        print(f"❌ 混合复习的新题没配出来（{user_id}）: {_error_summary(e)}", file=sys.stderr)
+        return {}
+
+
+def round_item(user_id, word_id):
+    """一轮里的一个词：这次复习要考的题，和到期列表同样的复习进度。
+    不存在的词、没学过的、第一次练习还没做完的（仍走练习页）返回 None"""
+    word = db.session.get(Word, word_id)
+    state = review_state(user_id, word_id) if word is not None else None
+    if state is None or state['pending'] or get_word_hanzi(word_id) is None:
+        return None
+    exercises = word_exercise_set(word, remaining_review_types(user_id, word_id))
+    if exercises is None:
+        return None
+    return {
+        'wordId': word_id,
+        'word': exercises['word'],
+        'pinyin': word.pinyin,
+        'audio': word.audio or '',
+        'definition': word.definition,
+        'phase': 'learning' if not state['completed'] else 'relearning' if state['relearning'] else 'consolidation',
+        'recommendedModule': review_entry_module(user_id, word_id, state),
+        'missedTypes': state['last_wrong_types'],
+        'reviewsRemaining': review_summary(state)['reviews_remaining'],
+        'questions': exercises['questions'],
+        'extra': None,
+    }
+
+
+@app.route('/api/review/user/<user_id>/round', methods=['GET'])
+@require_authentication(allow_url_param=True)
+def get_review_round(user_id, current_user_id=None, **kwargs):
+    """混合复习的一轮：words 里各词（最多 ROUND_MAX_WORDS 个）这次要考的题，加上两种新题（extras=0 时不配）。
+    只读，不建会话；词由前端从到期列表里挑"""
+    try:
+        if user_id != current_user_id:
+            return jsonify({
+                'success': False,
+                'error': 'You can only access your own data',
+                'code': 'PERMISSION_DENIED'
+            }), 403
+
+        materials = review_round.load_materials(REVIEW_QUESTIONS_PATH)
+        payload = {
+            'success': True,
+            'enabled': review_rounds_enabled(),
+            'version': materials.version if materials else None,
+            # 这一轮从服务器的什么时候算起：续做时原样当 since 传回来，设备的钟不准也不影响
+            'startedAt': datetime.utcnow().isoformat(timespec='milliseconds') + 'Z',
+            'data': [],
+        }
+        if not payload['enabled']:
+            return jsonify(payload)
+
+        parts = (part.strip() for part in request.args.get('words', '').split(','))
+        word_ids = list(dict.fromkeys(int(p) for p in parts if re.fullmatch(_QUESTION_NUMBER, p)))[:ROUND_MAX_WORDS]
+        prefetch_review_inputs(user_id, word_ids)
+        items = []
+        for word_id in word_ids:
+            try:
+                item = round_item(user_id, word_id)
+            except Exception as e:
+                # 一个词的题坏了只略过它，别的词照常复习；前端把没返回的词退回练习页
+                db.session.rollback()
+                print(f"❌ 混合复习取不到这个词的题（{word_id}）: {_error_summary(e)}", file=sys.stderr)
+                continue
+            if item:
+                items.append(item)
+        if request.args.get('extras') != '0':
+            extras = round_extras(user_id, items, materials)
+            for item in items:
+                item['extra'] = extras.get(item['wordId'])
+        payload['data'] = items
+        return jsonify(payload)
+
+    except Exception as e:
+        return _internal_error('review/round', e)
+
+
+@app.route('/api/review/user/<user_id>/round/status', methods=['GET'])
+@require_authentication(allow_url_param=True)
+def get_review_round_status(user_id, current_user_id=None, **kwargs):
+    """没做完的一轮接着做之前问：sessions（词号:这一轮的会话号，没有的留空）里的词，
+    从 since（取这一轮时的 startedAt）以后有没有在别的会话里答过题。答过的（换了设备、在旧 App 上复习过）
+    superseded 为真，前端把它从这一轮去掉，不然旧的一轮会盖掉新排的日程"""
+    try:
+        if user_id != current_user_id:
+            return jsonify({
+                'success': False,
+                'error': 'You can only access your own data',
+                'code': 'PERMISSION_DENIED'
+            }), 403
+
+        since = client_time_value(request.args.get('since'))
+        if since is None:
+            return jsonify({'success': False, 'error': 'since must be an ISO date-time string'}), 400
+        sessions = {}
+        for part in request.args.get('sessions', '').split(','):
+            word_id, _, session_id = part.strip().partition(':')
+            if re.fullmatch(_QUESTION_NUMBER, word_id):
+                sessions[int(word_id)] = session_id
+        # 作答时间和排期一个口径（answer_time_column）：这一轮开始之前答的、之后才传上来的不算
+        answered = (db.session.query(LearningSession.word_id, LearningSession.session_id)
+                    .join(ExerciseRecord, ExerciseRecord.session_id == LearningSession.session_id)
+                    .filter(LearningSession.user_id == user_id, LearningSession.word_id.in_(list(sessions)),
+                            answer_time_column() >= since)
+                    .distinct().all())
+        superseded = {word_id for word_id, session_id in answered if session_id != sessions[word_id]}
+        return jsonify({
+            'success': True,
+            'enabled': review_rounds_enabled(),
+            'data': {str(word_id): {'superseded': word_id in superseded} for word_id in sessions},
+        })
+
+    except Exception as e:
+        return _internal_error('review/round/status', e)
+
+
 @app.route('/api/analytics/user/<user_id>/dashboard', methods=['GET'])
 @require_authentication(allow_url_param=True)
 def get_user_dashboard(user_id, current_user_id=None, **kwargs):
@@ -3247,7 +3610,9 @@ def get_system_stats():
             'adaptiveEngine': recommendation_engine is not None,
             'spacedRepetition': spaced_repetition is not None,
             # 学习会话表、作答表的列齐不齐（启动时补列失败为假，开会话、交作答会出错）
-            'learningSessionSchema': LEARNING_SESSION_SCHEMA_READY and EXERCISE_RECORD_SCHEMA_READY
+            'learningSessionSchema': LEARNING_SESSION_SCHEMA_READY and EXERCISE_RECORD_SCHEMA_READY,
+            # 新题作答表建好没有（没建好时不出新题，别的不受影响）
+            'extraExerciseSchema': EXTRA_EXERCISE_SCHEMA_READY
         }
         
         return jsonify({
@@ -3558,7 +3923,7 @@ def generate_dashboard_data(user_id, time_range, tz_offset_minutes=0):
 def merge_guest_into_user(guest_id, user_id):
     """把访客名下的学习数据转到刚注册的账号，返回迁移的行数；失败返回 None。
 
-    learning_event / exercise_record 挂在 session_id 上，随 learning_session 一起转移。
+    learning_event / exercise_record / extra_exercise_record 挂在 session_id 上，随 learning_session 一起转移。
     访客的学习位置复制到新账号（账号还没有位置时），访客档案留一条清空了位置的「墓碑」（见下）。
     """
     # 连不上库也算「没并过来」：账号已经建好了，不能让注册接口回 503（用户再提交会被告知用户名已占用）。
@@ -3961,7 +4326,7 @@ def delete_account():
                 'code': 'ACCOUNT_MISMATCH'
             }), 409
 
-        # 删除顺序：先删挂在会话上的子表（exercise_record / learning_event 按 session_id 归属），
+        # 删除顺序：先删挂在会话上的子表（exercise_record / learning_event / extra_exercise_record 按 session_id 归属），
         # 再删会话和其余以 user_id 归属的表，最后删登录态与账号档案。
         conn = sqlite3.connect(_db_path, timeout=30)
         try:
@@ -3973,6 +4338,12 @@ def delete_account():
                 DELETE FROM learning_event WHERE session_id IN
                 (SELECT session_id FROM learning_session WHERE user_id = ?)
             """, (user_id,))
+            # 新题作答表没建成的库（见 ensure_extra_exercise_table）照样要能删账号
+            if conn.execute("SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'extra_exercise_record'").fetchone():
+                conn.execute("""
+                    DELETE FROM extra_exercise_record WHERE session_id IN
+                    (SELECT session_id FROM learning_session WHERE user_id = ?)
+                """, (user_id,))
             conn.execute("DELETE FROM learning_session WHERE user_id = ?", (user_id,))
             conn.execute("DELETE FROM user_progress WHERE user_id = ?", (user_id,))
             conn.execute("DELETE FROM adaptive_recommendation WHERE user_id = ?", (user_id,))
@@ -4292,6 +4663,29 @@ def ensure_exercise_record_columns(db_path=None):
         print("❌ exercise_record 缺作答编号唯一索引（多半是库里已有重复的作答编号）：排除后重启后端", file=sys.stderr)
 
 
+EXTRA_EXERCISE_SCHEMA_READY = False
+
+
+def ensure_extra_exercise_table(db_path=None):
+    """新题作答表 extra_exercise_record（表由 create_all 建）的索引：作答编号唯一；按会话找
+    （看这个词上次考的哪种、删账号）。建不成时 EXTRA_EXERCISE_SCHEMA_READY 为假：不出新题，交来的新题作答不入库，
+    论文三种题和别的功能照常。不往上抛"""
+    global EXTRA_EXERCISE_SCHEMA_READY
+    EXTRA_EXERCISE_SCHEMA_READY = False
+    try:
+        conn = sqlite3.connect(db_path or _db_path, timeout=30)
+        try:
+            conn.execute("CREATE UNIQUE INDEX IF NOT EXISTS uq_extra_exercise_attempt "
+                         "ON extra_exercise_record (session_id, attempt_id) WHERE attempt_id IS NOT NULL")
+            conn.execute("CREATE INDEX IF NOT EXISTS ix_extra_exercise_session ON extra_exercise_record (session_id)")
+            conn.commit()
+            EXTRA_EXERCISE_SCHEMA_READY = True
+        finally:
+            conn.close()
+    except sqlite3.Error as e:
+        print(f"❌ extra_exercise_record 没建好，混合复习不出新题: {e}", file=sys.stderr)
+
+
 def ensure_user_progress_unique_index():
     """给已存在的 user_progress 表补 (user_id, word_id) 唯一索引。
 
@@ -4401,9 +4795,9 @@ def ensure_confusable_pair_columns():
 
 def initialize_database():
     """初始化数据库和测试数据"""
-    global LEARNING_SESSION_SCHEMA_READY, EXERCISE_RECORD_SCHEMA_READY
-    # 由 ensure_learning_session_columns、ensure_exercise_record_columns 复查后置真
-    LEARNING_SESSION_SCHEMA_READY = EXERCISE_RECORD_SCHEMA_READY = False
+    global LEARNING_SESSION_SCHEMA_READY, EXERCISE_RECORD_SCHEMA_READY, EXTRA_EXERCISE_SCHEMA_READY
+    # 由 ensure_learning_session_columns、ensure_exercise_record_columns、ensure_extra_exercise_table 复查后置真
+    LEARNING_SESSION_SCHEMA_READY = EXERCISE_RECORD_SCHEMA_READY = EXTRA_EXERCISE_SCHEMA_READY = False
     try:
         with app.app_context():
             db.create_all()
@@ -4413,6 +4807,7 @@ def initialize_database():
             ensure_confusable_pair_columns()
             ensure_learning_event_columns()
             ensure_exercise_record_columns()
+            ensure_extra_exercise_table()
             ensure_user_progress_unique_index()
             ensure_username_unique_index()
             ensure_review_indexes()
@@ -4579,6 +4974,9 @@ def initialize_database():
                         print(f"🔊 论文词库发音音频补入 {filled} 处")
                 except Exception as e:
                     print(f"⚠️  论文词库发音音频补入失败: {str(e)}")
+
+            # 新题的素材先读一遍：文件没部署上去、写坏了，启动日志里就看得见（只报错，不影响启动）
+            review_round.load_materials(REVIEW_QUESTIONS_PATH)
 
             # 空库灌测试数据（10 个假用户和学习记录）只在明确要的时候做（SEED_TEST_DATA=1，本地开发用）：
             # 以前只要用户表是空的就灌，线上哪天清空了访客档案，一重启库里就混进假数据。

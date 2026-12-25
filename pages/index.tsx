@@ -16,12 +16,13 @@ import { fetchJson, fetchWord } from '@/src/lib/apiClient';
 import { isIdentityCurrent, useLearningContext } from '@/src/context/LearningContext';
 import { definitionPlain } from '@/src/lib/definition';
 import { isGuestIdPersisted } from '@/src/lib/guestIdentity';
-import { reviewedToday, todayReviewKey, useLearningSession, useNotStudyingPage } from '@/src/context/LearningSessionContext';
+import { todayReviewKey, useLearningSession, useNotStudyingPage } from '@/src/context/LearningSessionContext';
 import { useForegroundRefresh, type ShownDay } from '@/src/hooks/useForegroundRefresh';
 import { useAnswerKeys } from '@/src/hooks/useAnswerKeys';
 import { useCarriedClickGuard } from '@/src/hooks/useClickSettle';
 import { LEVEL_NOT_SAVED, LEVEL_OPTIONS, levelSaved, useHskLevel, type Level } from '@/src/hooks/useHskLevel';
 import { moduleRouteMap } from '@/src/hooks/useLearningNavigation';
+import { useRoundProgress } from '@/src/hooks/useRoundProgress';
 import { atPosition, atStudyStep, partwayWord, resumePosition, type UnfinishedWord } from '@/src/lib/resume';
 import { formatReviewTime, laterToday } from '@/src/lib/reviewTime';
 import { calendarDates, weekLabel, type StudyCalendar } from '@/src/lib/studyCalendar';
@@ -151,9 +152,9 @@ const HomeBody = () => {
       cancelled = true;
     };
   }, [shownWordId]);
-  // 今天已复习过的词不算到期，与复习列表的过滤口径一致
-  const reviewed = reviewedToday(session);
-  const dueCount = dueIds === null ? null : dueIds.filter(id => !reviewed.includes(id)).length;
+  // 今天已复习过的词不算到期，没做完的那一轮里剩下的也算，与复习列表的口径一致
+  const { openRound, reviewed, stillDue } = useRoundProgress(userId, session);
+  const dueCount = dueIds === null ? null : stillDue(dueIds).length;
   // 学到一半的词自己也到期了：复习的时候就练到它，不说「复习完再回到它」
   const partwayDue = partway !== null && Boolean(dueIds?.includes(partway.wordId));
   // 到期的只有这个词自己（第一轮只练了一部分的词马上就算到期）：接着学就是在练它，不另外说「先复习」
@@ -256,7 +257,7 @@ const HomeBody = () => {
   // 学过的人：本机或服务器上有学习位置、有到期复习、或学过词。认出来以后不再变回去：过夜重取、重取失败时到期列表会先清空，
   // 只靠它认出来的人（换了设备、统计又没取到）会闪回新用户页。换身份时整个首页重建，从头判断
   const returningRef = useRef(false);
-  if (session.wordId || (dueIds?.length ?? 0) > 0 || (stats?.studiedWords ?? 0) > 0) returningRef.current = true;
+  if (session.wordId || openRound || (dueIds?.length ?? 0) > 0 || (stats?.studiedWords ?? 0) > 0) returningRef.current = true;
   const returning = returningRef.current;
   // 学过的人在统计取回来以前（或取不到时）还不知道是哪一级：不先显示成四级再跳到三级
   const levelKnown = !returning || levelLoaded;
@@ -276,7 +277,8 @@ const HomeBody = () => {
   });
 
   // 主入口的智能路由：有到期复习先复习（记忆曲线优先），其次是学到一半的词，否则直接学新词
-  const hasDue = (dueCount ?? 0) > 0 && !onlyCurrentDue;
+  // 本机有没做完的一轮：不用等到期列表，断网也能接着做
+  const hasDue = openRound !== null || ((dueCount ?? 0) > 0 && !onlyCurrentDue);
   // firstWord：新用户页的「Start my first word」。到期列表还没回来或没取到时也直接去自评页（自评页会再查一遍，
   // 有到期的先提示复习），不送去复习页看「复习都做完了」
   const handleStartLearning = async (firstWord = false) => {
@@ -294,8 +296,7 @@ const HomeBody = () => {
       continueWord(partway);
       return;
     }
-    // next=1：复习页取到列表后直接开始第一个，不用再点一次
-    router.push(!reviewFirst ? '/word-learning-entrance' : hasDue ? '/today-review?next=1' : '/today-review');
+    router.push(!reviewFirst ? '/word-learning-entrance' : hasDue ? '/review' : '/today-review');
   };
   const startButton = useRef<HTMLButtonElement>(null);
   const nothing = useRef<HTMLButtonElement>(null);
@@ -326,41 +327,44 @@ const HomeBody = () => {
   const nextLine = nextTime === 'now' ? '' : `The next one is ${nextTime}.`;
 
   const title = !returning ? `Learn HSK\u00a0${level} words`
-    : hasDue ? `${dueCount} ${dueCount === 1 ? 'word' : 'words'} to review`
-      : partway ? 'Pick up where you left off'
-        : dueFailed || dueCount === null ? 'Welcome back'
-          : levelDone ? `You’ve studied every HSK\u00a0${level} word`
-            : 'Ready for a new word?';
+    : openRound ? 'Pick up your review'
+      : hasDue ? `${dueCount} ${dueCount === 1 ? 'word' : 'words'} to review`
+        : partway ? 'Pick up where you left off'
+          : dueFailed || dueCount === null ? 'Welcome back'
+            : levelDone ? `You’ve studied every HSK\u00a0${level} word`
+              : 'Ready for a new word?';
+  // 画板和主按钮都是复习：想先接着学那个词的从这里去
+  const backToPartway = partway && !partwayDue ? (
+    <button type="button" onClick={continueFromCard} aria-label={`Continue ${partway.word}`} className="inline-block whitespace-nowrap py-2.5 -my-2.5 rounded-lg font-semibold text-ios-tint hover:text-ios-tint-pressed focus:outline-none focus-visible:ring-2 focus-visible:ring-ios-tint">
+      back to <Zh>{partway.word}</Zh>
+    </button>
+  ) : null;
   const sub = !returning ? 'A few minutes a day. Each word comes back just before you forget it.'
-    : dueFailed ? (
-      <>
-        Couldn’t load your reviews. Check your connection.{' '}
-        <button type="button" onClick={() => setDueReload(n => n + 1)} className="inline-block py-2.5 -my-2.5 rounded-lg font-semibold text-ios-tint hover:text-ios-tint-pressed focus:outline-none focus-visible:ring-2 focus-visible:ring-ios-tint">
-          Try again
-        </button>
-      </>
+    : openRound ? (
+      <>{openRound.questionsLeft} {openRound.questionsLeft === 1 ? 'question' : 'questions'} left{backToPartway && <>, then {backToPartway}</>}.</>
     )
-      : dueCount === null ? 'Checking what’s due…'
-        : hasDue ? (partway && !partwayDue ? (
-          // 画板和主按钮都是复习：想先接着学那个词的从这里去
-          <>
-            Reviews first, then{' '}
-            <button type="button" onClick={continueFromCard} aria-label={`Continue ${partway.word}`} className="inline-block whitespace-nowrap py-2.5 -my-2.5 rounded-lg font-semibold text-ios-tint hover:text-ios-tint-pressed focus:outline-none focus-visible:ring-2 focus-visible:ring-ios-tint">
-              back to <Zh>{partway.word}</Zh>
-            </button>.
-          </>
-        )
-          : levelDone ? `You’ve studied every HSK\u00a0${level} word. Reviews keep them fresh.` : 'Reviews first, then a new word.')
-          : !partway && levelDone && other && other.studied < other.words
-            ? `${reviewsNow} ${nextLine} For more new words, switch to HSK\u00a0${otherLevel} in Settings.`
-            // 一行放不下时从句子中间断开不好看：第二句整句换行
-            : <><span className="inline-block">{reviewsNow}</span> {nextLine && <span className="inline-block">{nextLine}</span>}</>;
+      : dueFailed ? (
+        <>
+          Couldn’t load your reviews. Check your connection.{' '}
+          <button type="button" onClick={() => setDueReload(n => n + 1)} className="inline-block py-2.5 -my-2.5 rounded-lg font-semibold text-ios-tint hover:text-ios-tint-pressed focus:outline-none focus-visible:ring-2 focus-visible:ring-ios-tint">
+            Try again
+          </button>
+        </>
+      )
+        : dueCount === null ? 'Checking what’s due…'
+          : hasDue ? (backToPartway ? <>Reviews first, then {backToPartway}.</>
+            : levelDone ? `You’ve studied every HSK\u00a0${level} word. Reviews keep them fresh.` : 'Reviews first, then a new word.')
+            : !partway && levelDone && other && other.studied < other.words
+              ? `${reviewsNow} ${nextLine} For more new words, switch to HSK\u00a0${otherLevel} in Settings.`
+              // 一行放不下时从句子中间断开不好看：第二句整句换行
+              : <><span className="inline-block">{reviewsNow}</span> {nextLine && <span className="inline-block">{nextLine}</span>}</>;
 
   // 到期的词、下一个新词只摆汉字：拼音和意思正是接下来要考、要自评的，先写出来就等于给了答案
   const wordOnly = (word: string, caption: string, note?: string) => (
     <Panel tone="brand" className={FACE}><WordFace word={word} caption={caption} note={note} /></Panel>
   );
-  const firstDue = hasDue ? due?.find(item => !reviewed.includes(item.word_id))?.word : undefined;
+  // 有没做完的一轮时主按钮接着做它：放它剩下的第一个词。里面答过题的词已经不在到期列表上，只看列表的话会放成下一个新词
+  const firstDue = hasDue ? openRound?.words[0]?.word ?? due?.find(item => !reviewed.includes(item.word_id))?.word : undefined;
   // 还没取回来：先占住位置，不拿别的词顶替
   const waiting = !partway && dueLoadedFor === null && !dueFailed;
   const lastFace = shownWord && {
@@ -415,14 +419,15 @@ const HomeBody = () => {
             <PrimaryButton key={showOnboarding ? 'covered' : 'open'} ref={startButton} onClick={() => handleStartLearning(!returning)}>
               {!returning
                 ? 'Start my first word'
-                : hasDue ? `Review ${dueCount} ${dueCount === 1 ? 'word' : 'words'}`
-                  // 到期的没取到、正在取的时候也一样：有学到一半的词就直接接着学，写的和去的是同一个地方
-                  : partway ? <>Continue <Zh>{partway.word}</Zh></>
-                    : dueFailed ? 'Go to today’s review'
-                      : dueCount === null ? 'Start studying' : 'Learn a new word'}
+                : openRound ? 'Continue your review'
+                  : hasDue ? `Review ${dueCount} ${dueCount === 1 ? 'word' : 'words'}`
+                    // 到期的没取到、正在取的时候也一样：有学到一半的词就直接接着学，写的和去的是同一个地方
+                    : partway ? <>Continue <Zh>{partway.word}</Zh></>
+                      : dueFailed ? 'Go to today’s review'
+                        : dueCount === null ? 'Start studying' : 'Learn a new word'}
             </PrimaryButton>
             {/* 窗口不够高的电脑上，新人页先让五步学法露全 */}
-            <div className={returning ? '' : 'hidden roomy:block'}><KeyHint><Key>Enter</Key> to {returning && !hasDue && partway ? 'continue' : 'start'}</KeyHint></div>
+            <div className={returning ? '' : 'hidden roomy:block'}><KeyHint><Key>Enter</Key> to {openRound || (returning && !hasDue && partway) ? 'continue' : 'start'}</KeyHint></div>
           </>
         )}
       >

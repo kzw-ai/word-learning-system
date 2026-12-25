@@ -27,7 +27,7 @@ const ROUTES = [
   '/', '/character-learning', '/collocation-learning', '/confusable-words',
   '/exercise', '/learning-dashboard',
   '/login', '/privacy', '/register', '/sentence-learning', '/settings',
-  '/today-review', '/word-learning', '/word-learning-entrance',
+  '/review', '/today-review', '/word-learning', '/word-learning-entrance',
 ];
 
 // 只给开发用的页面：正式构建里要取不到（404）

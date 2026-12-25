@@ -271,10 +271,10 @@ class Audit(Walk):
                     self.capture('09b-choice-right', '选择题答对')
                     shown_right = True
             self.tap('text', r'^Continue$', 2.5)
-        # 第一次答错的题在一轮最后再考一次（Once more）：答对
+        # 第一次答错的题在一轮最后再考一次（Again）：答对
         fill = next((q['correctAnswer'] for q in questions if q['type'] == 'fill_word'), None)
         for k in range(len(questions)):
-            if 'Once more' not in self.body():
+            if 'Again · ' not in self.body():
                 break
             if k == 0:
                 self.capture('12b-once-more', '一轮最后再考答错过的题')
