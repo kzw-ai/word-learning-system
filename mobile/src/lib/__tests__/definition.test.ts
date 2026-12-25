@@ -1,4 +1,4 @@
-import { definitionParts, definitionPlain, definitionSenses, keepMeanings, tidyDefinition } from '../definition';
+import { definitionParts, definitionPlain, definitionSenses, keepMeanings, splitAsides, splitMeanings, tidyDefinition } from '../definition';
 
 describe('tidyDefinition', () => {
   it('去掉量词、反义词，繁简并列只留简体', () => {
@@ -37,5 +37,43 @@ describe('释义按词性拆开', () => {
     expect(keepMeanings('to need to; must')).toBe('to\u00a0need\u00a0to; must');
     const long = 'to be on very good terms with someone';
     expect(keepMeanings(long)).toBe(long);
+  });
+});
+
+describe('splitMeanings', () => {
+  it('按分号拆开；分号在括号里的不拆；接回去和原来一样', () => {
+    const cases: Record<string, string[]> = {
+      'to think; to believe; to consider': ['to think', 'to believe', 'to consider'],
+      'to put; to set off (fireworks; crackers); to give (a holiday)': ['to put', 'to set off (fireworks; crackers)', 'to give (a holiday)'],
+      'minute (unit of time); point (in a game; or a (hard; long) test)': ['minute (unit of time)', 'point (in a game; or a (hard; long) test)'],
+      carefully: ['carefully'],
+      // 素材里括号没写全：后面的都算一条，不丢字
+      'to fix (a price; to set': ['to fix (a price; to set'],
+      '': [''],
+    };
+    Object.entries(cases).forEach(([text, meanings]) => {
+      expect(splitMeanings(text)).toEqual(meanings);
+      expect(meanings.join('; ')).toBe(text);
+    });
+  });
+});
+
+describe('splitAsides', () => {
+  it('括号里的补充拆出来，去掉以后还通顺；整条都是括号、括号没写全、套着的不拆', () => {
+    const cases: Record<string, string> = {
+      'to receive (praise, an education, punishment etc)': 'to receive',
+      '(of weather, environment, etc.) warm': 'warm',
+      'within (a time or range), as in 三天内 (within three days)': 'within, as in 三天内',
+      'to know (sb) well': 'to know well',
+      carefully: 'carefully',
+      '(classifier used before a noun)': '(classifier used before a noun)',
+      'to fix (a price': 'to fix (a price',
+      'point (in a (hard) game)': 'point (in a (hard) game)',
+    };
+    Object.entries(cases).forEach(([text, short]) => {
+      const parts = splitAsides(text);
+      expect(parts.join('')).toBe(text);
+      expect(parts.filter((_, i) => i % 2 === 0).join('')).toBe(short);
+    });
   });
 });

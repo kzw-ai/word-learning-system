@@ -1,6 +1,6 @@
 import type { WordData } from '@/hooks/useWordData';
 import type { ExerciseQuestionPayload } from '../types';
-import { answerPhrase, answerSentence, firstMeaning, firstSense, hasLongOptions, questionTitle } from '../exercise/questions';
+import { answerPhrase, answerSentence, firstSense, hasLongOptions, questionTitle } from '../exercise/questions';
 import { describeHandwriting, gradeTyped, needsHanzi, writtenAnswerText } from '../exercise/answers';
 import { fitsTiles } from '@/components/exercise/PhraseStem';
 
@@ -44,10 +44,8 @@ describe('题目和面板里省字的规矩', () => {
     expect(hasLongOptions(['to go'])).toBe(true);
   });
 
-  it('只写第一个词性、第一条意思，括号里的分号不拆', () => {
+  it('只写第一个词性的意思', () => {
     expect(firstSense(word.definition, true)).toBe('smooth; going\u00a0well');
-    expect(firstMeaning('the exam goes smoothly; to do well on an exam')).toBe('the exam goes smoothly');
-    expect(firstMeaning('to bring (sth; sb) here')).toBe('to bring (sth; sb) here');
   });
 
   it('搭配题：整条短、正好缺一个词的拆成词块', () => {

@@ -21,6 +21,7 @@ import { acknowledgeLevelFailure, levelSaved, type Level } from '@/lib/levelStor
 import { useForegroundRefresh } from '@/hooks/useForegroundRefresh';
 import { LEVEL_NOT_SAVED, LEVEL_OPTIONS, useHskLevel } from '@/hooks/useHskLevel';
 import { moduleRouteMap } from '@/hooks/useLearningNavigation';
+import { useRoundProgress } from '@/hooks/useRoundProgress';
 import { useCarriedTapGuard } from '@/hooks/useTapSettle';
 import { authenticatedFetch } from '@/lib/authClient';
 import { briefMeaning, definitionPlain } from '@/lib/definition';
@@ -28,7 +29,7 @@ import { atPosition, atStudyStep, partwayWord, resumePosition, type UnfinishedWo
 import { formatReviewTime, laterToday } from '@/lib/reviewTime';
 import { calendarDates, weekLabel, type StudyCalendar } from '@/lib/studyCalendar';
 import { useLearningContext } from '@/context/LearningContext';
-import { reviewedToday, todayReviewKey, useLearningSession, useNotStudyingPage } from '@/context/LearningSessionContext';
+import { todayReviewKey, useLearningSession, useNotStudyingPage } from '@/context/LearningSessionContext';
 import { GUTTER, ios, MAX_SCALE, radius, textStyle, tidyText, useScreenClass } from '@/theme';
 
 // 首页分两版（同网页）：第一次来的人看到要学的第一个词和每个词的五步学法，选好等级就开始；
@@ -164,10 +165,14 @@ function Home() {
     setError(false);
   }, [userId]);
 
-  // 学过的人（同网页）：有学习位置，或有到期复习，或服务器上学过词。只看学习位置的话，新设备上（服务器没有位置、
+  // 今天已经复习过的词不算到期，没做完的那一轮里剩下的也算，与复习页一致
+  const { openRound, reviewed, stillDue } = useRoundProgress(userId, session);
+  const dueCount = dueIds === null ? null : stillDue(dueIds).length;
+
+  // 学过的人（同网页）：有学习位置，或有到期复习，或服务器上学过词，或本机有没做完的复习。只看学习位置的话，新设备上（服务器没有位置、
   // 或位置 3 秒内没回来）老用户会被当成新用户，主按钮直接去学新词，到期复习被跳过
   const returning =
-    Boolean(session.wordId) || (dueIds?.length ?? 0) > 0 || (overview?.overallProgress?.studiedWords ?? 0) > 0;
+    Boolean(session.wordId) || openRound !== null || (dueIds?.length ?? 0) > 0 || (overview?.overallProgress?.studiedWords ?? 0) > 0;
   // 学过的人在统计取回来以前（或取不到时）还不知道是哪一级：两个都不选中，不先显示成四级再跳到三级
   const levelKnown = !returning || levelLoaded;
 
@@ -251,15 +256,13 @@ function Home() {
     return () => userIdRef.current === owner && focusSeq.current === focus && navIntent.current === intent;
   };
 
-  // 今天已经复习过的词不算到期，和复习页的过滤一致
-  const reviewed = reviewedToday(session);
-  const dueCount = dueIds === null ? null : dueIds.filter(id => !reviewed.includes(id)).length;
   // 学到一半就走了（没练完）的词：给「接着学」，直接回到那一步。只有「Learn a new word」的话，点下去又是同一个词，从自评重来。
   // 学到一半的词自己也到期了：复习的时候就练到它，不说「复习完再回到它」
   const partwayDue = partway !== null && Boolean(dueIds?.includes(partway.wordId));
   // 到期的只有这个词自己（第一轮只练了一部分的词马上就算到期）：接着学就是在练它，不另外说「先复习」
   const onlyCurrentDue = partway !== null && dueIds !== null && dueIds.every(id => id === partway.wordId || reviewed.includes(id));
-  const hasDue = (dueCount ?? 0) > 0 && !onlyCurrentDue;
+  // 本机有没做完的一轮：不用等到期列表，断网也能接着做
+  const hasDue = openRound !== null || ((dueCount ?? 0) > 0 && !onlyCurrentDue);
   // 到期列表和统计都有了结果（取到或明确失败）才知道是不是学过的人：之前 returning 为假只是还不知道
   const historyKnown = (dueIds !== null || dueFailed) && (overview !== null || overviewFailed);
   // Start 等保存时这些可能变了（到期列表、统计晚到）：等完读最新的
@@ -300,8 +303,7 @@ function Home() {
       const reviewFirst = now.partway ? now.hasDue
         : now.returning ? now.hasDue || now.dueFailed || now.dueCount === null || now.dueStale || dueFromAnotherDay
           : now.hasDue || unsure;
-      // next=1：复习页取到列表后直接开始第一个，不用再点一次
-      if (reviewFirst) router.replace(now.hasDue ? { pathname: '/today-review', params: { next: '1' } } : '/today-review');
+      if (reviewFirst) router.replace(now.hasDue ? '/review' : '/today-review');
       else if (now.partway) continueWord(now.partway);
       else router.replace('/word-learning-entrance');
     } catch {
@@ -341,31 +343,35 @@ function Home() {
   // 'now'：刚刚到期，马上会重取
   const nextLine = nextTime === 'now' ? '' : `The next one is ${nextTime}.`;
 
-  const wordAfterReviews = returning && !dueFailed && hasDue && partway !== null && !partwayDue ? partway : null;
+  const wordAfterReviews = returning && (openRound || !dueFailed) && hasDue && partway !== null && !partwayDue ? partway : null;
+  const questionsLeft = openRound && `${openRound.questionsLeft} ${openRound.questionsLeft === 1 ? 'question' : 'questions'} left`;
   const title = !returning ? `Learn HSK\u00a0${level} words`
-    : hasDue ? `${dueCount} ${dueCount === 1 ? 'word' : 'words'} to review`
-      : partway ? 'Pick up where you left off'
-        : dueFailed || dueCount === null ? 'Welcome back'
-          : levelDone ? `You’ve studied every HSK\u00a0${level} word`
-            : 'Ready for a new word?';
+    : openRound ? 'Pick up your review'
+      : hasDue ? `${dueCount} ${dueCount === 1 ? 'word' : 'words'} to review`
+        : partway ? 'Pick up where you left off'
+          : dueFailed || dueCount === null ? 'Welcome back'
+            : levelDone ? `You’ve studied every HSK\u00a0${level} word`
+              : 'Ready for a new word?';
   const sub = !returning ? 'A few minutes a day. Each word comes back just before you forget it.'
-    : dueFailed ? 'Couldn’t load your reviews.'
-      : dueCount === null ? 'Checking what’s due…'
-        : hasDue ? (wordAfterReviews ? null // 见 subLink
-          : levelDone ? `You’ve studied every HSK\u00a0${level} word. Reviews keep them fresh.` : 'Reviews first, then a new word.')
-          : !partway && levelDone && other && other.studied < other.words
-            ? `${reviewsNow} ${nextLine} For more new words, switch to HSK\u00a0${otherLevel} in Settings.`
-            // 一行放不下：第二句整句换行，不从句子中间断开
-            : [reviewsNow, nextLine].filter(Boolean).join('\n');
+    : wordAfterReviews ? null // 见 subLink
+      : questionsLeft ? `${questionsLeft}.`
+        : dueFailed ? 'Couldn’t load your reviews.'
+          : dueCount === null ? 'Checking what’s due…'
+            : hasDue ? (levelDone ? `You’ve studied every HSK\u00a0${level} word. Reviews keep them fresh.` : 'Reviews first, then a new word.')
+              : !partway && levelDone && other && other.studied < other.words
+                ? `${reviewsNow} ${nextLine} For more new words, switch to HSK\u00a0${otherLevel} in Settings.`
+                // 一行放不下：第二句整句换行，不从句子中间断开
+                : [reviewsNow, nextLine].filter(Boolean).join('\n');
 
   const subLink = wordAfterReviews
-    ? { before: 'Reviews first, then', link: `back to ${wordAfterReviews.word}`, after: '.', label: `Continue ${wordAfterReviews.word}`, onPress: guard(() => continueWord(wordAfterReviews)) }
-    : returning && dueFailed ? { before: 'Check your connection.', link: 'Try again', label: 'Try again', onPress: () => setReloadKey(k => k + 1) } : null;
+    ? { before: questionsLeft ? `${questionsLeft}, then` : 'Reviews first, then', link: `back to ${wordAfterReviews.word}`, after: '.', label: `Continue ${wordAfterReviews.word}`, onPress: guard(() => continueWord(wordAfterReviews)) }
+    : returning && dueFailed && !openRound ? { before: 'Check your connection.', link: 'Try again', label: 'Try again', onPress: () => setReloadKey(k => k + 1) } : null;
 
-  // 画板里放主按钮要做的那个词：第一个到期的（复习页也从它开始）→ 没学完的那个 → 下一个新词；
+  // 画板里放主按钮要做的那个词：第一个到期的 → 没学完的那个 → 下一个新词；
   // 到期列表取不到、都学完了时退回上次学的词，第一次来的退回所选等级里的一个示例词。
   // 到期的词、下一个新词只摆汉字：拼音和意思正是接下来要考、要自评的，先写出来就等于给了答案
-  const firstDue = hasDue ? due?.find(item => !reviewed.includes(item.word_id))?.word : undefined;
+  // 有没做完的一轮时主按钮接着做它：放它剩下的第一个词。里面答过题的词已经不在到期列表上，只看列表的话会放成下一个新词
+  const firstDue = hasDue ? openRound?.words[0]?.word ?? due?.find(item => !reviewed.includes(item.word_id))?.word : undefined;
   const lastFace = shownWord && {
     word: shownWord.word,
     // 还在取的时候占着这一行，取到了大字不跳
@@ -426,17 +432,19 @@ function Home() {
                   ? 'Start'
                   : !returning
                     ? 'Start my first word'
-                    : hasDue
-                      ? `Review ${dueCount} ${dueCount === 1 ? 'word' : 'words'}`
-                      // 到期的没取到时也一样：有学到一半的词就直接接着学，写的和去的是同一个地方
-                      : partway
-                        ? `Continue ${partway.word}`
-                        : dueFailed ? 'Go to today’s review' : 'Learn a new word'
+                    : openRound
+                      ? 'Continue your review'
+                      : hasDue
+                        ? `Review ${dueCount} ${dueCount === 1 ? 'word' : 'words'}`
+                        // 到期的没取到时也一样：有学到一半的词就直接接着学，写的和去的是同一个地方
+                        : partway
+                          ? `Continue ${partway.word}`
+                          : dueFailed ? 'Go to today’s review' : 'Learn a new word'
               }
               onPress={handleStart}
               // 等本地与服务端状态恢复完毕再放开主按钮；复习接口失败（dueFailed）时放开按钮避免卡死。
               // 等的时候转圈，不是灰的：灰的看着像不能用
-              loading={saving || !restored || (returning ? dueIds === null && !dueFailed : !historyKnown)}
+              loading={saving || !restored || (openRound ? false : returning ? dueIds === null && !dueFailed : !historyKnown)}
             />
           </>
         )}
@@ -445,7 +453,7 @@ function Home() {
         {hydrated && (
           <>
             {/* 到期的还没回来、又不知道学到哪：过一会儿才显示，网快的时候标题不闪一下 */}
-            <Late active={returning && dueCount === null && !dueFailed && !partway}>
+            <Late active={returning && dueCount === null && !dueFailed && !partway && !openRound}>
               <PageTitle sub={sub}>{title}</PageTitle>
             </Late>
             {/* 标题下面这句带着一个去处：没取到的重取；画板和主按钮都是复习时，想先接着学那个词的从这里去。

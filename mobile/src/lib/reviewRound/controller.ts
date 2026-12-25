@@ -1,0 +1,713 @@
+// 混合复习一轮的总控：取题或接着做、收答案、计时、存进度、交作答、小结。界面只看 getView()，只调下面几个动作
+import { dayKey, decideExtras, pickNow, studyDay, today, unique } from './plan';
+import { RoundClock } from './clock';
+import { isMissingOrBroken, isOffline, type ReviewApi } from './api';
+import { EventLog } from './events';
+import type { AnswerOutbox, SessionStart } from './outbox';
+import type { AppHandlers } from './page';
+import {
+  addTime, advance, createRound, currentStep, isAnswered, isExtra, progressOf, questionAt, removeWords, splitOff, summaryOf,
+  takeAnswer, withoutListening, wordsLeft, wordsToRestart, writeAgain,
+  type AnswerOutcome, type Shuffle
+} from './round';
+import {
+  deleteRound, doneToday, pruneRounds, readDay, readRounds, stillToReview, unfinishedOf, writeDay, writeRound, type LocalStore
+} from './storage';
+import type { ContrastLink, RoundItemPayload, RoundNote, RoundPayload, RoundView, RoundWord, StoredRound, WordInfo } from './types';
+
+/** 开始前先补交上次没交上的，最多等这么久 */
+const DELIVER_WAIT_MS = 8_000;
+/** 小结里的下次复习时间这些最多等这么久，查不到就不显示 */
+const DETAILS_WAIT_MS = 3_000;
+/** 要的词取不到时另取几次别的词补上 */
+const MAX_FETCHES = 4;
+/** 切到后台超过这么久（或者换了天），回来要重新看一遍手上的词还用不用做 */
+const AWAY_MS = 10 * 60_000;
+/** 回来时网多半还没连上：查不到的过这么久再查，几次都不行就算了 */
+const RECHECK_WAITS_MS = [0, 5_000, 20_000, 60_000];
+
+export interface ControllerDeps {
+  api: ReviewApi;
+  store: LocalStore;
+  outbox: AnswerOutbox;
+  /** 设备时间（毫秒） */
+  now: () => number;
+  /** 不会倒退的时钟（毫秒），计学习时长 */
+  ticks: () => number;
+  /** 只在前台走的时钟（毫秒），计每道题的用时 */
+  foreground: () => number;
+  shuffle: Shuffle;
+  newId: () => string;
+  isVisible: () => boolean;
+  watch: (handlers: AppHandlers) => () => void;
+  deviceType: () => string;
+  /** 现在是哪一页，行为事件里带上（用网页的地址，两边的记录才对得上） */
+  pageUrl: () => string;
+  delay: (ms: number) => Promise<void>;
+}
+
+export interface RoundOptions {
+  userId: string;
+  /** 只复习这几个词；不给就从到期列表里挑 */
+  words?: number[];
+  /** 今天已经在旧的练习页复习过的词（reviewedToday） */
+  exclude?: number[];
+  /** 从辨析页回来：显示刚做完那一轮的小结。没有就照常开始 */
+  showSummary?: boolean;
+}
+
+/** 点 Check 那一刻定下的用时。手写判分要等笔画数据时，先 check() 再判分，等的时间不算进这道题 */
+export interface CheckMark {
+  key: string;
+  seconds: number;
+  endedAt: number;
+  foreground: number;
+}
+
+export interface AnswerInput {
+  /** 选的那一项；填字题是写的（打的）字，手写判错时是 writtenAnswerText 给的说明 */
+  answer: string;
+  /** 填字题界面判好的对错（gradeTyped、gradeWritten）。选择题不用给，按答案判 */
+  correct?: boolean;
+  /** 选好以后又改了几次 */
+  hesitations?: number;
+  mark?: CheckMark;
+}
+
+type Summary = Extract<RoundView, { phase: 'summary' }>;
+
+/** 手上不用再做的词：restart 隔了天要按新会话重新来的，elsewhere 在别的设备上复习过的 */
+interface Outdated {
+  restart: number[];
+  elsewhere: number[];
+}
+
+const atMost = <T>(task: Promise<T>, limit: Promise<void>, otherwise: T): Promise<T> =>
+  Promise.race([task.catch(() => otherwise), limit.then(() => otherwise)]);
+
+export class ReviewRoundController {
+  private view: RoundView = { phase: 'loading' };
+  private readonly listeners = new Set<() => void>();
+  private round: StoredRound | null = null;
+  private readonly clock: RoundClock;
+  private readonly events: EventLog;
+  private timer = { key: '', startedAt: 0, foreground: 0 };
+  /** 每次重新开始、离开都加一：之前还在等的请求回来就不再用 */
+  private run = 0;
+  private words: number[];
+  private showSummary: boolean;
+  /** 不方便听：之后各轮的新题也先用看词选意思 */
+  private quiet = false;
+  private oneByOne: number[] = [];
+  /** 刚去掉了几个词，跟着下一屏说一声为什么 */
+  private note: RoundNote | null = null;
+  /** 查出来不用做了、还没去掉的：正在做别的词，等这道题做完再去掉 */
+  private outdated: Outdated | null = null;
+  private hiddenAt: number | null = null;
+  private stopWatching: (() => void) | null = null;
+  private stopListening: (() => void) | null = null;
+
+  constructor(private readonly options: RoundOptions, private readonly deps: ControllerDeps) {
+    this.words = unique(options.words ?? []);
+    this.showSummary = options.showSummary === true;
+    this.clock = new RoundClock(deps.ticks, deps.isVisible());
+    this.events = new EventLog({
+      userId: options.userId, post: deps.api.post, now: deps.now, pageUrl: deps.pageUrl, hasSession: id => deps.outbox.hasSession(id)
+    });
+  }
+
+  /** 现在该显示什么。没有变化时返回同一个对象 */
+  getView = (): RoundView => this.view;
+
+  /** 有变化时通知，返回取消的函数 */
+  subscribe = (listener: () => void): (() => void) => {
+    this.listeners.add(listener);
+    return () => {
+      this.listeners.delete(listener);
+    };
+  };
+
+  /** 开始：接着做没做完的一轮，没有就开新的一轮。取不到以后重试（retry）也是它 */
+  start = (): Promise<void> => this.begin(null);
+
+  private async begin(note: RoundNote | null): Promise<void> {
+    const run = (this.run += 1);
+    const alive = () => run === this.run;
+    const { store, outbox, now, delay } = this.deps;
+    const { userId } = this.options;
+    this.round = null;
+    this.note = note;
+    this.outdated = null;
+    this.stopClock();
+    this.stopListening?.();
+    this.show({ phase: 'loading' });
+    this.watch();
+    // 刚打开 App、直接进来的：本机存着的可能还没读完
+    await store.load();
+    if (!alive()) return;
+    pruneRounds(store, now());
+    const finished = readRounds(store, userId).filter(round => round.finishedAt !== null);
+    // 只管这一次：没有可看的小结时也要清掉，不然做完这轮点「Review 2 more words」又回到同一个小结
+    const { showSummary } = this;
+    this.showSummary = false;
+    if (showSummary && finished.length) {
+      this.round = finished[finished.length - 1];
+      void this.summarise(run);
+      return;
+    }
+    finished.forEach(round => deleteRound(store, userId, round.id));
+    // 服务器还不知道的作答先补交：不然排哪几个词、考哪几种题都是按旧的算
+    await atMost(outbox.flush(), delay(DELIVER_WAIT_MS), 'stopped');
+    if (!alive()) return;
+    try {
+      if (await this.resume(alive) || !alive()) return;
+      await this.open(alive);
+    } catch (error) {
+      if (alive()) this.show({ phase: 'failed', reason: isOffline(error) ? 'offline' : 'server' });
+    }
+  }
+
+  /** 小结之后接着复习下一轮 */
+  nextRound = (): Promise<void> => this.start();
+
+  /** 往下走：看完材料、看完结果。给 key（当时 view 的 key）时，连点第二下不会多走一步 */
+  next = (key?: string): void => {
+    const { round, view } = this;
+    if (!round || !('key' in view) || (key !== undefined && key !== view.key)) return;
+    const moved = advance(round, this.deps.now(), this.deps.shuffle);
+    if (moved === round) return;
+    this.note = null;
+    if (!this.dropOutdated(moved)) this.move(moved);
+  };
+
+  /** 定下这道题的用时。判分要等的时候先调它，再把结果交给 answer */
+  check = (): CheckMark => {
+    const foreground = this.deps.foreground();
+    return {
+      key: this.timer.key,
+      seconds: Math.max(0, (foreground - this.timer.foreground) / 1000),
+      endedAt: this.deps.now(),
+      foreground
+    };
+  };
+
+  /** 判不了（笔画数据取不到，改用打字）：这道题接着计时，等的这段不算 */
+  uncheck = (mark: CheckMark): void => {
+    if (mark.key === this.timer.key) this.timer.foreground += Math.max(0, this.deps.foreground() - mark.foreground);
+  };
+
+  /** 交答案。again：第一次选错，划掉再选；ignored：没收（连点、题已经换了） */
+  answer = ({ answer, correct, hesitations = 0, mark = this.check() }: AnswerInput): AnswerOutcome | 'ignored' => {
+    const { round, view } = this;
+    if (!round || view.phase !== 'question' || mark.key !== view.key) return 'ignored';
+    const { question } = view;
+    const accepted = question.type === 'fill_word' ? [question.correctAnswer, ...question.options] : [question.correctAnswer];
+    const isCorrect = question.type === 'fill_word' && correct !== undefined ? correct : accepted.indexOf(answer) >= 0;
+    const taken = takeAnswer(round, answer, isCorrect, mark.endedAt);
+    if (!taken) return 'ignored';
+    const word = this.wordOf(question.wordId);
+    const { tries } = taken;
+    // 先记作答、再存进度：正好在中间关掉的话，顶多这道题再问一次（后端按重放处理），不会丢作答
+    this.deps.outbox.add(this.sessionStart(word), {
+      attemptId: this.deps.newId(),
+      questionId: question.id,
+      questionType: question.type,
+      questionContent: question.question,
+      userAnswer: answer,
+      correctAnswer: question.correctAnswer,
+      isCorrect,
+      startTime: new Date(this.timer.startedAt).toISOString(),
+      endTime: new Date(mark.endedAt).toISOString(),
+      tzOffset: new Date(mark.endedAt).getTimezoneOffset(),
+      responseTimeSeconds: mark.seconds,
+      hesitationCount: hesitations,
+      confidenceLevel: Math.max(1, 5 - hesitations),
+      attemptCount: tries,
+      isFirstAttempt: tries === 1,
+      isRetry: tries > 1,
+      ...(isExtra(question) ? { selectedAnswer: answer, options: question.options, materialVersion: round.materialVersion } : {})
+    });
+    this.move(taken.round);
+    return taken.outcome;
+  };
+
+  /** 填字题答错以后照着再写一遍 */
+  writeAgain = (): void => {
+    if (this.round) this.move(writeAgain(this.round));
+  };
+
+  /** 「现在不方便听」：这一轮剩下的听音题都换成看词选意思，没有的去掉；同一次打开里之后的轮也这样 */
+  cannotListen = (): void => {
+    this.quiet = true;
+    this.dropListening(false);
+  };
+
+  /** 这一道的录音放不出来：只换这一道。已经在看结果的、已经不在这道题上的不换，返回换了没有 */
+  audioFailed = (): boolean => {
+    const { view } = this;
+    if (view.phase !== 'question' || view.question.type !== 'listen' || view.stage === 'result') return false;
+    this.dropListening(true);
+    return true;
+  };
+
+  /** 关掉 App 会丢作答（本机存不进去、又没交上）：离开前要问一句 */
+  hasUnsaved = (): boolean => !this.deps.outbox.isSafe();
+
+  /** 记一条行为事件（听发音、点按钮这些，名字照练习页的），算在现在这个词的会话上。看小结时没有哪个词，不记 */
+  track = (type: string, target?: string, data?: Record<string, unknown>): void => {
+    const step = this.round && currentStep(this.round);
+    if (step) this.events.add(this.wordOf(step.wordId).sessionId, type, target, data);
+  };
+
+  /** 离开这一页（换身份也算）：存进度、报时长。之后这个对象不再用 */
+  leave = (): void => {
+    this.run += 1;
+    this.report();
+    void this.deps.outbox.flush().then(() => this.events.flush());
+    this.stopWatching?.();
+    this.stopWatching = null;
+    this.stopListening?.();
+    this.stopListening = null;
+    this.round = null;
+    this.stopClock();
+  };
+
+  // ---- 接着做、开新的一轮 ----
+
+  /** 接着做没做完的一轮；没有（或者剩下的词都不用做了）返回 false */
+  private async resume(alive: () => boolean): Promise<boolean> {
+    const { store, now, shuffle } = this.deps;
+    const { userId } = this.options;
+    for (;;) {
+      const stored = this.pickStored();
+      if (!stored) return false;
+      let round = stored.current.done ? advance(stored, now(), shuffle) : stored;
+      let outdated: Outdated = { restart: wordsToRestart(round, now()), elsewhere: [] };
+      try {
+        outdated = await this.findOutdated(round);
+      } catch (error) {
+        // 没连上就让他重试；服务器一直出错、没有这个接口（只回滚了后端）时不能卡在这里，不查了、接着做（换设备做过的可能性很小）
+        if (isOffline(error)) throw error;
+      }
+      if (!alive()) return true;
+      round = this.drop(round, outdated);
+      if (wordsLeft(round).length > 0) {
+        this.words = this.words.filter(id => !round.words.some(word => word.wordId === id));
+        this.move(round);
+        return true;
+      }
+      // 剩下的都不用做了：上次做的那些算做完，不再显示小结，直接开新的一轮
+      this.finish(round);
+      deleteRound(store, userId, round.id);
+    }
+  }
+
+  /** 要接着做的是哪一轮。指定了词、它在没做完的一轮里：单独分出来做，其余的留着以后接着做 */
+  private pickStored(): StoredRound | null {
+    const { store, now, newId, shuffle } = this.deps;
+    const { userId } = this.options;
+    const rounds = readRounds(store, userId).filter(round => round.finishedAt === null);
+    if (!this.words.length) return rounds[0] ?? null;
+    for (const round of rounds) {
+      const left = wordsLeft(round);
+      const wanted = left.filter(id => this.words.indexOf(id) >= 0);
+      if (wanted.length === 0) continue;
+      if (wanted.length === left.length) return round;
+      const { picked, rest } = splitOff(round, wanted, newId(), now(), shuffle);
+      writeRound(store, userId, picked);
+      writeRound(store, userId, rest);
+      return picked;
+    }
+    return null;
+  }
+
+  /** 还没做完的词里，哪些不用接着做了 */
+  private async findOutdated(round: StoredRound): Promise<Outdated> {
+    const restart = wordsToRestart(round, this.deps.now());
+    const left = wordsLeft(round).filter(id => restart.indexOf(id) < 0);
+    // 还没答过的也带上会话号：请求在路上时刚答了它，不能当成在别处做的
+    const sessions = round.words.filter(word => left.indexOf(word.wordId) >= 0).map(({ wordId, sessionId }) => ({ wordId, sessionId }));
+    return { restart, elsewhere: sessions.length ? await this.deps.api.superseded(this.options.userId, sessions, round.startedAt) : [] };
+  }
+
+  /** App 从后台回来：手上的词可能在别的设备上做过了、或者隔了天。悄悄地查，查出来以前照常做，不打断 */
+  private async recheck(): Promise<void> {
+    const { run } = this;
+    // 隔了天要重新来的，本机就算得出来，不等网。等的时候在旧会话里又答了一题的话，这个词就成了今天答过的，再也算不出来，会多拖一天
+    if (this.round) this.markOutdated({ restart: wordsToRestart(this.round, this.deps.now()), elsewhere: [] });
+    for (const wait of RECHECK_WAITS_MS) {
+      if (wait) await this.deps.delay(wait);
+      const { round } = this;
+      if (run !== this.run || !round || round.finishedAt !== null) return;
+      try {
+        const outdated = await this.findOutdated(round);
+        if (run !== this.run || !this.round || this.round.finishedAt !== null) return;
+        this.markOutdated(outdated);
+        return;
+      } catch (error) {
+        if (!isOffline(error)) return;
+      }
+    }
+  }
+
+  /** 记下不用再做的词，和前面记下、还没去掉的合在一起 */
+  private markOutdated({ restart, elsewhere }: Outdated): void {
+    const { round, outdated } = this;
+    if (!round) return;
+    const again = unique([...(outdated?.restart ?? []), ...restart]);
+    this.outdated = { restart: again, elsewhere: unique([...(outdated?.elsewhere ?? []), ...elsewhere]).filter(id => again.indexOf(id) < 0) };
+    const step = currentStep(round);
+    const mine = step && [...this.outdated.restart, ...this.outdated.elsewhere].indexOf(step.wordId) >= 0;
+    // 正在做的就是它、还没看结果：再写下去也是白写，马上换。别的情况等往下走的时候再去掉
+    if (mine && !round.current.done) this.dropOutdated(round);
+  }
+
+  /** 去掉不用再做的词，换到剩下的；一个都不剩就重新开始。没有要去掉的返回 false */
+  private dropOutdated(round: StoredRound): boolean {
+    const outdated = this.outdated;
+    this.outdated = null;
+    if (!outdated) return false;
+    const left = wordsLeft(round);
+    const ids = [...outdated.restart, ...outdated.elsewhere].filter(id => left.indexOf(id) >= 0);
+    if (ids.length === 0) return false;
+    const rest = this.drop(this.withTime(round), outdated);
+    if (rest.words.some(({ wordId }) => isAnswered(rest, wordId)) || wordsLeft(rest).length > 0) {
+      this.move(rest);
+      return true;
+    }
+    deleteRound(this.deps.store, this.options.userId, round.id);
+    void this.begin(this.note);
+    return true;
+  }
+
+  /** 去掉不用再做的词，把它们用掉的时间报上去，记下为什么 */
+  private drop(round: StoredRound, { restart, elsewhere }: Outdated): StoredRound {
+    const left = wordsLeft(round);
+    // 查出来以后又做完了的不算
+    const again = restart.filter(id => left.indexOf(id) >= 0);
+    const done = elsewhere.filter(id => left.indexOf(id) >= 0);
+    const wordIds = [...again, ...done];
+    if (wordIds.length === 0) return round;
+    this.note = done.length ? { kind: 'elsewhere', words: done.length } : { kind: 'new-day', words: again.length };
+    this.reportWords(round, round.words.filter(word => wordIds.indexOf(word.wordId) >= 0), false);
+    return removeWords(round, wordIds, this.deps.now(), this.deps.shuffle);
+  }
+
+  private async open(alive: () => boolean): Promise<void> {
+    const { api, store, outbox, now, newId } = this.deps;
+    const { userId, exclude = [] } = this.options;
+    let day = today(readDay(store, userId), now());
+    const due = await api.due(userId);
+    if (!alive()) return;
+    // 没做完的那几轮里的词不又排进来
+    const started = unfinishedOf(store, userId, now())?.words.map(({ wordId }) => wordId) ?? [];
+    const hidden = [...exclude, ...day.done, ...outbox.pendingWords(), ...started];
+    const open = due.words.filter(id => hidden.indexOf(id) < 0);
+    // 指定的词也只放到期的：复习列表可能是旧的，今天做过的词不能又从头考一遍。一个都不剩就按没指定，先接没做完的
+    const asked = this.words.length > 0;
+    this.words = this.words.filter(id => open.indexOf(id) >= 0);
+    if (asked && this.words.length === 0 && started.length > 0) {
+      if (await this.resume(alive) || !alive()) return;
+      // 没做完的也都不用做了：到期列表可能又有它们，重新来一遍
+      return this.open(alive);
+    }
+    if (open.length === 0) {
+      this.show({ phase: 'empty', nextReviewAt: due.nextReviewAt, note: this.note });
+      return;
+    }
+    const wanted = this.words.length ? this.words : open;
+    day = decideExtras(day, open.length);
+    const size = pickNow(wanted).length;
+    const items: RoundItemPayload[] = [];
+    const missing: number[] = [];
+    let queue = wanted;
+    let first: { startedAt: string; version: string | null } | null = null;
+    // 第一次练习还没做完的、题坏了的取不到：拿后面的补上，不然一轮会越来越短
+    for (let i = 0; i < MAX_FETCHES && items.length < size && queue.length > 0; i += 1) {
+      const ids = queue.slice(0, size - items.length);
+      queue = queue.slice(ids.length);
+      let payload: RoundPayload;
+      try {
+        payload = await api.round(userId, ids, day.extras !== false);
+      } catch (error) {
+        if (!isMissingOrBroken(error)) throw error;
+        // 只回滚了后端、没有这个接口，或者它一直出错：已经取到几个就用几个，一个都没有就退回逐词，不能让复习整个停下
+        missing.push(...ids);
+        break;
+      }
+      if (!alive()) return;
+      if (!payload.enabled) {
+        this.show({ phase: 'one-by-one', words: wanted, reason: 'off' });
+        return;
+      }
+      const got = payload.data.filter(item => item.questions.length > 0);
+      items.push(...got);
+      missing.push(...ids.filter(id => !got.some(item => item.wordId === id)));
+      first = first ?? { startedAt: payload.startedAt, version: payload.version };
+    }
+    if (!alive()) return;
+    if (items.length === 0 || !first) {
+      this.show({ phase: 'one-by-one', words: missing, reason: 'unavailable' });
+      return;
+    }
+    writeDay(store, userId, day);
+    this.oneByOne = missing;
+    // 指定的词超过一轮的：留给下一轮
+    if (this.words.length) this.words = queue;
+    const at = now();
+    this.move(createRound({
+      id: newId(),
+      items,
+      startedAt: first.startedAt,
+      version: first.version,
+      now: at,
+      sessionIdFor: wordId => `${userId}_${wordId}_${at}_${newId().replace(/[^a-z0-9]/gi, '').slice(0, 9)}`,
+      quiet: this.quiet
+    }));
+  }
+
+  // ---- 每一步 ----
+
+  /** 换到新的状态：时间归账、存进度、换显示 */
+  private move(next: StoredRound): void {
+    const { deps } = this;
+    const step = currentStep(next);
+    let round = this.withTime(next);
+    if (step && round.words.some(word => word.wordId === step.wordId && word.openedAt === null)) {
+      const openedAt = new Date(deps.now()).toISOString();
+      round = { ...round, words: round.words.map(word => (word.wordId === step.wordId && word.openedAt === null ? { ...word, openedAt } : word)) };
+    }
+    if (!step) {
+      this.clock.focus(null);
+      this.round = this.finish(round);
+      this.save();
+      void this.summarise(this.run);
+      return;
+    }
+    this.clock.focus(step.wordId);
+    this.round = round;
+    this.save();
+    const view = this.stepView(round);
+    // 换了题、划掉一项再选、照着再写，都重新计时
+    if ('key' in view && view.key !== this.timer.key) {
+      this.timer = { key: view.key, startedAt: deps.now(), foreground: deps.foreground() };
+    }
+    this.show(view);
+  }
+
+  private stepView(round: StoredRound): RoundView {
+    const step = currentStep(round)!;
+    const { current } = round;
+    const word = this.info(round, step.wordId);
+    const progress = progressOf(round);
+    const at = `${round.id}:${round.at}`;
+    if (step.kind === 'material') {
+      const isLook = ({ kind }: { kind: string }) => kind === 'material';
+      const look = { at: round.steps.slice(0, round.at + 1).filter(isLook).length, total: round.steps.filter(isLook).length };
+      return { phase: 'material', key: `${at}:${step.wordId}`, word, module: step.module, look, progress, note: this.note };
+    }
+    const question = questionAt(round, step);
+    const mark = round.marks[question.id];
+    const stage = current.copying ? 'copy' : current.done ? 'result' : current.eliminated.length ? 'again' : 'answer';
+    return {
+      phase: 'question',
+      // 题、步骤、第几次交都在里面：旧的点击拿着旧的 key，不会算到新的一步上
+      key: `${at}:${question.id}:${mark?.tries ?? 0}:${stage}`,
+      word,
+      question,
+      stage,
+      eliminated: current.eliminated,
+      result: current.done && mark
+        ? { ...current.done, firstTry: mark.tries === 1, comesBack: round.missed.indexOf(question.id) >= 0 }
+        : null,
+      repeat: Boolean(step.repeat),
+      streak: round.streak,
+      progress,
+      note: this.note
+    };
+  }
+
+  private info(round: StoredRound, wordId: number): WordInfo {
+    const { word, pinyin, audio, definition, reviewsRemaining, missedTypes } = round.words.find(item => item.wordId === wordId)!;
+    return { wordId, word, pinyin, audio, definition, reviewsRemaining, missedTypes };
+  }
+
+  private wordOf(wordId: number): RoundWord {
+    return this.round!.words.find(word => word.wordId === wordId)!;
+  }
+
+  private dropListening(onlyCurrent: boolean): void {
+    if (!this.round || this.round.finishedAt !== null) return;
+    this.move(withoutListening(this.round, this.deps.now(), this.deps.shuffle, onlyCurrent));
+  }
+
+  // ---- 时长、存储 ----
+
+  private sessionStart({ sessionId, wordId, openedAt }: RoundWord): SessionStart {
+    return {
+      sessionId,
+      wordId,
+      // 和练习页一样记成一节练习：复习次数、看板都按它算
+      sessionType: 'exercise',
+      moduleType: 'exercise',
+      startTime: openedAt ?? new Date(this.deps.now()).toISOString(),
+      deviceType: this.deps.deviceType()
+    };
+  }
+
+  private withTime(round: StoredRound): StoredRound {
+    return this.clock.take().reduce((all, { wordId, activeMs, totalMs }) => addTime(all, wordId, activeMs, totalMs), round);
+  }
+
+  /** 不再计时，没归账的不要了 */
+  private stopClock(): void {
+    this.clock.focus(null);
+    this.clock.take();
+  }
+
+  private save(): void {
+    if (!this.round) return;
+    this.round = { ...this.round, savedAt: this.deps.now() };
+    writeRound(this.deps.store, this.options.userId, this.round);
+  }
+
+  /** 报这几个词到现在为止的累计时长。没交过作答的词服务器上没有会话，不报 */
+  private reportWords(round: StoredRound, words: RoundWord[], completed: boolean): void {
+    words.filter(word => isAnswered(round, word.wordId)).forEach(({ sessionId, activeMs, totalMs }) => {
+      this.deps.outbox.end(sessionId, {
+        endTime: new Date(this.deps.now()).toISOString(),
+        durationSeconds: Math.round(totalMs / 1000),
+        activeTimeSeconds: Math.round(activeMs / 1000),
+        completed
+      });
+    });
+  }
+
+  /** 离开、切到后台：存下时长和进度，按没做完报。做完了的在 finish 里报过 */
+  private report(): void {
+    if (!this.round || this.round.finishedAt !== null) return;
+    this.round = this.withTime(this.round);
+    this.save();
+    this.reportWords(this.round, this.round.words, false);
+  }
+
+  /** 一轮做完：报时长，记下今天复习完的词 */
+  private finish(round: StoredRound): StoredRound {
+    const { store, now } = this.deps;
+    const { userId } = this.options;
+    this.reportWords(round, round.words, true);
+    // 最后一次「第一次作答」是今天的才算今天复习过：昨天答完、今天只补了重考的，日程按昨天排，今天可能又到期
+    const done = round.words.filter(word => word.lastFirstAnswerAt !== null && dayKey(word.lastFirstAnswerAt) === dayKey(now())).map(word => word.wordId);
+    const day = today(readDay(store, userId), now());
+    writeDay(store, userId, { ...day, done: unique([...day.done, ...done]) });
+    return { ...round, finishedAt: round.finishedAt ?? now() };
+  }
+
+  // ---- 小结 ----
+
+  private async summarise(run: number): Promise<void> {
+    const round = this.round!;
+    const { api, outbox, store, now, delay } = this.deps;
+    const { userId, exclude = [] } = this.options;
+    const sessions = round.words.map(word => word.sessionId);
+    let summary: Summary = {
+      phase: 'summary',
+      words: summaryOf(round),
+      saving: 'saving',
+      details: 'loading',
+      contrasts: [],
+      dueLeft: null,
+      oneByOne: this.oneByOne,
+      note: this.note
+    };
+    const alive = () => run === this.run && this.round === round;
+    const update = (change: Partial<Summary>) => {
+      summary = { ...summary, ...change };
+      this.show(summary);
+    };
+    update({});
+    await outbox.flush();
+    void this.events.flush();
+    while (alive() && outbox.pending(sessions) > 0) {
+      // 没交上：存着，会自己再试；交上以后再查下次复习时间
+      if (summary.saving !== 'waiting') update({ saving: 'waiting' });
+      await new Promise<void>(resolve => {
+        this.stopListening?.();
+        const stop = outbox.subscribe(() => {
+          stop();
+          resolve();
+        });
+        this.stopListening = () => {
+          stop();
+          resolve();
+        };
+      });
+    }
+    if (!alive()) return;
+    update({ saving: 'saved' });
+    const limit = delay(DETAILS_WAIT_MS);
+    const [nextReviews, due, contrasts] = await Promise.all([
+      atMost<Record<number, string | null>>(api.nextReviews(userId), limit, {}),
+      atMost<number[] | null>(api.due(userId).then(({ words }) => words), limit, null),
+      Promise.all(round.words.map(({ wordId }) => atMost<ContrastLink | null>(api.contrast(wordId), limit, null)))
+    ]);
+    if (!alive()) return;
+    const reviewed = [...exclude, ...doneToday(store, userId, now())];
+    const open = unfinishedOf(store, userId, now());
+    update({
+      details: 'ready',
+      words: summary.words.map(word => ({ ...word, nextReviewAt: nextReviews[word.wordId] ?? null })),
+      // 到期列表没查到时，至少本机没做完的知道
+      dueLeft: due || open ? stillToReview(open, due ?? [], reviewed).length : null,
+      // 两个词是一对时只带出一次
+      contrasts: contrasts.filter((link, i): link is ContrastLink =>
+        link !== null && contrasts.findIndex(other => other?.pairId === link.pairId) === i)
+    });
+  }
+
+  // ---- 切前后台 ----
+
+  private watch(): void {
+    if (this.stopWatching) return;
+    const saveTime = () => {
+      this.clock.hide();
+      if (!this.round || this.round.finishedAt !== null) return;
+      this.round = this.withTime(this.round);
+      this.save();
+    };
+    this.stopWatching = this.deps.watch({
+      onActivity: () => this.clock.activity(),
+      // 离开前台就存：接下来可能直接被系统关掉，不再有别的通知
+      onHide: () => {
+        this.hiddenAt = this.hiddenAt ?? this.deps.now();
+        saveTime();
+        void this.events.flush();
+      },
+      onShow: () => {
+        this.clock.show();
+        this.comeBack();
+      },
+      // 真的进了后台（不是下拉通知中心那一下）：时长也报上去，App 可能不会再回来
+      onExit: () => {
+        this.report();
+        this.deps.outbox.flushOnExit();
+      }
+    });
+  }
+
+  /** 从后台回来：换了天，或者离开得久 */
+  private comeBack(): void {
+    const { hiddenAt } = this;
+    this.hiddenAt = null;
+    const now = this.deps.now();
+    if (hiddenAt === null || (now - hiddenAt <= AWAY_MS && studyDay(now) === studyDay(hiddenAt))) return;
+    // 停在「没有要复习的」、没取到：现在可能有了，重新取
+    if (this.view.phase === 'empty' || this.view.phase === 'failed') void this.start();
+    else if (this.round && this.round.finishedAt === null) void this.recheck();
+  }
+
+  private show(view: RoundView): void {
+    this.view = view;
+    Array.from(this.listeners).forEach(listener => listener());
+  }
+}

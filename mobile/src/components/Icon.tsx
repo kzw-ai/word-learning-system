@@ -11,6 +11,7 @@ const ICONS = {
   speaker: { ios: 'speaker.wave.2.fill', android: 'volume_up' },
   stop: { ios: 'stop.fill', android: 'stop' },
   warning: { ios: 'exclamationmark.circle', android: 'error' },
+  info: { ios: 'info.circle', android: 'info' },
   close: { ios: 'xmark', android: 'close' },
   arrowBack: { ios: 'arrow.left', android: 'arrow_back' },
   back: { ios: 'chevron.left', android: 'chevron_left' },

@@ -12,6 +12,7 @@ import Screen from '@/components/Screen';
 import { authenticatedFetch } from '@/lib/authClient';
 import { clearOutbox } from '@/lib/answerOutbox';
 import { getActiveAuthUserId, getAuthEpoch, getInMemoryUsername, snapshotSignIn } from '@/lib/authHeaders';
+import { forgetReviewData, reviewAnswersLeft } from '@/lib/reviewRound';
 import { getSecure } from '@/lib/storage';
 import { isGuestId } from '@/lib/guestIdentity';
 import { useLearningContext } from '@/context/LearningContext';
@@ -60,11 +61,31 @@ export default function Account() {
    */
   const identitySnapshot = snapshotSignIn;
 
+  /** 混合复习里还有没交上的作答：说清会怎样，问一句再退 */
+  const confirmSignOut = (words: number) => new Promise<boolean>(resolve => {
+    Alert.alert(
+      'Sign out anyway?',
+      `Your answers for ${words} ${words === 1 ? 'word' : 'words'} haven’t been sent yet. They’ll stay on this device and be sent the next time you sign in here.`,
+      [
+        { text: 'Stay signed in', style: 'cancel', onPress: () => resolve(false) },
+        { text: 'Sign out', onPress: () => resolve(true) },
+      ],
+      { onDismiss: () => resolve(false) }
+    );
+  });
+
   const handleSignOut = async () => {
     // 自己退出：之前登录失效提示里的选择作废（不然退回访客时按它跳去登录页）
     clearExpiredChoice();
     setSigningOut(true);
     const stillSame = identitySnapshot();
+    // 混合复习的作答先补交（最多等几秒）：退出以后就交不了了，换一台设备接着学时服务器上会少这几题
+    const left = await reviewAnswersLeft(userId);
+    // 他选了先不退，或者等的时候登录已经换了（不能把新登录的退掉）：不往下走
+    if ((left > 0 && stillSame() && !(await confirmSignOut(left))) || !stillSame()) {
+      setSigningOut(false);
+      return;
+    }
     try {
       // 先让服务端凭证失效（失败不阻塞退出，和网页版 useAuth.logout 一致）。正在切换身份（另一个登录页正在保存新凭证）
       // 时不发：拿到的可能是新账号的凭证，服务器会把刚登录的新账号退掉
@@ -102,6 +123,7 @@ export default function Account() {
         // 后端删账号时会一并删 session；清掉该账号的本地缓存并退回原有独立访客身份（不轮换访客 ID，避免丢失未合并的访客记录）。
         // 本机还没传上的这个账号的作答也删掉（账号已经没了，传不上；隐私页说删号会删掉全部学习记录）
         await clearOutbox(userId);
+        await forgetReviewData(userId);
         // 等删号响应的时候身份已经换了（登录失效提示清掉、重新登录了）：新身份不动
         if (stillSame()) {
           await clearAuth({ clearLocalUserId: userId });

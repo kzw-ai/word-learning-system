@@ -82,10 +82,3 @@ export const firstSense = (definition: string, narrow = false): string => {
   const text = definitionSenses(definition)[0]?.text ?? '';
   return narrow ? text.split('; ').map(meaning => (meaning.length > 12 ? meaning.replace(/\u00a0/g, ' ') : meaning)).join('; ') : text;
 };
-
-/** 题目里已经写着英文时，矮屏的面板只写第一条意思，后面几条收起来：少一行，选项就不会被顶走。分号在括号里的不拆 */
-export const firstMeaning = (text: string): string => {
-  const at = text.indexOf('; ');
-  const first = text.slice(0, at);
-  return at < 0 || first.split('(').length !== first.split(')').length ? text : first;
-};

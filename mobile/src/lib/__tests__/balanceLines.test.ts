@@ -1,5 +1,5 @@
 import { balancedWidth, lineCount } from '../balanceLines';
-import { balancedInset, fitMeanings, keepLastWords } from '../balanceText';
+import { balancedInset, keepLastWords } from '../balanceText';
 
 describe('几块东西折行时每行差不多宽', () => {
   it('一行放得下的不收窄', () => {
@@ -33,14 +33,6 @@ describe('一段英文每行差不多长（iOS 用）', () => {
     expect(balancedInset('Settings', 362, title)).toBe(0);
     expect(balancedInset('No reviews due today.\nThe next one is tomorrow.', 200, title)).toBe(0);
     expect(balancedInset('How well do you know this word?', 362, { ...title, maxLines: 1 })).toBe(0);
-  });
-
-  it('释义放不下时只留开头几条完整的意思，括号里的分号不拆，第一条就放不下的原样', () => {
-    const one = { size: 17, weight: 400, maxLines: 1 };
-    expect(fitMeanings('deep; (of relations or feelings) close; intimate', 270, one)).toBe('deep');
-    expect(fitMeanings('deep; (of relations or feelings) close; intimate', 400, one)).toBe('deep; (of relations or feelings) close; intimate');
-    expect(fitMeanings('to bring (sth; sb) here; to fetch', 200, one)).toBe('to bring (sth; sb) here');
-    expect(fitMeanings('goes at the end of a sentence to show agreement', 200, one)).toBe('goes at the end of a sentence to show agreement');
   });
 
   it('最后两个词连着；很短的、最后一个词很长的不连', () => {

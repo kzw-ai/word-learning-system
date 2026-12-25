@@ -19,12 +19,14 @@ import { LOCAL_STEP_TIMEOUT_MS } from '@/lib/storage';
 import { withTimeout } from '@/lib/withTimeout';
 import { rotateGuestAfterSignUp, signUpIdentity } from '@/lib/signInPersistence';
 import { drainOutbox, flushOutboxLater, holdOutbox, moveOutbox } from '@/lib/answerOutbox';
+import { holdReviewAnswers, moveReviewData } from '@/lib/reviewRound';
 import { clearLocalSession } from '@/context/LearningSessionContext';
 import { useLearningContext } from '@/context/LearningContext';
 import { ios, textStyle, tidyText, useScreenClass } from '@/theme';
 import { addBackListener } from '@/lib/expiredPrompt';
 
 const STILL_LOADING = 'We’re still loading your sign-in on this device. Try again in a moment.';
+const ANSWERS_WAITING = 'Some of your answers haven’t been saved yet. Check your connection and try again.';
 // 注册请求发出前身份变了（另一个页面登录、退出了）：请求没发，账号没建
 const SIGN_IN_CHANGED = 'Your sign-in changed before we could create your account. Please try again.';
 
@@ -119,6 +121,7 @@ export default function Register() {
     // 点 Sign up 这一刻登录过几次：注册回来时别的页面已经登录了别的账号，就不自动登录，不把人换走
     const signInsAtSubmit = getSignInCount();
     let releaseOutbox: () => void = () => undefined;
+    let releaseReview: (() => void) | null = null;
     let pendingGuest: string | null = null;
     try {
       // 交接哪个访客（先同步判断）：生效的是访客才交接它；登录着的照常注册，不交接、不读访客 ID，请求也不带身份，
@@ -158,17 +161,25 @@ export default function Register() {
         if (drained !== 'done') pendingGuest = submittedGuestId;
         if (!mountedRef.current) return;
         if (drained === 'stopped') {
-          setError('Some of your answers haven’t been saved yet. Check your connection and try again.');
+          setError(ANSWERS_WAITING);
           return;
         }
         if (drained === 'unreadable') {
           setError('We couldn’t read the answers saved on this device. Please try again.');
           return;
         }
+        // 混合复习的作答是另一条队列，一样先交完
+        releaseReview = await holdReviewAnswers(submittedGuestId);
+        if (!mountedRef.current) return;
+        if (!releaseReview) {
+          setError(ANSWERS_WAITING);
+          return;
+        }
       }
       await submitRegistration(submittedGuestId, signInsAtSubmit);
     } finally {
       releaseOutbox();
+      releaseReview?.();
       // 没传完就不注册了：交接结束后让补传接着在后台传（等注册那轮停下再开一轮，不受注册的时限），
       // 下次点注册时多半已经传完
       if (pendingGuest) void flushOutboxLater(pendingGuest);
@@ -211,7 +222,11 @@ export default function Register() {
       // 页面已经关了也要挪：服务器那边已经并完了
       // 最多等 10 秒：本机存储卡住时不能让注册页一直转圈（服务器那边账号已经建好了）
       if (submittedGuestId && !mergeFailed && newUserId) {
-        await Promise.race([moveOutbox(submittedGuestId, newUserId), new Promise(resolve => setTimeout(resolve, 10_000))]);
+        // 混合复习没做完的一轮、今天的安排也改到新账号名下：登录以后接着做，用的还是同一节会话
+        await Promise.race([
+          Promise.all([moveOutbox(submittedGuestId, newUserId), moveReviewData(submittedGuestId, newUserId)]),
+          new Promise(resolve => setTimeout(resolve, 10_000)),
+        ]);
       }
       if (!mountedRef.current) return;
       if (result.success) {

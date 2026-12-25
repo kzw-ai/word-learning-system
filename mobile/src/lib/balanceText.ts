@@ -48,21 +48,3 @@ const LONGEST_RUN = 16;
 export const keepLastWords = (text: string): string =>
   text.replace(/( )([^ ]+) ([^\s\u3400-\u9fff]{1,10})$/, (all, before: string, run: string, last: string) =>
     (run.length + 1 + last.length > LONGEST_RUN ? all : `${before}${run}\u00a0${last}`));
-
-/**
- * 释义只给这么几行：放不下时留开头几条完整的意思，不截在单词中间（「deep; (of relations or feelings) cl…」只写「deep」）。
- * 第一条自己就放不下的原样返回，由 numberOfLines 截。分号在括号里的不拆
- */
-export const fitMeanings = (text: string, room: number, { size, weight, letterSpacing = 0, maxLines }: { size: number; weight: number; letterSpacing?: number; maxLines: number }): string => {
-  const gap = wordWidth(' ', size, weight, letterSpacing);
-  const fits = (part: string) =>
-    lineCount(part.split(' ').filter(Boolean).map(word => wordWidth(word, size, weight, letterSpacing)), room / SLACK, gap) <= maxLines
-    && part.split(' ').every(word => wordWidth(word, size, weight, letterSpacing) <= room / SLACK);
-  if (room <= 0 || fits(text)) return text;
-  const meanings = text.split(/; (?![^(]*\))/);
-  for (let count = meanings.length - 1; count > 0; count -= 1) {
-    const part = meanings.slice(0, count).join('; ');
-    if (fits(part)) return part;
-  }
-  return text;
-};

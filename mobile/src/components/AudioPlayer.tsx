@@ -15,11 +15,11 @@ interface AudioPlayerProps {
   audioUrl?: string;
   language?: string;
   /**
-   * 五种样子（同网页）：circle 这一页主角的发音，蓝色实心圆钮，56，一屏一个；onBrand 深蓝画板里的，白底蓝喇叭，一样大；
+   * 六种样子（同网页）：circle 这一页主角的发音，蓝色实心圆钮，56，一屏一个；hero 同 circle，72，听音题的题干只有它；onBrand 深蓝画板里的，白底蓝喇叭，一样大；
    * soft 列表、画板里的发音，浅蓝圆钮，44；onSheet 结果面板、有颜色的底上的，白色圆钮，44；
    * plain 没有底色，放在选项、小块这类已经有底色的地方，44
    */
-  variant?: 'plain' | 'soft' | 'circle' | 'onBrand' | 'onSheet';
+  variant?: 'plain' | 'soft' | 'circle' | 'hero' | 'onBrand' | 'onSheet';
   /** 读屏器念的名字，说清播的是什么（「Play phrase 2」）：一屏好几个喇叭，都叫「Play audio」分不出来 */
   label?: string;
   /** 出现时自动播一遍录音。没有录音、取不到时不出声也不报错，照常可以点 */
@@ -27,6 +27,15 @@ interface AudioPlayerProps {
   onPlay?: () => void;
   onEnd?: () => void;
   onError?: (error: Error) => void;
+  /**
+   * 听音题用：只放录音。取不到、放不了、过了 timeoutMs 还没出声，都报 onError，不改用系统朗读（系统的声音可能念错，就没法考了）。
+   * 自动播的也一样报
+   */
+  recordedOnly?: boolean;
+  /** 点了（或自动播）以后最多等多久出声（毫秒） */
+  timeoutMs?: number;
+  /** 没出声，但录音没有问题：页面不在前台、还在加载就停掉了。等学习者自己点。只和 recordedOnly 一起用 */
+  onBlocked?: () => void;
 }
 
 const FILE_LOAD_TIMEOUT_MS = 3000;
@@ -73,6 +82,9 @@ export default function AudioPlayer({
   onPlay,
   onEnd,
   onError,
+  recordedOnly = false,
+  timeoutMs = FILE_LOAD_TIMEOUT_MS,
+  onBlocked,
 }: AudioPlayerProps) {
   const [isPlaying, setIsPlaying] = useState(false);
   const noteUserActivity = useNoteUserActivity();
@@ -95,6 +107,11 @@ export default function AudioPlayer({
   onEndRef.current = onEnd;
   const onErrorRef = useRef(onError);
   onErrorRef.current = onError;
+  // 停掉的时候还没出过声：报给外面。只放录音的才有
+  const blockedRef = useRef<() => void>(() => undefined);
+  blockedRef.current = () => {
+    if (recordedOnly) onBlocked?.();
+  };
 
   const fileSource = audioUrl ? buildApiUrl(audioUrl) : null;
   const player = useAudioPlayer();
@@ -151,8 +168,10 @@ export default function AudioPlayer({
     const sub = AppState.addEventListener('change', state => {
       if (state !== 'background') return;
       if (stopCurrentPlayer !== stopSelfRef.current && !isSpeakingRef.current) return;
+      const silent = !startedThisAttemptRef.current;
       releasePlayer(stopSelfRef.current);
       stopSelfRef.current();
+      if (silent) blockedRef.current();
     });
     return () => sub.remove();
   }, []);
@@ -252,6 +271,18 @@ export default function AudioPlayer({
       if (!mountedRef.current || attempt !== attemptRef.current || fellBackRef.current === attempt) return;
       fellBackRef.current = attempt;
       clearLoadTimer();
+      if (recordedOnly) {
+        releasePlayer(stopSelfRef.current);
+        stopSelfRef.current();
+        // 切走了（锁屏、接电话）：不是录音的问题，回来再点
+        if (AppState.currentState !== 'active') {
+          blockedRef.current();
+          return;
+        }
+        setHasError(true);
+        onErrorRef.current?.(cause instanceof Error ? cause : new Error(String(cause)));
+        return;
+      }
       // 自动播的没放成：回到没点过的样子，不改用系统朗读突然出声，也不标红
       if (autoAttemptRef.current === attempt) {
         releasePlayer(stopSelfRef.current);
@@ -261,7 +292,7 @@ export default function AudioPlayer({
       console.warn('Audio file unavailable, using speech synthesis instead:', cause);
       speak(attempt);
     },
-    [clearLoadTimer, speak]
+    [clearLoadTimer, speak, recordedOnly]
   );
 
   // 文件播放状态驱动：开始播放时收起 loading、置播放中并 onPlay；自然播完复位。
@@ -322,6 +353,7 @@ export default function AudioPlayer({
       // 播放或加载中再点一下 = 停止
       releasePlayer(stopSelfRef.current);
       stopSelf();
+      if (isLoading) blockedRef.current();
       return;
     }
 
@@ -361,10 +393,12 @@ export default function AudioPlayer({
             }
             fallBackToSpeech(attempt, new Error('Audio file failed to load'));
           }
-        }, FILE_LOAD_TIMEOUT_MS);
+        }, timeoutMs);
       } catch (error) {
         fallBackToSpeech(attempt, error);
       }
+    } else if (recordedOnly) {
+      fallBackToSpeech(attempt, new Error('No recording'));
     } else {
       speak(attempt);
     }
@@ -376,11 +410,15 @@ export default function AudioPlayer({
   });
   // 放在「文本或音频地址变更时复位」那个 effect 后面：先复位再播。不算用户的操作，不记 noteUserActivity
   useEffect(() => {
-    if (autoPlay && fileSource && AppState.currentState === 'active') startRef.current(true);
+    if (!autoPlay || !fileSource) return;
+    if (AppState.currentState === 'active') startRef.current(true);
+    else blockedRef.current();
   }, [autoPlay, fileSource, text]);
 
-  const big = variant === 'circle' || variant === 'onBrand';
-  const color = hasError ? ios.red : variant === 'circle' ? ios.surface : ios.tint;
+  const hero = variant === 'hero';
+  const big = variant === 'circle' || hero || variant === 'onBrand';
+  const color = hasError ? ios.red : variant === 'circle' || hero ? ios.surface : ios.tint;
+  const [stopSize, iconSize] = hero ? [26, 38] : big ? [20, 28] : [17, 22];
 
   return (
     <Pressable
@@ -394,7 +432,7 @@ export default function AudioPlayer({
       {isLoading ? (
         <ActivityIndicator size="small" color={color} />
       ) : (
-        <Icon name={isPlaying ? 'stop' : hasError ? 'warning' : 'speaker'} size={isPlaying ? (big ? 20 : 17) : big ? 28 : 22} maxScale={big ? 1.2 : 1.3} color={color} />
+        <Icon name={isPlaying ? 'stop' : hasError ? 'warning' : 'speaker'} size={isPlaying ? stopSize : iconSize} maxScale={big ? 1.2 : 1.3} color={color} />
       )}
     </Pressable>
   );
@@ -407,6 +445,7 @@ const styles = StyleSheet.create({
   plain: {},
   soft: { backgroundColor: ios.tintBg },
   circle: { backgroundColor: ios.tint },
+  hero: { minWidth: 72, minHeight: 72, borderRadius: 36, backgroundColor: ios.tint },
   onBrand: { backgroundColor: ios.surface },
   onSheet: { backgroundColor: ios.surface },
   failed: { backgroundColor: ios.redBg },

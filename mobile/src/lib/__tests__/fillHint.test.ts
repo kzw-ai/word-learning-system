@@ -17,6 +17,10 @@ describe('parseFillHint', () => {
     expect(r.hint).toBe('yīn');
     expect(r.initialOnly).toBe(false);
   });
+
+  it('两个字之间多出来的空格去掉，空位两边的留着', () => {
+    expect(parseFillHint('对，我得努力 改 ( b ) 自己。').stem).toBe('对，我得努力改 ( ) 自己。');
+  });
 });
 
 describe('completeSentence', () => {

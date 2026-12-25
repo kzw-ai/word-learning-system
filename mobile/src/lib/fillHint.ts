@@ -5,6 +5,9 @@
 const HINT = /\(\s*([a-zA-ZüÜāáǎàēéěèīíǐìōóǒòūúǔùǖǘǚǜ]+)\s*\)/;
 const TONE = /[āáǎàēéěèīíǐìōóǒòūúǔùǖǘǚǜ]/;
 
+/** 素材里有一道题两个字之间多敲了空格（「努力 改 ( ) 自己」），显示时去掉 */
+const HANZI_GAP = /([\u3400-\u9fff]) +(?=[\u3400-\u9fff])/g;
+
 export interface FillHint {
   /** 去掉提示后的题干，空位是「( )」 */
   stem: string;
@@ -14,7 +17,8 @@ export interface FillHint {
   initialOnly: boolean;
 }
 
-export const parseFillHint = (question: string): FillHint => {
+export const parseFillHint = (raw: string): FillHint => {
+  const question = raw.replace(HANZI_GAP, '$1');
   const match = question.match(HINT);
   if (!match) return { stem: question, hint: null, initialOnly: false };
   const hint = match[1];

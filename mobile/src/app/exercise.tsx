@@ -10,10 +10,12 @@ import { activeNow } from '@/lib/activeClock';
 import { isRealWordForm } from '@/lib/wordForm';
 import { describeHandwriting, gradeTyped, gradeWritten, needsHanzi, newAttemptId, writtenAnswerText, type WrittenGrade } from '@/lib/exercise/answers';
 import { answerSentence, shuffled, type FillMode, type RoundQuestion } from '@/lib/exercise/questions';
+import { reviewedInRounds, stillToReview, unfinishedRound } from '@/lib/reviewRound';
 import type { ExerciseData } from '@/lib/timeTracker';
 import AnswerSheet from '@/components/exercise/AnswerSheet';
 import FillAnswer from '@/components/exercise/FillAnswer';
 import OptionGrid from '@/components/exercise/OptionGrid';
+import { wrongOption } from '@/components/exercise/OptionNote';
 import PracticeNav from '@/components/exercise/PracticeNav';
 import PracticeSummary, { type PracticeResult } from '@/components/exercise/PracticeSummary';
 import QuestionCard from '@/components/exercise/QuestionCard';
@@ -103,7 +105,7 @@ export default function Exercise() {
   const attemptsRef = useRef<Record<string, number>>({});
   const repeatQueueRef = useRef<RoundQuestion[]>([]);
   const firstTryRef = useRef<(boolean | undefined)[]>([]);
-  // 基础轮每题进度条的状态（按 originIndex 存）：答对绿、答错红；Once more 答对后红条修成绿条
+  // 基础轮每题进度条的状态（按 originIndex 存）：答对绿、答错红；再考答对后红条修成绿条
   const [results, setResults] = useState<(boolean | undefined)[]>([]);
   // 连续答对计数（按实际作答顺序）
   const [streak, setStreak] = useState(0);
@@ -547,7 +549,7 @@ export default function Exercise() {
         setStreak(prev => (correct ? (attemptCount === 1 ? prev + 1 : prev) : 0));
         setResults(prev => {
           const next = [...prev];
-          // 原轮按首次结果标红/绿；Once more 轮答对后，把对应的红条修成绿条（答错维持红条）
+          // 原轮按首次结果标红/绿；再考的那轮答对后，把对应的红条修成绿条（答错维持红条）
           if (isRepeat) {
             if (correct) next[current.originIndex] = true;
           } else if (next[current.originIndex] === undefined) {
@@ -774,8 +776,11 @@ export default function Exercise() {
         session.reviewMode ? null : readJson(`/api/analytics/user/${startUserId}/dashboard`),
         session.reviewMode ? readJson(`/api/review/user/${startUserId}/due?limit=200`) : null,
       ]);
-      // 同复习列表：今天复习过的不算
-      const dueLeft = Array.isArray(due) ? due.filter((item: { word_id: number }) => !reviewed.includes(item.word_id)).length : null;
+      // 同复习列表：今天复习过的不算，混合复习里没做完的也算。刚做完的这个词正好也在没做完的轮里（混合复习中途关掉了）：不算
+      const dueLeft = Array.isArray(due)
+        ? stillToReview(unfinishedRound(startUserId), due.map((item: { word_id: number }) => item.word_id), [...reviewed, ...reviewedInRounds(startUserId)])
+          .filter(id => id !== wordId || !reviewed.includes(id)).length
+        : null;
       const progressRow = Array.isArray(progressRows)
         ? progressRows.find((item: { wordId?: number; nextReview?: string | null }) => item.wordId === wordId) : null;
       const nextReviewAt: string | null = progressRow?.nextReview ?? null;
@@ -915,7 +920,7 @@ export default function Exercise() {
           retried={(attemptsRef.current[current.id] ?? 1) > 1}
           streak={streak}
           comesBack={!isRepeat && firstTryRef.current[current.originIndex] === false}
-          picked={isFill ? undefined : selected}
+          wrongPick={isFill ? undefined : isCorrect ? eliminated[0] : selected}
           fill={isFill ? { mode: fillMode, strokes: handStrokes, text: fillAnswer, hint: handwritingHint } : undefined}
           clearOf={isFill ? undefined : optionsRef}
           onCovered={by => scrollRef.current?.scrollTo({ y: scrollYRef.current + by, animated: true })}
@@ -954,6 +959,7 @@ export default function Exercise() {
             eliminated={eliminated}
             revealed={showFeedback}
             optionAudio={current.optionAudio}
+            wrongOf={option => wrongOption(current, option)}
             onChoose={option => {
               // 已经选了一项又改选别的：记一次犹豫（同网页），上报的信心由犹豫次数推出
               if (selected && selected !== option) tracking.exerciseTimer.recordHesitation();
