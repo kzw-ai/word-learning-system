@@ -3,7 +3,7 @@ import { Pressable, StyleSheet, View, type StyleProp, type ViewStyle } from 'rea
 import Icon from './Icon';
 import Text from './Text';
 import { announce } from '@/lib/announce';
-import { ios, textStyle, tidyText, useScale } from '@/theme';
+import { ios, textStyle, tidyText, useTextScale } from '@/theme';
 
 /**
  * 出错、提醒的一行：红色只在图标上，旁边的字是黑的（同网页 NoticeLine）。
@@ -18,7 +18,7 @@ export default function NoticeLine({ children, onRetry, detail, detailLabel, sty
   detailLabel?: string;
   style?: StyleProp<ViewStyle>;
 }) {
-  const scale = useScale();
+  const scale = useTextScale(textStyle.note.fontSize);
   // 服务器给的句子有的没句号，补上
   const message = /[.!?…]$/.test(children) ? children : `${children}.`;
   // 末行不只剩一个词（系统的折行策略管不到每一种）
@@ -46,7 +46,7 @@ export default function NoticeLine({ children, onRetry, detail, detailLabel, sty
 
 /** 只是说一声、没有出错的（换了一道题、少了几个词）：图标是灰的，不和「答错了」一个样（同网页 InfoLine） */
 export function InfoLine({ children, style }: { children: string; style?: StyleProp<ViewStyle> }) {
-  const scale = useScale();
+  const scale = useTextScale(textStyle.note.fontSize);
   useEffect(() => {
     announce(children);
   }, [children]);

@@ -5,7 +5,7 @@ import Text from './Text';
 import { balancedWidth } from '@/lib/balanceLines';
 import { keepParticles, splitMarks, type RubyWord } from '@/lib/rubyPinyin';
 import { latinWidth } from '@/lib/textWidth';
-import { GUTTER, ios, radius, useScale, useScreenClass } from '@/theme';
+import { GUTTER, ios, radius, useScreenClass, useTextScale } from '@/theme';
 
 /** 汉字一个字宽，数字、字母大半个 */
 const zhWidth = (zh: string) => Array.from(zh).reduce((sum, char) => sum + (/[!-~]/.test(char) ? 0.6 : 1), 0);
@@ -20,12 +20,13 @@ const PILL = 8; // 蓝圈两边
  */
 export default function RubySentence({ words, sentence, size, pinyinSize, room }: { words: RubyWord[]; sentence: string; size: number; pinyinSize: number; room?: number }) {
   const { width } = useScreenClass();
-  const scale = useScale();
+  const scale = useTextScale(size);
+  const pinyinScale = useTextScale(pinyinSize);
   const space = room ?? width - GUTTER * 4;
   const cores = words.map(word => ({ zh: zhWidth(word.zh), pinyin: latinWidth(word.pinyin) }));
   // 跟着系统字号变大，最长的一个词一行放得下为止
   const font = Math.min(size * scale, (space - PILL * 2) / Math.max(1, ...cores.map(core => core.zh)));
-  const small = Math.min(pinyinSize * scale, (space - PILL * 2) / Math.max(1, ...cores.map(core => core.pinyin)));
+  const small = Math.min(pinyinSize * pinyinScale, (space - PILL * 2) / Math.max(1, ...cores.map(core => core.pinyin)));
   const roomFor = (run: RubyWord[]) => run.reduce((sum, word) => sum + Math.max(zhWidth(word.zh) * font, latinWidth(word.pinyin) * small) + (word.target ? PILL * 2 : 0) + GAP, 0) <= space;
   const runs = keepParticles(words, roomFor);
 

@@ -2,7 +2,7 @@ import { Platform, StyleSheet, View } from 'react-native';
 import { RIGHT, TARGET } from '@/components/PhraseTiles';
 import Text from '@/components/Text';
 import { glue, keepWords } from '@/lib/zhText';
-import { ios, useScale } from '@/theme';
+import { ios, textLimit, useTextScale } from '@/theme';
 
 const BLANK = /\s*\(\s*\)\s*/;
 const JOINER = '\u2060';
@@ -49,7 +49,7 @@ export default function Stem({ text, answer, tone = 'right', word, size: base, o
   segmented?: string;
 }) {
   // 格子跟着系统字号一起变大
-  const size = base * useScale();
+  const size = base * useTextScale(base);
   const at = text.search(BLANK);
   if (at < 0) return <>{text}</>;
   let before = text.slice(0, at);
@@ -85,7 +85,7 @@ export default function Stem({ text, answer, tone = 'right', word, size: base, o
         {answer ? (
           <View key="answer" style={[styles.box, box, tone === 'right' ? RIGHT : TARGET]}>
             {/* 行高不小于黑体自己的 1.4，再小的话 iOS 上字会往下沉；比框高出来的用负边距收掉，不然排不到正中间 */}
-            <Text style={[styles.answer, { fontSize: base, lineHeight: base * 1.5, marginVertical: size * -0.25 }]}>{answer}</Text>
+            <Text style={[styles.answer, { fontSize: base, lineHeight: base * 1.5, marginVertical: size * -0.25 }]} maxFontSizeMultiplier={textLimit(base)}>{answer}</Text>
           </View>
         ) : <View key="blank" style={[box, styles.blank, fill && styles.blankFill]} />}
       </View>

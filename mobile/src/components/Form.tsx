@@ -4,7 +4,7 @@ import Animated, { useAnimatedStyle, withTiming } from 'react-native-reanimated'
 import NoticeLine from './NoticeLine';
 import Text from './Text';
 import { useCarriedTapGuard } from '@/hooks/useTapSettle';
-import { caret, ios, latinFont, MAX_SCALE, radius, textStyle } from '@/theme';
+import { caret, ios, latinFont, MAX_SCALE, radius, textLimit, textStyle } from '@/theme';
 
 /**
  * 登录、注册的输入框（同网页 FormField）：白底加一圈细边（能动手的地方都是白底描边，同选择题的选项），标签在上面用灰字。
@@ -25,7 +25,8 @@ export function FormField({
   const [focused, setFocused] = useState(false);
   return (
     <View style={styles.field}>
-      <View style={styles.labelRow}>
+      {/* 输入框自己念标签和要求，这一行读屏时跳过，不念两遍 */}
+      <View style={styles.labelRow} accessibilityElementsHidden importantForAccessibility="no-hide-descendants">
         <Text style={styles.label}>{label}</Text>
         {hint ? <Text style={styles.hint}>{hint}</Text> : null}
       </View>
@@ -40,6 +41,7 @@ export function FormField({
           autoCapitalize="none"
           autoCorrect={false}
           secureTextEntry={password && !shown}
+          maxFontSizeMultiplier={textLimit(styles.input.fontSize)}
           accessibilityLabel={hint ? `${label}, ${hint}` : label}
           onFocus={event => {
             setFocused(true);
@@ -57,7 +59,7 @@ export function FormField({
             onPress={() => setShown(!shown)}
             hitSlop={6}
             accessibilityRole="button"
-            accessibilityLabel={shown ? 'Hide password' : 'Show password'}
+            accessibilityLabel={`${shown ? 'Hide' : 'Show'} ${label.toLowerCase()}`}
           >
             <Text style={styles.showText} maxFontSizeMultiplier={MAX_SCALE.button}>{shown ? 'Hide' : 'Show'}</Text>
           </Pressable>
@@ -112,7 +114,8 @@ export function FormSwitch({
   }
   return (
     <Pressable style={[styles.switchRow, panel && styles.switchPanel]} onPress={() => onValueChange(!value)} disabled={disabled} accessible={false}>
-      <Text style={styles.switchLabel}>{label}</Text>
+      {/* 开关自己念这句，不念两遍 */}
+      <Text style={styles.switchLabel} accessibilityElementsHidden>{label}</Text>
       <Switch
         value={value}
         onValueChange={onValueChange}

@@ -134,13 +134,28 @@ export const useScreenClass = () => {
 };
 
 /**
- * 系统大字号（Dynamic Type）：正文、释义、例句、选项、题干不设上限；控件设上限，图标、圆圈跟着字一起变大。
+ * 系统大字号（Dynamic Type）：正文、释义、例句、选项、题干的上限按字号定（见 textLimit）；控件另设上限，图标、圆圈跟着字一起变大。
  * nav：顶栏；badge：圆圈里的数字、字母；icon：图标；button：按钮文字；hero：56、80 号这类大汉字
  */
 export const MAX_SCALE = { nav: 1.35, badge: 1.6, icon: 1.6, button: 1.8, hero: 1.5 };
 
+/**
+ * 系统字号调到辅助功能那几档（iPhone 1.79 到 3.57 倍；普通档最大 1.35 倍）。这时一行放不下的换成上下排、不再截断。
+ * 普通档的样子不变：为大字号改的版式都要先看它
+ */
+export const BIG_TEXT = 1.4;
+export const useBigText = () => useWindowDimensions().fontScale > BIG_TEXT;
+
+/**
+ * 一种字号最多放大几倍。正文 2 倍（17 到 34）；标题本来就大，少放大一点（28 到 43、34 到 48），还是比正文大。
+ * 都跟着系统放大到 3.57 倍的话，一行只排得下几个字母，单词从中间断开。components/Text 自己按它来，写了 maxFontSizeMultiplier 的除外
+ */
+export const textLimit = (size: number) => Math.max(BIG_TEXT, size <= 17 ? 2 : (34 + (size - 17) * 0.8) / size);
+
 /** 当前字号倍率，不超过 max（不传就是系统的倍率） */
 export const useScale = (max = Infinity) => Math.min(useWindowDimensions().fontScale, max);
+/** 这么大的字实际放大几倍：自己算字号、行高、宽度的地方用，和 components/Text 一致 */
+export const useTextScale = (size: number) => useScale(textLimit(size));
 
 /** 折行：标题、短句每行差不多长，最后一行不只剩一个词（网页的 text-balance） */
 export const tidyText = { lineBreakStrategyIOS: 'push-out', textBreakStrategy: 'balanced' } as const;

@@ -2,7 +2,7 @@ import { createContext, useContext, useLayoutEffect, useRef, useState, type Comp
 import { StyleSheet, useWindowDimensions, type Text as NativeText, type StyleProp, type TextStyle } from 'react-native';
 import Text from '@/components/Text';
 import { curly, splitAsides, splitMeanings } from '@/lib/definition';
-import { textStyle, tidyText, useScale } from '@/theme';
+import { textStyle, tidyText, useTextScale } from '@/theme';
 
 /** 外面那块还要再短一点时给（见 AnswerSheet）：atMost 每处最多几行；还在收的那一次叫 onShrink，外面等收好了再量 */
 export const GlossFit = createContext<{ atMost: number; onShrink: () => void } | null>(null);
@@ -16,12 +16,13 @@ export const GlossFit = createContext<{ atMost: number; onShrink: () => void } |
  */
 export function Gloss({ text, lines = Infinity, before, after, style }: { text: string; lines?: number; before?: ReactNode; after?: string; style?: StyleProp<TextStyle> }) {
   const fit = useContext(GlossFit);
-  const scale = useScale();
+  const flat = StyleSheet.flatten(style);
+  const scale = useTextScale(flat?.fontSize ?? textStyle.body.fontSize);
   const ref = useRef<ComponentRef<typeof NativeText>>(null);
   const meanings = splitMeanings(text);
   const limit = Math.min(lines, fit?.atMost ?? Infinity);
   const { width } = useWindowDimensions();
-  const lineHeight = (StyleSheet.flatten(style)?.lineHeight ?? textStyle.body.lineHeight) * scale;
+  const lineHeight = (flat?.lineHeight ?? textStyle.body.lineHeight) * scale;
   // 这几样变了就从头量：后面多跟了一句（查到时间以后才知道要不要写「Missed 2」）、转了屏幕或分屏、换了系统字号
   const all = [text, after, width, lineHeight].join('\n');
   // 收了几次：先从最后一条起一条一条去掉，只剩第一条以后再收，就是去掉它括号里的补充

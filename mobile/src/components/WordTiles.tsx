@@ -1,3 +1,4 @@
+import type { ComponentRef, Ref } from 'react';
 import { StyleSheet, View, type StyleProp, type ViewStyle } from 'react-native';
 import Svg, { Line } from 'react-native-svg';
 import Text from './Text';
@@ -14,7 +15,7 @@ const columnsOf = (count: number) => (count <= 4 ? count : Math.ceil(count / 2))
  * max：一格最大多少。room：有多宽可以用，默认是页面里一块左右留白 20 的画板；放在窄处（小结左边）时自己传。
  * 格子按宽度缩小，不出界。已经占满宽度，不再跟着系统字号变大。读屏器念整个词
  */
-export default function WordTiles({ word, max = 148, room, style }: { word: string; max?: number; room?: number; style?: StyleProp<ViewStyle> }) {
+export default function WordTiles({ word, max = 148, room, style, ref }: { word: string; max?: number; room?: number; style?: StyleProp<ViewStyle>; ref?: Ref<ComponentRef<typeof View>> }) {
   const { width } = useScreenClass();
   const characters = Array.from(word);
   const columns = columnsOf(characters.length);
@@ -24,6 +25,7 @@ export default function WordTiles({ word, max = 148, room, style }: { word: stri
   const cell = { width: size, height: size, borderRadius: size * 0.14 };
   return (
     <View
+      ref={ref}
       style={[styles.word, { gap, maxWidth: columns * size + (columns - 1) * gap + 1 }, style]}
       accessible
       accessibilityLabel={word}

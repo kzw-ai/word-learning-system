@@ -3,7 +3,7 @@ import { Pressable, StyleSheet, View, type StyleProp, type TextStyle } from 'rea
 import Icon, { type IconName } from './Icon';
 import Panel from './Panel';
 import Text from './Text';
-import { ios, textStyle } from '@/theme';
+import { ios, textStyle, useBigText } from '@/theme';
 import { useCarriedTapGuard } from '@/hooks/useTapSettle';
 
 const First = createContext(true);
@@ -42,8 +42,12 @@ export default function ListRow({
   disabled?: boolean;
 }) {
   const first = useContext(First);
+  const big = useBigText();
   // 连点的第二下会落到下一页的按钮上：行也要记（同主次按钮）
   const guard = useCarriedTapGuard();
+  // 大一号的汉字少放大一点，四个字的词不从中间断开
+  const name = <Text style={[styles.label, !big && styles.grow, labelStyle, destructive && styles.destructive, disabled && styles.disabled]} maxFontSizeMultiplier={labelStyle ? 1.2 : undefined}>{label}</Text>;
+  const note = detail ? <Text style={[styles.detail, big && styles.detailBelow]}>{detail}</Text> : null;
   return (
     <Pressable
       style={({ pressed }) => [styles.row, pressed && styles.pressed]}
@@ -55,9 +59,8 @@ export default function ListRow({
     >
       {icon ? <View style={styles.icon}><Icon name={icon} size={20} weight="medium" color={destructive ? ios.red : ios.secondary} /></View> : null}
       <View style={[styles.body, !first && styles.divider]}>
-        {/* 大一号的汉字少放大一点，四个字的词不从中间断开 */}
-        <Text style={[styles.label, labelStyle, destructive && styles.destructive, disabled && styles.disabled]} maxFontSizeMultiplier={labelStyle ? 1.2 : undefined}>{label}</Text>
-        {detail ? <Text style={styles.detail}>{detail}</Text> : null}
+        {/* 系统字号调得很大时右侧灰字换到下一行：并排的话它先占满宽度，标签被挤没了 */}
+        {big ? <View style={styles.stacked}>{name}{note}</View> : <>{name}{note}</>}
         {chevron && <Icon name="forward" size={14} color={ios.tertiary} />}
       </View>
     </Pressable>
@@ -71,8 +74,11 @@ const styles = StyleSheet.create({
   icon: { minWidth: 24, alignItems: 'center' },
   body: { flex: 1, flexDirection: 'row', alignItems: 'center', gap: 8, minHeight: 56, paddingVertical: 10, paddingRight: 16 },
   divider: { borderTopWidth: 1, borderTopColor: ios.separator },
-  label: { ...textStyle.body, flex: 1 },
+  stacked: { flex: 1, minWidth: 0, gap: 2 },
+  grow: { flex: 1 },
+  label: textStyle.body,
   destructive: { color: ios.red },
   disabled: { color: ios.tertiary },
   detail: { ...textStyle.note, color: ios.secondary, flexShrink: 1, textAlign: 'right' },
+  detailBelow: { textAlign: 'left' },
 });

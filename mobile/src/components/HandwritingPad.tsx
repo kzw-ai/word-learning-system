@@ -125,7 +125,9 @@ export default function HandwritingPad({ strokes, onChange, disabled = false, on
         style={styles.pad}
         onLayout={onLayout}
         {...panResponder.panHandlers}
-        accessibilityLabel="Handwriting area: write the missing character here"
+        accessible
+        // 读屏开着时划动是换焦点，写不了字：告诉学习者可以改成打字
+        accessibilityLabel="Handwriting area: write the missing character here, or use “Type instead” below"
       >
         <Svg width="100%" height="100%" viewBox={`0 0 ${SIZE} ${SIZE}`} pointerEvents="none">
           <Grid width={1.8} />

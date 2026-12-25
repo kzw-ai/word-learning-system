@@ -21,6 +21,13 @@ const letterWidth = (letter: string, weight: number): number => {
 const wordWidth = (word: string, size: number, weight: number, letterSpacing: number): number =>
   Array.from(word).reduce((sum, letter) => sum + (HAN.test(letter) ? size : letterWidth(letter, weight) * size + letterSpacing), 0);
 
+/**
+ * 一段文字里最长的一个单词有几个字号宽：比一行宽就会从中间断开。连字符后面、汉字之间能换行；不换行的空格两边算一个词。
+ * letterSpacing 也按字号的倍数给
+ */
+export const longestWord = (text: string, weight: number, letterSpacing = 0): number =>
+  Math.max(0, ...text.split(/[ \n\t\u2002]+|(?<=[-–—])|[\u2192\u2e80-\u9fff\uff00-\uffef]+/).map(word => wordWidth(word, 1, weight, letterSpacing)));
+
 /** 多留一点（四舍五入、字母之间的微调），免得多排出一行 */
 const SLACK = 1.015;
 

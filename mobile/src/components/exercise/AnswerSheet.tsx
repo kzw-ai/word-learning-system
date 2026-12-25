@@ -14,7 +14,7 @@ import { normaliseAnswer } from '@/lib/exercise/answers';
 import { answerPhrase, answerSentence, firstSense, type AnswerText, type FillMode } from '@/lib/exercise/questions';
 import type { Stroke } from '@/lib/handwriting';
 import type { ExerciseQuestionPayload } from '@/lib/types';
-import { GUTTER, ios, radius, textStyle, tidyText, useScale, useScreenClass, zhFont } from '@/theme';
+import { GUTTER, ios, radius, textStyle, tidyText, useScreenClass, useTextScale, zhFont } from '@/theme';
 
 /** 面板和它上面那块（选项）之间至少留多少 */
 const CLEAR = 6;
@@ -63,7 +63,7 @@ export default function AnswerSheet({ question, wordLabel, word, definition, cor
   onCovered?: (by: number) => void;
 }) {
   const { short, narrow, width } = useScreenClass();
-  const scale = useScale();
+  const scale = useTextScale(textStyle.note.fontSize);
   const meaning = definitionPlain(definition);
   // 顺带提一句这个词的意思时只写第一个词性的：面板每高一行，上面的选项就可能被顶走
   const brief = firstSense(definition);
@@ -142,6 +142,7 @@ export default function AnswerSheet({ question, wordLabel, word, definition, cor
       <ResultSheet
         ref={sheetRef}
         correct={correct}
+        answer={question.correctAnswer}
         title={!correct ? 'Not quite' : retried ? 'That’s it!' : streak >= 3 ? 'Excellent!' : 'Correct'}
         badge={correct && !retried && streak >= 2 ? (
           <View style={styles.streak} accessible accessibilityLabel={`${streak} correct in a row`}>

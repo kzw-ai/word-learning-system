@@ -30,7 +30,7 @@ import { formatReviewTime, laterToday } from '@/lib/reviewTime';
 import { calendarDates, weekLabel, type StudyCalendar } from '@/lib/studyCalendar';
 import { useLearningContext } from '@/context/LearningContext';
 import { todayReviewKey, useLearningSession, useNotStudyingPage } from '@/context/LearningSessionContext';
-import { GUTTER, ios, MAX_SCALE, radius, textStyle, tidyText, useScreenClass } from '@/theme';
+import { GUTTER, ios, MAX_SCALE, radius, textStyle, tidyText, useBigText, useScreenClass } from '@/theme';
 
 // 首页分两版（同网页）：第一次来的人看到要学的第一个词和每个词的五步学法，选好等级就开始；
 // 学过的人看到今天该做什么、这一周的日历、主按钮要做的那个词和本级学了多少，一个按钮开始。换等级、账号在设置页
@@ -56,6 +56,8 @@ const STEPS = [
  */
 function WordFace({ word, caption, pinyin, meaning, note }: { word: string; caption?: string; pinyin?: string; meaning?: string; note?: string }) {
   const { short, roomy, width } = useScreenClass();
+  // 系统字号调得很大时意思不截断
+  const big = useBigText();
   const one = Array.from(word).length === 1;
   // 一格最大多少：按屏幕高度分几档，下面的进度、五步学法才露得出来。三四个字的由 WordTiles 按宽度缩
   const tile = roomy ? (one ? 150 : 126) : short ? (pinyin === undefined ? 100 : 92) : one ? 118 : 108;
@@ -70,7 +72,7 @@ function WordFace({ word, caption, pinyin, meaning, note }: { word: string; capt
       {caption && <Text style={[styles.caption, { marginBottom: roomy ? 12 : 6 }]}>{caption}</Text>}
       <WordTiles word={word} max={tile} room={width - GUTTER * 2 - side * 2} />
       {pinyin !== undefined && <Text style={[styles.facePinyin, { marginTop: roomy ? 14 : short ? 4 : 8 }]}>{pinyin}</Text>}
-      {meaning !== undefined && <Text style={[styles.faceMeaning, roomy && styles.faceMeaningRoomy]} numberOfLines={3} {...tidyText}>{meaning}</Text>}
+      {meaning !== undefined && <Text style={[styles.faceMeaning, roomy && styles.faceMeaningRoomy]} numberOfLines={big ? undefined : 3} {...tidyText}>{meaning}</Text>}
       {note && <Text style={[styles.faceMeaning, { marginTop: roomy ? 10 : 6 }]}>{note}</Text>}
     </View>
   );
@@ -519,7 +521,7 @@ function Home() {
                     <View key={label} style={{ flexGrow: grow, flexBasis: 0 }}>
                       <View style={styles.stepBar} />
                       {/* 五个名字同一个大小，放大的上限按屏宽取刚好放得下的；窄屏上第一个用短的 */}
-                      <Text style={styles.stepName} numberOfLines={1} maxFontSizeMultiplier={width >= 430 ? 1.15 : 1.05}>{i === 0 && narrow ? 'Chars' : label}</Text>
+                      <Text style={styles.stepName} numberOfLines={1} maxFontSizeMultiplier={width >= 430 ? 1.15 : width >= 390 ? 1.05 : 1}>{i === 0 && narrow ? 'Chars' : label}</Text>
                     </View>
                   ))}
                 </View>

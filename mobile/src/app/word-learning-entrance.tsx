@@ -21,10 +21,11 @@ import { getLocal, setLocal } from '@/lib/storage';
 import { isRealWordForm } from '@/lib/wordForm';
 import { useLearningContext } from '@/context/LearningContext';
 import { todayReviewKey, useLearningSession } from '@/context/LearningSessionContext';
+import { useReaderFocus } from '@/hooks/useReaderFocus';
 import { moduleRouteMap } from '@/hooks/useLearningNavigation';
 import { questionsLeftText, useRoundProgress } from '@/hooks/useRoundProgress';
 import { useComprehensiveTracking } from '@/hooks/useTimeTracking';
-import { ios, MAX_SCALE, radius, textStyle, tidyText, useScale, useScreenClass, warm, zhFont } from '@/theme';
+import { ios, MAX_SCALE, radius, textStyle, tidyText, useScreenClass, useTextScale, warm, zhFont } from '@/theme';
 import { addBackListener } from '@/lib/expiredPrompt';
 
 const DEFAULT_WORD_ID = 1;
@@ -88,7 +89,7 @@ export default function WordLearningEntrance() {
     };
   }, []);
   const { short, usable } = useScreenClass();
-  const scale = useScale();
+  const scale = useTextScale(textStyle.body.fontSize);
   // 问题页的画板有多高，田字格按它定
   const [panelHeight, setPanelHeight] = useState(176);
   const mountedRef = useRef(true);
@@ -386,6 +387,10 @@ export default function WordLearningEntrance() {
     E: 'You’ll go straight to practice.',
   }[selected] ?? 'This decides where you start.';
 
+  // 现在问的是哪一件事：换了就把读屏焦点移到那一屏的标题
+  const asking = caughtUp || resumeWaiting ? null : askReviewFirst ? 'review-first' : resuming ? 'resume' : wordShown ? `word:${wordShown.id}` : null;
+  const heading = useReaderFocus(asking);
+
   const nav = (
     <NavBar
       // 左上角和后面各步一样回首页（以前是看板：新访客从首页来，点了却到一个全是 0 的页面）
@@ -464,7 +469,7 @@ export default function WordLearningEntrance() {
           </View>
         }
       >
-        <PageTitle sub={openRound ? questionsLeftText(openRound) : `Now is the best time to review ${dueCount === 1 ? 'it' : 'them'}, just before you’d forget.`}>
+        <PageTitle ref={heading} sub={openRound ? questionsLeftText(openRound) : `Now is the best time to review ${dueCount === 1 ? 'it' : 'them'}, just before you’d forget.`}>
           {`${dueWords} ${dueCount === 1 ? 'is' : 'are'} due for review`}
         </PageTitle>
         <DueWords words={dueForms} />
@@ -485,7 +490,7 @@ export default function WordLearningEntrance() {
           </View>
         }
       >
-        <PageTitle sub="Pick up where you left off, or start this word over.">{`You’re partway through ${resume.word}`}</PageTitle>
+        <PageTitle ref={heading} sub="Pick up where you left off, or start this word over.">{`You’re partway through ${resume.word}`}</PageTitle>
         <WordPanel>
           <WordTiles word={resume.word} max={short ? 88 : 128} />
           <Text style={styles.onBrand}>Next: {STEP_NAMES[resume.module]}</Text>
@@ -507,7 +512,7 @@ export default function WordLearningEntrance() {
       footer={<PrimaryButton title="Continue" onPress={handleContinue} disabled={!selected || !wordShown || !wordReadyForCurrentUser} loading={submitting} />}
     >
       <View style={short ? styles.questionShort : styles.question}>
-        <Text style={[styles.title, short && styles.titleShort, tight && styles.titleTight]} accessibilityRole="header" {...tidyText}>How well do you know this word?</Text>
+        <Text ref={heading} style={[styles.title, short && styles.titleShort, tight && styles.titleTight]} accessibilityRole="header" {...tidyText}>How well do you know this word?</Text>
         <Text style={[styles.startNote, tight && styles.startNoteTight]} accessibilityLiveRegion="polite" {...tidyText}>{startNote}</Text>
       </View>
       {/* 剩下的高度由画板（92 到 176）和选项分，都有余了才在下面留白。要自评的词是主角：田字格按画板多高定，92 高时一格 72，176 高时 128 */}

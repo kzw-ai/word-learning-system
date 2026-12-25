@@ -6,7 +6,7 @@ import OptionTile, { type OptionState } from '@/components/OptionTile';
 import { OptionNote, spokenNote, type WrongOption } from '@/components/exercise/OptionNote';
 import { hasLongOptions, isHanzi, plainOption } from '@/lib/exercise/questions';
 import { spokenOption } from '@/lib/spokenOption';
-import { useScale, useScreenClass } from '@/theme';
+import { BIG_TEXT, useScale, useScreenClass } from '@/theme';
 
 /**
  * 答完以后底栏换成更高的结果面板，选项一格都不能挪、也不能被面板盖住。画板高度跟内容走，能让的是选项一格的高度（同网页 QuestionCard 的 --opt）：
@@ -41,9 +41,10 @@ export default function OptionGrid({ options, answer, selected, eliminated, reve
 }) {
   const { short, narrow } = useScreenClass();
   const optionHeight = useOptionHeight();
-  // 系统字号调大时，三个字的词和左边的喇叭在半宽的方块里放不下，也排成一列
-  const big = useScale() > 1.15;
-  const long = hasLongOptions(options) || (big && options.some(option => Array.from(option).length > 2));
+  // 系统字号调大时，三个字的词和左边的喇叭在半宽的方块里放不下，也排成一列；再大，两个字的也会被喇叭和勾叉压住
+  const scale = useScale();
+  const fits = scale > BIG_TEXT ? 1 : scale > 1.15 ? 2 : Infinity;
+  const long = hasLongOptions(options) || options.some(option => Array.from(option).length > fits);
   const wrong = eliminated.length > 0 && !revealed ? wrongOf(eliminated[eliminated.length - 1]) : null;
   const stateOf = (option: string): OptionState => {
     if (revealed && option === answer) return 'right';

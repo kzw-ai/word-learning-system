@@ -12,6 +12,7 @@ import { spokenOption } from '@/lib/spokenOption';
 import type { ConfusablePair, ContrastQuestion } from '@/lib/types';
 import { useLearningSession } from '@/context/LearningSessionContext';
 import { useLearningContext } from '@/context/LearningContext';
+import { focusReader } from '@/hooks/useReaderFocus';
 import { useTapSettle } from '@/hooks/useTapSettle';
 import { useTimeTracking } from '@/hooks/useTimeTracking';
 import { Explained, ExampleSentences, Mistakes, PairWords, PhraseTable, PlayWord, Points, WordPanels } from '@/components/Contrast';
@@ -31,10 +32,11 @@ import Screen from '@/components/Screen';
 import Text from '@/components/Text';
 import ZhFlow, { flowPieces, type ZhPiece } from '@/components/ZhFlow';
 import { activeNow } from '@/lib/activeClock';
-import { announce } from '@/lib/announce';
+import { announce, announceResult, resultText } from '@/lib/announce';
 import { splitReason } from '@/lib/contrastLayout';
+import { screenReaderOn } from '@/lib/screenReader';
 import { parseExamples, splitDifference } from '@/lib/contrastText';
-import { GUTTER, ios, pinyinStyle, proseText, spacing, textStyle, useScale, useScreenClass, warm, zhFont } from '@/theme';
+import { GUTTER, ios, pinyinStyle, proseText, spacing, textStyle, useScreenClass, useTextScale, warm, zhFont } from '@/theme';
 import { addBackListener } from '@/lib/expiredPrompt';
 
 // 辨析页的英文讲解比学习页长，两次操作之间最多算 180 秒有效时长
@@ -73,10 +75,14 @@ const HANZI = /[\u3400-\u9fff]/;
  * 小测的题干。选哪个词要看空位前后是什么（「更 ( ) 你」），所以空位和前后紧挨着的字、后面的标点不拆到两行；
  * 空位和填上的词一样宽：答完句子不重新折行，也不会从空位的宽窄看出是几个字
  */
-function QuizStem({ text, answer, letters }: { text: string; answer: string | null; /** 两个词里长的那个有几个字 */ letters: number }) {
+function QuizStem({ text, answer, letters, ref }: { text: string; answer: string | null; /** 两个词里长的那个有几个字 */ letters: number; ref?: Ref<ComponentRef<typeof View>> }) {
   const { width, short } = useScreenClass();
-  const size = (short ? 22 : 24) * useScale();
+  const base = short ? 22 : 24;
+  const room = width - GUTTER * 4;
+  const wanted = base * useTextScale(base);
   const [before, after = null] = text.split(BLANK);
+  // 空位和前后紧挨着的字最多几个字宽（前两个、后一个、一个标点）：不折行，一行要放得下，不然后面的字跑到屏幕外
+  const size = after === null ? wanted : Math.min(wanted, room / (letters + 0.84 + 4));
   const box = { width: size * (letters + 0.6), marginHorizontal: size * 0.12, borderRadius: 8 };
   const groups = flowPieces(before);
   if (after !== null) {
@@ -91,13 +97,14 @@ function QuizStem({ text, answer, letters }: { text: string; answer: string | nu
     const right = rest.shift() ?? [];
     groups.push([...left, blank, ...right], ...rest);
   }
-  return <ZhFlow groups={groups} size={size} lineHeight={Math.round(size * 1.6)} room={width - GUTTER * 4} label={after === null ? before : `${before}${answer ?? ' blank '}${after}`} />;
+  return <ZhFlow ref={ref} groups={groups} size={size} lineHeight={Math.round(size * 1.6)} room={room} label={after === null ? before : `${before}${answer ?? ' blank '}${after}`} />;
 }
 
 /** 刚答的那道题的结果：放进底部升起来的面板里 */
 interface QuizResult {
   index: number;
   right: boolean;
+  answer: string;
   /** 正确的词、说明、没存上时怎么办、都答完以后的总数 */
   body: ReactNode;
 }
@@ -114,11 +121,13 @@ interface QuizHandle {
  * 辨析题：每题选一次，选完即把题号和所选答案交给后端判分记录（不计入论文表 4.2 的复习次数）。
  * 刚答的那道，结果从屏幕底部升起来（同练习页），去下一道以后收进题目下面
  */
-function ContrastQuiz({ ref, pair, content, shown, onShow, onResult, onReload, onUnsavedChange, onAnswered }: {
+function ContrastQuiz({ ref, pair, content, hasSheet, shown, onShow, onResult, onReload, onUnsavedChange, onAnswered }: {
   ref: Ref<QuizHandle>;
   pair: ConfusablePair;
   /** 滚动内容最外面那层：题目的位置都相对它量 */
   content: React.RefObject<ComponentRef<typeof View> | null>;
+  /** 结果从底部升起来；不升的写在题目下面 */
+  hasSheet: boolean;
   /** 哪一道题的结果显示在底部的面板里；没有就是空，结果写在题目下面 */
   shown: number | null;
   /** 刚答了一道 */
@@ -183,6 +192,7 @@ function ContrastQuiz({ ref, pair, content, shown, onShow, onResult, onReload, o
   const section = useRef<ComponentRef<typeof View>>(null);
   const rows = useRef<Record<number, ComponentRef<typeof View> | null>>({});
   const optionRows = useRef<Record<number, ComponentRef<typeof View> | null>>({});
+  const stems = useRef<Record<number, ComponentRef<typeof View> | null>>({});
   // 主按钮带到这一题：本来就在屏幕里时页面不会动，选项闪一下，看得出是在这里作答，不像按钮没反应
   const flash = useAnimatedValue(1);
   const [flashing, setFlashing] = useState(-1);
@@ -200,7 +210,7 @@ function ContrastQuiz({ ref, pair, content, shown, onShow, onResult, onReload, o
       });
       // 第一道连同上面的「Quick check」小标题一起露出来
       const at = topIn(upcoming === 0 ? section.current : rows.current[upcoming], content.current);
-      return at && { y: at.top, node: rows.current[upcoming] };
+      return at && { y: at.top, node: stems.current[upcoming] };
     },
     question: index => topIn(rows.current[index], content.current),
     options: () => (upcoming < 0 ? null : topIn(optionRows.current[upcoming], content.current)),
@@ -255,7 +265,8 @@ function ContrastQuiz({ ref, pair, content, shown, onShow, onResult, onReload, o
     } else {
       hapticError();
     }
-    announce(option === answer ? 'Correct.' : `Not quite. The answer is ${answer}.`);
+    if (hasSheet) announceResult(option === answer, answer);
+    else announce(resultText(option === answer, answer));
     setPicked(prev => ({ ...prev, [index]: option }));
     onShow(index);
     // 后端拒收负用时，拒了重试也是同一个数：钳到不小于 0
@@ -299,6 +310,7 @@ function ContrastQuiz({ ref, pair, content, shown, onShow, onResult, onReload, o
     return {
       index: shown,
       right: isRight(shown),
+      answer: answerOf(shown),
       body: (
         <View style={styles.result}>
           {/* 正确的词：大字、拼音、发音，和练习页的结果面板一样。矮屏上拼音跟在字后面，少占一行 */}
@@ -330,7 +342,7 @@ function ContrastQuiz({ ref, pair, content, shown, onShow, onResult, onReload, o
           const answered = !!choice && saved[i] !== 'stale';
           return (
             <View key={i} ref={node => { rows.current[i] = node; }} collapsable={false} style={styles.question}>
-              <Panel style={styles.stem}><QuizStem text={q.stem} answer={answered ? answerOf(i) : null} letters={letters} /></Panel>
+              <Panel style={styles.stem}><QuizStem ref={node => { stems.current[i] = node; }} text={q.stem} answer={answered ? answerOf(i) : null} letters={letters} /></Panel>
               <View ref={node => { optionRows.current[i] = node; }} collapsable={false}>
                 <Animated.View style={[styles.options, flashing === i && { opacity: flash }]} accessibilityRole="radiogroup">
                   {q.options.map(option => {
@@ -481,7 +493,7 @@ export default function ConfusableWordsPage() {
   useEffect(() => {
     if (!turnedRef.current) return;
     turnedRef.current = false;
-    if (firstWordRef.current) AccessibilityInfo.sendAccessibilityEvent(firstWordRef.current, 'focus');
+    return focusReader(() => firstWordRef.current);
   }, [currentIndex]);
 
   // 主按钮一处换几次：看对比、去小测、下一道、做完了。刚换上的不收连点的第二下
@@ -508,14 +520,20 @@ export default function ConfusableWordsPage() {
     setResultFor(null);
     setWantsQuestion(true);
   };
+  // 滚过去、把读屏焦点也移过去。读屏开着时一下子滚到：还在屏幕外的东西，焦点移不上去
+  const cancelFocus = useRef<() => void>(undefined);
+  useEffect(() => () => cancelFocus.current?.(), []);
+  const goTo = useCallback((y: number, node: ComponentRef<typeof View> | null) => {
+    scrollRef.current?.scrollTo({ y: Math.max(0, y), animated: !screenReaderOn() });
+    cancelFocus.current?.();
+    cancelFocus.current = focusReader(() => node);
+  }, []);
   useEffect(() => {
     if (!wantsQuestion) return;
     setWantsQuestion(false);
     const next = quizRef.current?.next();
-    if (!next) return;
-    scrollRef.current?.scrollTo({ y: Math.max(0, next.y), animated: true });
-    if (next.node) AccessibilityInfo.sendAccessibilityEvent(next.node, 'focus');
-  }, [wantsQuestion]);
+    if (next) goTo(next.y, next.node);
+  }, [wantsQuestion, goTo]);
   /** 下一道的选项露出一半就算到了；滚过头也算 */
   const lookForQuiz = useCallback(() => {
     const options = quizRef.current?.options();
@@ -625,9 +643,8 @@ export default function ConfusableWordsPage() {
     if (!justExpanded) return;
     setJustExpanded(false);
     const at = topIn(differenceBox.current, contentRef.current);
-    if (at) scrollRef.current?.scrollTo({ y: at.top, animated: true });
-    if (differenceRef.current) AccessibilityInfo.sendAccessibilityEvent(differenceRef.current, 'focus');
-  }, [justExpanded]);
+    if (at) goTo(at.top, differenceRef.current);
+  }, [justExpanded, goTo]);
   const { short } = useScreenClass();
   const insets = useSafeAreaInsets();
 
@@ -747,7 +764,7 @@ export default function ConfusableWordsPage() {
         // 底栏收起时内容一直排到屏幕最下边：最后一题别压在底部的横条上
         style={quizLeft && { paddingBottom: GUTTER + insets.bottom }}
         sheet={sheet ? (
-          <ResultSheet key={sheet.index} correct={sheet.right} title={sheet.right ? 'Correct' : 'Not quite'} action={actions}>{sheet.body}</ResultSheet>
+          <ResultSheet key={sheet.index} correct={sheet.right} answer={sheet.answer} title={sheet.right ? 'Correct' : 'Not quite'} action={actions}>{sheet.body}</ResultSheet>
         ) : actions && <BottomBar tucked={quizLeft && atQuiz}>{actions}</BottomBar>}
       >
         <View ref={contentRef} collapsable={false}>
@@ -775,6 +792,7 @@ export default function ConfusableWordsPage() {
                 ref={quizRef}
                 pair={currentPair}
                 content={contentRef}
+                hasSheet={Boolean(actions)}
                 shown={actions ? resultFor : null}
                 onShow={setResultFor}
                 onResult={setResult}

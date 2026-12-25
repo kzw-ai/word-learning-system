@@ -15,6 +15,7 @@ import RoundNoteLine from '@/components/review/RoundNoteLine';
 import Screen from '@/components/Screen';
 import SecondaryButton from '@/components/SecondaryButton';
 import Text from '@/components/Text';
+import { useReaderFocus } from '@/hooks/useReaderFocus';
 import { useTapSettle } from '@/hooks/useTapSettle';
 import { firstSense } from '@/lib/exercise/questions';
 import { hapticSuccess } from '@/lib/haptics';
@@ -120,6 +121,7 @@ export default function ReviewSummary({ view, reviewed, kept, exitLabel, onExit,
 }) {
   const { short, narrow } = useScreenClass();
   const settle = useTapSettle(true);
+  const heading = useReaderFocus('summary');
   useEffect(() => hapticSuccess(), []);
 
   const { words, saving, dueLeft, contrasts } = view;
@@ -171,7 +173,7 @@ export default function ReviewSummary({ view, reviewed, kept, exitLabel, onExit,
         </View>
       )}
     >
-      <PageTitle sub={sub || undefined}>{done ? 'Reviews done for today' : `${count} reviewed`}</PageTitle>
+      <PageTitle ref={heading} sub={sub || undefined}>{done ? 'Reviews done for today' : `${count} reviewed`}</PageTitle>
       {/* 一句最要紧的：下次什么时候来。查不到就写第一次答对了几道 */}
       <Panel tone="brand" style={[styles.next, short && styles.nextShort, narrow && styles.nextNarrow]}>
         {/* 三种各给一个 key：同一个 View 接着用的话，安卓不清掉上一种的读屏标签，查完了还念「Loading」 */}
@@ -251,7 +253,8 @@ const styles = StyleSheet.create({
   word: { marginLeft: 16, paddingRight: 16, minHeight: 64, paddingVertical: 10, flexDirection: 'row', alignItems: 'center', gap: 14 },
   wordDivider: { borderTopWidth: 1, borderTopColor: ios.separator },
   more: { backgroundColor: ios.amberBar, alignItems: 'center', justifyContent: 'center' },
-  wordHead: { flexDirection: 'row', alignItems: 'baseline', justifyContent: 'space-between', gap: 12 },
+  // 系统字号调得很大、一行放不下时右边的灰字换到下一行，不把词挤成半个字
+  wordHead: { flexDirection: 'row', flexWrap: 'wrap', alignItems: 'baseline', justifyContent: 'space-between', columnGap: 12 },
   wordZh: { ...zhFont(500), fontSize: 26, lineHeight: 33, flexShrink: 1 },
   wordZhNarrow: { fontSize: 23, lineHeight: 30 },
   wordNote: { ...textStyle.note, color: ios.secondary },

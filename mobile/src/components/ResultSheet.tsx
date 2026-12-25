@@ -1,21 +1,25 @@
 import type { ComponentRef, ReactNode, Ref } from 'react';
-import { ScrollView, StyleSheet, View } from 'react-native';
+import { Platform, ScrollView, StyleSheet, View } from 'react-native';
 import Animated, { SlideInDown, ZoomIn } from 'react-native-reanimated';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import Icon from './Icon';
 import Text from './Text';
 import { Gloss } from './exercise/Gloss';
+import { useReaderFocus } from '@/hooks/useReaderFocus';
+import { resultText } from '@/lib/announce';
 import { keepWords } from '@/lib/zhText';
-import { GUTTER, ios, textStyle, tidyText, useScreenClass, zhFont } from '@/theme';
+import { GUTTER, ios, textStyle, tidyText, useBigText, useScreenClass, zhFont } from '@/theme';
 
 /**
  * 答完一题从底部升起的结果面板（同网页 ResultSheet）：代替 Screen 的 footer（传给 sheet）。绿底答对、红底答错，
  * 大勾或大叉和一句话，中间放正确的词或整条搭配（见 ResultLine），最下面是 Continue（和底栏的主按钮在同一处，不用挪手）。
  * 内容多时面板最高占屏幕的六成，自己滚，Continue 一直看得见
  */
-export default function ResultSheet({ correct, title, badge, children, action, ref }: {
+export default function ResultSheet({ correct, title, answer, badge, children, action, ref }: {
   correct: boolean;
   title: string;
+  /** 正确答案：答错时读屏器在标题这里连它一起念 */
+  answer: string;
   /** 标题右边的（连对几题） */
   badge?: ReactNode;
   children?: ReactNode;
@@ -24,13 +28,18 @@ export default function ResultSheet({ correct, title, badge, children, action, r
   ref?: Ref<ComponentRef<typeof View>>;
 }) {
   const { short, height } = useScreenClass();
+  const big = useBigText();
+  // 升起来就把读屏焦点放到标题上。安卓上由 announceResult 念，焦点留在原处
+  const verdict = useReaderFocus(Platform.OS === 'ios' ? 'result' : null);
+  const spoken = resultText(correct, answer);
   // 不用 SafeArea：iOS 原生的那个晚一拍才把底部横条的高度加上，升起来时量到的面板会矮一截（见 AnswerSheet）
   const { bottom } = useSafeAreaInsets();
   return (
     <Animated.View ref={ref} entering={SlideInDown.duration(260)} style={[styles.sheet, { maxHeight: height * 0.62, backgroundColor: correct ? ios.greenBg : ios.redBg }]}>
       <ScrollView style={styles.scroll} contentContainerStyle={[styles.content, short && styles.contentShort]}>
-        <View style={styles.head}>
-          <View style={[styles.head, styles.verdict]} accessible accessibilityRole="header" accessibilityLabel={title}>
+        {/* 系统字号调得很大时「9 in a row」换到下一行，不把标题挤断 */}
+        <View style={[styles.head, big && styles.headBig]}>
+          <View ref={verdict} style={[styles.head, big ? styles.verdictBig : styles.verdict]} accessible accessibilityRole="header" accessibilityLabel={correct && title !== 'Correct' ? `${spoken} ${title}` : spoken}>
             <Animated.View entering={ZoomIn.springify().delay(120)}>
               <Icon name={correct ? 'correct' : 'wrong'} size={short ? 32 : 36} maxScale={1.3} color={correct ? ios.green : ios.red} />
             </Animated.View>
@@ -70,7 +79,10 @@ const styles = StyleSheet.create({
   content: { paddingHorizontal: GUTTER, paddingTop: 20, paddingBottom: 16, gap: 12 },
   contentShort: { paddingTop: 16, paddingBottom: 8, gap: 8 },
   head: { flexDirection: 'row', alignItems: 'center', gap: 12 },
+  headBig: { flexWrap: 'wrap', justifyContent: 'space-between', rowGap: 4 },
   verdict: { flex: 1, minWidth: 0 },
+  // 不写 flexGrow：又伸又缩的只有它一个时，排版从 0 宽算起，永远不换行
+  verdictBig: { flexShrink: 1 },
   title: { ...textStyle.headline, fontSize: 25, lineHeight: 31, flexShrink: 1 },
   titleShort: { fontSize: 22, lineHeight: 28 },
   line: { flexDirection: 'row', alignItems: 'center', gap: 12 },

@@ -1,7 +1,7 @@
-import { Children, createContext, useContext, useImperativeHandle, useLayoutEffect, useRef, useState, type ReactNode, type Ref, type ComponentRef } from 'react';
+import { Children, createContext, isValidElement, useContext, useImperativeHandle, useLayoutEffect, useRef, useState, type ReactNode, type Ref, type ComponentRef } from 'react';
 import { Platform, StyleSheet, Text as NativeText, useWindowDimensions, type TextProps, type TextStyle } from 'react-native';
-import { balancedInset, keepLastWords } from '@/lib/balanceText';
-import { ios, latinFont, toWeight, zhFont, type Weight } from '@/theme';
+import { balancedInset, keepLastWords, longestWord } from '@/lib/balanceText';
+import { BIG_TEXT, ios, latinFont, textLimit, toWeight, useBigText, zhFont, type Weight } from '@/theme';
 
 /** 汉字和全角标点。弯引号、省略号、破折号中英文共用：夹在汉字中间的跟汉字走。\u2060 是 zhText 插的零宽字符 */
 const HAN = '\\u2e80-\\u9fff\\uf900-\\ufaff\\uff00-\\uffef';
@@ -52,7 +52,8 @@ function BalancedText({ text, style, ref, onLayout, ...props }: Props & { text: 
   const pad = flat.paddingHorizontal ?? flat.padding ?? 0;
   const [left, right] = [flat.paddingLeft ?? pad, flat.paddingRight ?? pad].map(Number);
   const weight = toWeight(flat.fontWeight);
-  const shown = keepLastWords(text);
+  // 字很大时不连：连着的两个词一行放不下，会从中间断开
+  const shown = fontScale > BIG_TEXT ? text : keepLastWords(text);
   const key = [shown, size, weight, screen].join('|');
   // room：收窄以后留给字的宽度；tries：量过几次（最多三次，免得和外面的布局来回推）
   const [fit, setFit] = useState<{ key: string; inset: number; room: number; height: number; tries: number } | null>(null);
@@ -86,14 +87,86 @@ function BalancedText({ text, style, ref, onLayout, ...props }: Props & { text: 
   );
 }
 
+/** 里面的文字都连起来，套在别的 Text 里的也算 */
+const allText = (children: ReactNode): string =>
+  Children.toArray(children).map(child => (
+    typeof child === 'string' || typeof child === 'number' ? String(child)
+      : isValidElement<{ children?: ReactNode }>(child) ? allText(child.props.children) : ''
+  )).join('');
+
+/** 不换行空格两边连着算一个词；换成普通空格就能在这里换行 */
+const loosen = (child: ReactNode) => (typeof child === 'string' ? child.replace(/\u00a0/g, ' ') : child);
+const LETTER_END = /[a-z\u00c0-\u024f]$/i;
+const LETTER_START = /^[a-z\u00c0-\u024f]/i;
+
+/**
+ * 系统字号调得很大时（见 useBigText）：放大到这种字号的上限（textLimit）为止；最长的单词一行还放不下时再缩一点，
+ * 单词不从中间断开（progre / ss）。缩之前先放开不换行的空格：连着的两个词放不下，也会断在单词中间。
+ * 明显放不下的画到屏幕上以前就按字宽算好，看不到跳动；差一点点的估不准（字母之间有微调），看系统排出来的行里有没有断开的单词
+ */
+function FittedText({ style, children, maxFontSizeMultiplier, ref, onLayout, onTextLayout, ...props }: Props) {
+  const own = useRef<ComponentRef<typeof NativeText>>(null);
+  useImperativeHandle(ref, () => own.current as ComponentRef<typeof NativeText>, []);
+  const { width: screen, fontScale } = useWindowDimensions();
+  const flat = (StyleSheet.flatten(style) ?? {}) as TextStyle;
+  const size = flat.fontSize ?? 14;
+  const most = Math.min(fontScale, maxFontSizeMultiplier || textLimit(size));
+  const text = allText(children);
+  // 换了字、换了系统字号、转了屏幕：从头量
+  const key = [text, most, screen].join('|');
+  const [stored, setFit] = useState({ key, scale: most, loose: false });
+  const fit = stored.key === key ? stored : { key, scale: most, loose: false };
+  const shown = !fit.loose ? children : typeof children === 'string' ? loosen(children) : Children.map(children, loosen);
+  const pad = flat.paddingHorizontal ?? flat.padding ?? 0;
+  const sides = Number(flat.paddingLeft ?? pad) + Number(flat.paddingRight ?? pad);
+  const shrink = (scale: number) => {
+    if (!fit.loose && text.includes('\u00a0')) setFit({ ...fit, loose: true });
+    else if (fit.scale > 1) setFit({ ...fit, scale: Math.max(1, scale) });
+  };
+  const check = (width: number) => {
+    const room = width - sides;
+    // 里面套着别的 Text 的，有的更粗：都按最粗的算
+    const weight = plainText(children) === null ? 700 : toWeight(flat.fontWeight);
+    const longest = size * longestWord(allText(shown), weight, (flat.letterSpacing ?? 0) / size);
+    if (room > 0 && longest * fit.scale > room * 1.05) shrink((room / longest) * 0.985);
+  };
+  // 每次重画都看一眼：旁边的东西晚一拍才占好位置、这里被挤窄了的也接得住
+  useLayoutEffect(() => check(own.current?.getBoundingClientRect?.().width ?? 0));
+  return (
+    <FlowText
+      {...props}
+      ref={own}
+      style={style}
+      maxFontSizeMultiplier={fit.scale}
+      onLayout={event => {
+        onLayout?.(event);
+        check(event.nativeEvent.layout.width);
+      }}
+      onTextLayout={event => {
+        onTextLayout?.(event);
+        const { lines } = event.nativeEvent;
+        if (lines.some((line, i) => i > 0 && LETTER_START.test(line.text) && LETTER_END.test(lines[i - 1].text))) shrink(fit.scale * 0.95);
+      }}
+    >
+      {shown}
+    </FlowText>
+  );
+}
+
 /**
  * 全站的文字都用它，不用 react-native 的 Text。样式照常写 fontWeight（400、500、600、700）：
  * - 英文、拼音换成对应字重的 WordSans（安卓上自带字体只能按名字选字重，写 fontWeight 是描粗的）；
  * - 一行里夹的汉字分出来用系统黑体、同样的字重，字距正常。不分的话安卓上「Continue 顺利」里的汉字是细的；
  * - 写了 fontFamily 的（楷体 hanzi）不动。
- * 写了 tidyText 的，iOS 上由 BalancedText 折行
+ * 写了 tidyText 的，iOS 上由 BalancedText 折行。系统字号调得很大时由 FittedText 定放大几倍；套在里面的跟着外层
  */
 export default function Text(props: Props) {
+  const big = useBigText();
+  const outer = useContext(Outer);
+  return big && !outer && props.allowFontScaling !== false ? <FittedText {...props} /> : <FlowText {...props} />;
+}
+
+function FlowText(props: Props) {
   const text = Platform.OS === 'ios' && props.textBreakStrategy === 'balanced' ? plainText(props.children) : null;
   return text !== null ? <BalancedText {...props} text={text} /> : <PlainText {...props} />;
 }

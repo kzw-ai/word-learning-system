@@ -15,7 +15,7 @@ import SecondaryButton from '@/components/SecondaryButton';
 import Text from '@/components/Text';
 import { useTapSettle } from '@/hooks/useTapSettle';
 import type { WordData } from '@/hooks/useWordData';
-import { announce } from '@/lib/announce';
+import { announceResult } from '@/lib/announce';
 import { describeHandwriting, gradeTyped, gradeWritten, needsHanzi, writtenAnswerText } from '@/lib/exercise/answers';
 import { answerSentence, type FillMode } from '@/lib/exercise/questions';
 import { isExpiredPromptVisible } from '@/lib/expiredPrompt';
@@ -191,7 +191,7 @@ export default function ReviewQuestion({ view, actions, word, fillMode, onFillMo
     else if (outcome === 'again') hapticWarning();
     else hapticError();
     // 对错、正确答案在屏幕上靠图标和颜色标出来，读屏器听不到：念一遍（「再选一个」那句自己会念）
-    if (outcome !== 'again') announce(outcome === 'right' ? 'Correct.' : `Not quite. The answer is ${question.correctAnswer}.`);
+    if (outcome !== 'again') announceResult(outcome === 'right', question.correctAnswer);
     // 第一次选错：划掉以后重新选、重新数改了几次
     change(outcome === 'again' ? { selected: '', hesitations: 0 } : { hint });
     actions.track('exercise_submit', 'submit-button', {
@@ -283,6 +283,7 @@ export default function ReviewQuestion({ view, actions, word, fillMode, onFillMo
       )}
     >
       <QuestionCard
+        turn={stage === 'copy' ? `${step}:copy` : step}
         question={practice}
         word={view.word.word}
         mode={mode}

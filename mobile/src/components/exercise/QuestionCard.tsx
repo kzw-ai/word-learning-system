@@ -1,4 +1,4 @@
-import type { ReactNode } from 'react';
+import type { ComponentRef, ReactNode, Ref } from 'react';
 import { StyleSheet, View } from 'react-native';
 import AudioPlayer from '@/components/AudioPlayer';
 import Panel from '@/components/Panel';
@@ -6,6 +6,7 @@ import { spokenSenses } from '@/components/Senses';
 import Stem, { stemLabel } from '@/components/Stem';
 import Text from '@/components/Text';
 import PhraseStem, { fitsTiles } from '@/components/exercise/PhraseStem';
+import { useReaderFocus } from '@/hooks/useReaderFocus';
 import { curly, definitionSenses } from '@/lib/definition';
 import { questionTitle, hasLongOptions, type AnswerText, type FillMode } from '@/lib/exercise/questions';
 import { parseFillHint } from '@/lib/fillHint';
@@ -13,10 +14,18 @@ import type { ExerciseQuestionPayload } from '@/lib/types';
 import { hanzi, ios, MAX_SCALE, spacing, textStyle, tidyText, useScreenClass } from '@/theme';
 
 /** 说明：做什么。小字、灰的，主角是下面的题干 */
-const Instruction = ({ children }: { children: string }) => {
+const Instruction = ({ children, ref }: { children: string; ref: Ref<ComponentRef<typeof Text>> }) => {
   const { short } = useScreenClass();
-  return <Text style={[styles.title, short && styles.titleShort]} accessibilityRole="header">{children}</Text>;
+  return <Text ref={ref} style={[styles.title, short && styles.titleShort]} accessibilityRole="header">{children}</Text>;
 };
+
+/**
+ * 带空位的整句题干，读屏器念 label。写在外面这层，不写在 Text 上：iOS 上 Text 的字没变就不更新念的内容，
+ * 填进去的答案是行内的方块、不算字，揭晓以后念的还是「blank」
+ */
+const Sentence = ({ label, children }: { label: string; children: ReactNode }) => (
+  <View accessible accessibilityLanguage="zh-CN" accessibilityLabel={label}>{children}</View>
+);
 
 /** 释义越长字越小：短的一两行大字，最长的一百多个字母也不撑出一大块 */
 const definitionSize = (length: number, short: boolean) =>
@@ -43,7 +52,9 @@ function DefinitionStem({ definition }: { definition: string }) {
  * 揭晓（revealed）以后空位里放正确答案，答对答错都一样：错的只在选项上标红，学习者最后看到、听到的是对的那条。
  * 只管显示，选了什么、揭晓没有都由外面传进来
  */
-export default function QuestionCard({ question, word, mode, revealed, selected, copying = false, sentence, onPlaySentence, prompt, children }: {
+export default function QuestionCard({ turn, question, word, mode, revealed, selected, copying = false, sentence, onPlaySentence, prompt, children }: {
+  /** 第几次出题（换一题、照着再写一遍都变）：变了就把读屏焦点移到这道题开头 */
+  turn: string;
   question: ExerciseQuestionPayload;
   /** 正在练的词。空位是词里的一个字时，折行不拆开这个词 */
   word: string;
@@ -62,6 +73,7 @@ export default function QuestionCard({ question, word, mode, revealed, selected,
   children?: ReactNode;
 }) {
   const { short, narrow } = useScreenClass();
+  const start = useReaderFocus(turn);
   const title = prompt?.title ?? questionTitle(question.type, mode);
 
   if (question.type === 'fill_word') {
@@ -70,16 +82,14 @@ export default function QuestionCard({ question, word, mode, revealed, selected,
     return (
       <View style={base.main}>
         {/* 矮屏上答完就不再写要做什么：地方留给句子和结果面板 */}
-        {!(revealed && short) && <Instruction>{title}</Instruction>}
+        {!(revealed && short) && <Instruction ref={start}>{title}</Instruction>}
         {/* 手写时画板撑满，格子尽量大；打字时跟内容走，输入框靠上，键盘弹出来也挡不住 */}
         <Panel style={[base.panel, short && base.fillShort, !revealed && mode === 'write' && base.grow]}>
-          <Text
-            style={[base.stem, { fontSize: size, lineHeight: Math.round(size * 1.5) }]}
-            accessibilityLanguage="zh-CN"
-            accessibilityLabel={stemLabel(stem, revealed ? question.correctAnswer : null)}
-          >
-            <Stem text={stem} answer={revealed ? question.correctAnswer : null} word={word} size={size} oneChar full={sentence?.text} segmented={sentence?.segmented} />
-          </Text>
+          <Sentence label={stemLabel(stem, revealed ? question.correctAnswer : null)}>
+            <Text style={[base.stem, { fontSize: size, lineHeight: Math.round(size * 1.5) }]}>
+              <Stem text={stem} answer={revealed ? question.correctAnswer : null} word={word} size={size} oneChar full={sentence?.text} segmented={sentence?.segmented} />
+            </Text>
+          </Sentence>
           {copying && !revealed ? (
             // 照着再写：答案字放在这里对照
             <View style={base.copy}>
@@ -114,19 +124,17 @@ export default function QuestionCard({ question, word, mode, revealed, selected,
   const size = short ? 22 : 24;
   return (
     <View style={base.main}>
-      <Instruction>{title}</Instruction>
+      <Instruction ref={start}>{title}</Instruction>
       <Panel style={[isDefinition ? base.definition : base.panel, base.choice, short && (isDefinition ? base.definitionShort : base.choiceShort), { minHeight }]}>
         {/* 释义题的题干是英文释义，学习者自己读；不给朗读 */}
         {prompt ? prompt.stem : isDefinition ? <DefinitionStem definition={question.question} />
           : tiles ? <PhraseStem stem={question.question} options={question.options} slot={filled ? { state: tone, word: filled } : { state: 'empty' }} />
             : (
-              <Text
-                style={[base.stem, { fontSize: size, lineHeight: Math.round(size * 1.6) }]}
-                accessibilityLanguage="zh-CN"
-                accessibilityLabel={stemLabel(question.question, filled)}
-              >
-                <Stem text={question.question} answer={filled} tone={tone} word={word} size={size} chars={Math.max(...question.options.map(option => Array.from(option).length))} full={sentence?.text} segmented={sentence?.segmented} />
-              </Text>
+              <Sentence label={stemLabel(question.question, filled)}>
+                <Text style={[base.stem, { fontSize: size, lineHeight: Math.round(size * 1.6) }]}>
+                  <Stem text={question.question} answer={filled} tone={tone} word={word} size={size} chars={Math.max(...question.options.map(option => Array.from(option).length))} full={sentence?.text} segmented={sentence?.segmented} />
+                </Text>
+              </Sentence>
             )}
         {/* 搭配的英文意思：「知道 ( )」后面几乎什么词都能接上，按意思选才只有一个答案 */}
         {question.type === 'collocation' && question.gloss ? <Text style={[base.gloss, short && base.glossShort]} {...tidyText}>{curly(question.gloss)}</Text> : null}

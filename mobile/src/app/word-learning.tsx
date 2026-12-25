@@ -1,4 +1,4 @@
-import { useEffect } from 'react';
+import { useEffect, useRef, type ComponentRef } from 'react';
 import { View } from 'react-native';
 import HowToWrite from '@/components/HowToWrite';
 import LearningScreen from '@/components/LearningScreen';
@@ -61,10 +61,12 @@ export default function WordLearning() {
   };
 
   const { short } = useScreenClass();
+  const hero = useRef<ComponentRef<typeof View>>(null);
 
   return (
     <LearningScreen
       module="word"
+      start={hero}
       entry={session.entryModule}
       skipCharacter={singleChar}
       skipCollocation={noPhrases}
@@ -83,7 +85,7 @@ export default function WordLearning() {
     >
       {word && (
         <View style={{ gap: short ? 16 : 20 }}>
-          <WordHero word={word} />
+          <WordHero ref={hero} word={word} />
           <DefinitionBlock definition={word.definition} />
           {/* 单字词拆不出字，又跳过了字页：在这里看怎么写 */}
           {singleChar ? <HowToWrite key={word.id} character={word.hanzi} /> : <CharacterBreakdown characters={word.characters} />}

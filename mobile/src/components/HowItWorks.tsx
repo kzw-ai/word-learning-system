@@ -6,6 +6,7 @@ import { ReviewArt, SelfCheckArt, StepsArt } from './HowItWorksArt';
 import NavBar, { NavButton, NavIconButton } from './NavBar';
 import PrimaryButton from './PrimaryButton';
 import Text from './Text';
+import { focusReader } from '@/hooks/useReaderFocus';
 import { GUTTER, ios, textStyle, tidyText, useScreenClass } from '@/theme';
 
 /** 怎么学，三步对应论文的学习流程（文字同网页的 Onboarding） */
@@ -43,13 +44,18 @@ function Sheet({ onClose }: { onClose: () => void }) {
   const { width, height, short } = useScreenClass();
   const insets = useSafeAreaInsets();
   const pages = useRef<ComponentRef<typeof ScrollView>>(null);
+  const body = useRef<ComponentRef<typeof ScrollView>>(null);
+  const titles = useRef<(ComponentRef<typeof View> | null)[]>([]);
   const [index, setIndex] = useState(0);
   const last = index === STEPS.length - 1;
   const page = width - GUTTER * 2;
   // 转到哪一页由 index 定，左右滑也只是改它：连点两下 Next 不会停在两页中间
   useEffect(() => {
     pages.current?.scrollTo({ x: index * width, animated: true });
+    // 字号很大时上一页滚下去过：新的一页从头看，它可能没那么长，不回顶就是一片空白
+    body.current?.scrollTo({ y: 0, animated: false });
   }, [index, width]);
+  useEffect(() => focusReader(() => titles.current[index]), [index]);
   return (
     <View style={styles.root} accessibilityViewIsModal>
       <Pressable style={styles.outside} onPress={onClose} accessible={false} importantForAccessibility="no" />
@@ -60,7 +66,7 @@ function Sheet({ onClose }: { onClose: () => void }) {
           right={<NavButton label="Skip" onPress={onClose} />}
         />
         {/* 系统字号调大时文字多，可以往下滚 */}
-        <ScrollView style={styles.body} bounces={false}>
+        <ScrollView ref={body} style={styles.body} bounces={false}>
           {/* 三页排成一行，高度按最长的一页：翻页时面板不忽高忽低，按钮不动 */}
           <ScrollView
             ref={pages}
@@ -77,7 +83,7 @@ function Sheet({ onClose }: { onClose: () => void }) {
                 importantForAccessibility={i === index ? 'auto' : 'no-hide-descendants'}
               >
                 <View style={{ width: page }} accessibilityElementsHidden importantForAccessibility="no-hide-descendants"><Art /></View>
-                <Text style={[styles.title, { width: page }]} accessibilityRole="header" {...tidyText}>{title}</Text>
+                <Text ref={node => { titles.current[i] = node; }} style={[styles.title, { width: page }]} accessibilityRole="header" {...tidyText}>{title}</Text>
                 <Text style={[styles.text, { width: page }]} {...tidyText}>{body}</Text>
               </View>
             ))}

@@ -19,6 +19,7 @@ import { definitionPlain } from '@/lib/definition';
 import { firstSense } from '@/lib/exercise/questions';
 import { formatHiddenReviewTime, formatReviewTime, reviewMillis, nextStudyDay } from '@/lib/reviewTime';
 import type { ExerciseQuestionPayload } from '@/lib/types';
+import { useReaderFocus } from '@/hooks/useReaderFocus';
 import { useTapSettle } from '@/hooks/useTapSettle';
 import { GUTTER, ios, textStyle, useScale, useScreenClass } from '@/theme';
 
@@ -80,6 +81,7 @@ export default function PracticeSummary({ result, wordLabel, word, definition, r
   const scale = useScale();
   // 小结换上来的主按钮和刚点的 Continue 在同一个位置
   const settle = useTapSettle(true);
+  const heading = useReaderFocus('summary');
   const { firstTries, missed, level, dueLeft, unsaved } = result;
   const total = firstTries.length;
   const firstTry = total - missed.length;
@@ -129,7 +131,7 @@ export default function PracticeSummary({ result, wordLabel, word, definition, r
         </View>
       )}
     >
-      <PageTitle sub={sub}>{title}</PageTitle>
+      <PageTitle ref={heading} sub={sub}>{title}</PageTitle>
       {unsaved && <NoticeLine style={styles.unsaved}>{UNSAVED}</NoticeLine>}
       {/* 刚学的词。三四个字的词、窄屏上、系统字号调大时，拼音和意思折到田字格下面 */}
       <Panel tone="brand" style={[styles.word, !beside && styles.wordStacked, { padding: pad }]}>

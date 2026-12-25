@@ -12,7 +12,7 @@ import { definitionSenses } from '@/lib/definition';
 import { latinWidth } from '@/lib/textWidth';
 import type { ConfusableWord } from '@/lib/types';
 import { glueWords } from '@/lib/zhText';
-import { GUTTER, ios, pinyinStyle, proseText, radius, textStyle, tidyText, useScale, useScreenClass, zhFont } from '@/theme';
+import { GUTTER, ios, pinyinStyle, proseText, radius, textStyle, tidyText, useScale, useScreenClass, useTextScale, zhFont } from '@/theme';
 
 /**
  * 辨析页讲解的各块（同网页 pages/confusable-words.tsx，改动两边一起改）：说明和例子分开，错的和对的上下对照，两个词的搭配左右对照。
@@ -78,7 +78,7 @@ function MarkedChinese({ text: raw, right, ring = false, size = 19, lineHeight =
   text: string; right?: boolean; ring?: boolean; size?: number; lineHeight?: number; gap?: number; room: number;
 }) {
   const { words, target } = useContext(PairWords);
-  const scale = useScale();
+  const scale = useTextScale(size);
   const text = ellipsis(raw);
   const mark = MARK * useScale(1.6);
   const flow = (
@@ -263,7 +263,7 @@ export const PlayWord = ({ word }: { word: ConfusableWord }) => (
  */
 export function WordPanels({ words, target, firstWord }: { words: ConfusableWord[]; target: number; firstWord: Ref<ComponentRef<typeof Text>> }) {
   const { width, short, narrow } = useScreenClass();
-  const scale = useScale();
+  const [hanziScale, pinyinScale, scale] = [useTextScale(36), useTextScale(19), useTextScale(17)];
   const stacked = useStacked();
   const pad = narrow ? 12 : 16;
   const inner = (stacked ? width - GUTTER * 2 : (width - GUTTER * 2 - 12) / 2) - pad * 2;
@@ -271,8 +271,8 @@ export function WordPanels({ words, target, firstWord }: { words: ConfusableWord
   const letters = Math.max(...words.map(({ pinyin }) => pinyin.length));
   // 意思里最长的一个单词（recommendation）：比一栏还宽时整段小一点，不从单词中间断开
   const longest = Math.max(...words.flatMap(({ definition }) => (definition ?? '').split(/[\s/]+/)).map(piece => piece.length));
-  const hanziSize = Math.min(36 * scale, (inner - 46) / chars);
-  const pinyinSize = Math.min(19 * scale, inner / (letters * 0.62));
+  const hanziSize = Math.min(36 * hanziScale, (inner - 46) / chars);
+  const pinyinSize = Math.min(19 * pinyinScale, inner / (letters * 0.62));
   const senseSize = Math.max(14 * scale, Math.min((narrow ? 15 : 17) * scale, inner / (longest * 0.59)));
   const pinyin = [styles.panelPinyin, { fontSize: pinyinSize, lineHeight: Math.round(19 * 1.4 * Math.max(1, pinyinSize / 19)) }];
   const sense = { fontSize: senseSize, lineHeight: Math.round(senseSize * 1.375) };

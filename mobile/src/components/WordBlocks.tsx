@@ -1,5 +1,5 @@
 // 学习材料的几块（同网页 components/learning/WordBlocks）：字、词、搭配、例句四页各用各的，混合复习里再看一遍材料时也用它们
-import { useState } from 'react';
+import { useState, type ComponentRef, type Ref } from 'react';
 import { StyleSheet, View } from 'react-native';
 import AudioPlayer from '@/components/AudioPlayer';
 import { cleanCollocation, TextWithTarget } from '@/components/CollocationText';
@@ -21,15 +21,15 @@ import type { WordCharacter, WordExample } from '@/lib/types';
 import { isRealWordForm } from '@/lib/wordForm';
 import { FEW, GUTTER, ios, MAX_SCALE, pinyinStyle, radius, textStyle, tidyText, useScale, useScreenClass } from '@/theme';
 
-/** 词页的主角：深蓝画板里一个字一格田字格，下面拼音和发音。矮屏上拼音和喇叭排成一行，省出的高度给释义（同网页） */
-export function WordHero({ word }: { word: WordData }) {
+/** 词页的主角：深蓝画板里一个字一格田字格，下面拼音和发音。矮屏上拼音和喇叭排成一行，省出的高度给释义（同网页）。ref 是词，读屏焦点移过去用 */
+export function WordHero({ word, ref }: { word: WordData; ref?: Ref<ComponentRef<typeof View>> }) {
   const { short } = useScreenClass();
   return (
     <Panel tone="brand" style={[styles.hero, short && styles.heroShort]}>
       {/* 没有字表的词拿不到汉字，词形是占位的英文，不拆进田字格 */}
       {isRealWordForm(word.hanzi)
-        ? <View accessibilityRole="header"><WordTiles word={word.hanzi} max={short ? 124 : undefined} room={short ? 240 : undefined} /></View>
-        : <Text style={styles.noForm} accessibilityRole="header">{word.hanzi}</Text>}
+        ? <View accessibilityRole="header"><WordTiles ref={ref} word={word.hanzi} max={short ? 124 : undefined} room={short ? 240 : undefined} /></View>
+        : <Text ref={ref} style={styles.noForm} accessibilityRole="header">{word.hanzi}</Text>}
       <View style={[styles.heroSound, short && styles.heroSoundShort]}>
         <Text style={[styles.heroPinyin, short && styles.heroPinyinShort]}>{word.pinyin}</Text>
         <AudioPlayer text={word.hanzi} audioUrl={word.audio || undefined} language="zh-CN" variant="onBrand" label="Play the word" autoPlay={autoPlayOn()} />

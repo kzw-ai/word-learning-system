@@ -1,3 +1,4 @@
+import type { ComponentRef, Ref } from 'react';
 import { StyleSheet, View, type StyleProp, type TextStyle, type ViewStyle } from 'react-native';
 import { TARGET } from './PhraseTiles';
 import Text from './Text';
@@ -52,7 +53,7 @@ const clauses = (groups: ZhPiece[][]): ZhPiece[][] => {
  * 一段中文，里面有几块要画底色、圆角、蓝圈（RN 行内的字只能有方的底色）：一块一块排开，自己折行，每行差不多宽。
  * 同一组的不拆到两行。读屏器念整句 label
  */
-export default function ZhFlow({ groups: pieces, size, lineHeight, room, weight = 500, label }: {
+export default function ZhFlow({ groups: pieces, size, lineHeight, room, weight = 500, label, ref }: {
   groups: ZhPiece[][];
   /** 已经乘过系统字号倍率的字号 */
   size: number;
@@ -61,6 +62,7 @@ export default function ZhFlow({ groups: pieces, size, lineHeight, room, weight 
   room: number;
   weight?: 500 | 600;
   label: string;
+  ref?: Ref<ComponentRef<typeof View>>;
 }) {
   const widths = (parts: ZhPiece[][]) => parts.map(part => flowWidth([part], size));
   // 在标点后面换行不多占一行的，只在标点后面换：App 里没有分词，别处换行可能把一个词拆开（怎 / 么）
@@ -73,6 +75,7 @@ export default function ZhFlow({ groups: pieces, size, lineHeight, room, weight 
   const inside = { lineHeight: Math.round(size * 1.35) };
   return (
     <View
+      ref={ref}
       style={[styles.flow, { maxWidth: width === null ? room : Math.min(room, Math.ceil(width) + groups.length) }]}
       accessible
       accessibilityLabel={label}

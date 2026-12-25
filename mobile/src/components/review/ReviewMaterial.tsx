@@ -8,6 +8,7 @@ import Screen from '@/components/Screen';
 import Text from '@/components/Text';
 import { CharacterBreakdown, CharacterCards, CollocationList, DefinitionBlock, ExampleList, WordHero } from '@/components/WordBlocks';
 import { hasNoPhrases, isSingleCharacter } from '@/hooks/useLearningNavigation';
+import { useReaderFocus } from '@/hooks/useReaderFocus';
 import type { UseWordDataValue, WordData } from '@/hooks/useWordData';
 import type { MaterialModule, RoundView } from '@/lib/reviewRound';
 import { ios, textStyle, useScreenClass } from '@/theme';
@@ -31,6 +32,7 @@ export default function ReviewMaterial({ view, data, exitLabel, onExit, onContin
   const { word } = data;
   const page = word && pageOf(word, view.module);
   const { at, total } = view.look;
+  const heading = useReaderFocus(word ? view.key : null);
   return (
     <Screen
       // 连着几个词都有材料：下一个从头看
@@ -47,7 +49,7 @@ export default function ReviewMaterial({ view, data, exitLabel, onExit, onContin
     >
       {!word ? (data.loading ? <Loading>Loading the word…</Loading> : <LoadError title="Couldn’t load the word" onRetry={data.refresh} />) : (
         <>
-          <Text style={[styles.title, short && styles.titleShort]} accessibilityRole="header">You missed this last time</Text>
+          <Text ref={heading} style={[styles.title, short && styles.titleShort]} accessibilityRole="header">You missed this last time</Text>
           {view.note && <RoundNoteLine note={view.note} style={styles.note} />}
           <View style={[styles.body, { gap: page === 'word' ? (short ? 16 : 20) : short ? 12 : 16 }]}>
             {page === 'character' && <CharacterCards characters={word.characters} />}
