@@ -569,6 +569,58 @@ test('断网时留在这一页接着做，连上以后马上查：这期间在�
   assert.equal(checks.count, 1, '做完了不再查');
 });
 
+test('过了清早 4 点，昨晚在练习页复习过的词又算进来：小结上的数、下一轮都有它', async () => {
+  const { time, device } = setup([1, 2]);
+  const { studyDay } = load('src/lib/reviewRound/plan');
+  const date = new Date(time.real);
+  await time.pass(new Date(date.getFullYear(), date.getMonth(), date.getDate() + 1, 3, 58).getTime() - time.real);
+  const night = studyDay(time.real);
+  const page = await device.open({ exclude: () => (studyDay(time.real) === night ? [1] : []) });
+  await play(page, time, { limit: 2 });
+  await time.pass(5 * MINUTE);
+  const asked = await play(page, time);
+  assert.ok(asked.every(id => wordAt(id) === 2));
+  assert.equal(page.view().dueLeft, 1);
+  void page.round.nextRound();
+  await settle();
+  assert.equal(page.view().phase, 'question');
+  assert.equal(page.view().word.wordId, 1);
+});
+
+test('取到期列表、查别处做过没有的时候正好过了清早 4 点：按新的一天算', async () => {
+  const beforeFour = time => {
+    const date = new Date(time.real);
+    return time.pass(new Date(date.getFullYear(), date.getMonth(), date.getDate() + 1, 3, 59, 58).getTime() - time.real);
+  };
+  const slow = (server, time, name) => {
+    const { [name]: ask } = server.api;
+    // 服务器马上就算好了，路上走 4 秒
+    server.api[name] = async (...args) => { const answer = await ask(...args); await time.delay(4000); return answer; };
+    return () => { server.api[name] = ask; };
+  };
+  // 昨天复习过的词，4 点又到期
+  const { time, server, device } = setup([1], { word: () => ({ phase: 'consolidation', remaining: KNOWN }) });
+  let page = await device.open();
+  await play(page, time, { right: () => false });
+  page.round.leave();
+  await beforeFour(time);
+  let restore = slow(server, time, 'due');
+  page = await device.open();
+  await time.pass(10_000);
+  restore();
+  assert.notEqual(page.view().phase, 'empty', '不停在「没有要复习的」');
+  assert.equal(page.view().word.wordId, 1);
+  // 答错、没做完就关掉，第二天 4 点前后回来接着做
+  await play(page, time, { limit: 2, right: () => false });
+  page.round.leave();
+  await beforeFour(time);
+  restore = slow(server, time, 'superseded');
+  page = await device.open();
+  await time.pass(10_000);
+  restore();
+  assert.deepEqual(page.view().note, { kind: 'new-day', words: 1 });
+});
+
 test('正在做的就是在别处做过的词：马上换掉、说一声；都做过了就说都做完了', async () => {
   const { time, server, device } = setup([1, 2]);
   const phone = fakeDevice(load, { time, server });
@@ -615,6 +667,26 @@ test('页面放在后台过夜：巩固期昨天答错的词按新会话重新�
   const sessions = Object.values(server.sessions).filter(s => s.sessionId !== old);
   assert.equal(sessions.length, 1);
   assert.equal(server.state(1).level, 0, '新会话全对，算通过');
+});
+
+test('过夜以后，4 道错 1 道的词已经算通过：剩下的新题、重考接着做完，不重新来', async () => {
+  const { time, server, device } = setup([1], { word: () => ({ phase: 'consolidation', remaining: KNOWN }) });
+  let page = await device.open();
+  const right = question => question.type !== 'fill_word';
+  const asked = [];
+  while (server.records.filter(r => /^(definition|collocation|fill_word)/.test(r.questionId)).length < 4) asked.push(...await play(page, time, { limit: 1, right }));
+  page.round.leave();
+  await settle();
+  const planned = server.state(1).due;
+  assert.ok(planned > time.real + 2 * DAY, '服务器按通过排的');
+  await time.nextMorning();
+  page = await device.open();
+  assert.equal(page.view().phase, 'question');
+  assert.equal(page.view().note, null);
+  const rest = await play(page, time);
+  assert.ok(rest.includes('fill_word-1-0*'), `${asked} ${rest}`);
+  assert.equal(Object.keys(server.sessions).length, 1);
+  assert.equal(server.state(1).due, planned);
 });
 
 for (const [name, broken] of [

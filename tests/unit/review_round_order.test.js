@@ -6,7 +6,8 @@ const { loader } = require('./load_ts');
 const { seeded } = require('./review_round_env');
 
 const load = loader();
-const { splitRounds, pickNow, today, dueAgainAt, wantsExtras } = load('src/lib/reviewRound/plan');
+const { splitRounds, pickNow, studyDay, today, dueAgainAt, wantsExtras } = load('src/lib/reviewRound/plan');
+const { nextStudyDay } = load('src/lib/reviewTime');
 const { arrange } = load('src/lib/reviewRound/order');
 
 test('匀着分：最多 4 个一轮，各轮最多差 1，不剩一个单独做', () => {
@@ -47,6 +48,23 @@ test('第二天清早 4 点又到期；零点到 4 点做的，过 20 小时', (
   assert.equal(dueAgainAt(at(25, 22)), at(26, 4));
   assert.equal(dueAgainAt(at(25, 4)), at(26, 4));
   assert.equal(dueAgainAt(at(25, 1)), at(25, 21), '凌晨一点做的，当天夜里再来就到了');
+});
+
+test('改夏令时、冬令时的那一天，也是当地的钟走到 4 点才换天', () => {
+  const zone = process.env.TZ;
+  process.env.TZ = 'America/New_York';
+  try {
+    const day = (...at) => studyDay(new Date(2026, ...at).getTime());
+    const next = (...at) => nextStudyDay(new Date(2026, ...at)).getTime();
+    // 3 月 8 日两点直接跳到三点，11 月 1 日一点到两点走两遍
+    assert.deepEqual([day(2, 8, 3, 59), day(2, 8, 4, 0), day(2, 8, 4, 30)], ['2026-03-07', '2026-03-08', '2026-03-08']);
+    assert.deepEqual([day(10, 1, 3, 30), day(10, 1, 3, 59), day(10, 1, 4, 0)], ['2026-10-31', '2026-10-31', '2026-11-01']);
+    assert.equal(next(2, 8, 4, 30), new Date(2026, 2, 9, 4).getTime());
+    assert.equal(next(10, 1, 3, 30), new Date(2026, 10, 1, 4).getTime());
+  } finally {
+    if (zone === undefined) delete process.env.TZ;
+    else process.env.TZ = zone;
+  }
 });
 
 const adjacent = (words, last) => words.filter((word, i) => word === (i ? words[i - 1] : last)).length;

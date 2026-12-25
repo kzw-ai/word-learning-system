@@ -3741,6 +3741,8 @@ def generate_dashboard_data(user_id, time_range, tz_offset_minutes=0):
     cursor = conn.cursor()
     # 库里的时间都是 UTC；SQLite 的日期修饰符把它挪到用户的本地时间再取日期（北京是 '+480 minutes'）
     local_shift = f'{-int(tz_offset_minutes):+d} minutes'
+    # 「今天」从清早 4 点算起，和复习、到期列表的换天一致：半夜学完马上看，前面学的还在
+    study_shift = f'{-int(tz_offset_minutes) - REVIEW_DAY_START.hour * 60:+d} minutes'
 
     try:
         # 时间范围过滤
@@ -3818,7 +3820,7 @@ def generate_dashboard_data(user_id, time_range, tz_offset_minutes=0):
                     AND word_id IN (SELECT word_id FROM user_progress WHERE user_id = ?) THEN word_id END) as words_studied
             FROM learning_session
             WHERE user_id = ? AND DATE(start_time, ?) = DATE('now', ?)
-        """, (user_id, user_id, local_shift, local_shift))
+        """, (user_id, user_id, study_shift, study_shift))
         
         today = cursor.fetchone()
         
@@ -3834,14 +3836,14 @@ def generate_dashboard_data(user_id, time_range, tz_offset_minutes=0):
             WHERE ls.user_id = ? AND DATE(COALESCE(er.answered_at, er.created_at), ?) = DATE('now', ?)
               AND er.id = (SELECT MIN(e2.id) FROM exercise_record e2
                            WHERE e2.session_id = er.session_id AND e2.question_id = er.question_id)
-        """, (user_id, local_shift, local_shift))
+        """, (user_id, study_shift, study_shift))
         
         today_exercises = cursor.fetchone()
         
         # 到期的词。给出词号：今天复习过的词今天不再出现，由前端去掉（记在学习位置里，这里不知道）
         cursor.execute("""
             SELECT word_id FROM user_progress
-            WHERE user_id = ? AND next_review_suggested <= datetime('now')
+            WHERE user_id = ? AND datetime(next_review_suggested) <= datetime('now')
             ORDER BY word_id
         """, (user_id,))
         

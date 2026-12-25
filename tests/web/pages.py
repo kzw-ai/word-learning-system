@@ -28,6 +28,9 @@ OK = {'status': 200, 'content_type': 'application/json'}
 SILENCE = b'RIFF' + struct.pack('<I', 36 + 8000) + b'WAVEfmt ' + struct.pack('<IHHIIHH', 16, 1, 1, 8000, 8000, 1, 8) \
     + b'data' + struct.pack('<I', 8000) + b'\x80' * 8000
 
+# 「今天」清早 4 点才换（同 src/lib/reviewRound/plan.ts 的 studyDay）：半夜跑这些测试也对得上
+TODAY = "new Date(new Date().setHours(new Date().getHours() - 4)).toLocaleDateString('sv')"
+
 
 def review(word_id, word):
     return {'word_id': word_id, 'word': word, 'pinyin': 'x', 'mastery_level': 0.4, 'days_overdue': 0, 'review_count': 1,
@@ -368,7 +371,7 @@ def t_review_left_open_until_due(browser):
         settled = answers['count']
         page.clock.fast_forward(5 * 60 * 1000)
         page.wait_for_timeout(300)
-        ok(f'{path}: and not over and over', settled <= asked + 2 and answers['count'] == settled)
+        ok(f'{path}: asked again for the due word, and not over and over', settled == asked + 2 and answers['count'] == settled)
         ctx.close()
 
         ctx, page, _ = ready(browser)
@@ -431,7 +434,7 @@ def t_review_done_for_now(browser):
     """今天复习过、都做完了，但今天晚些时候还有一个：不说「今天都复习完了」；学到一半的词接着学"""
     ctx, page, guest = ready(browser, clock=False)
     page.goto(BASE + '/privacy')
-    day = page.evaluate("(() => { const d = new Date(); return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`; })()")
+    day = page.evaluate(TODAY)
     seed(page, guest, 6, '发现', 'exercise', extra={'reviewDate': day, 'reviewedWordIds': [6]})
     soon = page.evaluate("new Date(new Date().setHours(23, 59, 30, 0)).toISOString().slice(0, 19).replace('T', ' ')")
     answers = due(page, [])
@@ -455,7 +458,7 @@ def t_review_leave_by_tab(browser):
     今天复习过的词服务器还算到期：今天的列表里没有它，下一次写明天"""
     ctx, page, guest = ready(browser, clock=False)
     stats(page)
-    day = page.evaluate("new Date().toLocaleDateString('sv')")
+    day = page.evaluate(TODAY)
     page.goto(BASE + '/privacy')
     seed(page, guest, 1, '发生', 'exercise', when='2031-01-01T00:00:00.000Z', extra={'reviewMode': True, 'reviewDate': day, 'reviewedWordIds': [1]})
     answers = due(page, [review(1, '发生'), review(6, '发现')])
@@ -503,7 +506,7 @@ def t_review_days_ahead(browser):
     ctx, page, guest = ready(browser, clock=False)
     at = lambda days: page.evaluate("days => { const d = new Date(); d.setDate(d.getDate() + days); d.setHours(4, 0, 0, 0);"
                                     " return d.toISOString().slice(0, 19).replace('T', ' '); }", days)
-    day = page.evaluate("new Date().toLocaleDateString('sv')")
+    day = page.evaluate(TODAY)
     page.goto(BASE + '/privacy')
     seed(page, guest, 1, '发生', 'exercise', extra={'reviewDate': day, 'reviewedWordIds': [1]})
     # 日历上的时间不重复：同一天清早的几个词只有一个
@@ -1094,7 +1097,7 @@ def t_selfcheck_reload_after_review(browser):
     ctx, page, guest = ready(browser, clock=False)
     due(page, [review(1, '发生')])
     serve(page, '**/api/adaptive/recommendation/*', {'now': recommendation(6, '发现')})
-    today = page.evaluate("new Date().toLocaleDateString('sv')")
+    today = page.evaluate(TODAY)
     page.goto(BASE + '/privacy')
     # 在现有的记录上加（它带着服务器的版本号）：整条换掉的话，页面会当成没同步过，拿服务器那份盖过去
     wait_until(page, lambda: (local(page, guest) or {}).get('version') is not None)
@@ -1140,7 +1143,7 @@ def t_dashboard_reviewed_today(browser):
     serve(page, '**/api/adaptive/recommendation/*', {'now': {'success': True, 'data': {
         'type': 'all_caught_up', 'priority': 'low', 'word_id': None, 'reason': 'x', 'recommended_module': None,
         'next_review_at': past, 'confidence': 0.5, 'estimated_time': 0, 'recommendationId': None}}})
-    today = page.evaluate("new Date().toLocaleDateString('sv')")
+    today = page.evaluate(TODAY)
     page.goto(BASE + '/privacy')
     wait_until(page, lambda: (local(page, guest) or {}).get('version') is not None)
     page.evaluate("([key, extra]) => localStorage.setItem(key, JSON.stringify({ ...JSON.parse(localStorage.getItem(key)), ...extra }))",

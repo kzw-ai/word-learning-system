@@ -1,3 +1,5 @@
+import { nextDayStart } from './reviewRound/plan';
+
 const parseUtc = (utc: string) => new Date(`${utc.trim().replace(' ', 'T')}Z`);
 
 /** 毫秒数；没有、读不懂的为 null */
@@ -21,10 +23,7 @@ const clockTime = (date: Date) =>
   date.toLocaleTimeString('en-US', { hour: 'numeric', minute: '2-digit', hourCycle: hourCycle() }).replace(/\s+/g, '\u00a0');
 
 /** 学习上的下一天从什么时候开始：下一个清早 4 点（见 reviewRound/plan.ts 的 studyDay） */
-export const nextStudyDay = (now: Date): Date => {
-  const day = new Date(now.getTime() - 4 * 3600_000);
-  return new Date(day.getFullYear(), day.getMonth(), day.getDate() + 1, 4);
-};
+export const nextStudyDay = (now: Date): Date => new Date(nextDayStart(now.getTime()));
 
 /**
  * 今天复习过的词不再出现在今天的复习列表里（见 reviewedToday，清早 4 点换天）：服务器排在现在、换天以前的，下一次见到它是明天。
