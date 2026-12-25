@@ -343,7 +343,7 @@ def t_review_after_midnight(browser):
 
 
 def t_review_left_open_until_due(browser):
-    """页面开着过了下一个词到期的时间（多是清早 4 点，日期没换）：自己重取一次，不用离开再回来"""
+    """页面开着过了下一个词到期的时间（多是清早 4 点）：自己重取一次，不用离开再回来"""
     for path, before, after in (('/today-review', 'Nothing to review yet', '发现'), ('/', 'The next one is today at', '1 word to review')):
         ctx, page, _ = ready(browser)
         stats(page)
@@ -362,9 +362,13 @@ def t_review_left_open_until_due(browser):
         # 服务器的钟慢，取回来还是没到：同一个时间不再反复取
         page.clock.fast_forward(100 * 1000)
         ok(f'{path}: asked once after it is due', wait_until(page, lambda: answers['count'] == asked + 1))
+        # 清早 4 点换天时取一次，过了宽限再为到期的词取一次；之后不再取
         page.clock.fast_forward(3 * 60 * 1000)
         page.wait_for_timeout(300)
-        ok(f'{path}: and not over and over', answers['count'] == asked + 1)
+        settled = answers['count']
+        page.clock.fast_forward(5 * 60 * 1000)
+        page.wait_for_timeout(300)
+        ok(f'{path}: and not over and over', settled <= asked + 2 and answers['count'] == settled)
         ctx.close()
 
         ctx, page, _ = ready(browser)

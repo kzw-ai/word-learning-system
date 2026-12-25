@@ -30,7 +30,7 @@ export const shownDay = (day: string | null, state: FetchState): ShownDay => {
  * 判断要不要重取（纯函数，便于测试）。两种情况：
  * - 离开（页面看不见了）够久，或者离开过、回来时屏幕上的数已经不是今天取的；
  * - 一直没离开，但日期换了：昨天取的到期列表不含今天到期的，「今天」的统计也不是今天的。没取到的不因为日期反复重取。
- *   下一个词到期的时间（nextDueOf）过了也一样：词大多排在当地清早 4 点到期，午夜那次重取时还没到。同一个时间只为它取一次
+ *   下一个词到期的时间（nextDueOf）过了也一样：词大多排在当地清早 4 点到期，正好也是换天的时候，设备的钟快几秒的话换天那次取回来还没到。同一个时间只为它取一次
  */
 export function createForegroundWatcher(
   shownDayOf: () => ShownDay,
