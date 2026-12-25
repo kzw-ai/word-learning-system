@@ -1,9 +1,10 @@
-import { useRef, useState, type ComponentRef, type Ref } from 'react';
+import { useEffect, useRef, useState, type ComponentRef, type Ref } from 'react';
 import { Pressable, StyleSheet, TextInput, View } from 'react-native';
 import HandwritingPad, { type PenHandle } from '@/components/HandwritingPad';
 import NoticeLine from '@/components/NoticeLine';
 import Text from '@/components/Text';
 import TouchFill from '@/components/TouchFill';
+import { focusReader } from '@/hooks/useReaderFocus';
 import type { FillMode } from '@/lib/exercise/questions';
 import type { Stroke } from '@/lib/handwriting';
 import { hapticLight } from '@/lib/haptics';
@@ -104,6 +105,14 @@ function TypeField({ text, onText, onSubmit, locked, autoFocus, onFocusChange, i
 export default function FillAnswer({ mode, strokes, onStrokes, onWritingChange, text, onText, onSubmit, onTypeInstead, onWriteInstead, locked, isLocked, acceptsPen, needHanzi, writeUnavailable, autoFocus, onFocusChange, inputRef }: FillAnswerProps) {
   const { short } = useScreenClass();
   const pen = useRef<PenHandle>(null);
+  const area = useRef<ComponentRef<typeof View>>(null);
+  // 点 Write instead 换成手写以后按钮没了，读屏焦点会跳到左上角的关闭：移到手写格上。改成打字的不用管，光标进了输入框
+  const lastMode = useRef(mode);
+  useEffect(() => {
+    const switched = lastMode.current !== mode;
+    lastMode.current = mode;
+    return switched && mode === 'write' ? focusReader(() => area.current) : undefined;
+  }, [mode]);
   const unlessLocked = (run: () => void) => () => {
     if (!isLocked()) run();
   };
@@ -119,7 +128,7 @@ export default function FillAnswer({ mode, strokes, onStrokes, onWritingChange, 
     };
     return (
       <View style={[styles.area, short && styles.areaShort]}>
-        <HandwritingPad ref={pen} strokes={strokes} onChange={onStrokes} disabled={locked} accepts={acceptsPen} onWritingChange={onWritingChange} />
+        <HandwritingPad ref={pen} area={area} strokes={strokes} onChange={onStrokes} disabled={locked} accepts={acceptsPen} onWritingChange={onWritingChange} />
         <View style={styles.tools}>
           <ToolButton title="Undo" disabled={empty} onPress={unlessLocked(undo)} />
           <ToolButton title="Clear" disabled={empty} onPress={unlessLocked(clear)} />

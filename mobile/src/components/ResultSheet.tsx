@@ -1,5 +1,5 @@
 import type { ComponentRef, ReactNode, Ref } from 'react';
-import { Platform, ScrollView, StyleSheet, View } from 'react-native';
+import { ScrollView, StyleSheet, View } from 'react-native';
 import Animated, { SlideInDown, ZoomIn } from 'react-native-reanimated';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import Icon from './Icon';
@@ -29,8 +29,9 @@ export default function ResultSheet({ correct, title, answer, badge, children, a
 }) {
   const { short, height } = useScreenClass();
   const big = useBigText();
-  // 升起来就把读屏焦点放到标题上。安卓上由 announceResult 念，焦点留在原处
-  const verdict = useReaderFocus(Platform.OS === 'ios' ? 'result' : null);
+  // 升起来就把读屏焦点放到标题上，标题念的就是对错和答案。另外念一遍（announce）的话，焦点一动，后半句就被打断；
+  // 不移的话，底栏的按钮撤掉以后系统自己找地方落，安卓上落在左上角的关闭，再点两下就退出了练习
+  const verdict = useReaderFocus('result');
   const spoken = resultText(correct, answer);
   // 不用 SafeArea：iOS 原生的那个晚一拍才把底部横条的高度加上，升起来时量到的面板会矮一截（见 AnswerSheet）
   const { bottom } = useSafeAreaInsets();

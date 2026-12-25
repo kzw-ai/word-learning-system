@@ -30,17 +30,23 @@ const STEPS: { Art: () => React.JSX.Element; title: string; body: string }[] = [
 
 /** 「How it works」打开的说明（同网页 Onboarding）：从底部升起的面板，一页说一步。点外面、安卓返回键、Skip 都是关掉 */
 export default function HowItWorks({ open, onClose }: { open: boolean; onClose: () => void }) {
+  // 窗口出来了没有：第一次打开慢，出来以前就移读屏焦点的话，系统随后又把它放到最上面的 Skip 上
+  const [shown, setShown] = useState(false);
+  const close = () => {
+    setShown(false);
+    onClose();
+  };
   return (
-    <Modal visible={open} transparent animationType="fade" statusBarTranslucent navigationBarTranslucent onRequestClose={onClose}>
+    <Modal visible={open} transparent animationType="fade" statusBarTranslucent navigationBarTranslucent onShow={() => setShown(true)} onRequestClose={close}>
       {/* Modal 是另一个窗口，安卓上量不到外面的边距 */}
       <SafeAreaProvider initialMetrics={initialWindowMetrics}>
-        <Sheet onClose={onClose} />
+        <Sheet shown={shown} onClose={close} />
       </SafeAreaProvider>
     </Modal>
   );
 }
 
-function Sheet({ onClose }: { onClose: () => void }) {
+function Sheet({ shown, onClose }: { shown: boolean; onClose: () => void }) {
   const { width, height, short } = useScreenClass();
   const insets = useSafeAreaInsets();
   const pages = useRef<ComponentRef<typeof ScrollView>>(null);
@@ -55,7 +61,7 @@ function Sheet({ onClose }: { onClose: () => void }) {
     // 字号很大时上一页滚下去过：新的一页从头看，它可能没那么长，不回顶就是一片空白
     body.current?.scrollTo({ y: 0, animated: false });
   }, [index, width]);
-  useEffect(() => focusReader(() => titles.current[index]), [index]);
+  useEffect(() => (shown ? focusReader(() => titles.current[index]) : undefined), [shown, index]);
   return (
     <View style={styles.root} accessibilityViewIsModal>
       <Pressable style={styles.outside} onPress={onClose} accessible={false} importantForAccessibility="no" />

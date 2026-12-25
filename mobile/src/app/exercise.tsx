@@ -5,7 +5,6 @@ import { fetchWordExercises } from '@/lib/apiClient';
 import { authenticatedFetch, authenticatedGet } from '@/lib/authClient';
 import { hapticError, hapticSuccess, hapticWarning } from '@/lib/haptics';
 import type { Stroke } from '@/lib/handwriting';
-import { announceResult } from '@/lib/announce';
 import { activeNow } from '@/lib/activeClock';
 import { isRealWordForm } from '@/lib/wordForm';
 import { describeHandwriting, gradeTyped, gradeWritten, needsHanzi, newAttemptId, writtenAnswerText, type WrittenGrade } from '@/lib/exercise/answers';
@@ -582,8 +581,6 @@ export default function Exercise() {
           return next;
         });
         setShowFeedback(true);
-        // 对错、正确答案在屏幕上靠图标和颜色标出来，读屏器听不到：念一遍
-        announceResult(correct, current.correctAnswer);
       }
 
       tracking.exerciseTimer.submitAnswer();

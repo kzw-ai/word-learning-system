@@ -332,7 +332,7 @@ function Home() {
     if ((await levelSaved(userId)) && here()) router.replace('/learning-dashboard');
   };
 
-  const { short, roomy, narrow, width } = useScreenClass();
+  const { short, roomy, width } = useScreenClass();
   const today = new Date();
   const days = calendarDates(calendar);
 
@@ -521,7 +521,7 @@ function Home() {
                     <View key={label} style={{ flexGrow: grow, flexBasis: 0 }}>
                       <View style={styles.stepBar} />
                       {/* 五个名字同一个大小，放大的上限按屏宽取刚好放得下的；窄屏上第一个用短的 */}
-                      <Text style={styles.stepName} numberOfLines={1} maxFontSizeMultiplier={width >= 430 ? 1.15 : width >= 390 ? 1.05 : 1}>{i === 0 && narrow ? 'Chars' : label}</Text>
+                      <Text style={styles.stepName} numberOfLines={1} maxFontSizeMultiplier={width >= 430 ? 1.15 : width >= 390 ? 1.05 : 1}>{i === 0 && width < 375 ? 'Chars' : label}</Text>
                     </View>
                   ))}
                 </View>

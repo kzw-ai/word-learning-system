@@ -32,7 +32,7 @@ import Screen from '@/components/Screen';
 import Text from '@/components/Text';
 import ZhFlow, { flowPieces, type ZhPiece } from '@/components/ZhFlow';
 import { activeNow } from '@/lib/activeClock';
-import { announce, announceResult, resultText } from '@/lib/announce';
+import { announce, resultText } from '@/lib/announce';
 import { splitReason } from '@/lib/contrastLayout';
 import { screenReaderOn } from '@/lib/screenReader';
 import { parseExamples, splitDifference } from '@/lib/contrastText';
@@ -265,8 +265,7 @@ function ContrastQuiz({ ref, pair, content, hasSheet, shown, onShow, onResult, o
     } else {
       hapticError();
     }
-    if (hasSheet) announceResult(option === answer, answer);
-    else announce(resultText(option === answer, answer));
+    if (!hasSheet) announce(resultText(option === answer, answer));
     setPicked(prev => ({ ...prev, [index]: option }));
     onShow(index);
     // 后端拒收负用时，拒了重试也是同一个数：钳到不小于 0

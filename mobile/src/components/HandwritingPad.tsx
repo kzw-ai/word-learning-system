@@ -1,6 +1,6 @@
 // 源文件：components/learning/HandwritingPad.tsx（网页版，canvas + PointerEvent）。
 // RN 版：react-native-svg + 原生手势采集，坐标仍按 240 见方记录（判分见 handwriting.ts）。
-import React, { useCallback, useEffect, useImperativeHandle, useRef, useState, type Ref } from 'react';
+import React, { useCallback, useEffect, useImperativeHandle, useRef, useState, type ComponentRef, type Ref } from 'react';
 import { StyleSheet, View, type LayoutChangeEvent } from 'react-native';
 import { Gesture, GestureDetector } from 'react-native-gesture-handler';
 import Text from '@/components/Text';
@@ -44,12 +44,14 @@ interface HandwritingPadProps {
   /** 手指在手写格上 / 离开（用于外层 ScrollView 关滚动，避免 iOS 回弹抢手势） */
   onWritingChange?: (writing: boolean) => void;
   ref?: Ref<PenHandle>;
+  /** 手写格自己，读屏焦点移过去用 */
+  area?: Ref<ComponentRef<typeof View>>;
 }
 
 const strokePath = (stroke: Stroke) =>
   stroke.map(([x, y], i) => `${i === 0 ? 'M' : 'L'}${x.toFixed(1)} ${y.toFixed(1)}`).join(' ');
 
-export default function HandwritingPad({ strokes, onChange, disabled = false, accepts, onWritingChange, ref }: HandwritingPadProps) {
+export default function HandwritingPad({ strokes, onChange, disabled = false, accepts, onWritingChange, ref, area }: HandwritingPadProps) {
   const [currentStroke, setCurrentStroke] = useState<Stroke | null>(null);
   const currentStrokeRef = useRef<Stroke | null>(null);
   const acceptsRef = useRef(accepts);
@@ -149,6 +151,7 @@ export default function HandwritingPad({ strokes, onChange, disabled = false, ac
 
   const pad = (
     <View
+      ref={area}
       style={styles.pad}
       onLayout={onLayout}
       collapsable={false}

@@ -1,6 +1,6 @@
 import { NativeTabs } from 'expo-router/native-tabs';
 import { Platform } from 'react-native';
-import { ios, latinFont } from '@/theme';
+import { ios, latinFont, MAX_SCALE, useScale } from '@/theme';
 
 /**
  * 底部标签栏：系统自带的（iOS 26 起是悬浮的玻璃胶囊，安卓是 Material 导航栏），四个主页面。
@@ -15,13 +15,16 @@ const TABS = [
 ] as const;
 
 export default function TabsLayout() {
+  // 标签的字由系统画、跟着系统字号放大。安卓上放大到 1.35 倍为止：再大的话一格排不下，成了「Progre…」
+  const scale = useScale();
+  const size = Platform.OS === 'android' ? (12 * Math.min(scale, MAX_SCALE.nav)) / scale : 11;
   return (
     <NativeTabs
       tintColor={ios.tint}
       iconColor={{ default: ios.secondary, selected: ios.tint }}
       labelStyle={{
-        default: { ...latinFont(500), fontSize: Platform.OS === 'android' ? 12 : 11, color: ios.secondary },
-        selected: { ...latinFont(600), fontSize: Platform.OS === 'android' ? 12 : 11, color: ios.tint },
+        default: { ...latinFont(500), fontSize: size, color: ios.secondary },
+        selected: { ...latinFont(600), fontSize: size, color: ios.tint },
       }}
       // 下面几项只对安卓有用：iOS 26 起标签栏的底由系统画
       backgroundColor={ios.surface}

@@ -11,13 +11,16 @@ import { FollowServerMove } from '@/hooks/useLearningNavigation';
 import ExpiredSignInAlert, { ExpiredPromptGate } from '@/components/ExpiredSignInAlert';
 import SignInNotice from '@/components/SignInNotice';
 import AnswerOutboxFlusher from '@/components/AnswerOutboxFlusher';
+import { ICON_FONT } from '@/components/SystemIcon';
 import { FONT_FILES, ios } from '@/theme';
 
 // 界面字体、楷体加载完再收起启动画面，免得先用系统字体显示、再跳成自己的
 SplashScreen.preventAutoHideAsync().catch(() => {});
 
+const FONTS = { ...FONT_FILES, ...ICON_FONT };
+
 export default function RootLayout() {
-  const [fontsLoaded, fontError] = useFonts(FONT_FILES);
+  const [fontsLoaded, fontError] = useFonts(FONTS);
 
   // 音频会话（全局设置一次）：iOS 静音键打开时也要出声；用户在听音乐时，发音只把音乐压低，不打断（方案第 3 节 duckOthers）
   useEffect(() => {

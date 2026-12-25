@@ -11,7 +11,7 @@ jest.mock('@react-native-async-storage/async-storage', () => ({ __esModule: true
 jest.mock('@/lib/storage', () => ({ withStorageRetry: run => run(), getLocal: async () => null, setLocal: async () => undefined }));
 jest.mock('@/lib/exercise/fillMode', () => ({ preferredFillMode: () => 'write', rememberFillMode: () => undefined }));
 jest.mock('@/lib/haptics', () => ({ hapticLight: jest.fn(), hapticSelection: jest.fn(), hapticSuccess: jest.fn(), hapticError: jest.fn(), hapticWarning: jest.fn() }));
-jest.mock('@/lib/announce', () => ({ announce: () => () => undefined, announceResult: jest.fn() }));
+jest.mock('@/lib/announce', () => ({ announce: () => () => undefined }));
 jest.mock('@/lib/expiredPrompt', () => ({ isExpiredPromptVisible: () => false, addBackListener: () => ({ remove: () => undefined }) }));
 // 连点、换按钮的保护另有测试（useTapSettle.test.ts）
 jest.mock('@/hooks/useTapSettle', () => ({ useCarriedTapGuard: () => run => run, useTapSettle: () => run => run }));

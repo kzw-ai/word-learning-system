@@ -1,13 +1,13 @@
-import { SymbolView, type SymbolViewProps } from 'expo-symbols';
 import { Platform, type ColorValue } from 'react-native';
 import Svg, { Circle, Path } from 'react-native-svg';
+import SystemIcon, { type SystemIconProps } from './SystemIcon';
 import { MAX_SCALE, useScale } from '@/theme';
 
 /**
- * 系统图标：iOS 用 SF Symbols，安卓用 Material Symbols（expo-symbols 自带字体）。
- * 只列用到的图标，两边各取最接近的一个，避免页面里到处写平台判断。
+ * 系统图标：iOS 用 SF Symbols，安卓用 Material Symbols（见 SystemIcon）。
+ * 只列用到的图标，两边各取最接近的一个，避免页面里到处写平台判断。加一个要在 SystemIcon.android 里写上它的编号
  */
-const ICONS = {
+export const ICONS = {
   speaker: { ios: 'speaker.wave.2.fill', android: 'volume_up' },
   stop: { ios: 'stop.fill', android: 'stop' },
   warning: { ios: 'exclamationmark.circle', android: 'error' },
@@ -44,7 +44,7 @@ export type IconName = keyof typeof ICONS;
 const ANDROID_LARGER: Partial<Record<IconName, number>> = { back: 1.45, forward: 1.45, close: 1.3, arrowBack: 1.3 };
 
 // 喇叭、停止、对错、完成：两个平台都画网页那一套（Material Symbols，Apache 2.0），全站一个样子
-const SHAPES: Partial<Record<IconName, string>> = {
+export const SHAPES: Partial<Record<IconName, string>> = {
   speaker: 'M3 9v6h4l5 5V4L7 9H3zm13.5 3c0-1.77-1.02-3.29-2.5-4.03v8.05c1.48-.73 2.5-2.25 2.5-4.02zM14 3.23v2.06c2.89.86 5 3.54 5 6.71s-2.11 5.85-5 6.71v2.06c4.01-.91 7-4.49 7-8.77s-2.99-7.86-7-8.77z',
   stop: 'M6 3.5h12A2.5 2.5 0 0 1 20.5 6v12a2.5 2.5 0 0 1-2.5 2.5H6A2.5 2.5 0 0 1 3.5 18V6A2.5 2.5 0 0 1 6 3.5z',
   correct: 'M7.2 12.4l3.2 3.2 6.4-6.8',
@@ -63,7 +63,7 @@ export default function Icon({
   name: IconName;
   size?: number;
   color: ColorValue;
-  weight?: Extract<SymbolViewProps['weight'], string>;
+  weight?: SystemIconProps['weight'];
   /** 系统字号调大时图标跟着旁边的字变大，最多这么多倍 */
   maxScale?: number;
 }) {
@@ -81,14 +81,5 @@ export default function Icon({
       </Svg>
     );
   }
-  return (
-    <SymbolView
-      name={ICONS[name] as SymbolViewProps['name']}
-      size={size * scale}
-      tintColor={color}
-      weight={weight}
-      // 图标都配有文字或无障碍标签，图标本身不单独读出
-      accessible={false}
-    />
-  );
+  return <SystemIcon name={ICONS[name]} size={size * scale} color={color} weight={weight} />;
 }

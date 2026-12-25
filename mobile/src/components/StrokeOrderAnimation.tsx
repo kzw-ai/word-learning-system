@@ -243,7 +243,7 @@ export default function StrokeOrderAnimation({
   return (
     <View style={styles.wrap}>
       {/* 点字格本身也能重播（读屏用下面的 Replay） */}
-      <Pressable style={[styles.frame, { width: size, height: size }]} onPress={handleManualReplay} accessible={false}>
+      <Pressable style={[styles.frame, { width: size, height: size }]} onPress={handleManualReplay} accessible={false} importantForAccessibility="no-hide-descendants">
         <Svg width={size} height={size} viewBox={`0 0 ${COORD} ${COORD}`} pointerEvents="none">
           <Defs>
             {data.strokes.map((d, i) => (

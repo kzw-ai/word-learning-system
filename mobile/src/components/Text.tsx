@@ -25,8 +25,8 @@ export const splitHan = (text: string): { text: string; han: boolean }[] => {
   return parts;
 };
 
-/** 外层 Text 的字重：里面套的 Text 没写字重时跟着它。own：外层自己定了字体（楷体），里面不动 */
-const Outer = createContext<{ weight: Weight; own: boolean } | null>(null);
+/** 外层 Text 的字重：里面套的 Text 没写字重时跟着它。own：外层自己定了字体（楷体），里面不动。scale：安卓上放大了几倍 */
+const Outer = createContext<{ weight: Weight; own: boolean; scale: number } | null>(null);
 
 type Props = TextProps & { ref?: Ref<ComponentRef<typeof NativeText>>; children?: ReactNode };
 
@@ -171,9 +171,23 @@ function FlowText(props: Props) {
   return text !== null ? <BalancedText {...props} text={text} /> : <PlainText {...props} />;
 }
 
+/**
+ * 安卓上字号自己放大，不交给系统：安卓 14 起，字号越大放大得越少，行高的数总比字号大，就比字放大得少，几行字挤在一起，
+ * 最后一行的下半截被切掉。自己乘就和 iOS 一样，字号、行高、字距同一个倍数，useScale 这些算出来的也才对得上
+ */
+const enlarged = ({ fontSize, lineHeight, letterSpacing }: TextStyle, scale: number): TextStyle => ({
+  ...(fontSize !== undefined && { fontSize: fontSize * scale }),
+  ...(lineHeight !== undefined && { lineHeight: lineHeight * scale }),
+  ...(letterSpacing !== undefined && { letterSpacing: letterSpacing * scale }),
+});
+
 function PlainText({ style, children, ref, ...props }: Props) {
   const outer = useContext(Outer);
+  const { fontScale } = useWindowDimensions();
   const flat = (StyleSheet.flatten(style) ?? {}) as TextStyle;
+  const android = Platform.OS === 'android';
+  const scale = !android || props.allowFontScaling === false ? 1
+    : outer && !props.maxFontSizeMultiplier ? outer.scale : Math.min(fontScale, props.maxFontSizeMultiplier || Infinity);
   const own = flat.fontFamily !== undefined || (outer?.own ?? false);
   const weight = flat.fontWeight === undefined && outer ? outer.weight : toWeight(flat.fontWeight);
 
@@ -191,8 +205,15 @@ function PlainText({ style, children, ref, ...props }: Props) {
   });
 
   return (
-    <Outer value={{ weight, own }}>
-      <NativeText ref={ref} {...props} style={[outer ? null : styles.base, style, font]}>{content}</NativeText>
+    <Outer value={{ weight, own, scale }}>
+      <NativeText
+        ref={ref}
+        {...props}
+        {...(android ? { allowFontScaling: false } : null)}
+        style={[outer ? null : styles.base, style, scale !== 1 && enlarged(outer ? flat : { fontSize: 14, ...flat }, scale), font]}
+      >
+        {content}
+      </NativeText>
     </Outer>
   );
 }
