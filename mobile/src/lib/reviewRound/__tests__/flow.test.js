@@ -231,17 +231,21 @@ test('剩下的词都在别处做过了：不停在空的一轮上，直接开�
   assert.equal(device.storage.getItem('reviewRound'), null);
 });
 
-test('续做检查：没连上给重试；服务器一直出错就不查了，接着做', async () => {
-  const { server, device } = setup([1]);
+test('续做检查：没连上也先接着做，连上以后在后台补查；服务器一直出错就不查了，接着做', async () => {
+  const { time, server, device } = setup([1, 2]);
+  const phone = fakeDevice({ time, server });
   let page = await device.open();
+  const { wordId } = page.view().word;
   page.kill();
+  await play(await phone.open({ words: [wordId] }), time);
   server.online = false;
   page = await device.open();
-  assert.deepEqual(page.view(), { phase: 'failed', reason: 'offline' });
-  server.online = true;
-  void page.round.start();
-  await settle();
   assert.equal(page.view().phase, 'question');
+  assert.equal(page.view().word.wordId, wordId, '题都在本机');
+  server.online = true;
+  await time.pass(MINUTE);
+  assert.notEqual(page.view().word.wordId, wordId, '那个词在别的设备上做过了');
+  assert.deepEqual(page.view().note, { kind: 'elsewhere', words: 1 });
   page.kill();
   server.override = kind => (kind === 'GET' ? 500 : null);
   page = await device.open();

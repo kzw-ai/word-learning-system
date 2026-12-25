@@ -21,7 +21,7 @@ import { acknowledgeLevelFailure, levelSaved, type Level } from '@/lib/levelStor
 import { useForegroundRefresh } from '@/hooks/useForegroundRefresh';
 import { LEVEL_NOT_SAVED, LEVEL_OPTIONS, useHskLevel } from '@/hooks/useHskLevel';
 import { moduleRouteMap } from '@/hooks/useLearningNavigation';
-import { useRoundProgress } from '@/hooks/useRoundProgress';
+import { reviewHref, useRoundProgress } from '@/hooks/useRoundProgress';
 import { useCarriedTapGuard } from '@/hooks/useTapSettle';
 import { authenticatedFetch } from '@/lib/authClient';
 import { briefMeaning, definitionPlain } from '@/lib/definition';
@@ -303,7 +303,7 @@ function Home() {
       const reviewFirst = now.partway ? now.hasDue
         : now.returning ? now.hasDue || now.dueFailed || now.dueCount === null || now.dueStale || dueFromAnotherDay
           : now.hasDue || unsure;
-      if (reviewFirst) router.replace(now.hasDue ? '/review' : '/today-review');
+      if (reviewFirst) router.replace(now.hasDue ? reviewHref(owner) : '/today-review');
       else if (now.partway) continueWord(now.partway);
       else router.replace('/word-learning-entrance');
     } catch {

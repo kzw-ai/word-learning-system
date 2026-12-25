@@ -376,6 +376,24 @@ test('删账号：这个人的都清掉，别人的、别的功能存的不动',
   expect([...mockDisk.data.keys()].sort()).toEqual(['answerOutbox:user_9:x', 'reviewRoundDay:guest_a']);
 });
 
+test('做不了混合复习（没有接口、关着）记十分钟，这期间直接逐词开始，不绕 /review；服务器出错的不记', async () => {
+  const { roundsOff } = require('../index');
+  server.override = (method, args) => (method === 'GET' && args.length === 3 && Array.isArray(args[1]) ? 502 : null);
+  await openApp();
+  expect(roundsOff()).toBe(false);
+  server.override = null;
+  for (const off of [() => { mockNet = serve(server, { missing: true }); }, () => { mockNet = serve(server); server.enabled = false; }]) {
+    off();
+    await openApp();
+    expect(require('../index').roundsOff()).toBe(true);
+    await rest(11 * 60_000);
+    expect(require('../index').roundsOff()).toBe(false);
+  }
+  server.enabled = true;
+  await openApp();
+  expect(require('../index').roundsOff()).toBe(false);
+});
+
 test('本机读得出来以前不当成没有：读完了才通知，首页据此决定写不写「Continue your review」', async () => {
   const app = await openApp();
   await act(app);
@@ -383,12 +401,11 @@ test('本机读得出来以前不当成没有：读完了才通知，首页据�
   await rest(100);
   jest.resetModules();
   const fresh = require('../index');
-  expect(fresh.isReviewDataLoaded()).toBe(false);
+  expect(fresh.unfinishedRound('guest_a')).toBeNull();
   const told = jest.fn();
   fresh.subscribeReviewData(told);
   await rest(0);
   expect(told).toHaveBeenCalled();
-  expect(fresh.isReviewDataLoaded()).toBe(true);
   expect(fresh.unfinishedRound('guest_a').words.length).toBe(4);
 });
 

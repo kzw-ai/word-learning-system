@@ -18,6 +18,7 @@ import { authenticatedFetch } from '@/lib/authClient';
 import { useForegroundRefresh } from '@/hooks/useForegroundRefresh';
 import { moduleRouteMap } from '@/hooks/useLearningNavigation';
 import { questionsLeftText, useRoundProgress } from '@/hooks/useRoundProgress';
+import { roundsOff } from '@/lib/reviewRound';
 import { partwayWord, resumePosition, type UnfinishedWord } from '@/lib/resume';
 import { formatReviewTime, laterToday, reviewMillis } from '@/lib/reviewTime';
 import { calendarDates, type StudyCalendar } from '@/lib/studyCalendar';
@@ -216,6 +217,12 @@ function TodayReview() {
       void fetchDueReviews();
       return;
     }
+    // 现在做不了混合复习：直接逐词开始
+    const oneByOne = !openRound && roundsOff() ? dueReviews.find(item => item.word_id === (wordId ?? reviews[0]?.id)) : undefined;
+    if (oneByOne) {
+      startOneByOne(oneByOne);
+      return;
+    }
     leavingRef.current = true;
     router.replace(wordId === undefined ? '/review' : { pathname: '/review', params: { words: String(wordId) } });
   };
@@ -256,7 +263,8 @@ function TodayReview() {
   const starting = (wanted.next || wanted.word !== null) && !autoStartOver && !error;
   useEffect(() => {
     if (!starting || !hydrated || autoStartRef.current) return;
-    if (wanted.word === null) {
+    // 现在做不了混合复习的，等列表取到直接逐词开始下一个
+    if (wanted.word === null && (openRound || !roundsOff())) {
       autoStartRef.current = true;
       leavingRef.current = true;
       router.replace('/review');
@@ -269,7 +277,7 @@ function TodayReview() {
       return;
     }
     autoStartRef.current = true;
-    const review = dueReviews.find(item => item.word_id === wanted.word);
+    const review = dueReviews.find(item => item.word_id === (wanted.word ?? reviews[0]?.id));
     if (review) startOneByOne(review);
     else setAutoStartOver(true);
     // eslint-disable-next-line react-hooks/exhaustive-deps

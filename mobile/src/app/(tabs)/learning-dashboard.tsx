@@ -20,7 +20,7 @@ import WordTiles from '@/components/WordTiles';
 import { authenticatedFetch, sendRecommendationFeedback } from '@/lib/authClient';
 import { useForegroundRefresh } from '@/hooks/useForegroundRefresh';
 import { moduleRouteMap } from '@/hooks/useLearningNavigation';
-import { useRoundProgress } from '@/hooks/useRoundProgress';
+import { reviewHref, useRoundProgress } from '@/hooks/useRoundProgress';
 import { atPosition, atStudyStep, partwayWord, resumePosition, type UnfinishedWord } from '@/lib/resume';
 import type { DashboardData, Recommendation } from '@/lib/types';
 import { levelSaved } from '@/lib/levelStore';
@@ -292,7 +292,7 @@ function LearningDashboard() {
     sendRecommendationFeedback(userId, recommendation.recommendationId, true, `${recommendation.recommended_module}:${recommendation.word_id}`);
     // 到期的几个词一轮，混着复习：最该复习的（就是推荐的这个）排在前面
     if (isReview) {
-      router.replace('/review');
+      router.replace(reviewHref(userId));
       return;
     }
     updateSession({

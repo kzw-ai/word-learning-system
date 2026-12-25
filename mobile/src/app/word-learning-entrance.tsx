@@ -22,7 +22,7 @@ import { isRealWordForm } from '@/lib/wordForm';
 import { useLearningContext } from '@/context/LearningContext';
 import { todayReviewKey, useLearningSession } from '@/context/LearningSessionContext';
 import { moduleRouteMap } from '@/hooks/useLearningNavigation';
-import { questionsLeftText, useRoundProgress } from '@/hooks/useRoundProgress';
+import { questionsLeftText, reviewHref, useRoundProgress } from '@/hooks/useRoundProgress';
 import { useComprehensiveTracking } from '@/hooks/useTimeTracking';
 import { ios, MAX_SCALE, radius, textStyle, tidyText, useScale, useScreenClass, warm, zhFont } from '@/theme';
 import { addBackListener } from '@/lib/expiredPrompt';
@@ -352,7 +352,7 @@ export default function WordLearningEntrance() {
     && !(selected !== '' && pickedForRef.current === askedWordId);
   // 到期数还没回来：先不给「Continue」，不然马上又换成「先复习还是接着学」，手快的点到的就是另一个按钮（同网页）
   const resumeWaiting = resuming && !session.reviewMode && (reviewChoiceMade === null || (!reviewChoiceMade && dueCount === null && !dueFailed));
-  const leaveTo = (path: '/' | '/review' | '/today-review' | '/learning-dashboard') => {
+  const leaveTo = (path: '/' | '/today-review' | '/learning-dashboard' | ReturnType<typeof reviewHref>) => {
     leavingRef.current = true;
     router.replace(path);
   };
@@ -366,7 +366,7 @@ export default function WordLearningEntrance() {
   const chooseReviewFirst = (choice: 'review' | 'new') => {
     tracking.trackEvent('review_first_choice', 'entrance', { choice, dueCount });
     if (choice === 'review') {
-      leaveTo('/review');
+      leaveTo(reviewHref(userId));
       return;
     }
     void setLocal(REVIEW_FIRST_SKIPPED_KEY, todayReviewKey());

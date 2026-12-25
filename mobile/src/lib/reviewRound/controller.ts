@@ -143,7 +143,8 @@ export class ReviewRoundController {
     this.show({ phase: 'loading' });
     this.watch();
     // 刚打开 App、直接进来的：本机存着的可能还没读完
-    await store.load();
+    // 存储卡住时也不能一直停在这里
+    await atMost(store.load(), delay(DELIVER_WAIT_MS), undefined);
     if (!alive()) return;
     pruneRounds(store, now());
     const finished = readRounds(store, userId).filter(round => round.finishedAt !== null);
@@ -283,17 +284,19 @@ export class ReviewRoundController {
       if (!stored) return false;
       let round = stored.current.done ? advance(stored, now(), shuffle) : stored;
       let outdated: Outdated = { restart: wordsToRestart(round, now()), elsewhere: [] };
+      let checkLater = false;
       try {
         outdated = await this.findOutdated(round);
       } catch (error) {
-        // 没连上就让他重试；服务器一直出错、没有这个接口（只回滚了后端）时不能卡在这里，不查了、接着做（换设备做过的可能性很小）
-        if (isOffline(error)) throw error;
+        // 查不了也接着做，题都在本机。没连上的过一会儿在后台补查；服务器一直出错、没有这个接口（只回滚了后端）的不查了（换设备做过的可能性很小）
+        checkLater = isOffline(error);
       }
       if (!alive()) return true;
       round = this.drop(round, outdated);
       if (wordsLeft(round).length > 0) {
         this.words = this.words.filter(id => !round.words.some(word => word.wordId === id));
         this.move(round);
+        if (checkLater) void this.recheck();
         return true;
       }
       // 剩下的都不用做了：上次做的那些算做完，不再显示小结，直接开新的一轮

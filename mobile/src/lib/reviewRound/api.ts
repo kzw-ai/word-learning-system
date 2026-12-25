@@ -67,6 +67,9 @@ export const reviewApi: ReviewApi = {
   }
 };
 
+/** 服务器上没有这个接口 */
+export const isMissing = (error: unknown): boolean => httpStatus(error) === 404;
+
 /** 服务器上没有这个接口（只回滚了后端），或者它出错了。登录失效这些不算：退回逐词也一样进不去 */
 export const isMissingOrBroken = (error: unknown): boolean => {
   const status = httpStatus(error);

@@ -21,7 +21,7 @@ import { activeNow } from '@/lib/activeClock';
 import { getActiveAuthUserId, isAuthTransitioning } from '@/lib/authHeaders';
 import { shuffled } from '@/lib/exercise/questions';
 import { LOCAL_STEP_TIMEOUT_MS } from '@/lib/storage';
-import { reviewApi } from './api';
+import { isMissing, reviewApi, type ReviewApi } from './api';
 import { ReviewRoundController, type RoundOptions } from './controller';
 import { AnswerOutbox } from './outbox';
 import { isPageVisible, watchPage } from './page';
@@ -75,9 +75,29 @@ const outboxFor = (userId: string): AnswerOutbox => {
   return outbox;
 };
 
+/** 现在做不了混合复习（后端还没有这个接口，或者关着）：记十分钟，这期间直接逐词复习，不用每个词都再问一遍 */
+const OFF_FOR_MS = 10 * 60_000;
+let offUntil = 0;
+export const roundsOff = (): boolean => Date.now() < offUntil;
+
+const api: ReviewApi = {
+  ...reviewApi,
+  round: async (...args) => {
+    try {
+      const payload = await reviewApi.round(...args);
+      offUntil = payload.enabled ? 0 : Date.now() + OFF_FOR_MS;
+      return payload;
+    } catch (error) {
+      // 服务器出错（5xx）的不记：下一个词可能就好了
+      if (isMissing(error)) offUntil = Date.now() + OFF_FOR_MS;
+      throw error;
+    }
+  }
+};
+
 /** 建一个总控，用 useReviewRound 时不用自己调 */
 export const createReviewRound = (options: RoundOptions): ReviewRoundController => new ReviewRoundController(options, {
-  api: reviewApi,
+  api,
   store,
   outbox: outboxFor(options.userId),
   now: Date.now,
@@ -93,8 +113,7 @@ export const createReviewRound = (options: RoundOptions): ReviewRoundController 
   delay: wait
 });
 
-/** 本机存着的读进来了没有、有没有变化：界面用 useRoundProgress，不直接用这两个 */
-export const isReviewDataLoaded = (): boolean => store.loaded;
+/** 本机存着的有没有变化：界面用 useRoundProgress，不直接用这两个 */
 export const { subscribe: subscribeReviewData, version: reviewDataVersion } = store;
 
 /** 本机有没有没做完的（几轮合起来算）：有就把「Start reviewing」换成「Continue your review」，进 /review 会从最早的那轮接着做 */
