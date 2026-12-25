@@ -1,5 +1,5 @@
 {
- "version": "2026-12-25.2",
+ "version": "2026-12-25.3",
  "gloss": {
   "一": "one",
   "一会儿": "a moment; a while",
@@ -37,7 +37,7 @@
   "为了": "in order to",
   "主意": "idea",
   "主要": "main; mainly",
-  "举": "to give (an example)",
+  "举": "to raise; to give (an example)",
   "举办": "to organize (an event)",
   "举行": "to hold (a meeting etc.)",
   "久": "for a long time",
@@ -46,7 +46,7 @@
   "也": "also; too",
   "也许": "perhaps; maybe",
   "习惯": "habit; custom",
-  "乱": "at random; carelessly",
+  "乱": "at random; messy",
   "了解": "to know about; to understand",
   "于是": "so; as a result",
   "云": "cloud",
@@ -426,7 +426,7 @@
   "打针": "to have an injection",
   "扔": "to throw away",
   "批评": "to criticize",
-  "技术": "technology",
+  "技术": "technology; skill",
   "护士": "nurse",
   "护照": "passport",
   "报名": "to sign up",
@@ -467,7 +467,7 @@
   "改变": "to change; to alter",
   "放": "to put",
   "放弃": "to give up",
-  "放心": "to feel relieved",
+  "放心": "to feel relieved; to be at ease",
   "放暑假": "to be on summer vacation",
   "放松": "to relax",
   "故事": "story; tale",
@@ -585,7 +585,7 @@
   "演出": "performance; show",
   "演员": "actor; actress",
   "激动": "excited",
-  "火": "popular (spoken); fire",
+  "火": "fire; popular (spoken)",
   "灯": "lamp; light",
   "烤鸭": "roast duck",
   "烦恼": "worries",
@@ -612,7 +612,7 @@
   "现金": "cash",
   "班": "class; group of students",
   "理发": "to get a haircut",
-  "理想": "ideal; perfect",
+  "理想": "ideal; dream (goal in life)",
   "理解": "to understand; to comprehend",
   "瓶子": "bottle",
   "甚至": "even; so much so that",
@@ -689,13 +689,13 @@
   "笔记本": "notebook",
   "符合": "to meet (a requirement)",
   "笨": "stupid; foolish",
-  "等": "and so on; etc.",
+  "等": "and so on; to wait",
   "答案": "answer; solution",
   "筷子": "chopsticks",
   "签证": "visa",
   "简单": "simple; not complicated",
   "简直": "simply (for emphasis)",
-  "管理": "management; administration",
+  "管理": "management; to manage",
   "篇": "measure word: articles",
   "米": "meter",
   "粗心": "careless",
@@ -714,7 +714,7 @@
   "结婚": "to marry; to get married",
   "结束": "to end; to finish",
   "结果": "result; in the end",
-  "给": "to (sb); for (sb)",
+  "给": "to give; to (sb); for (sb)",
   "继续": "to continue",
   "绿": "green",
   "缺少": "to lack; to be short of",
@@ -724,7 +724,7 @@
   "美丽": "beautiful",
   "羡慕": "to envy; to admire",
   "羽毛球": "badminton",
-  "翻译": "translator; interpreter",
+  "翻译": "translator; to translate",
   "老": "old (not young)",
   "老虎": "tiger",
   "考虑": "to think over; to consider",
@@ -760,7 +760,7 @@
   "节日": "holiday; festival",
   "节目": "(TV) program; show",
   "节约": "to save; not to waste",
-  "花": "to spend (money, time)",
+  "花": "to spend (money); flower",
   "苦": "bitter; hard (life)",
   "草": "grass",
   "获得": "to obtain; to receive",
@@ -830,7 +830,7 @@
   "距离": "distance",
   "跟": "with; to follow",
   "躺": "to lie down",
-  "转": "to turn; to spin",
+  "转": "to spin; to go around",
   "轻": "light (not heavy)",
   "轻松": "relaxed; easy",
   "辆": "measure word: vehicles",
@@ -838,7 +838,7 @@
   "辛苦": "exhausting; hard",
   "辣": "spicy",
   "过": "to cross; to pass (time)",
-  "过去": "to go over; the past",
+  "过去": "the past; to go over there",
   "过程": "process",
   "还": "to return (sth); to pay back",
   "还是": "still; or (in questions)",
@@ -901,7 +901,7 @@
   "顺利": "smooth; going well",
   "顺序": "sequence; order",
   "顾客": "customer; client",
-  "预习": "to prepare for a lesson",
+  "预习": "to preview a lesson",
   "餐厅": "restaurant; dining room",
   "饮料": "drink; beverage",
   "饱": "full (from eating)",
@@ -6312,6 +6312,34 @@
   [
    "餐厅",
    "饭店"
+  ],
+  [
+   "乱",
+   "脏"
+  ],
+  [
+   "技术",
+   "水平"
+  ],
+  [
+   "可能",
+   "好像"
+  ],
+  [
+   "也许",
+   "好像"
+  ],
+  [
+   "恐怕",
+   "好像"
+  ],
+  [
+   "千万",
+   "肯定"
+  ],
+  [
+   "连",
+   "随着"
   ]
  ],
  "listenConflicts": [
