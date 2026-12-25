@@ -30,9 +30,8 @@ export const ios = {
   red: '#c4282f',
   redBg: '#ffe8e8',
   amberBar: '#c2701a',
-  amberBg: '#fdf1e3',
   warm: '#f97316',
-  off: '#c3c9d6', // 关着的开关
+  blank: '#b3bac9', // 空位的虚线
   scrim: 'rgba(14, 20, 51, 0.45)', // 提示层底下的遮罩
 };
 

@@ -11,7 +11,7 @@ import { GUTTER, ios, spacing, useScreenClass } from '@/theme';
  * 内容那一层至少和内容区一样高、是纵向排列：要把东西推到底的写 flex: 1。
  * 在标签栏的四个页面里（外面有 TabPage）不用另外说明：底栏自动停在标签栏上面；没有底栏时内容从标签栏后面滚过去
  */
-export default function Screen({ nav, footer, sheet, children, center = false, bare = false, keyboard = false, style, scrollRef, scroll }: {
+export default function Screen({ nav, footer, sheet, children, center = false, keyboard = false, style, scrollRef, scroll }: {
   nav?: ReactNode;
   /** 主按钮。各页的主按钮都在屏幕底部同一处 */
   footer?: ReactNode;
@@ -20,8 +20,6 @@ export default function Screen({ nav, footer, sheet, children, center = false, b
   children: ReactNode;
   /** 加载中、空状态这类只有一两行字的页面：内容居中 */
   center?: boolean;
-  /** 自己排顶栏、滚动和底栏：只给还没换成新写法的页面用 */
-  bare?: boolean;
   /** 页面里有输入框、按钮在底栏里：键盘弹出来时底栏跟着上移 */
   keyboard?: boolean;
   /** 内容那一层的样式（gap 之类） */
@@ -33,13 +31,6 @@ export default function Screen({ nav, footer, sheet, children, center = false, b
   const { short } = useScreenClass();
   const inTabs = useContext(InTabs);
   const insets = useSafeAreaInsets();
-  if (bare) {
-    return (
-      <View style={styles.root}>
-        <SafeArea style={[styles.flex, center && styles.bareCenter, style]}>{children}</SafeArea>
-      </View>
-    );
-  }
   const bottom = sheet || footer;
   // 底栏要让开屏幕底部的横条；在标签栏里 iOS 要让开的是标签栏，安卓的标签栏自己占位置，不用再让
   const footerEdge = Boolean(footer) && !sheet && !(inTabs && Platform.OS === 'android');
@@ -72,7 +63,6 @@ export default function Screen({ nav, footer, sheet, children, center = false, b
 const styles = StyleSheet.create({
   root: { flex: 1, backgroundColor: ios.surface },
   flex: { flex: 1 },
-  bareCenter: { alignItems: 'center', justifyContent: 'center', gap: spacing.md, paddingHorizontal: GUTTER },
   fill: { flexGrow: 1 },
   content: { paddingHorizontal: GUTTER, paddingTop: spacing.md, paddingBottom: GUTTER },
   contentShort: { paddingBottom: spacing.md },

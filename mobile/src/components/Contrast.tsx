@@ -27,7 +27,7 @@ export const useStacked = () => useScale() >= 1.5;
 const HANZI_RUN = /([\u3400-\u9fff…\u2060]*[\u3400-\u9fff][\u3400-\u9fff…\u2060]*)/;
 
 /** 给读屏器的原文：勾叉念成 right、wrong，没有显示用的零宽字符 */
-export const spokenMarks = (text: string) =>
+const spokenMarks = (text: string) =>
   ellipsis(text).replace(/\s*([✓✔✗✘])/g, (_, mark: string) => (/[✓✔]/.test(mark) ? ' (right)' : ' (wrong)'));
 
 /** 最后两个词连着：系统的折行（proseText）两个平台都会让最后一行只剩一个词 */
@@ -101,17 +101,22 @@ function MarkedChinese({ text: raw, right, ring = false, size = 19, lineHeight =
   );
 }
 
+/** 例子左右排时中间空多少 */
+const EXAMPLE_GAP = 16;
+
 /** 说明后面的几个例子，中文在左、意思在右。有错的才放对错图标，都是对的就不放了 */
 function Examples({ items }: { items: Example[] }) {
   const { words } = useContext(PairWords);
   const { width } = useScreenClass();
   const scale = useScale();
   const marked = items.some(item => item.right === false);
-  // 中文太长时意思只剩一窄条，改成上下排
-  const long = useStacked() || items.some(item => item.chinese.length > 7);
   const room = width - GUTTER * 2 - 32;
   // 左边一栏的宽度按最长的那条中文定
   const column = Math.ceil(Math.max(...items.map(({ chinese }) => flowWidth(markWords(ellipsis(chinese), words), 19 * scale))) + (marked ? MARK * scale + 8 : 0)) + 6;
+  // 英文里最长的一段（最后两个词连着，见 keepLast）要排得下，不然单词会从中间断开
+  const widest = Math.max(...items.map(({ english }) => Math.max(0, ...keepLast(english ?? '').split(' ').map(latinWidth)))) * (textStyle.note.fontSize ?? 15) * scale;
+  // 中文太长时意思只剩一窄条，改成上下排
+  const long = useStacked() || items.some(item => item.chinese.length > 7) || room - column - EXAMPLE_GAP < widest;
   return (
     <Panel style={[styles.examples, long && styles.examplesLong]}>
       {items.map((item, i) => {
@@ -312,7 +317,7 @@ const styles = StyleSheet.create({
   marked: { flexDirection: 'row', alignItems: 'flex-start' },
   examples: { paddingHorizontal: 16, paddingVertical: 14, gap: 6 },
   examplesLong: { gap: 10 },
-  example: { flexDirection: 'row', gap: 16 },
+  example: { flexDirection: 'row', gap: EXAMPLE_GAP },
   // 意思的第一行和中文居中对齐
   exampleEnglish: { flex: 1, minWidth: 0, paddingTop: 3 },
   points: { gap: 20 },

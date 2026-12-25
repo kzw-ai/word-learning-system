@@ -88,6 +88,6 @@ const styles = StyleSheet.create({
   row: { flexDirection: 'row', alignItems: 'center', gap: GAP },
   tile: { backgroundColor: ios.surface, alignItems: 'center', justifyContent: 'center' },
   text: { ...zhFont(500), color: ios.label, textAlign: 'center' },
-  blank: { borderWidth: 2, borderStyle: 'dashed', borderColor: '#b3bac9' },
+  blank: { borderWidth: 2, borderStyle: 'dashed', borderColor: ios.blank },
   chip: { alignSelf: 'flex-start', backgroundColor: ios.surface, paddingHorizontal: 16, paddingVertical: 8, borderRadius: 20 },
 });

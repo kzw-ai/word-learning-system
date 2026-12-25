@@ -14,7 +14,7 @@ import { useLearningSession } from '@/context/LearningSessionContext';
 import { useLearningContext } from '@/context/LearningContext';
 import { useTapSettle } from '@/hooks/useTapSettle';
 import { useTimeTracking } from '@/hooks/useTimeTracking';
-import { Explained, ExampleSentences, Mistakes, PairWords, PhraseTable, PlayWord, Points, spokenMarks, WordPanels } from '@/components/Contrast';
+import { Explained, ExampleSentences, Mistakes, PairWords, PhraseTable, PlayWord, Points, WordPanels } from '@/components/Contrast';
 import Icon from '@/components/Icon';
 import { LoadError, Loading } from '@/components/LoadState';
 import MessageCard from '@/components/MessageCard';
@@ -808,7 +808,7 @@ const styles = StyleSheet.create({
   noticeOnSheet: { backgroundColor: ios.surface },
   noticePressed: { backgroundColor: ios.fill },
   noticeText: { ...textStyle.note, fontWeight: '600', color: ios.tint },
-  blank: { borderWidth: 2, borderStyle: 'dashed', borderColor: '#b3bac9' },
+  blank: { borderWidth: 2, borderStyle: 'dashed', borderColor: ios.blank },
   // 空位换成填上的词时安卓不会自己把虚线改回实线
   filled: { borderStyle: 'solid', alignItems: 'center' },
   quiz: { marginTop: 36, paddingTop: 12 },

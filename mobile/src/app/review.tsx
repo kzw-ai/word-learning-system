@@ -15,6 +15,7 @@ import { reviewedToday, useLearningSession, useNotStudyingPage } from '@/context
 import { useRoundProgress } from '@/hooks/useRoundProgress';
 import { fetchDueWords, useWordReview } from '@/hooks/useWordReview';
 import { prefetchWord, useWordData } from '@/hooks/useWordData';
+import { preferredFillMode, rememberFillMode } from '@/lib/exercise/fillMode';
 import type { FillMode } from '@/lib/exercise/questions';
 import { addBackListener } from '@/lib/expiredPrompt';
 import { roundsOff, unfinishedRound, type ContrastLink } from '@/lib/reviewRound';
@@ -69,8 +70,8 @@ export default function Review() {
     if (wordIds) wordIds.split(',').forEach(id => void prefetchWord(Number(id)));
   }, [wordIds]);
 
-  // 填字题手写还是打字：自己换过的，这次复习里都照旧
-  const [fillMode, setFillMode] = useState<FillMode>('write');
+  // 填字题手写还是打字：自己换过的，以后都照旧
+  const [fillMode, setFillMode] = useState<FillMode>(preferredFillMode);
   // 换掉了一道题（录音放不出来）：说一声，看过这道题就收起
   const [notice, setNotice] = useState<string | null>(null);
   useEffect(() => {
@@ -181,7 +182,10 @@ export default function Review() {
             actions={actions}
             word={data.word}
             fillMode={fillMode}
-            onFillMode={setFillMode}
+            onFillMode={mode => {
+              setFillMode(mode);
+              rememberFillMode(mode);
+            }}
             exitLabel={EXIT_LABEL}
             onExit={exit}
             notice={notice}

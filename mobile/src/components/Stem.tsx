@@ -101,6 +101,6 @@ export const stemLabel = (text: string, answer?: string | null) => text.replace(
 const styles = StyleSheet.create({
   box: { alignItems: 'center', justifyContent: 'center' },
   answer: { color: ios.label, fontWeight: '500', textAlign: 'center' },
-  blank: { borderWidth: 2, borderStyle: 'dashed', borderColor: '#b3bac9' },
+  blank: { borderWidth: 2, borderStyle: 'dashed', borderColor: ios.blank },
   blankFill: { borderColor: ios.tint, backgroundColor: ios.tintBg },
 });

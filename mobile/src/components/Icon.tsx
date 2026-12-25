@@ -20,12 +20,7 @@ const ICONS = {
   wrong: { ios: 'xmark.circle.fill', android: 'cancel' },
   flame: { ios: 'flame.fill', android: 'local_fire_department' },
   meaning: { ios: 'book.fill', android: 'menu_book' },
-  characters: { ios: 'square.grid.2x2.fill', android: 'grid_view' },
-  reason: { ios: 'questionmark.circle.fill', android: 'help' },
   difference: { ios: 'arrow.left.arrow.right', android: 'compare_arrows' },
-  examples: { ios: 'text.quote', android: 'format_quote' },
-  tip: { ios: 'lightbulb.fill', android: 'lightbulb' },
-  quiz: { ios: 'checklist', android: 'checklist' },
   clock: { ios: 'clock', android: 'schedule' },
   review: { ios: 'clock.arrow.circlepath', android: 'history' },
   learn: { ios: 'book', android: 'auto_stories' },
@@ -33,7 +28,6 @@ const ICONS = {
   today: { ios: 'calendar', android: 'calendar_today' },
   progress: { ios: 'chart.bar', android: 'bar_chart' },
   person: { ios: 'person.crop.circle', android: 'account_circle' },
-  level: { ios: 'graduationcap.fill', android: 'school' },
   settings: { ios: 'slider.horizontal.3', android: 'tune' },
   replay: { ios: 'arrow.counterclockwise', android: 'replay' },
   signIn: { ios: 'arrow.forward.to.line', android: 'login' },
@@ -42,7 +36,6 @@ const ICONS = {
   signOut: { ios: 'rectangle.portrait.and.arrow.right', android: 'logout' },
   remove: { ios: 'trash', android: 'delete' },
   privacy: { ios: 'checkmark.shield', android: 'verified_user' },
-  steps: { ios: 'list.number', android: 'format_list_numbered' },
 } as const;
 
 export type IconName = keyof typeof ICONS;

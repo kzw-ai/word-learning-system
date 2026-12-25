@@ -90,7 +90,7 @@ export default function Register() {
         if (submittingRef.current) return true;
         setPassword('');
         setConfirmPassword('');
-        router.replace('/');
+        router.replace('/settings');
         return true;
       });
       return () => sub.remove();

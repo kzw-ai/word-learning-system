@@ -9,6 +9,7 @@ import { announce } from '@/lib/announce';
 import { activeNow } from '@/lib/activeClock';
 import { isRealWordForm } from '@/lib/wordForm';
 import { describeHandwriting, gradeTyped, gradeWritten, needsHanzi, newAttemptId, writtenAnswerText, type WrittenGrade } from '@/lib/exercise/answers';
+import { preferredFillMode, rememberFillMode } from '@/lib/exercise/fillMode';
 import { answerSentence, shuffled, type FillMode, type RoundQuestion } from '@/lib/exercise/questions';
 import { reviewedInRounds, stillToReview, unfinishedRound } from '@/lib/reviewRound';
 import type { ExerciseData } from '@/lib/timeTracker';
@@ -82,7 +83,7 @@ export default function Exercise() {
   const [index, setIndex] = useState(0);
   const [selected, setSelected] = useState('');
   const [fillAnswer, setFillAnswer] = useState('');
-  const [fillMode, setFillMode] = useState<FillMode>('write');
+  const [fillMode, setFillMode] = useState<FillMode>(preferredFillMode);
   // 打字只打了拼音（或汉字里还夹着拼音）就点了 Check：不判分，提示要打汉字。记下是哪串字，改了就收起提示
   const [rejectedText, setRejectedText] = useState<string | null>(null);
   const fillInputRef = useRef<ComponentRef<typeof TextInput>>(null);
@@ -310,7 +311,7 @@ export default function Exercise() {
     setWriteUnavailable(false);
     if (forcedTypeRef.current) {
       forcedTypeRef.current = false;
-      setFillMode('write');
+      setFillMode(preferredFillMode());
     }
   }, []);
 
@@ -986,12 +987,14 @@ export default function Exercise() {
               setWriting(false);
               setOpenKeyboard(true);
               setFillMode('type');
+              rememberFillMode('type');
             }}
             onWriteInstead={() => {
               forcedTypeRef.current = false;
               setWriteUnavailable(false);
               setInputFocused(false);
               setFillMode('write');
+              rememberFillMode('write');
             }}
             locked={submitting}
             needHanzi={needHanzi}
