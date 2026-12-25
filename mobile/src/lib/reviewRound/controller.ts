@@ -1,5 +1,5 @@
 // 混合复习一轮的总控：取题或接着做、收答案、计时、存进度、交作答、小结。界面只看 getView()，只调下面几个动作
-import { dayKey, decideExtras, pickNow, studyDay, today, unique } from './plan';
+import { pickNow, studyDay, today, unique, wantsExtras } from './plan';
 import { RoundClock } from './clock';
 import { isMissingOrBroken, isOffline, type ReviewApi } from './api';
 import { EventLog } from './events';
@@ -399,7 +399,7 @@ export class ReviewRoundController {
   private async open(alive: () => boolean): Promise<void> {
     const { api, store, outbox, now, newId } = this.deps;
     const { userId, exclude = [] } = this.options;
-    let day = today(readDay(store, userId), now());
+    const day = today(readDay(store, userId), now());
     const due = await api.due(userId);
     if (!alive()) return;
     // 没做完的那几轮里的词不又排进来
@@ -419,7 +419,6 @@ export class ReviewRoundController {
       return;
     }
     const wanted = this.words.length ? this.words : open;
-    day = decideExtras(day, open.length);
     const size = pickNow(wanted).length;
     const items: RoundItemPayload[] = [];
     const missing: number[] = [];
@@ -431,7 +430,7 @@ export class ReviewRoundController {
       queue = queue.slice(ids.length);
       let payload: RoundPayload;
       try {
-        payload = await api.round(userId, ids, day.extras !== false);
+        payload = await api.round(userId, ids, wantsExtras(day));
       } catch (error) {
         if (!isMissingOrBroken(error)) throw error;
         // 只回滚了后端、没有这个接口，或者它一直出错：已经取到几个就用几个，一个都没有就退回逐词，不能让复习整个停下
@@ -453,7 +452,6 @@ export class ReviewRoundController {
       this.show({ phase: 'one-by-one', words: missing, reason: 'unavailable' });
       return;
     }
-    writeDay(store, userId, day);
     this.oneByOne = missing;
     // 指定的词超过一轮的：留给下一轮
     if (this.words.length) this.words = queue;
@@ -600,7 +598,7 @@ export class ReviewRoundController {
     const { userId } = this.options;
     this.reportWords(round, round.words, true);
     // 最后一次「第一次作答」是今天的才算今天复习过：昨天答完、今天只补了重考的，日程按昨天排，今天可能又到期
-    const done = round.words.filter(word => word.lastFirstAnswerAt !== null && dayKey(word.lastFirstAnswerAt) === dayKey(now())).map(word => word.wordId);
+    const done = round.words.filter(word => word.lastFirstAnswerAt !== null && studyDay(word.lastFirstAnswerAt) === studyDay(now())).map(word => word.wordId);
     const day = today(readDay(store, userId), now());
     writeDay(store, userId, { ...day, done: unique([...day.done, ...done]) });
     return { ...round, finishedAt: round.finishedAt ?? now() };

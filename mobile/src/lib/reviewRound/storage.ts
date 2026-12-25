@@ -196,7 +196,7 @@ export const deleteRound = (store: LocalStore, userId: string, roundId: string):
 
 export const readDay = (store: LocalStore, userId: string): ReviewDay | null => {
   const value = parseObject(store.get(`${DAY}${userId}`));
-  return value && isText(value.day) && (value.extras === null || typeof value.extras === 'boolean') && Array.isArray(value.done) && value.done.every(isCount)
+  return value && isText(value.day) && Array.isArray(value.done) && value.done.every(isCount)
     ? value as unknown as ReviewDay
     : null;
 };

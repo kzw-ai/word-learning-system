@@ -123,11 +123,9 @@ export interface StoredRound {
   finishedAt: number | null;
 }
 
-/** 当天的安排（按本机日期）：出不出新题按当天第一轮时的到期数定，之后不变 */
+/** 当天复习到哪了（按学习上的一天，见 studyDay） */
 export interface ReviewDay {
   day: string;
-  /** 出不出新题；还没定（今天还没开过新的一轮）为 null */
-  extras: boolean | null;
   /** 今天复习完的词：万一作答没记进日程，也不会马上又排进下一轮 */
   done: number[];
 }
