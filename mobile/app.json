@@ -16,7 +16,7 @@
     "android": {
       "package": "top.kzwbelieve.learnchinese.rn",
       "adaptiveIcon": {
-        "backgroundColor": "#2563EB",
+        "backgroundColor": "#2347e5",
         "foregroundImage": "./assets/images/android-icon-foreground.png",
         "backgroundImage": "./assets/images/android-icon-background.png",
         "monochromeImage": "./assets/images/android-icon-monochrome.png"
@@ -37,7 +37,7 @@
       [
         "expo-splash-screen",
         {
-          "backgroundColor": "#2563EB",
+          "backgroundColor": "#2347e5",
           "image": "./assets/images/splash-icon.png",
           "imageWidth": 156
         }
