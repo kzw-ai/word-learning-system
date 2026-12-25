@@ -57,7 +57,11 @@ export default function HandwritingPad({ strokes, onChange, disabled = false, on
   const finishStroke = useCallback(
     (stroke: Stroke | null) => {
       currentStrokeRef.current = null;
-      if (stroke && stroke.length > 0) onChange([...strokesRef.current, stroke]);
+      if (stroke && stroke.length > 0) {
+        // 当场记下，不等画出来：手机忙的时候两笔排在一起处理，下一笔要接在这一笔后面，不然这一笔就丢了
+        strokesRef.current = [...strokesRef.current, stroke];
+        onChange(strokesRef.current);
+      }
       setCurrentStroke(null);
     },
     [onChange]

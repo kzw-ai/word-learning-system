@@ -14,6 +14,7 @@ import Screen from '@/components/Screen';
 import SecondaryButton from '@/components/SecondaryButton';
 import Text from '@/components/Text';
 import { useTapSettle } from '@/hooks/useTapSettle';
+import { useWhenDrawn } from '@/hooks/useWhenDrawn';
 import type { WordData } from '@/hooks/useWordData';
 import { announceResult } from '@/lib/announce';
 import { describeHandwriting, gradeTyped, gradeWritten, needsHanzi, writtenAnswerText } from '@/lib/exercise/answers';
@@ -231,6 +232,8 @@ export default function ReviewQuestion({ view, actions, word, fillMode, onFillMo
 
   // Check 和答完以后的 Continue、Write it again 在底栏同一个位置
   const settle = useTapSettle(revealed);
+  // 键盘上的 Done
+  const submitWhenDrawn = useWhenDrawn(() => void submit());
   // 填字题答错：先照着再写一遍，也可以直接往下
   const copyFirst = isFill && !correct;
   const prompt = listening
@@ -337,7 +340,7 @@ export default function ReviewQuestion({ view, actions, word, fillMode, onFillMo
               change({ text, needHanzi: false });
               chosenRef.current = text.trim().length > 0;
             }}
-            onSubmit={() => void submit()}
+            onSubmit={submitWhenDrawn}
             onTypeInstead={() => {
               setPenDown(false);
               setOpenKeyboard(true);

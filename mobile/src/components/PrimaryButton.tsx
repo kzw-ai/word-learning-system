@@ -1,9 +1,10 @@
-import { useEffect, useState, type RefObject } from 'react';
+import type { RefObject } from 'react';
 import { ActivityIndicator, Platform, Pressable, StyleSheet, View, type StyleProp, type ViewStyle } from 'react-native';
 import Text from './Text';
 import { BUTTON_HEIGHT, ios, MAX_SCALE, textStyle } from '@/theme';
 import { useNoteUserActivity } from '@/context/LearningSessionContext';
 import { useCarriedTapGuard } from '@/hooks/useTapSettle';
+import { useWhenDrawn } from '@/hooks/useWhenDrawn';
 
 /**
  * 主按钮（同网页）：蓝色胶囊形、高 54，文字句首大写。一屏只有一个，各页都在屏幕底部同一处。
@@ -25,7 +26,7 @@ export default function PrimaryButton({
   loading?: boolean;
   /**
    * 选了、写了才能点的（Check）：现在选好没有，点选项的那一刻就写进去，不等画出来。
-   * 手机忙的时候「选项、Check」两下排在一起处理，处理到 Check 时按钮还没画成可点，靠它知道这一下算数
+   * 手机忙的时候处理到这一下时按钮可能还没画成可点，靠它知道算不算数；算数的等画出来再执行（见 useWhenDrawn）
    */
   chosen?: RefObject<boolean>;
   onBrand?: boolean;
@@ -41,19 +42,17 @@ export default function PrimaryButton({
     noteUserActivity();
     onPress();
   };
-  // 已经选好、按钮还没画成可点时按下的（见 chosen）：等画出来再执行，交的才是刚选的
-  const [earlyTaps, setEarlyTaps] = useState(0);
-  useEffect(() => {
-    if (earlyTaps > 0 && !disabled && !loading) press();
-    // 只在记下这一下之后的那次渲染看一眼：还停用（别的原因）就作罢，不留到以后
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [earlyTaps]);
+  // 传了 chosen 的：画出来以后还停用着（别的原因）就作罢，不留到以后
+  const pressWhenDrawn = useWhenDrawn(() => {
+    if (!disabled && !loading) press();
+  });
 
   return (
     <Pressable
       onPress={event => {
-        if (!off) guard(press)(event);
-        else if (chosen?.current) guard(() => setEarlyTaps(taps => taps + 1))(event);
+        if (!chosen) {
+          if (!off) guard(press)(event);
+        } else if (chosen.current) guard(pressWhenDrawn)(event);
       }}
       // 传了 chosen 的停用时也收点击，停用由 accessibilityState 告诉读屏器：这里写成 false 会把它盖掉
       disabled={loading || (disabled && !chosen) || undefined}

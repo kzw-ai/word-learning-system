@@ -5,7 +5,7 @@ let mockContext: any;
 jest.mock('react', () => ({
   ...jest.requireActual('react'),
   useContext: () => mockContext,
-  // 直接当函数调用，没有渲染器：状态、effect 用不上（见 primaryButtonLateTap.test.js）
+  // 直接当函数调用，没有渲染器：状态、effect 用不上（在 primaryButtonLateTap.test.js 里测）
   useState: (value: unknown) => [value, () => undefined],
   useEffect: () => undefined,
 }));

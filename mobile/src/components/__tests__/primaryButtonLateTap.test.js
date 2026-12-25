@@ -17,7 +17,7 @@ const mount = async (submit, withChosen = true) => {
     const chosen = React.useRef(false);
     chosen.current = selected !== '';
     return React.createElement(React.Fragment, null,
-      React.createElement(Pressable, { testID: 'option', onPress: () => { setSelected('呼'); chosen.current = true; } }),
+      ...['呼', '吸'].map(word => React.createElement(Pressable, { key: word, testID: word, onPress: () => { setSelected(word); chosen.current = true; } })),
       React.createElement(PrimaryButton, { title: 'Check', disabled: !selected, chosen: withChosen ? chosen : undefined, onPress: () => submit(selected) }));
   };
   const root = createRoot();
@@ -25,7 +25,7 @@ const mount = async (submit, withChosen = true) => {
   const find = match => root.container.queryAll(node => match(node.props))[0];
   const click = node => node.props.onClick({ stopPropagation: () => undefined, nativeEvent: {} });
   return {
-    option: () => find(props => props.testID === 'option'),
+    option: (word = '呼') => find(props => props.testID === word),
     check: () => find(props => props.accessibilityLabel === 'Check'),
     click
   };
@@ -77,4 +77,28 @@ test('安卓：停用的按钮自己收不到点击，里面垫一层铺满的�
   } finally {
     Platform.OS = was;
   }
+});
+
+test('已经选了一项，改选另一项后马上点：交的是改选的', async () => {
+  const submit = jest.fn();
+  const { option, check, click } = await mount(submit);
+  await React.act(async () => click(option()));
+  const [first, second] = [option('吸'), check()];
+  await React.act(async () => {
+    click(first);
+    click(second);
+  });
+  expect(submit.mock.calls).toEqual([['吸']]);
+});
+
+test('连点的两下排在一起处理：只交一次', async () => {
+  const submit = jest.fn();
+  const { option, check, click } = await mount(submit);
+  await React.act(async () => click(option()));
+  const button = check();
+  await React.act(async () => {
+    click(button);
+    click(button);
+  });
+  expect(submit).toHaveBeenCalledTimes(1);
 });

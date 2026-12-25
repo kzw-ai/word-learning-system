@@ -32,6 +32,7 @@ import { useLearningContext } from '@/context/LearningContext';
 import { reviewedToday, todayReviewKey, useFollowingAway, useLearningSession, useStudyingMark } from '@/context/LearningSessionContext';
 import { useComprehensiveTracking } from '@/hooks/useTimeTracking';
 import { useTapSettle } from '@/hooks/useTapSettle';
+import { useWhenDrawn } from '@/hooks/useWhenDrawn';
 import { useWordData } from '@/hooks/useWordData';
 import { addBackListener, isExpiredPromptVisible } from '@/lib/expiredPrompt';
 import { flushOutbox, recordOutcome } from '@/lib/answerOutbox';
@@ -817,6 +818,8 @@ export default function Exercise() {
 
   // Check 和答完以后的 Continue、Write it again 在底栏同一个位置
   const settle = useTapSettle(showFeedback);
+  // 键盘上的 Done
+  const submitWhenDrawn = useWhenDrawn(() => void handleSubmit());
   // 已经从小结离开：跳转途中旧页面还收点按，第二下不再跳一次、也不跳到别处
   const summaryLeftRef = useRef(false);
   useEffect(() => {
@@ -990,7 +993,7 @@ export default function Exercise() {
             onSubmit={() => {
               // 键盘上的 Done 不经过 Check 按钮：自己告诉学习位置「用户动了」
               noteUserActivity();
-              void handleSubmit();
+              submitWhenDrawn();
             }}
             onTypeInstead={() => {
               setWriting(false);
