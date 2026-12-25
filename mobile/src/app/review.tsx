@@ -13,13 +13,15 @@ import Screen from '@/components/Screen';
 import { useLearningContext } from '@/context/LearningContext';
 import { reviewedToday, useLearningSession, useNotStudyingPage } from '@/context/LearningSessionContext';
 import { useRoundProgress } from '@/hooks/useRoundProgress';
+import { fetchDueWords, useWordReview } from '@/hooks/useWordReview';
 import { prefetchWord, useWordData } from '@/hooks/useWordData';
 import type { FillMode } from '@/lib/exercise/questions';
 import { addBackListener } from '@/lib/expiredPrompt';
-import type { ContrastLink } from '@/lib/reviewRound';
+import { roundsOff, unfinishedRound, type ContrastLink } from '@/lib/reviewRound';
 import { noteReviewActivity } from '@/lib/reviewRound/page';
 import { useReviewRound } from '@/lib/reviewRound/useReviewRound';
 import { formatReviewTime, laterToday } from '@/lib/reviewTime';
+import type { ReviewItem } from '@/lib/types';
 import { warm } from '@/theme';
 
 const EXIT_LABEL = 'Back to reviews';
@@ -39,7 +41,7 @@ const Message = ({ done, title, children, onHome, onExit }: { done: boolean; tit
 /**
  * 混合复习：几个到期的词一轮，题目混在一起做（src/lib/reviewRound/）。/review 从到期列表里挑这一轮的词，
  * words=12 只复习这个词，summary=1 是刚做完那一轮的小结（从辨析页回来）。
- * 有没做完的一轮就接着做。混合复习关着、服务器还没有这个接口、第一次练习还没做完的词，去今日复习那边逐词做（/today-review?word=12）
+ * 有没做完的一轮就接着做。混合复习关着、服务器还没有这个接口、第一次练习还没做完的词，从这里直接去练习页、学习页逐词做
  */
 export default function Review() {
   const params = useLocalSearchParams<{ words?: string; summary?: string }>();
@@ -53,8 +55,11 @@ export default function Review() {
     words: String(params.words ?? '').split(',').map(Number).filter(id => Number.isInteger(id) && id > 0),
     summary: params.summary === '1',
   }));
-  const { view, actions } = useReviewRound({ ready: hydrated, userId, words: entry.words, exclude: reviewedToday(session), showSummary: entry.summary });
-  const { openRound, reviewed } = useRoundProgress(userId, session);
+  // 刚问过、现在做不了混合复习（十分钟内），也没有没做完的一轮：直接逐词，不再问一遍
+  const [offAlready] = useState(() => !entry.summary && roundsOff() && !unfinishedRound(userId));
+  const { view, actions } = useReviewRound({ ready: hydrated && !offAlready, userId, words: entry.words, exclude: reviewedToday(session), showSummary: entry.summary });
+  const { openRound, reviewed, stillDue } = useRoundProgress(userId, session);
+  const startWordReview = useWordReview();
   const studying = view.phase === 'question' || view.phase === 'material';
   const data = useWordData({ initialWordId: studying ? view.word.wordId : null });
 
@@ -107,13 +112,30 @@ export default function Review() {
     return () => sub.remove();
   }, []);
 
-  // 逐词复习的词：交给今日复习那边的旧流程（设好学习位置和复习模式，从该看的那一步开始）
-  const oneByOne = view.phase === 'one-by-one' ? view.words[0] : null;
-  useEffect(() => {
-    if (oneByOne === null || leavingRef.current) return;
+  // 逐词复习：取到期列表，从该看的那一步开始。这一页的加载直接换成练习页，中间不经过今日复习的标签页
+  const oneByOne = offAlready || view.phase === 'one-by-one';
+  const oneByOneWord = (view.phase === 'one-by-one' ? view.words[0] : entry.words[0]) ?? null;
+  const startOneByOne = (due: ReviewItem[] | null) => {
+    if (leavingRef.current) return;
     leavingRef.current = true;
-    router.replace({ pathname: '/today-review', params: { word: String(oneByOne) } });
-  }, [oneByOne]);
+    const next = oneByOneWord ?? stillDue((due ?? []).map(({ word_id: id }) => id))[0];
+    const review = due?.find(({ word_id: id }) => id === next);
+    if (review) startWordReview(review, { still: true });
+    // 都复习完了，或者列表没取到：今日复习那一页会说
+    else router.replace('/today-review');
+  };
+  const startOneByOneRef = useRef(startOneByOne);
+  startOneByOneRef.current = startOneByOne;
+  useEffect(() => {
+    if (!oneByOne || !hydrated) return;
+    let alive = true;
+    void fetchDueWords(userId).then(due => {
+      if (alive) startOneByOneRef.current(due);
+    });
+    return () => {
+      alive = false;
+    };
+  }, [oneByOne, hydrated, userId]);
 
   const content = () => {
     switch (view.phase) {

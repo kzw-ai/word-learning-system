@@ -1,18 +1,10 @@
 import { useSyncExternalStore } from 'react';
 import { reviewedToday, type LearningSessionState } from '@/context/LearningSessionContext';
-import { reviewDataVersion, reviewedInRounds, roundsOff, stillToReview, subscribeReviewData, unfinishedRound } from '@/lib/reviewRound';
+import { reviewDataVersion, reviewedInRounds, stillToReview, subscribeReviewData, unfinishedRound } from '@/lib/reviewRound';
 
 /** 有没做完的一轮时，复习页和自评页大字下面写的这句 */
 export const questionsLeftText = ({ questionsLeft }: { questionsLeft: number }) =>
   `${questionsLeft} ${questionsLeft === 1 ? 'question' : 'questions'} left in the review you started.`;
-
-/**
- * 开始复习时去哪：几个词一轮的 /review。现在做不了混合复习、又没有没做完的一轮时，直接去今日复习逐词开始，
- * 不绕去 /review 再问一遍（每个词都要多等三个请求）
- */
-export const reviewHref = (userId: string) => (!roundsOff() || unfinishedRound(userId)
-  ? '/review' as const
-  : { pathname: '/today-review' as const, params: { next: '1' } });
 
 /**
  * 混合复习在本机的进展，首页、今日复习、看板、自评页算到期的词、定按钮时用（同网页）。服务器的到期列表不知道这些：

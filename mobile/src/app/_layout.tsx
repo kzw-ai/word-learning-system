@@ -41,7 +41,15 @@ export default function RootLayout() {
               学习页禁用 iOS 边缘右滑返回手势：手写横笔会被系统误判成返回手势，把练习页滑走 */}
           <UserActivityView>
             <ExpiredPromptGate>
-              <Stack screenOptions={{ headerShown: false, gestureEnabled: false, contentStyle: { backgroundColor: ios.surface } }}>
+              <Stack
+                screenOptions={({ route }) => ({
+                  headerShown: false,
+                  gestureEnabled: false,
+                  contentStyle: { backgroundColor: ios.surface },
+                  // still=1：从加载页直接换过去，不再滑一次（见 useWordReview）
+                  animation: (route.params as { still?: string } | undefined)?.still ? 'none' : 'default',
+                })}
+              >
                 {/* 隐私政策是从登录页、账号页推进来的，没有手写：能右滑返回 */}
                 <Stack.Screen name="privacy" options={{ gestureEnabled: true }} />
               </Stack>

@@ -601,7 +601,7 @@ export default function ConfusableWordsPage() {
       if (leftRef.current) return;
       leftRef.current = true;
       if (fromReview) router.replace({ pathname: '/review', params: { summary: '1' } });
-      else router.replace(session.reviewMode ? { pathname: '/today-review', params: { next: '1' } } : '/learning-dashboard');
+      else router.replace(session.reviewMode ? '/review' : '/learning-dashboard');
     });
   }, [confirmLeave, fromReview, session.reviewMode]);
   const leave = fromReview ? leaveToNextStep : leaveToHome;

@@ -21,7 +21,7 @@ import { acknowledgeLevelFailure, levelSaved, type Level } from '@/lib/levelStor
 import { useForegroundRefresh } from '@/hooks/useForegroundRefresh';
 import { LEVEL_NOT_SAVED, LEVEL_OPTIONS, useHskLevel } from '@/hooks/useHskLevel';
 import { moduleRouteMap } from '@/hooks/useLearningNavigation';
-import { reviewHref, useRoundProgress } from '@/hooks/useRoundProgress';
+import { useRoundProgress } from '@/hooks/useRoundProgress';
 import { useCarriedTapGuard } from '@/hooks/useTapSettle';
 import { authenticatedFetch } from '@/lib/authClient';
 import { briefMeaning, definitionPlain } from '@/lib/definition';
@@ -303,7 +303,7 @@ function Home() {
       const reviewFirst = now.partway ? now.hasDue
         : now.returning ? now.hasDue || now.dueFailed || now.dueCount === null || now.dueStale || dueFromAnotherDay
           : now.hasDue || unsure;
-      if (reviewFirst) router.replace(now.hasDue ? reviewHref(owner) : '/today-review');
+      if (reviewFirst) router.replace(now.hasDue ? '/review' : '/today-review');
       else if (now.partway) continueWord(now.partway);
       else router.replace('/word-learning-entrance');
     } catch {
@@ -384,7 +384,9 @@ function Home() {
   const wordOnly = (word: string, caption: string, note?: string) => (
     <Panel tone="brand" style={face}><WordFace word={word} caption={caption} note={note} /></Panel>
   );
-  const wordPanel = firstDue ? wordOnly(firstDue, 'Due today', (dueCount ?? 0) > 1 ? `and ${(dueCount ?? 0) - 1} more` : undefined)
+  // 到期列表没取到（断网）时，这一轮里剩下的几个也数得出来
+  const dueOnBoard = dueCount ?? openRound?.words.length ?? 0;
+  const wordPanel = firstDue ? wordOnly(firstDue, 'Due today', dueOnBoard > 1 ? `and ${dueOnBoard - 1} more` : undefined)
     : partway && lastFace ? (
       // 没学完的词：整块能点，接着学。标题已经说了「接着上次的学」，不再另写一行
       <Pressable

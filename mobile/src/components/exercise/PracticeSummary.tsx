@@ -124,7 +124,7 @@ export default function PracticeSummary({ result, wordLabel, word, definition, r
       )}
       footer={(
         <View style={short ? styles.footerShort : styles.footer}>
-          <PrimaryButton title={lastReview ? 'Finish' : reviewing ? 'Continue reviewing' : 'Next word'} onPress={settle(reviewing ? onContinueReview : onNextWord)} />
+          <PrimaryButton title={lastReview ? 'Finish' : reviewing ? 'Continue reviewing' : 'Next word'} onPress={settle(lastReview ? onExit : reviewing ? onContinueReview : onNextWord)} />
           <SecondaryButton title={reviewing ? 'Back to home' : 'See my progress'} onPress={settle(reviewing ? onHome : onProgress)} />
         </View>
       )}

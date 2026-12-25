@@ -1,5 +1,5 @@
 // 源文件：pages/today-review.tsx（网页版）。RN 版：跳转用 router.replace。
-import { router, useLocalSearchParams } from 'expo-router';
+import { router } from 'expo-router';
 import { useEffect, useRef, useState } from 'react';
 import { StyleSheet, View } from 'react-native';
 import BigCount from '@/components/BigCount';
@@ -18,6 +18,7 @@ import { authenticatedFetch } from '@/lib/authClient';
 import { useForegroundRefresh } from '@/hooks/useForegroundRefresh';
 import { moduleRouteMap } from '@/hooks/useLearningNavigation';
 import { questionsLeftText, useRoundProgress } from '@/hooks/useRoundProgress';
+import { useWordReview } from '@/hooks/useWordReview';
 import { roundsOff } from '@/lib/reviewRound';
 import { partwayWord, resumePosition, type UnfinishedWord } from '@/lib/resume';
 import { formatReviewTime, laterToday, reviewMillis } from '@/lib/reviewTime';
@@ -27,14 +28,6 @@ import { useLearningContext } from '@/context/LearningContext';
 import { todayReviewKey, useLearningSession, useNotStudyingPage } from '@/context/LearningSessionContext';
 import { ios, MAX_SCALE, textStyle, tidyText, useScreenClass, warm } from '@/theme';
 import { addBackListener } from '@/lib/expiredPrompt';
-
-const MODULE_ROUTES: Record<string, string> = {
-  character: '/character-learning',
-  word: '/word-learning',
-  collocation: '/collocation-learning',
-  sentence: '/sentence-learning',
-  exercise: '/exercise',
-};
 
 /** 词右边的小灰字：还要复习几次。不写拼音和意思：复习之前先看到，等于先给了答案 */
 const reviewNote = ({ reviews_remaining: remaining, missed_last_time: missed }: ReviewItem) => (
@@ -48,13 +41,13 @@ const reviewNote = ({ reviews_remaining: remaining, missed_last_time: missed }: 
 const PLAN_DAYS = [1, 3, 5, 8, 11, 14];
 
 /**
- * 今天要复习的词（同网页）。复习在 /review 做，几个词一轮（见 app/review.tsx）；进不了混合轮的词（第一次练习还没做完、
- * 混合复习关着、服务器还没有这个接口）由那边带着 word=<词号> 送回来，从这里进学习页、练习页逐词做，做完再接着下一个
- * （学习位置里的 reviewMode）
+ * 今天要复习的词（同网页）。复习在 /review 做，几个词一轮（见 app/review.tsx）。进不了混合轮的词（第一次练习还没做完、
+ * 混合复习关着、服务器还没有这个接口）进学习页、练习页逐词做，做完再接着下一个（学习位置里的 reviewMode）
  */
 function TodayReview() {
   const { userId } = useLearningContext();
   const { session, hydrated, updateSession } = useLearningSession();
+  const startWordReview = useWordReview();
   // 不在学的页面：刚离开的学习页不用等交接时间，暂存的服务器位置马上按时间比较
   useNotStudyingPage();
   const [loading, setLoading] = useState(true);
@@ -219,29 +212,12 @@ function TodayReview() {
     }
     // 现在做不了混合复习：直接逐词开始
     const oneByOne = !openRound && roundsOff() ? dueReviews.find(item => item.word_id === (wordId ?? reviews[0]?.id)) : undefined;
+    leavingRef.current = true;
     if (oneByOne) {
-      startOneByOne(oneByOne);
+      startWordReview(oneByOne);
       return;
     }
-    leavingRef.current = true;
     router.replace(wordId === undefined ? '/review' : { pathname: '/review', params: { words: String(wordId) } });
-  };
-
-  /** 逐词复习这一个：从该看的那一步开始 */
-  const startOneByOne = (review: ReviewItem) => {
-    leavingRef.current = true;
-    updateSession({
-      wordId: review.word_id,
-      word: review.word,
-      module: review.recommended_module,
-      entryModule: review.recommended_module,
-      vksLevel: undefined,
-      recommendationId: null,
-      reviewMode: true,
-      lastUpdated: new Date().toISOString(),
-    });
-    const route = MODULE_ROUTES[review.recommended_module] || '/word-learning';
-    router.replace(route as any);
   };
 
   const partway = partwayWord(session, currentWord, unfinished);
@@ -249,41 +225,7 @@ function TodayReview() {
   const later = laterToday(nextReviewAt);
   const { short, narrow } = useScreenClass();
 
-  // 从别处直接过来的，都只在进来的这一次；列表上没有这个词就停在列表上。
-  // word=12：/review 送回来逐词复习的词，取到列表就开始；next=1：逐词做完一个词，接着复习（下一个能不能进混合轮由 /review 看）。
-  // 进来时看一次就从地址里去掉：标签栏的页面地址一直留着，不去掉的话之后点「Review」标签又会自己开始
-  const params = useLocalSearchParams<{ next?: string; word?: string }>();
-  const [wanted] = useState(() => ({ next: params.next === '1', word: Number(params.word) || null }));
-  useEffect(() => {
-    if (params.next || params.word) router.setParams({ next: undefined, word: undefined });
-  }, [params.next, params.word]);
-  const autoStartRef = useRef(false);
-  const [autoStartOver, setAutoStartOver] = useState(false);
-  const listReady = !loading && loadedFor === userId && !error;
-  const starting = (wanted.next || wanted.word !== null) && !autoStartOver && !error;
-  useEffect(() => {
-    if (!starting || !hydrated || autoStartRef.current) return;
-    // 现在做不了混合复习的，等列表取到直接逐词开始下一个
-    if (wanted.word === null && (openRound || !roundsOff())) {
-      autoStartRef.current = true;
-      leavingRef.current = true;
-      router.replace('/review');
-      return;
-    }
-    if (!listReady) return;
-    // 列表刚取到就过了午夜：重取，等新的一份回来再开始
-    if (loadedDayRef.current !== todayReviewKey()) {
-      void fetchDueReviews();
-      return;
-    }
-    autoStartRef.current = true;
-    const review = dueReviews.find(item => item.word_id === (wanted.word ?? reviews[0]?.id));
-    if (review) startOneByOne(review);
-    else setAutoStartOver(true);
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [starting, wanted, listReady, hydrated]);
-
-  if (loading || starting) {
+  if (loading) {
     return (
       <Screen nav={<NavBar />} style={styles.loading} scroll={{ scrollEnabled: false }}>
         <Loading>Loading your reviews…</Loading>

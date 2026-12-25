@@ -856,8 +856,7 @@ export default function Exercise() {
         onExit={() => leaveSummary(() => router.replace(summary.reviewing ? '/today-review' : '/'))}
         onNextWord={() => leaveSummary(() => router.replace('/word-learning-entrance'))}
         onProgress={() => leaveSummary(() => router.replace('/learning-dashboard'))}
-        // next=1：直接开始下一个到期的词；都做完了就停在那一页
-        onContinueReview={() => leaveSummary(() => router.replace({ pathname: '/today-review', params: { next: '1' } }))}
+        onContinueReview={() => leaveSummary(() => router.replace('/review'))}
         onHome={() => leaveSummary(goHome)}
       />
     );
