@@ -27,4 +27,9 @@ describe('completeSentence', () => {
   it('把答案填回空位并去掉两边空格', () => {
     expect(completeSentence('为什么 ( ) 有人', '都')).toBe('为什么都有人');
   });
+
+  it('挨着字母的一边留一个空格，和搭配页的写法一样', () => {
+    expect(completeSentence('被 X ( )', '发现')).toBe('被 X 发现');
+    expect(completeSentence('( ) X 的影响', '受到')).toBe('受到 X 的影响');
+  });
 });

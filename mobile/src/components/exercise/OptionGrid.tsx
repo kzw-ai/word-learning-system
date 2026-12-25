@@ -76,6 +76,7 @@ export default function OptionGrid({ options, answer, selected, eliminated, reve
                     disabled={revealed}
                     onPress={() => onChoose(option)}
                     style={styles.tile}
+                    markRoom
                     {...spokenOption(option, verdict, language)}
                   >
                     {option}

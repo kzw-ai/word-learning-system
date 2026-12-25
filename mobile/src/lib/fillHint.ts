@@ -29,5 +29,6 @@ export const parseFillHint = (raw: string): FillHint => {
   };
 };
 
-/** 把答案填回空位，答完后显示完整的句子。题干里空位两边留了空格（「为什么 ( ) 有人」），中文句子里一并去掉 */
-export const completeSentence = (stem: string, answer: string) => stem.replace(/\s*\(\s*\)\s*/, answer);
+/** 把答案填回空位，答完后显示完整的句子。题干里空位两边留了空格（「为什么 ( ) 有人」），中文句子里一并去掉；挨着字母的留一个（「被 X 发现」） */
+export const completeSentence = (stem: string, answer: string) =>
+  stem.replace(/([a-z])?\s*\(\s*\)\s*(?=([a-z])?)/i, (_, before?: string, after?: string) => `${before ? `${before} ` : ''}${answer}${after ? ' ' : ''}`);
