@@ -597,6 +597,8 @@ RELEARNING_INTERVAL_DAYS = 3
 RELEARNING_MIN_GAP = timedelta(days=RELEARNING_INTERVAL_DAYS) - timedelta(hours=4)
 # 复习排到学习者当地那一天的清早几点（见 review_due_at）。不用零点：半夜前刚学完的词，过几分钟就算第二天了
 REVIEW_DAY_START = clock_time(4)
+# 零点到清早答的题，下次复习比整天数早这么多（见 review_due_at）
+LATE_NIGHT_EARLY = timedelta(hours=4)
 # 吃力的通过（见 session_struggled）在同一台阶最多停留几次：再吃力也升一档，习惯性改选的学习者不会一直卡住
 MAX_STRUGGLE_HOLDS = 1
 # 选择题平均每题改选几次算犹豫多；每题最多按 3 次算，免得一道题来回切换就决定整节。
@@ -618,17 +620,22 @@ MODULE_ORDER = ('character', 'word', 'collocation', 'sentence', 'exercise')
 
 
 def review_due_at(base, days, tz_offset):
-    """从 base（UTC）起第 days 天的复习什么时候到：学习者当地那一天的清早（REVIEW_DAY_START），最晚不过整 days 天。
+    """从 base（UTC）起第 days 天的复习什么时候到：学习者当地那一天的清早（REVIEW_DAY_START）；
+    过了零点、不到清早时答的，比整 days 天早 4 小时。
 
     按整天数排的话，晚上 11 点学的词第二天要到晚上 11 点才能复习，白天打开看到「没有要复习的」；
-    只按清早排的话，凌晨一点学的词第二天凌晨一点来又还没到。两个时间取早的，两种习惯都不用等。
+    只按清早排的话，凌晨一点学的词第二天凌晨一点来又还没到。习惯半夜学的人每天的时刻有早有晚，
+    按整天数排也常常差几十分钟没到期、一拖就是一天，所以早 4 小时（和 CONSOLIDATION_MIN_GAP 留的余量一样）。
     tz_offset 是作答时的 getTimezoneOffset()（分钟，UTC 减本地）；旧作答没有，按整天数排。
     排日程（planned_review）和判断这次复习算不算数（review_state）都用它，两边不会对不上"""
     exact = base + timedelta(days=days)
     if tz_offset is None:
         return exact
     shift = timedelta(minutes=tz_offset)
-    return min(exact, datetime.combine((base - shift).date() + timedelta(days=days), REVIEW_DAY_START) + shift)
+    local = base - shift
+    if local.time() < REVIEW_DAY_START:
+        return exact - LATE_NIGHT_EARLY
+    return datetime.combine(local.date() + timedelta(days=days), REVIEW_DAY_START) + shift
 
 
 def review_target(question_type, all_correct, vks_level):

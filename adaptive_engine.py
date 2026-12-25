@@ -20,9 +20,10 @@ DUE_POOL = 200
 
 def due_priority(mastery_level, next_review, consecutive_incorrect):
     """到期词的先后：近期正确率低的、逾期久的、连着答错的排前面。返回 (分数, 逾期几天)。
+    用 1.2 减，不用 1 减：全答对的词掌握度是 1，不然一直是 0 分，来不及全做完的人就永远轮不到它们。
     旧行的掌握度、连错次数可能是 NULL，按 0 处理"""
     days_overdue = max(0, (datetime.utcnow() - datetime.fromisoformat(next_review)).days)  # 卡在到期那一秒时不是 -1
-    score = (1 - (mastery_level or 0)) * (1 + days_overdue * 0.1) * (1 + (consecutive_incorrect or 0) * 0.2)
+    score = (1.2 - (mastery_level or 0)) * (1 + days_overdue * 0.1) * (1 + (consecutive_incorrect or 0) * 0.2)
     return score, days_overdue
 
 
@@ -130,7 +131,7 @@ class AdaptiveRecommendationEngine:
         return {
             # 连着答错两次以上的算急
             'type': 'urgent_review' if wrong >= 2 else 'scheduled_review',
-            'priority': 'high' if wrong >= 2 else 'medium' if priority_score > 0.5 else 'low',
+            'priority': 'high' if wrong >= 2 else 'medium' if priority_score > 0.7 else 'low',
             'word_id': word_id,
             'word': pinyin,
             # 看板的标题已经写着「Review due」，不再说一遍；也不写掌握度的百分比：看着泄气，也不知道怎么办

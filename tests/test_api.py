@@ -3843,8 +3843,12 @@ class TestReviewOnLocalDay:
     @pytest.mark.parametrize('base, days, tz, due', [
         # 北京晚上 11:50 学完：第二天清早 4 点就到，不用等到晚上 11:50
         ('2026-12-20 15:50', 1, -480, '2026-12-20 20:00'),
-        # 北京凌晨 0:30 学完：按当天的日期，第二天 0:30 到（不推到 4 点）
-        ('2026-12-20 16:30', 1, -480, '2026-12-21 16:30'),
+        # 北京凌晨 0:30 学完：比整一天早 4 小时，第二天夜里早一点来也不用等
+        ('2026-12-20 16:30', 1, -480, '2026-12-21 12:30'),
+        ('2026-12-20 16:30', 3, -480, '2026-12-23 12:30'),
+        # 清早 3:59 还算夜里，4 点起排到第二天清早
+        ('2026-12-20 19:59', 1, -480, '2026-12-21 15:59'),
+        ('2026-12-20 20:00', 1, -480, '2026-12-21 20:00'),
         # 北京上午 9 点学完：第二天清早到
         ('2026-12-20 01:00', 1, -480, '2026-12-20 20:00'),
         # 隔几天也一样：当地第 3 天的清早
@@ -3899,6 +3903,13 @@ class TestReviewOnLocalDay:
         state, due = self._practise(app, anon_client, learner, 's-ld-2', '2026-12-21 00:30', self.BEIJING)
         assert state['reviews_done'] == 1, '第二天早上 8:30 复习，算一次'
         assert due == '2026-12-22 20:00', '下一次隔两天，也在清早'
+
+    def test_late_night_learner_can_come_a_little_earlier_the_next_night(self, app, anon_client):
+        learner = _learner('localdaynight')
+        state, due = self._practise(app, anon_client, learner, 's-ln-1', '2026-12-20 17:20', self.BEIJING)
+        assert (state['reviews_done'], due) == (0, '2026-12-21 13:20')
+        state, _ = self._practise(app, anon_client, learner, 's-ln-2', '2026-12-21 17:00', self.BEIJING)
+        assert state['reviews_done'] == 1, '昨晚 1:20 学完，今晚 1:00 就来：算一次复习'
 
     def test_right_after_midnight_is_not_yet_the_next_day(self, app, anon_client):
         learner = _learner('localdaymidnight')

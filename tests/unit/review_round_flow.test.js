@@ -87,18 +87,18 @@ test('到期 9 个分成 3、3、3；每一轮都换新的词', async () => {
   assert.equal(page.view().nextReviewAt, '2026-12-28 20:00:00');
 });
 
-test('当天第一轮开始时超过 12 个：整天不出新题，第二天重新定', async () => {
-  const { time, server, device } = setup(Array.from({ length: 13 }, (_, i) => i + 1), { word: () => ({ remaining: { ...REVIEW, definition: 0 } }) });
+test('每天前 12 个词带新题，后面的不带；第二天重新数', async () => {
+  const { time, server, device } = setup(Array.from({ length: 16 }, (_, i) => i + 1), { word: () => ({ remaining: { ...REVIEW, definition: 0 } }) });
   let page = await device.open();
   const asked = [];
   for (let i = 0; i < 4; i += 1) {
-    asked.push(...await play(page, time));
+    asked.push(await play(page, time));
     page.round.leave();
     page = await device.open();
   }
   assert.equal(page.view().phase, 'empty');
-  assert.deepEqual(server.extrasAsked, [false, false, false, false]);
-  assert.ok(asked.every(id => !/^(listen|meaning)/.test(id)));
+  assert.deepEqual(server.extrasAsked, [true, true, true, false]);
+  assert.deepEqual(asked.map(ids => ids.filter(id => /^(listen|meaning)/.test(id)).length), [4, 4, 4, 0]);
   server.words[20] = { remaining: REVIEW };
   await time.nextMorning();
   page = await device.open();

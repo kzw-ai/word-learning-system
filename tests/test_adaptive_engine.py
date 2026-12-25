@@ -446,6 +446,13 @@ class TestDueReviews:
         reviews = spaced.get_due_reviews('u1')
         assert reviews[0]['word_id'] == 2  # 掌握差且逾期久的优先
 
+    def test_perfect_words_are_not_left_behind_forever(self, spaced, db_path):
+        insert_progress(db_path, user_id='u1', word_id=1, mastery_level=0.8,
+                        next_review_suggested=datetime.now() - timedelta(days=1))
+        insert_progress(db_path, user_id='u1', word_id=2, mastery_level=1.0,
+                        next_review_suggested=datetime.now() - timedelta(days=30))
+        assert spaced.get_due_reviews('u1')[0]['word_id'] == 2, '全答对的词逾期一个月，要排到前面'
+
     def test_limit_respected(self, spaced, db_path):
         for word_id in (1, 2):
             insert_progress(db_path, user_id='u1', word_id=word_id,

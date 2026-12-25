@@ -32,7 +32,7 @@ A vocabulary learning website for intermediate learners of Chinese (HSK levels 3
 2. **Five steps**: character → word → collocation → sentence → practice. Single-character words skip the character step, and words without collocations skip the collocation step. Swipe or tap the progress bar to move between steps.
 3. **Practice**: three question types, definition, collocation and fill-in. Fill-in questions are handwritten by default on phones and graded stroke by stroke; on a computer they default to typing, and learners can still switch to writing with the mouse.
 4. **Confusable-word contrast**: a target word and its confusable partner are first learned separately; contrast questions open once both are learned well enough. An HSK 4 word must have finished its learning phase; an HSK 1 to 3 partner must have been learned and reviewed once.
-5. **Mixed review rounds**: words due for review are practiced up to four at a time, with their questions mixed together. A word answered wrong last time shows its study material first, and missed questions come back at the end of the round. Each word also gets one extra question that does not count toward its schedule: pick the word you hear, or pick what a word means. A round can be left at any point and picked up later.
+5. **Mixed review rounds**: words due for review are practiced up to four at a time, with their questions mixed together. A word answered wrong last time shows its study material first, and missed questions come back at the end of the round. The first dozen words each day also get one extra question that does not count toward their schedule: pick the word you hear, or pick what a word means. A round can be left at any point and picked up later.
 6. **Today's review and the dashboard**: words due for review are listed under Today's Review; the dashboard shows progress and the recommended next step. Due reviews come first, then new words, balanced across high-, mid- and low-frequency words.
 
 ## 🔄 How reviews are scheduled
@@ -42,7 +42,7 @@ A vocabulary learning website for intermediate learners of Chinese (HSK levels 3
   - Definition questions: 6 reviews if the first answer was wrong, none if it was right.
   - Review intervals are 1, 2, 2, 3, 3 and 3 days.
   - A wrong answer during a review does not change the number of reviews left.
-- **Consolidation phase**: after the learning-phase reviews, intervals grow following a modified SM-2 algorithm, starting at about a week and moving up one step with each passed session.
+- **Consolidation phase**: after the learning-phase reviews, intervals grow following a modified SM-2 algorithm, starting at about 9 to 14 days and moving up one step with each passed session.
   - A failed session is scheduled for the next day. The next pass goes to a relearning step (one more review three days later); passing that restarts consolidation from the first step.
   - A pass that was a struggle (slow answers, many changed answers) holds the current step once before moving up.
 - **The schedule is derived entirely from the answer history**: answers uploaded late, arriving out of order, or given on several devices all produce the same schedule.
