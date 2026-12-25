@@ -505,8 +505,9 @@ export default function WordLearningEntrance() {
   // 没取到词：不留着问题和点不了的选项
   if (loadFailed && !targetWord) return <Screen nav={nav}><LoadError title="Couldn’t load a new word" onRetry={() => setReloadKey(k => k + 1)} /></Screen>;
 
-  // 矮屏上再收紧一档（开了放大显示的小手机）：标题、说明、选项的字小一点，五个选项不用滚就看得到
-  const tight = short && usable < 594;
+  // 矮屏上再收紧一档（开了放大显示的小手机、系统字号调大的小手机）：标题、说明、选项的字小一点，五个选项不用滚就看得到，
+  // 字太大放不下时也要露出下一项的上半截，不然像是只有四项
+  const tight = usable / Math.max(1, scale) < 594 && (short || scale > 1.05);
   const waiting = wordShown === null;
   const lineHeight = tight ? 19 : short ? 21 : 23;
   return (
