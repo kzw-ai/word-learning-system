@@ -43,6 +43,7 @@ A vocabulary learning website for intermediate learners of Chinese (HSK levels 3
   - Review intervals are 1, 2, 2, 3, 3 and 3 days.
   - A wrong answer during a review does not change the number of reviews left.
 - **Consolidation phase**: after the learning-phase reviews, intervals grow following a modified SM-2 algorithm, starting at about 9 to 14 days and moving up one step with each passed session.
+  - A session with one wrong answer out of four still passes, but the word stays on the same step until a session with no mistakes. Anything worse is a failed session.
   - A failed session is scheduled for the next day. The next pass goes to a relearning step (one more review three days later); passing that restarts consolidation from the first step.
   - A pass that was a struggle (slow answers, many changed answers) holds the current step once before moving up.
 - **The schedule is derived entirely from the answer history**: answers uploaded late, arriving out of order, or given on several devices all produce the same schedule.

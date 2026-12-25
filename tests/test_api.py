@@ -2302,6 +2302,19 @@ class TestSessionReviewScheduling:
             results[name] = self._progress(app, learner)['count']
         assert len(set(results.values())) == 1, results
 
+    def test_one_wrong_of_four_passes_but_never_climbs(self, app, anon_client):
+        """四道题错一道算通过，不从头再来；但一直停在本档（不受只停一次的限制），全对才升。三道题错一道照旧没通过"""
+        learner = _learner('sm2onewrong')
+        ok, slip = [{}] * 4, [{}, {}, {'correct': False}, {}]
+        result = self._climb(app, anon_client, learner, [
+            ('s-slip-1', 1, ok), ('s-slip-2', 1, ok), ('s-slip-3', 1, slip), ('s-slip-4', 1, slip), ('s-slip-5', 1, slip),
+            ('s-slip-6', 1, ok), ('s-slip-7', 1, [{}, {}, {'correct': False}])])
+        assert [(level, relearning) for level, relearning, _ in result] == [
+            (0, False), (1, False), (1, False), (1, False), (1, False), (2, False), (0, False)]
+        days = [d for _, _, d in result]
+        assert min(days[2:5]) > 5, '不是明天就重来'
+        assert days[5] > days[4] and 0.99 <= days[6] <= 1.01
+
     def test_bad_hesitation_counts_cannot_make_a_failed_session_look_passed(self, app, anon_client):
         """改选次数报成负数、不是数：入库当 0；没通过的一节照样排明天（负数曾能把质量分抬到「答对」）"""
         import app_phase as mod
@@ -2556,8 +2569,8 @@ class TestSessionReviewScheduling:
     @pytest.mark.parametrize('ahead, first, second, after_pair', [
         # 快照第一次记下时就重叠：第二道读会话时第一道还没提交，快照还是空的
         ((), 'q1', 'q2', ('q3', 'q4', 'q5')),
-        # 快照早已记下（前三道），第四、五道重叠
-        (('q1', 'q2', 'q3'), 'q4', 'q5', ()),
+        # 快照早已记下（前两道），第三、四道重叠：先到的 2/3 没通过
+        (('q1', 'q2'), 'q3', 'q4', ('q5',)),
     ], ids=['at-the-first-answer', 'later'])
     def test_overlapping_answers_still_restore_the_schedule(self, app, monkeypatch, ahead, first, second, after_pair):
         """同一节两道题的提交重叠（先到的答错、排了明天；后到的答对）：后到的请求读会话时先到的还没提交。
