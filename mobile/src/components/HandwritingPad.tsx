@@ -1,7 +1,7 @@
 // 源文件：components/learning/HandwritingPad.tsx（网页版，canvas + PointerEvent）。
-// RN 版：react-native-svg + PanResponder 手势采集，坐标仍按 240 见方记录（判分见 handwriting.ts）。
+// RN 版：react-native-svg + 原生手势采集，坐标仍按 240 见方记录（判分见 handwriting.ts）。
 import React, { useCallback, useEffect, useRef, useState } from 'react';
-import { PanResponder, Platform, StyleSheet, View, type LayoutChangeEvent } from 'react-native';
+import { StyleSheet, View, type LayoutChangeEvent } from 'react-native';
 import { Gesture, GestureDetector } from 'react-native-gesture-handler';
 import Text from '@/components/Text';
 import Svg, { Circle, Line, Path } from 'react-native-svg';
@@ -76,7 +76,7 @@ export default function HandwritingPad({ strokes, onChange, disabled = false, on
     };
   }, []);
 
-  // 一笔的开始、经过、结束，两个平台共用
+  // 一笔的开始、经过、结束
   const pen = useRef({
     down: (x: number, y: number) => {
       onWritingChangeRef.current?.(true);
@@ -102,23 +102,9 @@ export default function HandwritingPad({ strokes, onChange, disabled = false, on
     },
   }).current;
 
-  const panResponder = useRef(
-    PanResponder.create({
-      onStartShouldSetPanResponder: () => !disabledRef.current,
-      onMoveShouldSetPanResponder: () => !disabledRef.current,
-      // iOS 的 ScrollView 默认回弹，竖向拖动会被它抢走、终止我们的手势（竖笔画丢失）。
-      // 不让出手势；外层 ScrollView 也会在写字时 scrollEnabled=false 双保险。
-      onPanResponderTerminationRequest: () => false,
-      onPanResponderGrant: ({ nativeEvent }) => pen.down(nativeEvent.locationX, nativeEvent.locationY),
-      onPanResponderMove: ({ nativeEvent }) => pen.move(nativeEvent.locationX, nativeEvent.locationY),
-      onPanResponderRelease: pen.up,
-      onPanResponderTerminate: pen.up,
-    })
-  ).current;
-
-  // 安卓：上面那套要等 JS 回应才拦得住滚动，页面高出屏幕一点点（小屏加两行的句子）时，手指一动就被 ScrollView 抢走，
-  // 笔画只剩开头一截，写对也判错。改用原生手势，手指一碰到手写格就归它
-  const androidPan = useRef(
+  // 用原生手势，不用 PanResponder：那个要等 JS 回应才拦得住滚动，等不及时（安卓小屏上页面高出屏幕一点点，或者手机正忙）
+  // 手指一动就被 ScrollView 抢走，笔画只剩开头一截，写对也判错。原生手势手指一碰到手写格就归它，手机忙时经过的点也一个不少
+  const writing = useRef(
     Gesture.Pan()
       .minDistance(0)
       .maxPointers(1)
@@ -141,7 +127,6 @@ export default function HandwritingPad({ strokes, onChange, disabled = false, on
     <View
       style={styles.pad}
       onLayout={onLayout}
-      {...(Platform.OS === 'android' ? null : panResponder.panHandlers)}
       collapsable={false}
       accessible
       // 读屏开着时划动是换焦点，写不了字：告诉学习者可以改成打字
@@ -175,7 +160,7 @@ export default function HandwritingPad({ strokes, onChange, disabled = false, on
   );
   return (
     <View style={[styles.room, { height: smallest, maxHeight: largest }]}>
-      {Platform.OS === 'android' ? <GestureDetector gesture={androidPan}>{pad}</GestureDetector> : pad}
+      <GestureDetector gesture={writing}>{pad}</GestureDetector>
     </View>
   );
 }
