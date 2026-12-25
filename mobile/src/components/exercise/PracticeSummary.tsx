@@ -17,7 +17,7 @@ import MissedRow from '@/components/exercise/MissedRow';
 import type { WordData } from '@/hooks/useWordData';
 import { definitionPlain } from '@/lib/definition';
 import { firstSense } from '@/lib/exercise/questions';
-import { formatHiddenReviewTime, formatReviewTime, reviewMillis } from '@/lib/reviewTime';
+import { formatHiddenReviewTime, formatReviewTime, reviewMillis, nextStudyDay } from '@/lib/reviewTime';
 import type { ExerciseQuestionPayload } from '@/lib/types';
 import { useTapSettle } from '@/hooks/useTapSettle';
 import { GUTTER, ios, textStyle, useScale, useScreenClass } from '@/theme';
@@ -53,7 +53,7 @@ const nextReview = (at: string | null, hiddenToday: boolean, today: Date) => {
   // 复习时答错的词又排在今天，但今天的复习列表不再出现复习过的词：下一次见到它是明天。
   // 收尾拖过了午夜、没记成今天复习过的照实写（今天的列表里还有它）
   return hiddenToday
-    ? { when: formatHiddenReviewTime(at), day: new Date(Math.max(millis, midnight(today, 1).getTime())) }
+    ? { when: formatHiddenReviewTime(at), day: new Date(Math.max(millis, nextStudyDay(today).getTime())) }
     : { when: formatReviewTime(at), day: new Date(Math.max(millis, midnight(today).getTime())) };
 };
 

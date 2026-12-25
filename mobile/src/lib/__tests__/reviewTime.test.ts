@@ -30,6 +30,11 @@ describe('复习时间', () => {
     expect(formatHiddenReviewTime(at(23, 0, 0))).toBe('tomorrow');
   });
 
+  it('半夜做完、当天夜里又到期的：清早 4 点已经换天，照实写几点', () => {
+    jest.setSystemTime(new Date(2026, 11, 22, 1, 20));
+    expect(formatHiddenReviewTime(at(22, 21, 20))).toMatch(/^today at\u00a09:20\u00a0PM$/);
+  });
+
   it('今天晚些时候才到期的说几点；到了的、别的日子的、没有的不说', () => {
     expect(laterToday(at(22, 21, 7))).toMatch(/^9:07\u00a0PM$/);
     expect(laterToday(at(22, 14))).toBeNull();
