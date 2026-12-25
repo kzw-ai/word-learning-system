@@ -547,6 +547,28 @@ test('离开超过 10 分钟回来：别处做过的词去掉。正在做别的�
   assert.deepEqual(wordsOf(page.view()), [here.word.wordId]);
 });
 
+test('断网时留在这一页接着做，连上以后马上查：这期间在别处做过的词去掉', async () => {
+  const { time, server, device } = setup([1, 2]);
+  const phone = fakeDevice(load, { time, server });
+  const page = await device.open();
+  const here = page.view();
+  const other = [1, 2].find(id => id !== here.word.wordId);
+  await play(await phone.open({ words: [other] }), time);
+  const checks = countChecks(server);
+  page.handlers.onOnline();
+  await settle();
+  assert.equal(checks.count, 1);
+  assert.equal(page.view(), here, '正在做的不打断');
+  page.round.answer({ answer: here.question.correctAnswer, correct: true });
+  page.round.next(page.view().key);
+  assert.deepEqual(page.view().note, { kind: 'elsewhere', words: 1 });
+  const asked = await play(page, time);
+  assert.ok(asked.length > 0 && asked.every(id => wordAt(id) !== other), `${asked}`);
+  page.handlers.onOnline();
+  await settle();
+  assert.equal(checks.count, 1, '做完了不再查');
+});
+
 test('正在做的就是在别处做过的词：马上换掉、说一声；都做过了就说都做完了', async () => {
   const { time, server, device } = setup([1, 2]);
   const phone = fakeDevice(load, { time, server });

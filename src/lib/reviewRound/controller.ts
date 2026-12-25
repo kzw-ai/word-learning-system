@@ -708,6 +708,10 @@ export class ReviewRoundController {
         this.clock.show();
         this.comeBack();
       },
+      // 断网时留在这一页接着做的，这些词可能已经在别的设备上做过了
+      onOnline: () => {
+        if (this.round && this.round.finishedAt === null) void this.recheck();
+      },
       onExit: () => {
         this.report();
         this.deps.outbox.flushOnExit();

@@ -1795,6 +1795,11 @@ _GENERATED_QUESTION_ID = re.compile(
     rf'(definition|collocation|sentence)-({_QUESTION_NUMBER})(?:-({_QUESTION_NUMBER}))?')
 
 
+def storable_answer(value):
+    """半个 emoji（落单的代理字符）存不进库，会一直回 500，前端按顺序重传的队列就卡在这一条；换成问号再存，太长的截断"""
+    return value[:500].encode('utf-8', 'replace').decode('utf-8')
+
+
 def normalise_answer(value):
     """与前端 normaliseAnswer 相同：去首尾空白、全角转半角、全角空格转半角、英文统一小写。
     只吸收输入法差异，不放宽判定"""
@@ -1981,6 +1986,8 @@ def record_exercise_result(current_user_id=None, **kwargs):
         if not extra_answer and (
                 not (isinstance(question_id, str) and 0 < len(question_id) <= 50) or not isinstance(user_answer, str)):
             return jsonify({'success': False, 'error': 'questionId and userAnswer must be strings'}), 400
+        if not extra_answer:
+            user_answer = storable_answer(user_answer)
 
         # 验证权限：检查session是否属于当前用户
         session = LearningSession.query.filter_by(session_id=data['sessionId']).first()

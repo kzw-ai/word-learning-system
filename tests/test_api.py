@@ -7088,6 +7088,17 @@ class TestServerGradesExercises:
         finally:
             self._delete_word(app, other_id)
 
+    def test_answer_that_cannot_be_stored_as_is_does_not_block_the_queue(self, anon_client):
+        """半个 emoji 存不进库，回 500 的话前端按顺序重传的队列会一直卡在这一条；特别长的截断再存"""
+        learner = _learner('gradesurrogate')
+        sid = 's-grade-surrogate'
+        self._start(anon_client, learner, sid)
+        base = _answer_body(sid, _word_questions(1)[0], False)
+        for number, (answer, stored) in enumerate((('\ud83d好', '?好'), ('字' * 5000, '字' * 500))):
+            resp = self._post(anon_client, learner, {**base, 'userAnswer': answer, 'attemptId': f'odd-{number}'})
+            assert resp.status_code == 200 and resp.get_json()['isCorrect'] is False
+            assert self._rows(sid)[-1][2] == stored
+
     def test_malformed_answers_are_rejected(self, anon_client):
         learner = _learner('grademalformed')
         sid = 's-grade-malformed'
