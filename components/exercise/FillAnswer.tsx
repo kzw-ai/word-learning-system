@@ -62,6 +62,10 @@ export default function FillAnswer({ mode, strokes, onStrokes, text, onText, onS
           }}
           disabled={locked}
           autoComplete="off"
+          // iPad 的英文键盘会把打的拼音「更正」成英文词，提示随即被清掉；再自动切成大写，回车就带着 Shift，按了没反应
+          autoCorrect="off"
+          autoCapitalize="none"
+          spellCheck={false}
           enterKeyHint="go"
           aria-label="Type the missing character"
           lang="zh-CN"
