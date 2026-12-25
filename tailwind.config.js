@@ -22,8 +22,8 @@ module.exports = {
   		// 有这种自定义断点时 max-[…] 写法不生效，所以单独起名
   		screens: {
   			narrow: { raw: '(max-width: 359px)' },
-  			short: { raw: '(max-width: 599px) and (max-height: 700px), (max-height: 499px), (min-width: 600px) and (max-height: 748px)' },
-  			roomy: { raw: '(max-width: 599px) and (min-height: 760px), (min-width: 600px) and (min-height: 808px)' },
+  			short: { raw: '(max-width: 599px) and (max-height: 700px), (max-height: 499px), (min-width: 600px) and (max-height: 732px)' },
+  			roomy: { raw: '(max-width: 599px) and (min-height: 760px), (min-width: 600px) and (min-height: 792px)' },
   			flat: { raw: '(orientation: landscape) and (max-height: 499px) and (min-width: 480px)' },
   			shell: { raw: '(min-width: 600px) and (min-height: 500px)' },
   			mouse: { raw: '(hover: hover) and (pointer: fine)' }

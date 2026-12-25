@@ -908,7 +908,7 @@ export const LearningProvider: React.FC<React.PropsWithChildren<{}>> = ({ childr
             aria-describedby="identity-change-body"
             ref={overlayRef}
             // 能纵向滚动、白框 my-auto：空间够时居中，横屏或放大字号放不下时从顶上开始、能滚到按钮
-            className="w-full h-full shell:w-[430px] shell:h-[var(--app-h)] shell:rounded-[44px] flex flex-col items-center overflow-y-auto bg-ios-label/45 px-5 pt-[max(1rem,var(--safe-t))] pb-[max(1rem,var(--safe-b))]"
+            className="w-full h-full shell:w-[var(--app-w)] shell:h-[var(--app-h)] shell:rounded-[44px] flex flex-col items-center overflow-y-auto bg-ios-label/45 px-5 pt-[max(1rem,var(--safe-t))] pb-[max(1rem,var(--safe-b))]"
           >
             <div className="my-auto w-full max-w-[400px] shrink-0 rounded-panel bg-ios-surface p-6 flex flex-col gap-2">
               {identityChange ? (

@@ -89,6 +89,7 @@
 
 /*
  * 整个应用的外壳。手机：占满屏幕。电脑和平板：装进一个手机大小的面板，居中放在浅灰蓝的底上，里面的排版和手机一模一样。
+ * 宽度跟着窗口高度分三档，宽高比和手机差不多（iPhone 是 0.46）；一律 430 的话，笔记本的窗口矮，看着像平板。
  * transform 让里面 position: fixed 的弹层、提示都以面板为准，不会盖到面板外面：弹层直接写在页面里，不要 createPortal 到 body
  */
 .app-shell {
@@ -99,7 +100,8 @@
 }
 @media (min-width: 600px) and (min-height: 500px) {
   :root {
-    --app-h: min(calc(100dvh - 48px), 892px);
+    --app-h: min(calc(100dvh - 32px), 892px);
+    --app-w: 375px;
     --safe-t: 10px;
     --safe-b: 14px;
   }
@@ -112,10 +114,20 @@
     place-items: center;
   }
   .app-shell {
-    width: 430px;
+    width: var(--app-w);
     border-radius: 44px;
     transform: translateZ(0);
     box-shadow: 0 0 0 1px rgba(18, 21, 28, 0.04), 0 24px 60px -12px rgba(31, 45, 80, 0.22);
+  }
+}
+@media (min-width: 600px) and (min-height: 870px) {
+  :root {
+    --app-w: 390px;
+  }
+}
+@media (min-width: 600px) and (min-height: 924px) {
+  :root {
+    --app-w: 410px;
   }
 }
 /* 手机浏览器放大到 200%（可用宽度不到 260px）：各页最窄按 320px 排，再窄就互相压。整体缩回去一点，字仍比平时大三成 */

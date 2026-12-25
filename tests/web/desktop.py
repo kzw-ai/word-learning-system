@@ -937,7 +937,7 @@ def t_titles(browser):
 
 def t_no_sideways_scroll(browser):
     """手机、横过来的手机、平板、电脑：每一页的内容都不比屏幕宽，整页不滚动（只有中间的内容区滚）；
-    平板和电脑上装在一个手机大小的面板里（430 宽、居中、整个露在窗口里）"""
+    平板和电脑上装在一个手机大小的面板里（宽 375 到 410、宽高比像手机、居中、整个露在窗口里）"""
     ctx, page, guest = P.ready(browser, clock=False)
     P.due(page, [P.review(796, '电子邮件')])
     P.stats(page, studied=37)
@@ -962,7 +962,8 @@ def t_no_sideways_scroll(browser):
             left, top, across, bottom = m['box']
             phone = width < 600 or height < 500
             if (left, top, across, bottom) != (0, 0, width, height) if phone else not (
-                    across == 430 and abs(left * 2 + across - width) <= 1 and top >= 0 and bottom <= height):
+                    across == (410 if height >= 924 else 390 if height >= 870 else 375) and abs(left * 2 + across - width) <= 1
+                    and top >= 0 and bottom <= height and (height < 780 or 0.44 <= across / (bottom - top) <= 0.51)):
                 panel.append(f"{route}@{width} {m['box']}")
     ok(f'layout: nothing wider than the screen {wide or ""}'.rstrip(), not wide)
     ok(f'layout: only the middle scrolls {tall or ""}'.rstrip(), not tall)

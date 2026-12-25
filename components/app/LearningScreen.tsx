@@ -68,7 +68,7 @@ export default function LearningScreen({
           {/* 单词没到或没取到时不提示：这时翻不了页，提示又只出现一次 */}
           {ready && <SwipeHint />}
           <PrimaryButton ref={continueButton} disabled={!ready} onClick={onContinue}>{continueLabel}</PrimaryButton>
-          <KeyHint off={!ready}><Key>Enter</Key> continue, <Key>Space</Key> listen, <Key>←</Key> <Key>→</Key> change step</KeyHint>
+          <KeyHint off={!ready}><Key>Enter</Key> continue, <Key>Space</Key> listen, <Key>←</Key> <Key>→</Key> steps</KeyHint>
         </>
       }
     >
