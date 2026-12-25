@@ -370,8 +370,8 @@ function Home() {
   // 画板里放主按钮要做的那个词：第一个到期的 → 没学完的那个 → 下一个新词；
   // 到期列表取不到、都学完了时退回上次学的词，第一次来的退回所选等级里的一个示例词。
   // 到期的词、下一个新词只摆汉字：拼音和意思正是接下来要考、要自评的，先写出来就等于给了答案
-  // 没做完的一轮剩下的词，答过题的已经不在到期列表上：列表上没有别的了就放它的第一个
-  const firstDue = hasDue ? due?.find(item => !reviewed.includes(item.word_id))?.word ?? openRound?.words[0]?.word : undefined;
+  // 有没做完的一轮时主按钮接着做它：放它剩下的第一个词。里面答过题的词已经不在到期列表上，只看列表的话会放成下一个新词
+  const firstDue = hasDue ? openRound?.words[0]?.word ?? due?.find(item => !reviewed.includes(item.word_id))?.word : undefined;
   const lastFace = shownWord && {
     word: shownWord.word,
     // 还在取的时候占着这一行，取到了大字不跳

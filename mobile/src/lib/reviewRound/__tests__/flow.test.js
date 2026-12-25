@@ -593,6 +593,82 @@ test('App 放在后台过夜：巩固期昨天答错的词按新会话重新来�
   assert.equal(server.state(1).level, 0, '新会话全对，算通过');
 });
 
+for (const [name, broken] of [
+  ['没连上，等的时候答了一题', async () => { throw new Error('Failed to fetch'); }],
+  ['服务器出错', async () => { throw Object.assign(new Error('x'), { status: 500 }); }],
+  ['回得慢，等的时候答了一题', null]
+]) {
+  test(`过夜以后要重新来的词当场就去掉，不等网：${name}`, async () => {
+    const { time, server, device } = setup([1, 2], {
+      word: id => (id === 1 ? { phase: 'consolidation', remaining: KNOWN } : { remaining: REVIEW })
+    });
+    const page = await device.open();
+    const right = question => wordAt(question.id) !== 1;
+    await play(page, time, { limit: 3, right });
+    for (let i = 0; i < 10 && (page.view().word.wordId !== 1 || page.view().stage === 'result'); i += 1) await act(page, time, { right });
+    const old = Object.values(server.sessions).find(item => item.wordId === 1).sessionId;
+    const { superseded } = server.api;
+    server.api.superseded = broken ?? (async (...args) => { await time.delay(4000); return superseded(...args); });
+    time.isHidden = true;
+    page.handlers.onHide();
+    await time.nextMorning();
+    const before = server.records.length;
+    time.isHidden = false;
+    page.handlers.onShow();
+    await settle();
+    assert.deepEqual(page.view().note, { kind: 'new-day', words: 1 });
+    assert.equal(page.view().word.wordId, 2);
+    await act(page, time, { spend: 2000 });
+    server.api.superseded = superseded;
+    await time.pass(5 * MINUTE);
+    await play(page, time);
+    void page.round.nextRound();
+    await settle();
+    await play(page, time);
+    const today = server.records.slice(before).filter(record => record.wordId === 1);
+    assert.ok(today.length > 0 && today.every(record => record.sessionId !== old), '今天的作答都在新会话里');
+  });
+}
+
+test('检查请求到得比作答还晚：刚在这里答的不当成别处做的', async () => {
+  const { time, server, device } = setup([1, 2]);
+  const page = await device.open();
+  const { superseded } = server.api;
+  server.api.superseded = async (...args) => { await time.delay(4000); return superseded(...args); };
+  await away(page, time, 11 * MINUTE);
+  const { wordId } = page.view().word;
+  await act(page, time, { spend: 1000 });
+  await time.pass(6000);
+  await act(page, time);
+  assert.equal(page.view().note, null);
+  await play(page, time);
+  assert.ok(wordsOf(page.view()).indexOf(wordId) >= 0 && page.view().words.length === 2);
+});
+
+test('材料页被换成另一个词的：key 跟着变，连点的第二下不会跳过它', async () => {
+  const { time, server, device } = setup([1, 2], { word: () => ({ remaining: REVIEW, wrong: 'collocation' }) });
+  const phone = fakeDevice({ time, server });
+  const page = await device.open();
+  const first = page.view();
+  assert.equal(first.phase, 'material');
+  await play(await phone.open({ words: [first.word.wordId] }), time);
+  await away(page, time, 11 * MINUTE);
+  assert.equal(page.view().phase, 'material');
+  assert.notEqual(page.view().word.wordId, first.word.wordId);
+  page.round.next(first.key);
+  assert.equal(page.view().phase, 'material');
+});
+
+test('带着「看刚才的小结」进来、其实没有小结：做完这轮点接着复习，不又回到同一个小结', async () => {
+  const { time, device } = setup([1, 2, 3, 4, 5]);
+  const page = await device.open({ showSummary: true });
+  await play(page, time);
+  assert.equal(page.view().phase, 'summary');
+  void page.round.nextRound();
+  await settle();
+  assert.notEqual(page.view().phase, 'summary');
+});
+
 test('回来时网还没连上：过一会儿再查；查不出来也不影响接着做', async () => {
   const { time, server, device } = setup([1, 2]);
   const phone = fakeDevice({ time, server });

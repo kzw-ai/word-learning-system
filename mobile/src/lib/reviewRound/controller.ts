@@ -147,8 +147,10 @@ export class ReviewRoundController {
     if (!alive()) return;
     pruneRounds(store, now());
     const finished = readRounds(store, userId).filter(round => round.finishedAt !== null);
-    if (this.showSummary && finished.length) {
-      this.showSummary = false;
+    // 只管这一次：没有可看的小结时也要清掉，不然做完这轮点「Review 2 more words」又回到同一个小结
+    const { showSummary } = this;
+    this.showSummary = false;
+    if (showSummary && finished.length) {
       this.round = finished[finished.length - 1];
       void this.summarise(run);
       return;
@@ -323,14 +325,16 @@ export class ReviewRoundController {
   private async findOutdated(round: StoredRound): Promise<Outdated> {
     const restart = wordsToRestart(round, this.deps.now());
     const left = wordsLeft(round).filter(id => restart.indexOf(id) < 0);
-    const sessions = round.words.filter(word => left.indexOf(word.wordId) >= 0)
-      .map(({ wordId, sessionId }) => ({ wordId, sessionId: isAnswered(round, wordId) ? sessionId : '' }));
+    // 还没答过的也带上会话号：请求在路上时刚答了它，不能当成在别处做的
+    const sessions = round.words.filter(word => left.indexOf(word.wordId) >= 0).map(({ wordId, sessionId }) => ({ wordId, sessionId }));
     return { restart, elsewhere: sessions.length ? await this.deps.api.superseded(this.options.userId, sessions, round.startedAt) : [] };
   }
 
   /** App 从后台回来：手上的词可能在别的设备上做过了、或者隔了天。悄悄地查，查出来以前照常做，不打断 */
   private async recheck(): Promise<void> {
     const { run } = this;
+    // 隔了天要重新来的，本机就算得出来，不等网。等的时候在旧会话里又答了一题的话，这个词就成了今天答过的，再也算不出来，会多拖一天
+    if (this.round) this.markOutdated({ restart: wordsToRestart(this.round, this.deps.now()), elsewhere: [] });
     for (const wait of RECHECK_WAITS_MS) {
       if (wait) await this.deps.delay(wait);
       const { round } = this;
@@ -338,16 +342,24 @@ export class ReviewRoundController {
       try {
         const outdated = await this.findOutdated(round);
         if (run !== this.run || !this.round || this.round.finishedAt !== null) return;
-        this.outdated = outdated;
-        const step = currentStep(this.round);
-        const mine = step && [...outdated.restart, ...outdated.elsewhere].indexOf(step.wordId) >= 0;
-        // 正在做的就是它、还没看结果：再写下去也是白写，马上换。别的情况等往下走的时候再去掉
-        if (mine && !this.round.current.done) this.dropOutdated(this.round);
+        this.markOutdated(outdated);
         return;
       } catch (error) {
         if (!isOffline(error)) return;
       }
     }
+  }
+
+  /** 记下不用再做的词，和前面记下、还没去掉的合在一起 */
+  private markOutdated({ restart, elsewhere }: Outdated): void {
+    const { round, outdated } = this;
+    if (!round) return;
+    const again = unique([...(outdated?.restart ?? []), ...restart]);
+    this.outdated = { restart: again, elsewhere: unique([...(outdated?.elsewhere ?? []), ...elsewhere]).filter(id => again.indexOf(id) < 0) };
+    const step = currentStep(round);
+    const mine = step && [...this.outdated.restart, ...this.outdated.elsewhere].indexOf(step.wordId) >= 0;
+    // 正在做的就是它、还没看结果：再写下去也是白写，马上换。别的情况等往下走的时候再去掉
+    if (mine && !round.current.done) this.dropOutdated(round);
   }
 
   /** 去掉不用再做的词，换到剩下的；一个都不剩就重新开始。没有要去掉的返回 false */
@@ -492,7 +504,7 @@ export class ReviewRoundController {
     if (step.kind === 'material') {
       const isLook = ({ kind }: { kind: string }) => kind === 'material';
       const look = { at: round.steps.slice(0, round.at + 1).filter(isLook).length, total: round.steps.filter(isLook).length };
-      return { phase: 'material', key: at, word, module: step.module, look, progress, note: this.note };
+      return { phase: 'material', key: `${at}:${step.wordId}`, word, module: step.module, look, progress, note: this.note };
     }
     const question = questionAt(round, step);
     const mark = round.marks[question.id];
