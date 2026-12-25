@@ -1,12 +1,11 @@
 """手机兼容性测试：在一台手机上用真实触摸走一遍学新词：看板「Start now」→ 自评 → 左右滑动切换学习步骤 →
-例句发音 → 练习选择题 → 手写填字。用法、前置准备见 docs/core/测试文档.md「手机兼容性测试」。
+例句发音 → 练习选择题 → 手写填字 → 做完的小结。用法、前置准备见 docs/core/测试文档.md「手机兼容性测试」。
 
   python3 tests/mobile/walk.py ios <模拟器 UDID> <名字>     # safaridriver 端口取 WD_PORT，默认 4723
   python3 tests/mobile/walk.py android [名字]               # 需要装了 playwright 的 Python
 """
 import json
 import os
-import re
 import sys
 import time
 from pathlib import Path
@@ -16,17 +15,28 @@ from drivers import AndroidDriver, IOSDriver
 ROOT = Path(__file__).resolve().parents[2]
 HANZI = ROOT / 'public' / 'hanzi-data'
 
-# 找到元素、滚到屏幕中间、记在 window 上。文字按 textContent 比，取最里层匹配的元素；
+# 元素上写的字：不算 aria-hidden 的（选项角上电脑用的快捷键数字、田字格里和读屏文字重复的那份）
+SAID_JS = """const said = e => { const c = e.cloneNode(true);
+    c.querySelectorAll('[aria-hidden="true"]').forEach(n => n.remove());
+    return c.textContent.replace(/\\s+/g, ' ').trim(); };
+  // 练习题的选项：前面有给读屏器的「A. 」，答完以后面有「(correct answer)」这类
+  const optionText = b => said(b).replace(/^[A-D]\\. ?/, '').replace(/ ?\\((correct answer|your answer|not this one)\\)$/, '');"""
+# 练习题的选项（选中、划掉都用 aria-pressed、disabled 标着）
+OPTION = 'main button[aria-pressed]'
+# 找到元素、滚到屏幕中间、记在 window 上。文字按写的字比，取最里层匹配的元素；option 是练习题的选项。
 # 只给读屏器的文字（sr-only，1 像素见方）不算
 FIND_JS = """(kind, query) => {
-  const usable = e => e.getBoundingClientRect().width > 1;
+  """ + SAID_JS + """
+  const usable = e => e.getBoundingClientRect().width > 1 && !e.closest('[aria-hidden="true"]');
   let el;
   if (kind === 'css') {
     el = [...document.querySelectorAll(query)].filter(usable).pop();
+  } else if (kind === 'option') {
+    el = [...document.querySelectorAll('""" + OPTION + """')].find(b => usable(b) && optionText(b) === query);
   } else {
     const re = new RegExp(query);
     const hits = [...document.querySelectorAll('button, a, label, [role=button], span, p, div, h1, h2, h3')]
-      .filter(e => usable(e) && re.test(e.textContent.replace(/\\s+/g, ' ').trim()));
+      .filter(e => usable(e) && re.test(said(e)));
     el = hits.find(h => !hits.some(o => o !== h && h.contains(o)));
   }
   if (!el) return false;
@@ -57,8 +67,11 @@ PROBE_JS = """() => {
     speechSynthesis.speak = (u) => { window.__spoke = true; return speak(u); };
   }
 }"""
-# 答对了：反馈卡标题的三种写法（连对三题才是 Excellent!）
-RIGHT_JS = """() => [...document.querySelectorAll('h2')].some(h => /^(Correct|Excellent!|That’s it!)$/.test(h.innerText.trim()))"""
+# 答对了：从底部升起的结果面板标着对错（标题有 Correct、Excellent!、That’s it! 三种，后面还可能跟「2 in a row」）
+RIGHT_JS = """() => !!document.querySelector('[data-feedback="correct"]')"""
+# 页面滚到哪了：内容在 Screen 里自己滚，也看整页有没有跟着动
+SCROLLED_JS = """() => [document.scrollingElement, ...document.querySelectorAll('[data-screen-scroll]')].map(e => e.scrollTop)"""
+WORD_JS = """() => document.querySelector('[data-target-word]')?.textContent.trim() || ''"""
 ONBOARDING_JS = """() => { const b = [...document.querySelectorAll('button')]
   .find(b => ['Next', 'Get started'].includes(b.textContent.trim()));
   if (b) { b.click(); return true; } return false; }"""
@@ -140,7 +153,7 @@ class Walk:
         self.shot('02-dashboard')
         self.tap('text', r'^Start now$', 2.5)
         word_id = d.eval("() => new URLSearchParams(location.search).get('wordId')")
-        word = d.eval("() => document.querySelector('[data-target-word]')?.innerText.trim() || ''")
+        word = d.eval(WORD_JS)
         self.check('dashboard Start now -> self-check', self.path() == '/word-learning-entrance' and bool(word),
                    f'{self.path()} word={word}')
         self.shot('03-self-check')
@@ -179,10 +192,10 @@ class Walk:
             if q['type'] == 'fill_word':
                 fill = q
                 break
-            self.tap('text', '^' + re.escape(q['correctAnswer']) + '$', 0.8)
+            self.tap('option', q['correctAnswer'], 0.8)
             self.tap('text', r'^Check$', 1.5)
             self.check(f"{q['type']} question answered", d.eval(RIGHT_JS))
-            # 答完以后正确答案旁边才有发音（选项是中文词时）；查第一个有发音的选项
+            # 答完以后正确答案上才有发音（选项是中文词时）；查第一个有发音的选项
             option_audio = 'button[title="Play the correct answer"]'
             if not option_audio_checked and d.eval('(css) => !!document.querySelector(css)', option_audio):
                 option_audio_checked = True
@@ -198,19 +211,24 @@ class Walk:
         char = fill['correctAnswer']
         _, _, left, top, size = self.locate('css', 'canvas[aria-label^="Handwriting area"]')
         self.shot('06-fill-in')
-        scroll = d.eval('() => document.scrollingElement.scrollTop')
+        scroll = d.eval(SCROLLED_JS)
         medians = json.loads((HANZI / f'{char}.json').read_text())['medians']
         k = size / 240 * 200 / 1024  # hanzi-writer-data 是 1024 见方、y 轴朝上；四周留 1/12 的边
         d.write([[(left + size / 12 + x * k, top + size / 12 + (900 - y) * k) for x, y in m] for m in medians])
         time.sleep(0.8)
         self.check('page does not move while writing',
-                   self.path() == '/exercise' and d.eval('() => document.scrollingElement.scrollTop') == scroll)
+                   self.path() == '/exercise' and d.eval(SCROLLED_JS) == scroll)
         self.shot('07-written')
         self.tap('text', r'^Check$', 3)
         self.check(f'handwritten {char} graded correct', d.eval(RIGHT_JS))
         self.check('stroke-order animation shown',
                    d.eval('(c) => document.querySelectorAll(`[aria-label="How to write ${c}"] svg`).length', char) == 1)
         self.shot('08-feedback')
+        self.tap('text', r'^Continue$', 3)
+        # 这个词有易混淆词、又没辨析过时先去辨析页，否则就地换成小结
+        self.check('finishing leads to the summary (or the confusable pair)',
+                   self.path() == '/confusable-words' or d.eval("() => !!document.querySelector('[data-summary]')"), self.path())
+        self.shot('09-summary')
 
 
 def main():

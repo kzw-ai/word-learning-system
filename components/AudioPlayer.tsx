@@ -10,8 +10,8 @@ interface AudioPlayerProps {
   /** 出现时自动播一遍录音。浏览器不让（刚打开、刷新后还没点过）、没有录音、取不到时不出声也不报错，照常可以点 */
   autoPlay?: boolean;
   showButton?: boolean;
-  /** plain：行尾的小喇叭，36px 点按区；circle：单词大字旁边的浅蓝圆钮，48px */
-  variant?: 'plain' | 'circle';
+  /** circle：这一页主角的发音，蓝色实心圆钮，56px；onBrand：深蓝画板里的，白底蓝喇叭，一样大；soft：列表、画板里的发音，浅蓝圆钮，44px；plain：没有底色，放在选项这类已经有底色的地方 */
+  variant?: 'plain' | 'soft' | 'circle' | 'onBrand';
   /** 读屏器念的名字：一页有好几个喇叭时要分得出是哪一个 */
   label?: string;
   onPlay?: () => void;
@@ -296,7 +296,8 @@ export default function AudioPlayer({
     return null;
   }
 
-  const circle = variant === 'circle';
+  const onBrand = variant === 'onBrand';
+  const circle = variant === 'circle' || onBrand;
   const label = isPlaying ? 'Stop' : playLabel;
 
   return (
@@ -306,8 +307,9 @@ export default function AudioPlayer({
       // 加载时不用 disabled：按钮一禁用焦点就掉了，接着按回车（想停下）会变成点页面的主按钮、跳到下一题
       aria-disabled={isLoading || undefined}
       aria-busy={isLoading || undefined}
-      className={`shrink-0 inline-flex items-center justify-center rounded-full motion-safe:active:scale-95 focus:outline-none focus-visible:ring-2 focus-visible:ring-ios-tint ${circle
-        ? 'w-12 h-12 bg-ios-tint-bg hover:bg-ios-fill' : 'w-9 h-9 desk:w-10 desk:h-10 hover:bg-ios-tint-bg'} ${hasError ? 'text-ios-red' : 'text-ios-tint'}`}
+      className={`shrink-0 inline-flex items-center justify-center rounded-full transition-transform motion-safe:active:scale-95 focus:outline-none focus-visible:ring-2 focus-visible:ring-ios-tint focus-visible:ring-offset-2 ${circle
+        ? `w-14 h-14 ${onBrand ? 'bg-ios-surface hover:bg-ios-tint-bg focus-visible:ring-white focus-visible:ring-offset-ios-tint' : hasError ? 'bg-ios-red-bg' : 'bg-ios-tint hover:bg-ios-tint-pressed'}`
+        : variant === 'soft' ? `w-11 h-11 ${hasError ? 'bg-ios-red-bg' : 'bg-ios-tint-bg hover:bg-[#d8e1ff]'}` : 'w-11 h-11 hover:bg-ios-tint-bg'} ${hasError ? 'text-ios-red' : circle && !onBrand ? 'text-white' : 'text-ios-tint'}`}
       title={label}
       aria-label={label}
     >
@@ -318,7 +320,7 @@ export default function AudioPlayer({
       ) : hasError ? (
         <AlertCircle size={circle ? 22 : 20} aria-hidden="true" />
       ) : (
-        <SpeakerIcon size={circle ? 26 : 22} />
+        <SpeakerIcon size={circle ? 28 : 22} />
       )}
     </button>
   );

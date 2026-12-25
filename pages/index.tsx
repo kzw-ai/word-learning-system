@@ -1,211 +1,94 @@
-import React, { useEffect, useReducer, useRef, useState } from 'react';
+import React, { useEffect, useRef, useState } from 'react';
 import { useRouter } from 'next/router';
-import { BarChart2, BookText, Calendar, ChevronRight, GraduationCap, History, ListChecks, LogOut, SlidersHorizontal, Trash2 } from 'lucide-react';
-import Screen from '@/components/app/Screen';
-import WordTile from '@/components/app/WordTile';
-import { NavButton } from '@/components/app/NavBar';
-import { PrimaryButton } from '@/components/app/PillButton';
-import { NoticeLine } from '@/components/app/icons';
+import Calendar from '@/components/app/Calendar';
 import { Key, KeyHint } from '@/components/app/KeyHint';
-import { Card, ListRow, Section } from '@/components/app/Section';
-import { FormSwitch } from '@/components/app/Form';
-import { autoPlayOn, setAutoPlay } from '@/src/lib/autoPlay';
-import { fetchJson, fetchWord, saveHskLevel } from '@/src/lib/apiClient';
+import { LoadError } from '@/components/app/LoadState';
+import { Meter } from '@/components/app/Meter';
+import NavBar, { NavButton } from '@/components/app/NavBar';
+import { PageTitle, Zh } from '@/components/app/PageTitle';
+import { PrimaryButton } from '@/components/app/PillButton';
+import Screen from '@/components/app/Screen';
+import { Panel } from '@/components/app/Section';
+import Segmented from '@/components/app/Segmented';
+import { NoticeLine } from '@/components/app/icons';
+import WordTiles from '@/components/learning/WordTiles';
+import { fetchJson, fetchWord } from '@/src/lib/apiClient';
 import { isIdentityCurrent, useLearningContext } from '@/src/context/LearningContext';
 import { definitionPlain } from '@/src/lib/definition';
-import { isGuestId, isGuestIdPersisted } from '@/src/lib/guestIdentity';
-import { getLoginItem } from '@/src/lib/loginStore';
+import { isGuestIdPersisted } from '@/src/lib/guestIdentity';
 import { reviewedToday, todayReviewKey, useLearningSession, useNotStudyingPage } from '@/src/context/LearningSessionContext';
-import { shownDay, useForegroundRefresh, type FetchState, type ShownDay } from '@/src/hooks/useForegroundRefresh';
+import { useForegroundRefresh, type ShownDay } from '@/src/hooks/useForegroundRefresh';
 import { useAnswerKeys } from '@/src/hooks/useAnswerKeys';
 import { useCarriedClickGuard } from '@/src/hooks/useClickSettle';
+import { LEVEL_NOT_SAVED, LEVEL_OPTIONS, levelSaved, useHskLevel, type Level } from '@/src/hooks/useHskLevel';
 import { moduleRouteMap } from '@/src/hooks/useLearningNavigation';
 import { atPosition, atStudyStep, partwayWord, resumePosition, type UnfinishedWord } from '@/src/lib/resume';
-import { laterToday } from '@/src/lib/reviewTime';
+import { formatReviewTime, laterToday } from '@/src/lib/reviewTime';
+import { calendarDates, weekLabel, type StudyCalendar } from '@/src/lib/studyCalendar';
 import { Onboarding, onboardingSeen } from '@/components/Onboarding';
 
 // 首页分两版（界面同 App 的首页）：第一次来的人看到一个示例词和每个词的五步学法，选好等级就开始；
-// 学过的人看到上次学的词、今天到期几个、本级学了多少，一个按钮开始。等级随时可以换。
+// 学过的人看到今天该做什么、这一周的日历、上次学的词和本级学了多少，一个按钮开始。换等级、账号在设置页。
 // 不在首页取推荐的下一个词：推荐接口每调一次就记一条推荐，首页打开得多，会堆出大量没有反馈的记录
 
 /** 每个词的学习步骤，名称同学习页顶部的步骤条 */
 const STEPS = ['Characters', 'Word', 'Phrases', 'Sentences', 'Practice'];
 
-type Level = 3 | 4;
+/** 给新访客看的示例词（学习页上的真实内容） */
+const EXAMPLES: Record<Level, { chars: string; pinyin: string; meaning: string }> = {
+  3: { chars: '礼物', pinyin: 'lǐwù', meaning: 'gift; present' },
+  4: { chars: '师傅', pinyin: 'shīfu', meaning: 'master; qualified worker' },
+};
 
-interface HomeStats {
-  /** 学过几个词；统计还没取回、只是先记下点选的等级时没有 */
-  studiedWords?: number;
-  hskLevel: Level;
-  /** 三级、四级词各一共几个、学过几个（键是 "3"、"4"） */
-  levels: Record<string, { words: number; studied: number }>;
-}
-
-/** 两个等级：词表的词数（汉办新 HSK）和给新访客看的示例词（学习页上的真实内容） */
-const LEVELS: { level: Level; words: number; example: { chars: string; pinyin: string; meaning: string } }[] = [
-  { level: 3, words: 300, example: { chars: '礼物', pinyin: 'lǐwù', meaning: 'gift; present' } },
-  { level: 4, words: 600, example: { chars: '师傅', pinyin: 'shīfu', meaning: 'master; qualified worker' } },
-];
+/** 画板里的释义只要认得出是哪个词：长的去掉括号里的说明，留开头几条完整的意思，不从半句话中间截断（全的在单词页） */
+const briefMeaning = (meaning: string): string => {
+  if (meaning.length <= 60) return meaning;
+  // 名词、动词两段里重复的意思（standard; …; standard）只留一次；「one(s)」这种连着写的括号不去掉
+  const senses = Array.from(new Set(meaning.replace(/(^|\s+)\((?:[^()]|\([^()]*\))*\)/g, '').split('; ').map(sense => sense.trim()).filter(Boolean)));
+  // 整条都写在括号里的：照原样
+  if (senses.length === 0) return meaning;
+  let brief = senses[0];
+  for (const sense of senses.slice(1)) {
+    // 第一条太短（up）时，下一条再长也带上，不然认不出
+    if (brief.length > 12 && brief.length + sense.length > 58) break;
+    brief += `; ${sense}`;
+  }
+  return brief;
+};
 
 /**
- * 等级的保存状态，按身份分开、整个页面运行期间都在（不跟着首页挂载）：离开首页再回来，新首页接着用旧首页
- * 没存完的那次保存（显示的等级、开始按钮要等的保存、存不上时的提示都一致）。
- * 同一身份的写入排成一条队：连着点 3、4、3 时几个请求可能在服务器上乱序完成，最后存下的不一定是最后点的那个。
- * 不同身份各排各的，换了身份不用等上一个身份没存完的请求
+ * 深蓝画板的内容：田字格里的词，字是白的。caption 说明这是哪个词，在左上角；下面跟拼音和意思，或者一行 note（还有几个要复习）。
+ * 画板高度跟着内容走，词上下留的空一样多：有 caption 时，它占掉的那一截下面也补上。
+ * 格子按屏幕高度分几档（TILE_SIZES，--one、--two 是一个字、两个字时一格多大），三四个字的由 WordTiles 按宽度缩
  */
-type LevelSaves = {
-  chain: Promise<unknown>;
-  // 最后点的那次保存，存完（成功或失败）以前不为空
-  latest: Promise<void> | null;
-  // 最后点的、还没存完的等级：取回的统计里是旧等级，以点的为准
-  chosen: Level | null;
-  // 服务器上确认存着的等级：保存成功、或者读的期间没有保存成功过的统计。连点几次都失败时退回它，不退回中间那次没存上的。
-  // undefined：还不知道；null：服务器上没选过（按四级）
-  confirmed: Level | null | undefined;
-  // 保存成功的次数：统计是在某次成功之前开始读的，就可能是存之前的旧值
-  saved: number;
-  // 读服务器等级（首页统计、保存失败后的重读）按开始的先后编号；readAdopted 是最近被采用的那次。
-  // 更早开始的读回来晚了（旧首页的重读、慢的统计）不再盖掉更新的
-  reads: number;
-  readAdopted: number;
-  // 正在进行的重读（保存失败后的）：又点了等级时中止它，新的保存不用干等
-  stopReadBack: (() => void) | null;
-  // 这一串点击之前界面上显示的等级：都失败、又还不知道服务器上是哪级时先退回它，统计取回后以统计为准
-  shownBefore: Level;
-  fallback: Level | null;
-  // 最后点的那次每存完一次加一，lastSaved 是那次存上没有：首页渲染以后、订阅以前存完的，订阅时补上通知
-  settled: number;
-  lastSaved: boolean | null;
-  listeners: Set<(saved: boolean) => void>;
+const WordFace = ({ caption, word, pinyin, meaning, note }: { caption?: React.ReactNode; word: string; pinyin?: string; meaning?: string; note?: string }) => {
+  const count = Array.from(word).length;
+  return (
+    <span className={`w-full flex flex-col items-center text-center ${TILE_SIZES} ${caption ? 'pt-3 roomy:pt-4' : PAD_TOP} ${note ? 'pb-3 roomy:pb-4' : caption && pinyin === undefined ? 'pb-[39px] roomy:pb-[49px]' : PAD_BOTTOM}`}>
+      {caption && <span className="self-start mb-1.5 roomy:mb-3 text-note font-semibold text-white/90">{caption}</span>}
+      <span className="block w-full" style={{ maxWidth: `calc(${count} * (var(${count === 1 ? '--one' : '--two'}) + 8px) - 8px)` }}><WordTiles word={word} max={150} /></span>
+      {pinyin !== undefined && <span className="mt-2 roomy:mt-3.5 [@media(max-height:600px)]:mt-1 text-[24px] leading-tight font-semibold">{pinyin}</span>}
+      {meaning !== undefined && <span className="mt-0.5 roomy:mt-1 text-body leading-snug text-tidy text-white/90 line-clamp-3">{meaning}</span>}
+      {note && <span className="mt-1.5 roomy:mt-2.5 text-body leading-snug text-white/90">{note}</span>}
+    </span>
+  );
 };
-const levelSaves = new Map<string, LevelSaves>();
-const levelSavesFor = (userId: string): LevelSaves => {
-  let saves = levelSaves.get(userId);
-  if (!saves) {
-    saves = {
-      chain: Promise.resolve(), latest: null, chosen: null, confirmed: undefined, saved: 0, reads: 0, readAdopted: 0, stopReadBack: null,
-      shownBefore: 4, fallback: null, settled: 0, lastSaved: null, listeners: new Set(),
-    };
-    levelSaves.set(userId, saves);
-  }
-  return saves;
-};
-const shownLevel = (saves: LevelSaves | null, fromStats: Level | null | undefined): Level => {
-  if (saves?.chosen) return saves.chosen;
-  if (saves && saves.confirmed !== undefined) return saves.confirmed ?? 4;
-  return saves?.fallback ?? fromStats ?? 4;
-};
-// 保存失败后重读等级最多等这么久：重读排在保存队列里，等太久后面点的等级、开始按钮都跟着等
-const READ_BACK_TIMEOUT_MS = 8_000;
-
-// 服务器上现在存的等级（null：没选过）；取不到、被中止时 undefined
-const readServerLevel = (userId: string, signal: AbortSignal): Promise<Level | null | undefined> =>
-  fetchJson<{ success: boolean; data: { overallProgress: HomeStats } }>(`/api/analytics/user/${userId}/dashboard`, { cache: 'no-store', signal })
-    .then(result => (result.success ? result.data.overallProgress.hskLevel ?? null : undefined))
-    .catch(() => undefined);
-
-const saveLevel = (userId: string, next: Level, shownNow: Level) => {
-  const saves = levelSavesFor(userId);
-  if (!saves.latest) saves.shownBefore = shownNow;
-  saves.chosen = next;
-  // 上一次的重读还没回来：以这次点的为准，不用等它
-  saves.stopReadBack?.();
-  const saving: Promise<void> = saves.chain.then(async () => {
-    // 排队等的时候又点了别的等级：不用再发，以最后点的为准（慢网下连点几次不用一个个等超时）
-    if (saves.latest !== saving) return;
-    // 排队等的时候换了身份（本页或别的标签页）：不再拿新身份的凭证替旧身份发
-    if (!isIdentityCurrent(userId)) throw new Error('identity changed');
-    try {
-      await saveHskLevel(userId, next);
-    } catch (error) {
-      // 没存上，或者不知道存没存上（超时、断网、响应在路上丢了，服务器可能已经存了）。最后点的这次就重读一遍
-      // 服务器上的等级，以它为准；之后再点的排在这次后面，不会被读回的值盖掉
-      if (saves.latest !== saving || !isIdentityCurrent(userId)) throw error;
-      const readNo = ++saves.reads;
-      const reading = new AbortController();
-      const timer = setTimeout(() => reading.abort(), READ_BACK_TIMEOUT_MS);
-      const stop = () => reading.abort();
-      saves.stopReadBack = stop;
-      const onServer = await readServerLevel(userId, reading.signal);
-      clearTimeout(timer);
-      if (saves.stopReadBack === stop) saves.stopReadBack = null;
-      // 这次排在队里，读的期间没有别的保存；比它晚开始的读（新首页的统计）已经被采用的话以那次为准
-      if (onServer !== undefined && readNo > saves.readAdopted) {
-        saves.confirmed = onServer;
-        saves.readAdopted = readNo;
-      }
-      // 这次没读到、期间也没有更新的读：不知道服务器上是哪级，按没存上算
-      if (saves.readAdopted < readNo) throw error;
-      if (saves.confirmed !== next) throw error;
-      return;
-    }
-    saves.confirmed = next;
-    saves.saved += 1;
-  });
-  saves.chain = saving.catch(() => undefined);
-  saves.latest = saving;
-  saving.then(() => true, () => false).then(saved => {
-    // 之后又点了别的等级：以后点的为准，这次的结果不改界面
-    if (saves.latest !== saving) return;
-    saves.latest = null;
-    saves.chosen = null;
-    saves.settled += 1;
-    saves.lastSaved = saved;
-    if (!saved) saves.fallback = saves.shownBefore;
-    saves.listeners.forEach(listener => listener(saved));
-  });
-};
+const TILE_SIZES = '[--one:118px] [--two:108px] roomy:[--one:150px] roomy:[--two:126px] short:shell:[--one:92px] short:shell:[--two:92px] [@media(max-height:600px)]:[--one:84px] [@media(max-height:600px)]:[--two:80px]';
+const PAD_TOP = 'pt-5 roomy:pt-7 short:shell:pt-3.5 [@media(max-height:600px)]:pt-3.5';
+const PAD_BOTTOM = 'pb-5 roomy:pb-7 short:shell:pb-3.5 [@media(max-height:600px)]:pb-3';
+// 横过来的手机：标题和日历在左，画板在右
+const FACE = 'mt-5 short:mt-3 flat:mt-0 shrink-0 px-5 short:px-4 flex flex-col justify-center';
 
 const HomeBody = () => {
   const router = useRouter();
-  const { userId, signOut } = useLearningContext();
-  // 右上角：访客显示 Sign in；登录了显示账号按钮，菜单里有当前账号、登出和删除账号。
-  // 登录与否和全站的学习身份同一个来源（LearningContext），不另用 useAuth：两套各自判断时，
-  // 登录过期会出现首页显示 Sign in、请求却还以账号身份发出而被拒
-  const signedIn = Boolean(userId) && !isGuestId(userId);
-  const [accountName, setAccountName] = useState<string | null>(null);
-  useEffect(() => {
-    setAccountName(signedIn ? getLoginItem('username') : null);
-  }, [signedIn]);
-  const [accountMenuOpen, setAccountMenuOpen] = useState(false);
-  const [signingOut, setSigningOut] = useState(false);
-  const [signOutFailed, setSignOutFailed] = useState(false);
-  const accountButtonRef = useRef<HTMLButtonElement>(null);
-  const firstMenuItemRef = useRef<HTMLButtonElement>(null);
-  const closeAccountMenu = (restoreFocus: boolean) => {
-    setAccountMenuOpen(false);
-    setSignOutFailed(false);
-    if (restoreFocus) accountButtonRef.current?.focus();
-  };
-  // 菜单打开时把焦点放进去，键盘用户可以直接选
-  useEffect(() => {
-    if (accountMenuOpen) firstMenuItemRef.current?.focus();
-  }, [accountMenuOpen]);
-  const handleSignOut = async () => {
-    if (signingOut) return;
-    // 开始按钮还在等等级存完：退出了就不再跳（退出请求回来以前身份还是这个账号，核对身份拦不住）
-    startRef.current += 1;
-    setSigningOut(true);
-    setSignOutFailed(false);
-    // 服务器确认退出才算退出；成功后身份换成访客，外层按 userId 重建首页，旧账号的等级、到期数都不会留下
-    const ok = await signOut();
-    setSigningOut(false);
-    // 成功时身份一般已变，外层会换一个新的首页；但等的时候别的标签页又登录了同一个账号，
-    // 身份没变、首页不重建，这里要把菜单复位，否则一直停在「Signing out…」
-    if (ok) {
-      setAccountMenuOpen(false);
-      return;
-    }
-    // 等待期间菜单可能被收起（点外面、Esc）：重新打开，失败提示才看得到
-    setAccountMenuOpen(true);
-    setSignOutFailed(true);
-  };
+  const { userId } = useLearningContext();
   const { session, hydrated, serverStateLoaded, updateSession } = useLearningSession();
   // 不在学的页面：刚离开的学习页不用等交接时间，暂存的服务器位置马上按时间比较
   useNotStudyingPage();
   // null = 加载中，加载失败按 0 处理（不阻塞主流程）
-  const [dueIds, setDueIds] = useState<number[] | null>(null);
-  // 到期列表是为哪个身份成功取回的（失败也会把 dueIds 置为空，不能据此判断是新用户；
+  const [due, setDue] = useState<{ word_id: number; word?: string }[] | null>(null);
+  const dueIds = due && due.map(item => item.word_id);
+  // 到期列表是为哪个身份成功取回的（失败也会把 due 置为空，不能据此判断是新用户；
   // 记身份而不是布尔，切换身份后不会沿用上一个身份的结果）
   const [dueLoadedFor, setDueLoadedFor] = useState<string | null>(null);
   const dueLoaded = Boolean(userId) && dueLoadedFor === userId;
@@ -216,53 +99,24 @@ const HomeBody = () => {
   const dueDayRef = useRef<ShownDay>(undefined);
   // 还没到期的词里最早的那个什么时候到（UTC 字符串）：没有到期词时告诉学习者今天晚些时候还有没有
   const [nextReviewAt, setNextReviewAt] = useState<string | null>(null);
+  // 日历上要标的日子（哪天学过、哪天要复习），和到期列表一起回来
+  const [calendar, setCalendar] = useState<StudyCalendar | null>(null);
   // 上次学的词第一轮练习做完了没有（服务器按作答记录判断；旧接口没有）
   const [currentWord, setCurrentWord] = useState<{ wordId: number; practiced: boolean } | null>(null);
   // 服务器从学习记录里推出来的、学到一半的词（见 src/lib/resume.ts）
   const [unfinished, setUnfinished] = useState<UnfinishedWord | null>(null);
+  const [nextWord, setNextWord] = useState<{ wordId: number; word: string } | null>(null);
   // 正在重取（离开久了回来）：显示的还是上次的，点主按钮先去复习页，不按上次的「没有到期」去学新词
   const [dueStale, setDueStale] = useState(false);
   // 这次重取只因为换了等级：到期的词不变（只是学到一半的词按新等级算），点主按钮不用先去复习页
   const levelRefetchRef = useRef(false);
-  // 离开久了再回来、页面开着过了夜：到期数、本级进度重取（各看各的：一样没取到时，回来只补那一样）
+  // 离开久了再回来、页面开着过了夜：重取（本级进度在 useHskLevel 里另取，各看各的：一样没取到时，回来只补那一样）
   const dueRefresh = useForegroundRefresh(() => dueDayRef.current, nextReviewAt);
-  const statsDayRef = useRef<string | null>(null);
-  const statsStateRef = useRef<FetchState>('pending');
-  const statsRefresh = useForegroundRefresh(() => shownDay(statsDayRef.current, statsStateRef.current));
-  const [statsReload, setStatsReload] = useState(0);
-  const [stats, setStats] = useState<HomeStats | null>(null);
-  // 这一页取到了自己的统计（等级以服务器上的为准了）
-  const statsLoadedHere = useRef(false);
-  const levelSavesHere = userId ? levelSavesFor(userId) : null;
-  // 等级：在存的以点的为准，否则是服务器上存的（没选过按四级）；还没取回时新访客页先按四级显示
-  const level: Level = shownLevel(levelSavesHere, stats?.hskLevel);
-  const levelInfo = LEVELS.find(l => l.level === level) ?? LEVELS[1];
-  const [levelError, setLevelError] = useState(false);
-  // 等级存完（这一页或之前的首页点的）：按存的结果重新显示，没存上就提示
-  const [, levelSettled] = useReducer((n: number) => n + 1, 0);
-  // 这次渲染时看到的存完次数：渲染以后、订阅以前存完的（离开首页又马上回来时可能），订阅时补上
-  const seenSettled = useRef(0);
-  seenSettled.current = levelSavesHere?.settled ?? 0;
-  useEffect(() => {
-    if (!userId) return;
-    const saves = levelSavesFor(userId);
-    const onSettled = (saved: boolean) => {
-      // 存上了：这一页显示的就是服务器上的等级了，再点同一级不用再存
-      if (saved) {
-        statsLoadedHere.current = true;
-        // 学到一半的词按等级算：不重取的话，主按钮还接着上一级的词
-        levelRefetchRef.current = true;
-        setDueReload(n => n + 1);
-      }
-      setLevelError(!saved);
-      levelSettled();
-    };
-    saves.listeners.add(onSettled);
-    if (saves.settled !== seenSettled.current && saves.lastSaved !== null) onSettled(saves.lastSaved);
-    return () => {
-      saves.listeners.delete(onSettled);
-    };
-  }, [userId]);
+  const { level, levelKnown: levelLoaded, levelError, chooseLevel, stats, statsFailed, reloadStats } = useHskLevel(userId, () => {
+    // 学到一半的词按等级算：不重取的话，主按钮还接着上一级的词
+    levelRefetchRef.current = true;
+    setDueReload(n => n + 1);
+  });
   // 开始按钮要等等级存完：每次点记一个编号，等的时候开始了别的跳转（点了看板、登录）、离开了首页就作废，等完不再跳
   const startRef = useRef(0);
   useEffect(() => {
@@ -276,17 +130,6 @@ const HomeBody = () => {
     };
   }, [router.events]);
 
-  const chooseLevel = (next: Level) => {
-    if (!userId) return;
-    // 点的就是显示着的等级：一般不用存（正在存的更不用）。但这一页还没取到自己的统计时，显示的可能是之前首页留下的
-    // （别的设备随后可能改过）；上次没存上（提示还在）时显示的可能也不准：学习者明确点了就照存
-    if (next === level && (levelSavesFor(userId).latest || (statsLoadedHere.current && !levelError))) return;
-    setLevelError(false);
-    // 存不上时退回服务器上确认存着的等级（期间取回的统计留着）；还不知道服务器上是哪级时让之后取回的统计来定
-    saveLevel(userId, next, level);
-    setStats(s => s ?? { levels: {}, hskLevel: next });
-    levelSettled();
-  };
   // 学到一半就走了的词（没练完）：给「接着学」，直接回到那一步。以前只有「Learn a new word」，点下去又是同一个词，从自评重来
   const partway = partwayWord(session, currentWord, unfinished);
   // 卡片上的词：学到一半的那个；没有时是上次学的。选好了、还停在自评的不算学过
@@ -299,7 +142,7 @@ const HomeBody = () => {
     if (!id) return;
     let cancelled = false;
     fetchWord(id)
-      .then(word => ({ id, pinyin: word.pinyin, definition: definitionPlain(word.definition) }))
+      .then(word => ({ id, pinyin: word.pinyin, definition: briefMeaning(definitionPlain(word.definition)) }))
       .catch(() => ({ id }))
       .then(word => {
         if (!cancelled) setLastWord(word);
@@ -319,7 +162,6 @@ const HomeBody = () => {
   // 新用户引导：既没看过引导、也还没有学习记录时自动弹出一次。要等服务器上的学习状态
   // 和到期列表都成功取回：老用户换设备登录时本地是空的，学习位置要从服务器取回才知道
   const [showOnboarding, setShowOnboarding] = useState(false);
-  const [autoPlay, setAutoPlayShown] = useState(autoPlayOn);
   const [autoOpened, setAutoOpened] = useState(false);
   // 也要看学过几个词：在别的设备上把到期的都复习完了、这里又没有学习位置的老用户，到期列表也是空的
   const isNewLearner = serverStateLoaded && dueLoaded && !session.wordId && (dueIds?.length ?? 0) === 0 && stats?.studiedWords === 0;
@@ -360,20 +202,22 @@ const HomeBody = () => {
       // 今天取到过，静默重取：先照常显示上次的
       if (!forLevel) setDueStale(true);
     } else {
-      // 重试、或者屏幕上的是昨天取的：回到「加载中」。上次失败留下的空列表会被当成没有到期，等待期间显示「None due」
+      // 重试、或者屏幕上的是昨天取的：回到「加载中」。上次失败留下的空列表会被当成没有到期，等待期间显示「No reviews due」
       dueDayRef.current = undefined;
-      setDueIds(null);
+      setDue(null);
       // 取回来以前不知道有没有到期的：不能按「没有到期」当成新用户弹引导
       setDueLoadedFor(null);
     }
     const current = currentWordId === null ? '' : `&current=${currentWordId}`;
     fetchJson<{
       success: boolean;
-      data: { word_id: number }[];
+      data: { word_id: number; word?: string }[];
       nextReviewAt?: string | null;
+      calendar?: StudyCalendar;
       current?: { wordId: number; practiced: boolean };
       unfinished?: UnfinishedWord | null;
-    }>(`/api/review/user/${userId}/due?limit=200${current}`)
+      nextWord?: { wordId: number; word: string } | null;
+    }>(`/api/review/user/${userId}/due?limit=200&next=1${current}`)
       .then(result => {
         if (cancelled) return;
         const ok = result.success && Array.isArray(result.data);
@@ -385,11 +229,13 @@ const HomeBody = () => {
         }
         dueDayRef.current = ok ? requestedDay : null;
         setDueStale(false);
-        setDueIds(ok ? result.data.map(r => r.word_id) : []);
+        setDue(ok ? result.data : []);
         if (ok) {
           setNextReviewAt(result.nextReviewAt ?? null);
+          setCalendar(result.calendar ?? null);
           setCurrentWord(result.current ?? null);
           setUnfinished(result.unfinished ?? null);
+          setNextWord(result.nextWord ?? null);
         }
         setDueLoadedFor(ok ? userId : null);
         setDueFailed(!ok);
@@ -398,7 +244,7 @@ const HomeBody = () => {
         if (cancelled) return;
         dueDayRef.current = null;
         setDueStale(false);
-        setDueIds([]);
+        setDue([]);
         setDueLoadedFor(null);
         setDueFailed(true);
       });
@@ -407,52 +253,13 @@ const HomeBody = () => {
     };
   }, [userId, hydrated, currentWordId, dueReload, dueRefresh]);
 
-  useEffect(() => {
-    if (!userId) return;
-    let cancelled = false;
-    const saves = levelSavesFor(userId);
-    const savedBefore = saves.saved;
-    const requestedDay = todayReviewKey();
-    statsStateRef.current = 'pending';
-    // 屏幕上的是昨天的：照常显示（学过几个词是累计的），但不再算作「有昨天的数要换」，这次又没取到时不会每分钟重试
-    if (statsDayRef.current !== requestedDay) statsDayRef.current = null;
-    const readNo = ++saves.reads;
-    // 等级和进度（只读统计，取不到就不显示进度卡，等级按四级）
-    fetchJson<{ success: boolean; data: { overallProgress: HomeStats } }>(`/api/analytics/user/${userId}/dashboard`)
-      .then(result => {
-        if (cancelled) return;
-        statsStateRef.current = result.success ? 'done' : 'failed';
-        if (result.success) statsDayRef.current = requestedDay;
-        // 午夜前查、午夜后才回来：先用着，再取今天的
-        if (result.success && requestedDay !== todayReviewKey()) setStatsReload(n => n + 1);
-        if (result.success) {
-          const loaded = result.data.overallProgress;
-          // 读的期间没有保存成功过：这就是服务器上的等级（别的设备改过的也以它为准；没存上的保存不改服务器）。
-          // 还在存的那次之后成功了会再更新确认值。读的期间有保存成功，这份统计可能是存之前读的，不用
-          if (saves.saved === savedBefore && readNo > saves.readAdopted) {
-            saves.confirmed = loaded.hskLevel ?? null;
-            saves.readAdopted = readNo;
-          }
-          statsLoadedHere.current = true;
-          setStats(loaded);
-        }
-      })
-      .catch(() => {
-        if (!cancelled) statsStateRef.current = 'failed';
-      });
-    return () => {
-      cancelled = true;
-    };
-  }, [userId, statsRefresh, statsReload]);
-
   // 学过的人：本机或服务器上有学习位置、有到期复习、或学过词。认出来以后不再变回去：过夜重取、重取失败时到期列表会先清空，
   // 只靠它认出来的人（换了设备、统计又没取到）会闪回新用户页。换身份时整个首页重建，从头判断
   const returningRef = useRef(false);
   if (session.wordId || (dueIds?.length ?? 0) > 0 || (stats?.studiedWords ?? 0) > 0) returningRef.current = true;
   const returning = returningRef.current;
-  // 学过的人在统计取回来以前（或取不到时）还不知道是哪一级：两个都不选中，不先显示成四级再跳到三级。
-  // 只是先记下点选的等级时 stats 里没有 studiedWords，不算取到：那次没存上的话，仍然不知道
-  const levelKnown = !returning || stats?.studiedWords !== undefined || Boolean(levelSavesHere && (levelSavesHere.chosen || levelSavesHere.confirmed !== undefined));
+  // 学过的人在统计取回来以前（或取不到时）还不知道是哪一级：不先显示成四级再跳到三级
+  const levelKnown = !returning || levelLoaded;
   const progress = stats?.levels?.[String(level)];
 
   /** 回到学到一半的那个词、那一步。学习位置就停在它上面时不用再写一遍 */
@@ -460,11 +267,12 @@ const HomeBody = () => {
     if (!atPosition(session, word)) updateSession(resumePosition(word));
     router.push(moduleRouteMap[word.module]).catch(() => false);
   };
-  // 点菜单、卡片这类不是主次按钮的地方也要记一笔，连点的第二下才不会落到下一页的按钮上：
-  // 连点两下菜单里的 Delete account，第二下正好是「Delete permanently」，账号当场就没了
-  const goDelete = useCarriedClickGuard(() => router.push('/login#delete-account'));
+  // 点画板、标题下的字、进度条这类不是主次按钮的地方也要记一笔，连点的第二下才不会落到下一页的按钮上
   const continueFromCard = useCarriedClickGuard(() => {
     if (partway) continueWord(partway);
+  });
+  const goProgress = useCarriedClickGuard(() => {
+    router.push('/learning-dashboard').catch(() => false);
   });
 
   // 主入口的智能路由：有到期复习先复习（记忆曲线优先），其次是学到一半的词，否则直接学新词
@@ -472,20 +280,9 @@ const HomeBody = () => {
   // firstWord：新用户页的「Start my first word」。到期列表还没回来或没取到时也直接去自评页（自评页会再查一遍，
   // 有到期的先提示复习），不送去复习页看「复习都做完了」
   const handleStartLearning = async (firstWord = false) => {
-    // 等到最后选的那个等级存完：等的时候又换了等级，接着等新的那次（推荐接口按服务器上的等级出词）
     const start = ++startRef.current;
-    // 之前的首页点的、还没存完的也要等
-    const saves = userId ? levelSavesFor(userId) : null;
-    for (let waiting = saves?.latest; waiting; waiting = saves?.latest) {
-      try {
-        await waiting;
-      } catch {
-        // 最后选的这次没存上：留在首页，提示已经显示出来。之后又点了别的等级就接着等那一次
-        if (saves?.latest === waiting || !saves?.latest) return;
-        continue;
-      }
-      if (saves?.latest === waiting || !saves?.latest) break;
-    }
+    // 没存上：留在首页，提示已经显示出来
+    if (!await levelSaved(userId)) return;
     // 等的时候开始了别的跳转、离开了首页，或者换了身份（别的标签页换了号）：不再跳
     if (startRef.current !== start || !isIdentityCurrent(userId)) return;
     // 没取到（或还在取）到期列表时先去复习页：那里会重新取，有到期的先复习，没有再学新词。
@@ -505,288 +302,180 @@ const HomeBody = () => {
   // 电脑上回车等于点主按钮（引导弹层开着时回车归它）
   useAnswerKeys({ optionCount: 0, onChoose: () => undefined, primary: showOnboarding ? nothing : startButton, audio: nothing });
 
-  const devLinks = process.env.NODE_ENV !== 'production' && (
-    // 全站统计和端口探测，面向开发者，不展示给学习者
-    <div className="flex justify-center gap-4 text-sm text-ios-secondary">
-      <button type="button" className="h-9" onClick={() => router.push('/learning-stats')}>System stats</button>
-      <button type="button" className="h-9" onClick={() => router.push('/system-status')}>Diagnostics</button>
-    </div>
-  );
-
-  // 学过的人显示上次学的词；第一次来的（或只知道有到期、不知道上次学到哪的）显示所选等级里的一个示例词
-  const showLast = returning && shownWord !== null;
+  // 画板里放主按钮要做的那个词：第一个到期的（复习页也从它开始）→ 没学完的那个 → 下一个新词；
+  // 到期列表取不到、都学完了时退回上次学的词，第一次来的退回所选等级里的一个示例词
   const lastWordInfo = lastWord && lastWord.id === shownWordId ? lastWord : null;
+  const example = EXAMPLES[level];
   // 这一级的词都学过了：不再说「该学个新词了」
   const levelDone = levelKnown && progress !== undefined && progress.words > 0 && progress.studied >= progress.words;
+  const otherLevel: Level = level === 3 ? 4 : 3;
+  const other = stats?.levels?.[String(otherLevel)];
 
-  const account = !userId ? null : !signedIn ? (
-    <NavButton onClick={() => router.push('/login')}>Sign in</NavButton>
-  ) : (
-    <div className="relative">
-      <NavButton
-        ref={accountButtonRef}
-        onClick={() => (accountMenuOpen ? closeAccountMenu(false) : setAccountMenuOpen(true))}
-        aria-haspopup="menu"
-        aria-expanded={accountMenuOpen}
-        aria-label={accountName ? `Account: ${accountName}` : 'Account'}
-      >
-        Account
-      </NavButton>
-      {accountMenuOpen && (
-        <>
-          {/* 点菜单外面收起 */}
-          <button type="button" aria-label="Close" tabIndex={-1} className="fixed inset-0 z-20 cursor-default" onClick={() => closeAccountMenu(false)} />
-          <div
-            role="menu"
-            aria-label="Account"
-            // Esc 收起并把焦点还给账号按钮；Tab 移出菜单也收起，不留一个展开的菜单在背后。
-            // 焦点去向为空时不收：Safari 和 Mac 上的 Firefox 点按钮不给按钮焦点，按下时
-            // 焦点先落到页面上（relatedTarget 为空），这时收起菜单，点击就落空了。
-            // 点菜单外面由上面那层全屏按钮负责收起
-            onKeyDown={e => {
-              if (e.key === 'Escape') {
-                e.preventDefault();
-                closeAccountMenu(true);
-              }
-            }}
-            onBlur={e => {
-              if (e.relatedTarget && !e.currentTarget.contains(e.relatedTarget as Node)) closeAccountMenu(false);
-            }}
-            className="absolute right-0 top-11 z-30 w-64 bg-ios-surface rounded-2xl p-1.5 shadow-[0_8px_30px_rgba(0,0,0,0.12)]"
-          >
-            <div className="px-3 py-2">
-              <span className="block text-sm text-ios-secondary leading-tight">Signed in as</span>
-              <span className="block mt-0.5 text-base font-semibold text-ios-label leading-tight truncate">{accountName || 'your account'}</span>
-            </div>
-            {signOutFailed && (
-              <p role="alert" className="px-3 pb-1 text-sm text-ios-label">
-                Couldn’t sign out. Check your connection and try again.
-              </p>
-            )}
-            <button
-              ref={firstMenuItemRef}
-              type="button"
-              role="menuitem"
-              onClick={handleSignOut}
-              aria-busy={signingOut}
-              className="w-full h-12 px-3 rounded-xl flex items-center gap-2.5 text-left text-base text-ios-label hover:bg-ios-fill focus:outline-none focus-visible:bg-ios-fill"
-            >
-              <LogOut size={18} className="text-ios-secondary shrink-0" aria-hidden="true" />
-              {signingOut ? 'Signing out…' : 'Sign out'}
-            </button>
-            {/* 删除账号在登录页底部（上架要求能在应用里删号）；带上锚点直接打开确认框 */}
-            <button
-              type="button"
-              role="menuitem"
-              onClick={goDelete}
-              // 退出请求还没回来时不让去删号：退出成功会清掉凭证，删号页拿不到登录状态
-              disabled={signingOut}
-              className="w-full h-12 px-3 rounded-xl flex items-center gap-2.5 text-left text-base text-ios-red hover:bg-ios-red-bg focus:outline-none focus-visible:bg-ios-red-bg disabled:opacity-50"
-            >
-              <Trash2 size={18} className="shrink-0" aria-hidden="true" />
-              Delete account
-            </button>
-          </div>
-        </>
-      )}
-    </div>
-  );
+  const progressLabel = progress && `Progress: ${progress.studied} of ${progress.words} HSK ${level} words studied`;
 
-  // 分段控件（同 App）：灰色底槽里白色滑块表示选中
-  const levelButtons = useRef<(HTMLButtonElement | null)[]>([]);
-  // 单选一组只占一个 Tab 位，左右、上下键换（两格，往哪边都是另一格）
-  const levelTabStop = levelKnown ? LEVELS.findIndex(l => l.level === level) : 0;
-  const levelSection = (
-    // 学过的人：这一组也放自动发音的开关，不单开一栏，首页不用滚
-    <Section title={returning ? 'Settings' : 'Your level'} icon={returning ? SlidersHorizontal : GraduationCap}>
-      <div role="radiogroup" aria-label="Your level" className="grid grid-cols-2 gap-[3px] p-[3px] rounded-xl desk:rounded-2xl bg-ios-fill">
-        {LEVELS.map(({ level: l, words }, i) => (
-          <button
-            key={l}
-            ref={node => {
-              levelButtons.current[i] = node;
-            }}
-            type="button"
-            role="radio"
-            aria-checked={l === level && levelKnown}
-            tabIndex={i === levelTabStop ? 0 : -1}
-            onClick={() => chooseLevel(l)}
-            onKeyDown={e => {
-              if (!['ArrowLeft', 'ArrowRight', 'ArrowUp', 'ArrowDown'].includes(e.key)) return;
-              e.preventDefault();
-              const other = (i + 1) % LEVELS.length;
-              levelButtons.current[other]?.focus();
-              chooseLevel(LEVELS[other].level);
-            }}
-            className={`min-h-[52px] desk:min-h-[60px] laptop:min-h-[52px] rounded-[9px] desk:rounded-[13px] flex flex-col items-center justify-center text-ios-label transition-colors focus:outline-none focus-visible:ring-2 focus-visible:ring-ios-tint ${l === level && levelKnown
-              ? 'bg-ios-surface shadow-[0_1px_4px_rgba(0,0,0,0.08)]' : 'hover:bg-white/40'}`}
-          >
-            <span className={`text-base desk:text-lg leading-tight ${l === level && levelKnown ? 'font-bold' : 'font-semibold'}`}>HSK {l}</span>
-            <span className="text-sm desk:text-base leading-tight font-medium text-ios-secondary">{words} words</span>
-          </button>
-        ))}
-      </div>
-      {/* 新版 HSK（3.0）已经开考，词表不同：备考的人要知道这里是哪一版 */}
-      <p className="px-4 desk:px-5 text-[15px] desk:text-base leading-snug text-ios-secondary">New words at each level, from the HSK&nbsp;2.0 list</p>
-      {returning && <FormSwitch id="auto-play" label="Play words automatically" checked={autoPlay} onChange={on => { setAutoPlay(on); setAutoPlayShown(on); }} />}
-    </Section>
-  );
-  const todaySection = (
-    // 学过的人：今天要复习几个、本级学了多少，点进去是复习页和看板
-    <Section title="Today" icon={Calendar}>
-      <Card>
-        <ListRow
-          icon={History}
-          label="Today’s review"
-          // 没有到期的：今天晚些才到期的写几点；今天真复习过才说 All done
-          detail={dueFailed ? 'Not loaded'
-            : dueCount === null ? undefined
-              : dueCount > 0 ? `${dueCount} due`
-                : laterToday(nextReviewAt) ? `Next at ${laterToday(nextReviewAt)}`
-                  : reviewed.length > 0 ? 'All done' : 'None due'}
-          onClick={() => router.push('/today-review')}
-        />
-        <ListRow
-          icon={BarChart2}
-          label="Progress"
-          detail={progress && progress.words > 0 ? `${progress.studied} of ${progress.words}` : undefined}
-          aria-label={progress && progress.words > 0 ? `Progress: ${progress.studied} of ${progress.words} HSK ${level} words studied` : undefined}
-          onClick={() => router.push('/learning-dashboard')}
-        />
-      </Card>
-    </Section>
-  );
-  const wordCard = (
-    <>
-      <WordTile word={showLast ? shownWord?.word ?? '' : levelInfo.example.chars} />
-      <span className="flex-1 min-w-0">
-        {!showLast || lastWordInfo?.pinyin || lastWordInfo?.definition ? (
+  const today = new Date();
+  const days = calendarDates(calendar);
+
+  // 没有到期的时候说下一次什么时候：今天晚些才到期的写几点；今天真复习过才说做完了
+  const later = laterToday(nextReviewAt) !== null;
+  const nextTime = nextReviewAt ? formatReviewTime(nextReviewAt) : 'now';
+  const reviewsNow = partwayDue ? `No other reviews due ${later ? 'right now' : 'today'}.`
+    : reviewed.length > 0 ? (later ? 'Reviews done for now.' : 'Today’s reviews are done.')
+      : `No reviews due ${later ? 'right now' : 'today'}.`;
+  // 'now'：刚刚到期，马上会重取
+  const nextLine = nextTime === 'now' ? '' : `The next one is ${nextTime}.`;
+
+  const title = !returning ? `Learn HSK\u00a0${level} words`
+    : hasDue ? `${dueCount} ${dueCount === 1 ? 'word' : 'words'} to review`
+      : partway ? 'Pick up where you left off'
+        : dueFailed || dueCount === null ? 'Welcome back'
+          : levelDone ? `You’ve studied every HSK\u00a0${level} word`
+            : 'Ready for a new word?';
+  const sub = !returning ? 'A few minutes a day. Each word comes back just before you forget it.'
+    : dueFailed ? (
+      <>
+        Couldn’t load your reviews. Check your connection.{' '}
+        <button type="button" onClick={() => setDueReload(n => n + 1)} className="inline-block py-2.5 -my-2.5 rounded-lg font-semibold text-ios-tint hover:text-ios-tint-pressed focus:outline-none focus-visible:ring-2 focus-visible:ring-ios-tint">
+          Try again
+        </button>
+      </>
+    )
+      : dueCount === null ? 'Checking what’s due…'
+        : hasDue ? (partway && !partwayDue ? (
+          // 画板和主按钮都是复习：想先接着学那个词的从这里去
           <>
-            <span className="block text-xl desk:text-2xl font-medium text-ios-pinyin">{showLast ? lastWordInfo?.pinyin : levelInfo.example.pinyin}</span>
-            <span className="block mt-0.5 text-[15px] desk:text-[17px] leading-snug text-tidy text-ios-secondary line-clamp-2">{showLast ? lastWordInfo?.definition : levelInfo.example.meaning}</span>
+            Reviews first, then{' '}
+            <button type="button" onClick={continueFromCard} aria-label={`Continue ${partway.word}`} className="inline-block whitespace-nowrap py-2.5 -my-2.5 rounded-lg font-semibold text-ios-tint hover:text-ios-tint-pressed focus:outline-none focus-visible:ring-2 focus-visible:ring-ios-tint">
+              back to <Zh>{partway.word}</Zh>
+            </button>.
           </>
-        ) : lastWordInfo && (
-          <span className="block text-[15px] desk:text-[17px] text-ios-secondary">You studied this word last time.</span>
-        )}
-      </span>
-    </>
+        )
+          : levelDone ? `You’ve studied every HSK\u00a0${level} word. Reviews keep them fresh.` : 'Reviews first, then a new word.')
+          : !partway && levelDone && other && other.studied < other.words
+            ? `${reviewsNow} ${nextLine} For more new words, switch to HSK\u00a0${otherLevel} in Settings.`
+            // 一行放不下时从句子中间断开不好看：第二句整句换行
+            : <><span className="inline-block">{reviewsNow}</span> {nextLine && <span className="inline-block">{nextLine}</span>}</>;
+
+  // 到期的词、下一个新词只摆汉字：拼音和意思正是接下来要考、要自评的，先写出来就等于给了答案
+  const wordOnly = (word: string, caption: string, note?: string) => (
+    <Panel tone="brand" className={FACE}><WordFace word={word} caption={caption} note={note} /></Panel>
   );
+  const firstDue = hasDue ? due?.find(item => !reviewed.includes(item.word_id))?.word : undefined;
+  // 还没取回来：先占住位置，不拿别的词顶替
+  const waiting = !partway && dueLoadedFor === null && !dueFailed;
+  const lastFace = shownWord && {
+    word: shownWord.word,
+    // 还在取的时候占着这一行，取到了大字不跳
+    pinyin: lastWordInfo?.pinyin ?? '\u00a0',
+    meaning: lastWordInfo?.definition ?? (lastWordInfo ? 'You studied this word last time.' : '\u00a0')
+  };
+  const wordPanel = firstDue ? wordOnly(firstDue, 'Due today', (dueCount ?? 0) > 1 ? `and ${(dueCount ?? 0) - 1} more` : undefined)
+    : partway && lastFace ? (
+      // 没学完的词：整块能点，接着学。标题已经说了「接着上次的学」，不再另写一行
+      <button
+        type="button"
+        onClick={continueFromCard}
+        aria-label={`Continue ${partway.word}`}
+        className={`${FACE} rounded-panel bg-ios-tint text-white transition-transform motion-safe:active:scale-[0.985] hover:bg-ios-tint-pressed focus:outline-none focus-visible:ring-2 focus-visible:ring-ios-tint focus-visible:ring-offset-2`}
+      >
+        <WordFace {...lastFace} />
+      </button>
+    )
+      // 下一个新词：和自评页问的是同一个
+      : nextWord && levelKnown ? wordOnly(nextWord.word, returning ? 'Up next' : 'Your first word')
+        : waiting ? <Panel tone="brand" className={`${FACE} min-h-[186px] roomy:min-h-[216px] [@media(max-height:600px)]:min-h-[158px]`} aria-hidden="true" />
+          : returning && lastFace ? <Panel tone="brand" className={FACE}><WordFace {...lastFace} caption="Last studied" /></Panel>
+            : levelKnown ? <Panel tone="brand" className={FACE}><WordFace word={example.chars} pinyin={example.pinyin} meaning={example.meaning} caption={<>A word from the HSK&nbsp;2.0 list</>} /></Panel>
+              // 学过、但还不知道是哪一级：不拿默认的四级冒充
+              : null;
 
   return (
     <>
       <Screen
+        tab="learn"
+        wide
         nav={
-          <div className="flex items-center justify-between min-h-11 pl-5 pr-4">
-            {/* 网页没有桌面图标，第一次点进来的人先要知道这是什么：顶栏左边放 App 的图标和名字 */}
-            <span className="flex items-center gap-2 text-[17px] font-semibold text-ios-label whitespace-nowrap">
-              {/* eslint-disable-next-line @next/next/no-img-element */}
-              <img src="/app-icon.png" alt="" width={28} height={28} className="rounded-[7px]" />
-              Word Learning
-            </span>
-            <span className="flex items-center gap-4">
-              {hydrated && <NavButton className="hidden desk:inline-flex" onClick={() => setShowOnboarding(true)}>How it works</NavButton>}
-              {account}
-            </span>
-          </div>
+          <NavBar
+            // 网页没有桌面图标，第一次点进来的人先要知道这是什么：顶栏左边放 App 的图标和名字
+            left={
+              <span className="pl-2 flex items-center gap-2 text-note font-bold text-ios-label whitespace-nowrap">
+                {/* eslint-disable-next-line @next/next/no-img-element */}
+                <img src="/app-icon.png" alt="" width={28} height={28} className="rounded-[7px]" />
+                Word Learning
+              </span>
+            }
+            right={hydrated && <NavButton onClick={() => setShowOnboarding(true)}>How it works</NavButton>}
+          />
         }
         footer={hydrated && (
           <>
             {/* 等级没存上时点开始会停在首页：原因写在按钮上面，不用往下滚才看得到 */}
-            {levelError && <NoticeLine role="alert" className="mb-3 px-1">Couldn’t save your level. Check your connection and try again.</NoticeLine>}
-            {/* key：新手引导收起时算新出现的，连点 Get started 的第二下不会接着点中它（引导盖着的时候它就在同一处） */}
+            {levelError && <NoticeLine role="alert" className="mb-3">{LEVEL_NOT_SAVED}</NoticeLine>}
+            {/* key：新手引导收起时算新出现的，连点 Get started 的第二下不会接着点中它 */}
             <PrimaryButton key={showOnboarding ? 'covered' : 'open'} ref={startButton} onClick={() => handleStartLearning(!returning)}>
               {!returning
                 ? 'Start my first word'
                 : hasDue ? `Review ${dueCount} ${dueCount === 1 ? 'word' : 'words'}`
                   // 到期的没取到、正在取的时候也一样：有学到一半的词就直接接着学，写的和去的是同一个地方
-                  : partway ? <>Continue <span lang="zh-CN">{partway.word}</span></>
+                  : partway ? <>Continue <Zh>{partway.word}</Zh></>
                     : dueFailed ? 'Go to today’s review'
                       : dueCount === null ? 'Start studying' : 'Learn a new word'}
             </PrimaryButton>
-            <KeyHint><Key>Enter</Key> to {returning && !hasDue && partway ? 'continue' : 'start'}</KeyHint>
+            {/* 窗口不够高的电脑上，新人页先让五步学法露全 */}
+            <div className={returning ? '' : 'hidden roomy:block'}><KeyHint><Key>Enter</Key> to {returning && !hasDue && partway ? 'continue' : 'start'}</KeyHint></div>
           </>
         )}
       >
         {hydrated && (
-          <main className="flex flex-col gap-6 short:gap-4 desk:gap-7 snug:gap-3">
+          // 横过来的手机：左边标题和日历（或等级），右边画板，进度和五步学法在下面占满一行
+          <main className="flex-1 flex flex-col flat:grid flat:grid-cols-2 flat:gap-x-6 flat:content-start">
             <div>
-              <h1 className="text-[34px] short:text-[28px] desk:text-[42px] laptop:text-4xl font-bold leading-tight tracking-[0.01em] text-balance">
-                {returning ? 'Welcome back' : `Learn HSK\u00a0${level} words`}
-              </h1>
-              <p className="mt-2 short:mt-1 text-[17px] desk:text-xl leading-snug text-balance text-ios-secondary">
-                {!returning ? `${levelInfo.words} words, a few minutes a day. Each one comes back before you forget it.`
-                  : dueFailed ? (
-                    <>
-                      Couldn’t load your reviews. Check your connection.{' '}
-                      <button type="button" onClick={() => setDueReload(n => n + 1)} className="inline-block py-2 -my-2 font-semibold text-ios-tint hover:text-ios-tint-pressed">
-                        Try again
-                      </button>
-                    </>
-                  )
-                    : dueCount === null ? 'Checking what’s due…'
-                      : hasDue ? (partway && !partwayDue ? <>Reviews first, then back to <span lang="zh-CN">{partway.word}</span>.</> : 'Reviews first, then a new word.')
-                        : partway ? <>You’re partway through <span lang="zh-CN">{partway.word}</span>.</>
-                          : levelDone ? `You’ve studied every HSK\u00a0${level} word.` : 'Time for a new word.'}
-              </p>
+              {/* 到期的还没回来、又不知道学到哪：过一会儿才显示，网快的时候标题不闪一下 */}
+              <PageTitle sub={sub} className={returning && dueCount === null && !partway ? 'loading-late' : ''}>{title}</PageTitle>
+              {returning
+                ? <div className="mt-5 short:mt-3 px-1 narrow:px-0"><Calendar today={today} studied={days.studied} next={days.next} label={weekLabel(days, today)} /></div>
+                // 第一次来的人先选等级，画板里的词跟着变
+                : <div className="mt-5 short:mt-3"><Segmented label="Your level" value={level} onChange={chooseLevel} options={LEVEL_OPTIONS} /></div>}
             </div>
-
-            {/* 第一次来的人先选等级，下面的示例词跟着变：放在后面的话，小屏手机上被底栏挡住，不知道能选 */}
-            {!returning && levelSection}
-
-            {returning && todaySection}
-
-            {/* 学过、但还不知道是哪一级：不拿默认的四级冒充 */}
-            {(showLast || levelKnown) && (
-              <Section title={showLast ? (partway ? 'Where you left off' : 'Last studied') : `A word from HSK ${level}`} icon={BookText}>
-                {showLast && partway ? (
-                  // 没学完的词：点卡片也能接着学（有到期复习时主按钮是复习，从这里回到这个词）
-                  <button
-                    type="button"
-                    onClick={continueFromCard}
-                    aria-label={`Continue ${partway.word}`}
-                    className="w-full p-4 desk:p-5 laptop:py-3 flex items-center gap-4 desk:gap-5 text-left bg-ios-surface rounded-2xl desk:rounded-[20px] hover:bg-ios-fill active:bg-ios-separator focus:outline-none focus-visible:ring-2 focus-visible:ring-ios-tint"
-                  >
-                    {wordCard}
-                    <ChevronRight size={18} strokeWidth={2.4} className="text-ios-tertiary shrink-0" aria-hidden="true" />
-                  </button>
-                ) : (
-                  <Card className="p-4 desk:p-5 laptop:py-3 flex items-center gap-4 desk:gap-5">{wordCard}</Card>
-                )}
-              </Section>
-            )}
-
-            {!returning && (
-              // 第一次来：每个词按这五步学（同学习页顶部的步骤条）
-              <Section title="How you learn a word" icon={ListChecks}>
-                <Card className="px-3 py-4 desk:px-2 desk:py-5 laptop:py-3">
-                  {/* 手机上按字长分宽度：五等分时 Sentences 和两边挤在一起 */}
-                  <ol className="flex justify-between desk:grid desk:grid-cols-5">
-                    {STEPS.map((step, i) => (
-                      <li key={step} className="flex flex-col items-center gap-1 desk:gap-1.5">
-                        <span className="w-7 h-7 desk:w-8 desk:h-8 rounded-full bg-ios-fill text-ios-secondary text-sm desk:text-base font-semibold tabular-nums inline-flex items-center justify-center" aria-hidden="true">{i + 1}</span>
-                        {/* 320 宽的手机上五个名字放不下，第一个用短的 */}
-                        <span className="text-sm narrow:tracking-tighter desk:text-base font-medium">
-                          {i === 0 ? <><span className="narrow:hidden">{step}</span><span className="hidden narrow:inline" aria-hidden="true">Chars</span></> : step}
-                        </span>
-                      </li>
-                    ))}
-                  </ol>
-                </Card>
-              </Section>
-            )}
-
-            {returning && levelSection}
-
-            <div className="flex justify-center desk:hidden">
+            {wordPanel}
+            {returning ? (progress && progressLabel && progress.words > 0 ? (
               <button
                 type="button"
-                onClick={() => setShowOnboarding(true)}
-                className="h-9 px-3 rounded-full text-[15px] desk:text-base font-semibold text-ios-tint hover:text-ios-tint-pressed focus:outline-none focus-visible:ring-2 focus-visible:ring-ios-tint"
+                onClick={goProgress}
+                aria-label={progressLabel}
+                className="mt-3 short:mt-1 flat:mt-3 flat:col-span-2 -mb-2 -mx-2 px-2 py-2 rounded-xl text-left hover:bg-ios-bg focus:outline-none focus-visible:ring-2 focus-visible:ring-ios-tint"
               >
-                How it works
+                <span className="flex items-baseline justify-between text-note text-ios-label">
+                  <span className="font-semibold">HSK {level}</span>
+                  <span className="text-ios-secondary tabular-nums">{progress.studied} of {progress.words} words</span>
+                </span>
+                <Meter className="mt-2" value={progress.studied} max={progress.words} label={progressLabel} />
               </button>
-            </div>
-            {devLinks}
+            ) : statsFailed ? (
+              // 到期的也没取到时标题下面已经说了连不上，不再说一遍。画板空着（学过，但不知道是哪一级，不拿默认的四级冒充）时说得大一点
+              !dueFailed && (wordPanel ? (
+                <NoticeLine role="alert" className="mt-5 short:mt-3 flat:col-span-2">
+                  Couldn’t load your progress.{' '}
+                  <button type="button" onClick={reloadStats} className="inline-block py-3 -my-3 rounded-lg text-ios-tint hover:text-ios-tint-pressed focus:outline-none focus-visible:ring-2 focus-visible:ring-ios-tint">
+                    Try again
+                  </button>
+                </NoticeLine>
+              ) : <div className="mt-5 short:mt-3 flat:mt-0"><LoadError title="Couldn’t load your progress" onRetry={reloadStats} /></div>)
+            ) : <div className="mt-3 short:mt-1 -mb-2 h-[55px]" aria-hidden="true" />) : (
+              // 每个词按这五步学（同学习页顶部的步骤条）
+              <section aria-label="How you learn a word" className="mt-5 short:mt-2.5 flat:mt-4 flat:col-span-2">
+                <h2 className="text-note font-semibold text-ios-label">Five short steps for each word</h2>
+                <ol className="mt-3 short:mt-1.5 flex gap-1.5">
+                  {STEPS.map((step, i) => (
+                    <li key={step} className={`${i === 0 || i === 3 ? 'flex-[1.25]' : 'flex-1'} min-w-0 text-center text-cap text-ios-secondary`}>
+                      <span className="block h-2 rounded-full bg-ios-tint-soft mb-1.5" aria-hidden="true" />
+                      {/* 320 宽的手机上五个名字放不下，第一个用短的 */}
+                      {i === 0 ? <><span className="narrow:hidden">{step}</span><span className="hidden narrow:inline" aria-hidden="true">Chars</span></> : step}
+                    </li>
+                  ))}
+                </ol>
+              </section>
+            )}
           </main>
         )}
       </Screen>

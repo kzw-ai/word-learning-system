@@ -1,7 +1,8 @@
 import React from 'react';
 import { useRouter } from 'next/router';
+import { PageTitle } from '@/components/app/PageTitle';
+import { PrimaryButton } from '@/components/app/PillButton';
 import Screen from '@/components/app/Screen';
-import { SecondaryButton } from '@/components/app/PillButton';
 import { useLearningSession } from '@/src/context/LearningSessionContext';
 
 /**
@@ -12,19 +13,20 @@ export default function NoWordNotice() {
   const router = useRouter();
   const { session, updateSession } = useLearningSession();
   return (
-    <Screen center>
-      <p className="text-[17px] text-ios-secondary leading-relaxed text-balance">
-        There’s no word to study here yet. Pick your next word from the home screen.
-      </p>
-      <SecondaryButton
-        className="mt-2 max-w-xs"
-        onClick={() => {
-          if (session.reviewMode) updateSession({ reviewMode: null });
-          router.push('/');
-        }}
-      >
-        Back to home
-      </SecondaryButton>
+    <Screen
+      center
+      footer={(
+        <PrimaryButton
+          onClick={() => {
+            if (session.reviewMode) updateSession({ reviewMode: null });
+            router.push('/');
+          }}
+        >
+          Back to home
+        </PrimaryButton>
+      )}
+    >
+      <PageTitle sub="Pick your next word from the home screen.">There’s no word to study here yet</PageTitle>
     </Screen>
   );
 }

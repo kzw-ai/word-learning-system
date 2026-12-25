@@ -1,6 +1,7 @@
 import React, { useEffect } from 'react';
 import '../styles/globals.css';
 import '../styles/mobile.css';
+import '../styles/ui-font.css';
 import '../styles/hanzi-font.css';
 import { AppProps } from 'next/app';
 import Head from 'next/head';
@@ -12,7 +13,9 @@ import { LearningSessionProvider, useLearningSession } from '@/src/context/Learn
 import { FollowServerMove } from '@/src/hooks/useLearningNavigation';
 import { registerServiceWorker } from '@/src/lib/serviceWorker';
 import { useViewportHeight } from '@/src/hooks/useMobileOptimization';
+import { useStageScroll } from '@/src/hooks/useStageScroll';
 import { startInAppHistory } from '@/src/lib/inAppHistory';
+import { APP_SHELL_ID } from '@/src/lib/appShell';
 import { unlockAutoPlayOnFirstTap } from '@/src/lib/autoPlay';
 
 // 浏览器标签页、收藏、历史记录里显示的名字；换页时读屏器也念它。不写的话标签页上只有网址
@@ -25,6 +28,7 @@ const PAGE_TITLES: Record<string, string> = {
   '/exercise': 'Practice',
   '/learning-dashboard': 'Progress',
   '/today-review': 'Review',
+  '/settings': 'Settings',
   '/confusable-words': 'Easily confused words',
   '/login': 'Sign in',
   '/register': 'Sign up',
@@ -45,6 +49,7 @@ const PageTitle = ({ pathname }: { pathname: string }) => {
 function MyApp({ Component, pageProps, router }: AppProps) {
   // 修复移动端视口高度问题
   useViewportHeight();
+  useStageScroll();
 
   useEffect(() => {
     // 记下站内跳转新建的历史记录：之后的「返回」据此判断站内有没有上一页
@@ -69,12 +74,16 @@ function MyApp({ Component, pageProps, router }: AppProps) {
     <LearningProvider>
       <LearningSessionProvider>
         <PageTitle pathname={router.pathname} />
-        <Component {...pageProps} />
+        <div className="app-stage">
+          <div id={APP_SHELL_ID} className="app-shell">
+            <Component {...pageProps} />
+            <NetworkStatus />
+            <StorageWarning />
+          </div>
+        </div>
         <FollowServerMove />
         {/* 切换测试用户的调试工具：生产环境不显示，它会悬浮遮住各页的主按钮 */}
         {process.env.NODE_ENV !== 'production' && <UserSwitcher />}
-        <NetworkStatus />
-        <StorageWarning />
       </LearningSessionProvider>
     </LearningProvider>
   );

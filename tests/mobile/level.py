@@ -1,5 +1,6 @@
 """手机上走一遍选等级（三级词 / 四级词）：新访客在首页选 HSK 3 → 开始学第一个词（三级高频第一个「自己」）→
-回首页，「Your level」里还是 HSK 3 → 换成 HSK 4 → 进度跟着换，刷新后等级还在。
+回首页，进度写的是 HSK 3 → 点标签栏的 Settings，「Your level」里还是 HSK 3，换成 HSK 4 → 点 Learn 回首页，
+进度跟着换，刷新后等级还在（学过的人在设置页换等级，首页只有第一次来的人能选）。
 用法同 walk.py，也可以 tests/mobile/run_all.sh level 三台同时跑。
 
   python3 tests/mobile/level.py ios <模拟器 UDID> <名字>
@@ -11,10 +12,14 @@ import time
 from pathlib import Path
 
 from drivers import AndroidDriver, IOSDriver
-from walk import ONBOARDING_JS, ROOT, Walk
+from walk import ONBOARDING_JS, ROOT, WORD_JS, Walk
 
 H1_JS = "() => (document.querySelector('h1')?.innerText || '').replace(/\\s+/g, ' ').trim()"
-LEVEL_JS = "() => document.querySelector('[role=radio][aria-checked=true]')?.innerText.split('\\n')[0].trim() || ''"
+LEVEL_JS = """() => document.querySelector('[role=radiogroup][aria-label="Your level"] [role=radio][aria-checked=true]')
+  ?.innerText.split('\\n')[0].trim() || ''"""
+# 首页的进度行（整行能点，去看板）：「Progress: 1 of 300 HSK 3 words studied」
+PROGRESS_JS = """() => document.querySelector('button[aria-label^="Progress: "]')?.getAttribute('aria-label') || ''"""
+TAB = 'nav[aria-label="Main"] a[href="%s"]'
 
 
 class LevelWalk(Walk):
@@ -37,7 +42,7 @@ class LevelWalk(Walk):
         self.shot('l2-new-hsk3')
 
         self.tap('text', r'^Start my first word', 3)
-        word = d.eval("() => document.querySelector('[data-target-word]')?.innerText.trim() || ''")
+        word = d.eval(WORD_JS)
         self.check('first word is the top HSK 3 word', self.path() == '/word-learning-entrance' and word == '自己',
                    f'{self.path()} word={word}')
         self.shot('l3-self-check')
@@ -46,12 +51,20 @@ class LevelWalk(Walk):
 
         d.goto('/')
         time.sleep(3)
-        self.check('returning learner still has HSK 3', d.eval(LEVEL_JS) == 'HSK 3', d.eval(LEVEL_JS))
+        progress = d.eval(PROGRESS_JS)
+        self.check('returning learner sees HSK 3 progress', 'of 300 HSK 3 words' in progress, progress)
         self.shot('l4-returning-hsk3')
+        self.tap('css', TAB % '/settings', 2)
+        self.check('settings still has HSK 3', self.path() == '/settings' and d.eval(LEVEL_JS) == 'HSK 3',
+                   f'{self.path()} {d.eval(LEVEL_JS)}')
         self.tap('text', r'^HSK 4 ?600 words$', 2)
-        self.check('switching shows HSK 4 progress', d.eval(LEVEL_JS) == 'HSK 4' and 'of 600' in self.body(), d.eval(LEVEL_JS))
-        self.shot('l5-returning-hsk4')
-        d.goto('/')
+        self.check('switching in settings selects HSK 4', d.eval(LEVEL_JS) == 'HSK 4', d.eval(LEVEL_JS))
+        self.shot('l5-settings-hsk4')
+        self.tap('css', TAB % '/', 2)
+        progress = d.eval(PROGRESS_JS)
+        self.check('home shows HSK 4 progress', self.path() == '/' and 'of 600 HSK 4 words' in progress, f'{self.path()} {progress}')
+        self.shot('l6-returning-hsk4')
+        d.goto('/settings')
         time.sleep(3)
         self.check('level is kept after reload', d.eval(LEVEL_JS) == 'HSK 4', d.eval(LEVEL_JS))
 

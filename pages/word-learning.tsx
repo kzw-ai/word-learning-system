@@ -1,6 +1,6 @@
 import React, { useEffect, useRef } from 'react';
 import LearningScreen from '@/components/app/LearningScreen';
-import { CharacterBreakdown, DefinitionBlock, WordHero } from '@/components/learning/WordBlocks';
+import { CharacterBreakdown, DefinitionBlock, HowToWrite, WordHero } from '@/components/learning/WordBlocks';
 import { useWordData } from '@/hooks/useWordData';
 import { useLearningSession, useStudyingMark } from '@/src/context/LearningSessionContext';
 import { hasNoPhrases, isSingleCharacter, useLearningNavigation } from '@/src/hooks/useLearningNavigation';
@@ -57,8 +57,6 @@ export default function Component() {
     updateLearningSession({ module: 'word', ...(fixEntry ? { entryModule: 'word' } : {}) });
   }, [sessionHydrated, serverStateLoaded, learningSession.wordId, word?.id, singleChar, learningSession.entryModule, updateLearningSession]);
 
-
-
   // 只给学习位置里的那个词补写词形：换了身份或位置以后，旧请求取回的词、兜底的默认词都不能写进学习位置；
   // 没有汉字的占位词形（没有字表的词）也不写
   useEffect(() => {
@@ -91,7 +89,7 @@ export default function Component() {
 
   // 左滑 / → 下一步，右滑 / ← 上一步；词加载出来以后才能翻
   useSwipeNavigation(handleNavigate, Boolean(word));
-  // 电脑上按空格听这个词：发音按钮在大字词头下面，不在顶栏
+  // 电脑上按空格听这个词
   const heroAudio = useRef<HTMLSpanElement>(null);
 
   // 学习位置恢复完还是空的：没有要学的词，回首页选，不拿 1 号词顶上（同 App）
@@ -101,9 +99,7 @@ export default function Component() {
 
   return (
     <LearningScreen
-      title="Word"
       word={word}
-      wordInNav={false}
       audio={heroAudio}
       module="word"
       entry={learningSession.entryModule}
@@ -116,16 +112,18 @@ export default function Component() {
       status={status}
       loadingText="Loading the word…"
       errorTitle="Couldn’t load the word"
-      pendingWord={learningSession.word}
       onRetry={reloadWord}
     >
       {word && (
-        <>
+        // 横过来的手机：左边大字，右边释义和逐字拆解（单字词是怎么写）
+        <div className="flex-1 flex flex-col gap-5 short:gap-4 flat:grid flat:grid-cols-2">
           <WordHero word={word} audio={heroAudio} />
-          <DefinitionBlock word={word} />
-          {/* 单字词拆不出字，不重复显示 */}
-          {!singleChar && <CharacterBreakdown word={word} />}
-        </>
+          <div className="flex flex-col gap-5 short:gap-4">
+            <DefinitionBlock word={word} />
+            {/* 单字词拆不出字，又跳过了字页：在这里看怎么写 */}
+            {isSingleCharacter(word) ? <HowToWrite key={word.id} character={word.hanzi} /> : <CharacterBreakdown word={word} />}
+          </div>
+        </div>
       )}
     </LearningScreen>
   );

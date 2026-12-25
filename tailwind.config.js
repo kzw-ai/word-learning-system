@@ -12,62 +12,74 @@ module.exports = {
   ],
   theme: {
   	extend: {
-  		// 矮屏（iPhone SE 这类，Safari 里可见高度不到 700px）：练习页、学习页换成紧凑排版，不用滚动就放得下
-  		// 高屏手机（可见高度 ≥ 760px，如 iPhone Pro Max、Pixel 7）：手写框大一号，用上多出来的高度
-  		// 高屏（桌面浏览器等，可见高度 ≥ 860px）：才放得下自评页顶上的学习统计栏
-  		// 电脑和平板（宽 ≥ 768px；高 ≥ 500px 把横过来的手机排除在外）：和手机上同一个样子（单栏、同样的顺序），加宽到 600px，字和按钮大一号
-  		// 横过来的手机（高不到 500px）：填字题左右两栏。宽不到 480px 的不算（上下分屏的手机宽也大于高）：两栏放不下，按钮会伸到屏幕外
-  		// 用鼠标或触控板的设备：显示快捷键说明
-  		// 笔记本（电脑里可见高度 ≤ 820px 的，13、14 寸笔记本的浏览器多在这个范围）：间距收紧，一道题连同 Check 不用滚动就放得下。
-  		// snug（电脑里 ≤ 960px 的）：只有自评页用，五个选项要一屏放得下。
-  		// 再高的窗口按平常的间距排：以前到 900px 都收紧，内容挤在上面、下面空着两三百像素
-  		// 后写的优先：笔记本可能同时符合 short 和 desk，按 desk、snug、laptop 排
-  		// 窄屏（320px 宽，iPhone SE 第一代、开了放大显示的手机）：顶栏、步骤名收紧，不挤在一起。
+  		// 断点只看手机的几种情况；电脑和平板上整个应用装在一个手机大小的面板里（styles/globals.css 的 .app-shell），里面的排版和手机一样，
+  		// 所以没有「电脑上加宽、加大」这一套。面板比窗口矮一截，short / roomy 在电脑上按窗口高度换算过。
+  		// short 矮屏（iPhone SE 这类，Safari 里可见高度不到 700px）：收紧间距，不用滚动就放得下
+  		// roomy 高屏手机（可见高度 ≥ 760px）：图形、手写格大一号
+  		// flat 横过来的手机（高不到 500px；宽不到 480px 的上下分屏不算）：左右两栏
+  		// narrow 窄屏（320px 宽，或开了放大显示的手机）
+  		// shell 装进面板的时候（电脑、平板）；mouse 用鼠标或触控板：显示快捷键说明
   		// 有这种自定义断点时 max-[…] 写法不生效，所以单独起名
   		screens: {
   			narrow: { raw: '(max-width: 359px)' },
-  			short: { raw: '(max-height: 700px)' },
-  			roomy: { raw: '(min-height: 760px)' },
-  			tall: { raw: '(min-height: 860px)' },
+  			short: { raw: '(max-width: 599px) and (max-height: 700px), (max-height: 499px), (min-width: 600px) and (max-height: 732px)' },
+  			roomy: { raw: '(max-width: 599px) and (min-height: 760px), (min-width: 600px) and (min-height: 792px)' },
   			flat: { raw: '(orientation: landscape) and (max-height: 499px) and (min-width: 480px)' },
-  			desk: { raw: '(min-width: 768px) and (min-height: 500px)' },
-  			snug: { raw: '(min-width: 768px) and (min-height: 500px) and (max-height: 960px)' },
-  			laptop: { raw: '(min-width: 768px) and (min-height: 500px) and (max-height: 820px)' },
+  			shell: { raw: '(min-width: 600px) and (min-height: 500px)' },
   			mouse: { raw: '(hover: hover) and (pointer: fine)' }
+  		},
+  		// 字号只用这几档（都带行高、字重）：大标题 title、放大的释义和句子翻译 headline、引导语 lead、正文 body、次要说明 note、标签 cap
+  		fontSize: {
+  			display: ['34px', { lineHeight: '1.12', letterSpacing: '-0.035em', fontWeight: '700' }],
+  			title: ['28px', { lineHeight: '1.2', letterSpacing: '-0.03em', fontWeight: '700' }],
+  			headline: ['22px', { lineHeight: '1.3', letterSpacing: '-0.022em', fontWeight: '700' }],
+  			lead: ['19px', { lineHeight: '1.4', letterSpacing: '-0.012em' }],
+  			body: ['17px', { lineHeight: '1.45', letterSpacing: '-0.01em' }],
+  			note: ['15px', { lineHeight: '1.4', letterSpacing: '-0.005em' }],
+  			cap: ['13px', { lineHeight: '1.3' }]
   		},
   		borderRadius: {
   			lg: 'var(--radius)',
   			md: 'calc(var(--radius) - 2px)',
-  			sm: 'calc(var(--radius) - 4px)'
+  			sm: 'calc(var(--radius) - 4px)',
+  			// 画板 24、画板里的词块和选项 20、行内小块 14
+  			panel: '24px',
+  			tile: '20px',
+  			chip: '14px'
   		},
-  		// 大字显示的汉字（单词、单字、书写对照）：霞鹜文楷，字形和笔顺动画一致（见 styles/hanzi-font.css）。
-  		// 只有一种粗细，不要加粗。句子、选项、小字用系统黑体
-  		fontFamily: { hanzi: ['WordKai', '"Kaiti SC"', 'STKaiti', 'KaiTi', 'serif'] },
+  		// sans 界面英文和拼音：WordSans（由 Lexend 改，拼音字母齐全，见 styles/ui-font.css），各平台一个样子。
+  		// zh 认读的汉字（标题里夹的词、词块、选项、句子、列表）：系统黑体，和手机、路牌、菜单上看到的一样，字重 500 或 600。
+  		// hanzi 看字形、学写字的大字（田字格里的词和单字、笔顺、书写对照，56px 以上）：霞鹜文楷，只有一种粗细，不要加粗（见 styles/hanzi-font.css）
+  		fontFamily: {
+  			sans: ['WordSans', '-apple-system', 'BlinkMacSystemFont', '"Segoe UI"', 'Roboto', '"Helvetica Neue"', '"PingFang SC"', '"Hiragino Sans GB"', '"Microsoft YaHei"', '"Noto Sans SC"', 'Arial', 'sans-serif'],
+  			zh: ['"PingFang SC"', '"Hiragino Sans GB"', '"Microsoft YaHei"', '"Noto Sans SC"', '"Noto Sans CJK SC"', 'WordSans', 'sans-serif'],
+  			 hanzi: ['WordKai', '"Kaiti SC"', 'STKaiti', 'KaiTi', 'serif'] },
   		colors: {
-  			// 和 App 同一套颜色（App 仓库分支 feat/react-native 的 mobile/src/theme.ts，改了要两边一起改）。一种颜色只表示一种意思：
-  			// tint 蓝 = 这一页的主要操作、内容里能点的东西；green = 答对；red = 答错；amber = 待重做；warm 暖橙 = 成就。
-  			// 导航、步骤条、分组图标只用黑灰；汉字、拼音、释义也是黑灰
+  			// 和 App 同一套颜色（App 仓库分支 feat/react-native 的 mobile/src/theme.ts，改了要两边一起改）。灰都带一点蓝，和主色一家。
+  			// 一种颜色只表示一种意思：tint 蓝 = 能点的操作、正在学的这个词（蓝底托着的田字格、蓝圈）；
+  			// green = 答对；red = 答错；amber = 待重做；warm 暖橙 = 成就。汉字一律用 label，不染色（染了色认得更慢），颜色只放在底、圈、勾叉上
   			ios: {
-  				bg: '#f2f2f7',
-  				surface: '#ffffff',
-  				label: '#111114',
-  				// App 是 #6c6c72；网页深一点点：放在浅灰底（fill）上的选项字母、词性标签才够 4.5 的对比度
-  				secondary: '#67676d',
-  				tertiary: '#a1a1a8',
-  				separator: '#e3e3e8',
-  				fill: '#e9e9ee',
-  				pinyin: '#3a3a40',
-  				tint: '#2563eb',
-  				'tint-pressed': '#1d4ed8',
-  				'tint-bg': '#eaf1ff',
-  				green: '#1b8259',
-  				'green-bar': '#219167',
-  				'green-bg': '#e8f6f0',
-  				// App 是 #d44842；网页深一点：删号这类红字在白底、浅灰底上都够 4.5 的对比度
-  				red: '#c63b35',
-  				'red-bg': '#fdeeed',
+  				surface: '#ffffff', // 页面底、画板里的白块
+  				bg: '#eff2fa', // 画板
+  				fill: '#e2e7f3', // 没到的进度、禁用的按钮
+  				separator: '#dfe4f0',
+  				edge: '#cfd6e8', // 选项这类白底按钮的描边和厚底边
+  				label: '#0e1433',
+  				pinyin: '#3a4263',
+  				secondary: '#5a6180',
+  				tertiary: '#767e96',
+  				tint: '#2347e5',
+  				'tint-pressed': '#1a37bd',
+  				'tint-soft': '#a9b9fb', // 做过的步骤
+  				'tint-bg': '#d8e1ff',
+  				green: '#0d7a4e',
+  				'green-bar': '#17a36b',
+  				'green-bg': '#dcf6e8',
+  				red: '#c4282f',
+  				'red-bg': '#ffe8e8',
   				'amber-bar': '#c2701a',
-  				warm: '#f97316'
+  				warm: '#f97316',
+  				stage: '#dbe1f0' // 电脑上面板外面
   			},
   			background: 'hsl(var(--background))',
   			foreground: 'hsl(var(--foreground))',

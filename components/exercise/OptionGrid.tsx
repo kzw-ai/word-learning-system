@@ -1,0 +1,85 @@
+import React from 'react';
+import AudioPlayer from '@/components/AudioPlayer';
+import { NoticeLine } from '@/components/app/icons';
+import { OptionTile, type OptionState } from '@/components/learning/OptionTile';
+import { hasLongOptions, isHanzi } from '@/src/lib/exercise/questions';
+
+const SPOKEN: Partial<Record<OptionState, string>> = { right: '(correct answer)', wrong: '(your answer)', tried: '(not this one)' };
+
+/**
+ * 选择题的选项：两列大方块，有英文或四个字以上的排成一列。第一次选错先不揭晓，划掉那一项（eliminated）再选一次；
+ * 揭晓（revealed）以后几个选项都留着，标出正确的和选错的
+ */
+export default function OptionGrid({ options, answer, selected, eliminated, revealed, optionAudio, onChoose, onPlay, gridRef, noticeRef, answerAudioRef }: {
+  options: string[];
+  answer: string;
+  selected: string;
+  eliminated: string[];
+  revealed: boolean;
+  optionAudio?: Record<string, string>;
+  onChoose: (option: string) => void;
+  onPlay?: (index: number) => void;
+  gridRef?: React.Ref<HTMLDivElement>;
+  /** 「再选一个」那句提示：刚点的那一项划掉后就禁用了，焦点移到这里 */
+  noticeRef?: React.Ref<HTMLDivElement>;
+  /** 正确答案的发音按钮外面那层：按空格就放它 */
+  answerAudioRef?: React.Ref<HTMLDivElement>;
+}) {
+  const long = hasLongOptions(options);
+  const stateOf = (option: string): OptionState => {
+    if (revealed && option === answer) return 'right';
+    if (revealed && option === selected) return 'wrong';
+    if (eliminated.includes(option)) return 'tried';
+    if (revealed) return 'dimmed';
+    return option === selected ? 'picked' : 'idle';
+  };
+  return (
+    <>
+      <div ref={gridRef} className={`scroll-my-3 grid gap-3 ${long ? 'short:gap-2.5' : 'grid-cols-2'}`}>
+        {options.map((option, index) => {
+          const state = stateOf(option);
+          const letter = String.fromCharCode(65 + index);
+          const hanzi = isHanzi(option);
+          // 答完才给发音（正确答案和自己选的那项）：答题前能听，释义题就能凭读音选、绕过认字，
+          // 第一次作答的正确率偏高，复习次数跟着变少。先凭字形作答，答完再把音和形连起来
+          const withAudio = hanzi && (state === 'right' || state === 'wrong');
+          return (
+            <div key={index} className="relative">
+              <OptionTile
+                state={state}
+                long={long}
+                hotkey={revealed ? undefined : index + 1}
+                disabled={revealed || state === 'tried'}
+                onClick={() => onChoose(option)}
+                aria-pressed={option === selected}
+                className={long ? '!min-h-[54px] short:!min-h-[48px] !py-1.5' : undefined}
+              >
+                {/* 选项的中文要用中文语音读，所以不用 aria-label（它整条按英文读） */}
+                <span className="sr-only">{letter}. </span>
+                {hanzi ? <span lang="zh-CN">{option}</span> : option}
+                {SPOKEN[state] && <span className="sr-only">{SPOKEN[state]}</span>}
+              </OptionTile>
+              {/* 与选项按钮并列而非嵌套：<button> 里不能再放 <button> */}
+              {withAudio && (
+                <div ref={state === 'right' ? answerAudioRef : undefined} className={`absolute top-1/2 -translate-y-1/2 ${long ? 'right-12' : 'left-1 narrow:left-0'}`}>
+                  <AudioPlayer
+                    text={option.replace(/（[^）]*）/g, '')}
+                    audioUrl={optionAudio?.[option]}
+                    language="zh-CN"
+                    label={state === 'right' ? 'Play the correct answer' : 'Play your answer'}
+                    onPlay={() => onPlay?.(index)}
+                  />
+                </div>
+              )}
+            </div>
+          );
+        })}
+      </div>
+      {eliminated.length > 0 && !revealed && (
+        <div ref={noticeRef} tabIndex={-1} className="mt-4 outline-none scroll-mb-5">
+          <NoticeLine role="status" className="px-1">Not quite. Try another one.</NoticeLine>
+        </div>
+      )}
+    </>
+  );
+}

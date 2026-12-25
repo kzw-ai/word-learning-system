@@ -1,22 +1,24 @@
 import React, { useState, useEffect, useRef } from 'react';
 import { useRouter } from 'next/router';
-import { ChevronRight } from 'lucide-react';
-import NavBar, { NavButton, NavNote } from '@/components/app/NavBar';
+import { Clock } from 'lucide-react';
+import Calendar, { weeksTo } from '@/components/app/Calendar';
+import NavBar, { NavIconButton } from '@/components/app/NavBar';
+import { PageTitle, Zh } from '@/components/app/PageTitle';
 import { PrimaryButton } from '@/components/app/PillButton';
 import { Key, KeyHint } from '@/components/app/KeyHint';
 import { LoadError, Loading } from '@/components/app/LoadState';
 import Screen from '@/components/app/Screen';
-import { MessageCard } from '@/components/app/Section';
+import { ListRow, Panel, Section } from '@/components/app/Section';
 import { DoneIcon } from '@/components/app/icons';
 import { authenticatedFetch } from '@/src/lib/authClient';
 import { useLearningContext } from '@/src/context/LearningContext';
 import { reviewedToday, todayReviewKey, useLearningSession, useNotStudyingPage } from '@/src/context/LearningSessionContext';
 import { useAnswerKeys } from '@/src/hooks/useAnswerKeys';
 import { shownDay, useForegroundRefresh, type FetchState } from '@/src/hooks/useForegroundRefresh';
-import { useCarriedClickGuard } from '@/src/hooks/useClickSettle';
 import { moduleRouteMap } from '@/src/hooks/useLearningNavigation';
 import { partwayWord, resumePosition, type UnfinishedWord } from '@/src/lib/resume';
-import { formatReviewTime, laterToday } from '@/src/lib/reviewTime';
+import { formatReviewTime, laterToday, reviewMillis } from '@/src/lib/reviewTime';
+import { calendarDates, type StudyCalendar } from '@/src/lib/studyCalendar';
 
 interface ReviewItem {
   word_id: number;
@@ -33,14 +35,19 @@ interface ReviewItem {
   missed_last_time?: boolean;
 }
 
-/** 卡片第二行：练过几次、还要复习几次。次数是有作答的节数，刚学过一次也算 1，所以写 Practiced 不写 Reviewed */
-const reviewNote = ({ review_count: practiced, reviews_remaining: remaining, missed_last_time: missed }: ReviewItem) => [
-  practiced > 0 ? `Practiced ${practiced} ${practiced === 1 ? 'time' : 'times'}` : null,
-  remaining === undefined ? null
-    // 次数都够了、上次却答错了，才又排回来的：不能写「Mastered」
-    : remaining <= 0 && missed ? 'Missed last time'
-    : remaining > 0 ? `${remaining}\u00a0more\u00a0planned` : 'Mastered, keeping it fresh'
-].filter(Boolean).join(' · ');
+/** 词右边的小灰字：还要复习几次。不写拼音和意思：复习之前先看到，等于先给了答案 */
+const reviewNote = ({ reviews_remaining: remaining, missed_last_time: missed }: ReviewItem) => (
+  remaining === undefined ? undefined
+    : remaining > 0 ? `${remaining} ${remaining === 1 ? 'review' : 'reviews'} left`
+      // 次数都够了、上次却答错了，才又排回来的：不能写「Mastered」
+      : missed ? 'Missed last time' : 'Mastered'
+);
+
+/** 今天学一个词，第几天回来复习：同后端的 LEARNING_PHASE_INTERVALS 和开头说明第 3 页的图。次数按自评和第一次练习定，2 到 6 次 */
+const PLAN_DAYS = [1, 3, 5, 8, 11, 14];
+
+/** 离开这三页就是主动结束这一轮复习（底部标签栏）；去学习页是开始复习，不算 */
+const OTHER_TABS = ['/', '/learning-dashboard', '/settings'];
 
 const TodayReview = () => {
   const router = useRouter();
@@ -53,6 +60,10 @@ const TodayReview = () => {
   // 还没到期的词里最早的那个什么时候到（UTC 字符串）
   const [nextReviewAt, setNextReviewAt] = useState<string | null>(null);
   const [dueReviews, setReviews] = useState<ReviewItem[]>([]);
+  // 往后四周哪些时候有要复习的，画在日历上；旧接口没有
+  const [calendar, setCalendar] = useState<StudyCalendar | null>(null);
+  // 每个学过的词下次什么时候复习：没有到期的词时，日历下面写哪天有几个（日历接口的时间不重复，数不出个数）
+  const [schedule, setSchedule] = useState<{ userId: string; words: { wordId: number; at: number }[] } | null>(null);
   // 学到一半的词：复习完了接着学它，不另开一个新词（见 src/lib/resume.ts）
   const [currentWord, setCurrentWord] = useState<{ wordId: number; practiced: boolean } | null>(null);
   const [unfinished, setUnfinished] = useState<UnfinishedWord | null>(null);
@@ -112,6 +123,7 @@ const TodayReview = () => {
         loadedDayRef.current = requestedDay;
         setReviews(result.data);
         setNextReviewAt(result.nextReviewAt ?? null);
+        setCalendar(result.calendar ?? null);
         setCurrentWord(result.current ?? null);
         setUnfinished(result.unfinished ?? null);
         setLoadedFor(requestUser);
@@ -159,6 +171,30 @@ const TodayReview = () => {
     return true;
   };
 
+  const nothingDue = loadedFor === userId && !loading && !error && reviews.length === 0;
+  const scheduled = Boolean(calendar?.upcoming.length) || dueReviews.length > 0;
+  useEffect(() => {
+    if (!userId || !nothingDue || !scheduled) return;
+    let current = true;
+    const save = (words: { wordId: number; at: number }[] | null) => {
+      if (current) setSchedule(words && { userId, words });
+    };
+    void authenticatedFetch(`/api/analytics/user/${userId}/progress`, { cache: 'no-store' })
+      .then(response => response.json())
+      .then((result: { success?: boolean; data?: { wordId: number; nextReview?: string | null }[] }) => {
+        save(result.success && Array.isArray(result.data)
+          ? result.data.flatMap(({ wordId, nextReview }) => {
+            const at = reviewMillis(nextReview);
+            return at === null ? [] : [{ wordId, at }];
+          })
+          : null);
+      })
+      // 取不到就不写个数：上次的可能已经不对了
+      .catch(() => save(null));
+    return () => { current = false; };
+    // calendar 每次重取列表都是新的：列表重取了，个数也重取
+  }, [userId, nothingDue, scheduled, calendar]);
+
   const startReview = (review: ReviewItem, replace = false) => {
     if (reloadIfOutdated()) return Promise.resolve(false);
     leavingRef.current = true;
@@ -188,12 +224,6 @@ const TodayReview = () => {
     return (replace ? router.replace(route) : router.push(route)).catch(() => false);
   };
 
-  // 卡片连点的第二下会落到学习页的按钮上：也要记一笔（同主次按钮）
-  const pickedRef = useRef<ReviewItem | null>(null);
-  const startPicked = useCarriedClickGuard(() => {
-    if (pickedRef.current) void startReview(pickedRef.current);
-  });
-
   const partway = partwayWord(session, currentWord, unfinished);
   const learnNext = () => {
     if (reloadIfOutdated()) return;
@@ -214,6 +244,8 @@ const TodayReview = () => {
   // 只在进来的这一次；用 replace，浏览器后退回到首页，不会回到这里又被带走。跳不成就停在列表上
   const wantsNext = router.isReady && router.query.next === '1';
   const autoStartRef = useRef(false);
+  // 转圈时点了左上角的退出：列表这时才到也不开始复习
+  const quitRef = useRef(false);
   const [autoStartOver, setAutoStartOver] = useState(false);
   const listReady = !loading && loadedFor === userId && !error;
   const starting = wantsNext && !autoStartOver && (!listReady || reviews.length > 0) && !error;
@@ -225,12 +257,23 @@ const TodayReview = () => {
       return;
     }
     void startReview(reviews[0], true).then(moved => {
-      if (moved) return;
+      if (moved || quitRef.current) return;
       leavingRef.current = false;
       setAutoStartOver(true);
     });
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [wantsNext, listReady, hydrated, reviews.length]);
+
+  const quitStarting = () => {
+    quitRef.current = true;
+    autoStartRef.current = true;
+    leavingRef.current = false;
+    void router.push('/').catch(() => false).then(moved => {
+      if (moved) return;
+      quitRef.current = false;
+      setAutoStartOver(true);
+    });
+  };
 
   // 电脑上回车等于点主按钮
   const primaryButton = useRef<HTMLButtonElement>(null);
@@ -238,28 +281,79 @@ const TodayReview = () => {
   useAnswerKeys({ optionCount: 0, onChoose: () => undefined, primary: primaryButton, audio: noAudio });
 
   // 主动离开即结束本轮复习，下次进来重新开始
-  const leaveReview = () => {
-    updateSession({ reviewMode: null });
-    router.push('/');
-  };
+  useEffect(() => {
+    const onLeave = (url: string) => {
+      if (!leavingRef.current && OTHER_TABS.includes(url.split(/[?#]/)[0])) updateSession({ reviewMode: null });
+    };
+    router.events.on('routeChangeStart', onLeave);
+    return () => router.events.off('routeChangeStart', onLeave);
+  }, [router.events, updateSession]);
 
-  if (loading || starting) {
+  if (starting) {
+    // 马上就进学习页了，和学习页一样：左上角退出，没有标签栏。标签栏和上一页的主按钮在同一处，连点的第二下会落在标签上，复习就断了
     return (
-      <Screen nav={<NavBar title="Review" left={<NavButton direction="back" onClick={leaveReview}>Home</NavButton>} />}>
+      <Screen nav={<NavBar left={<NavIconButton kind="close" label="Back to home" onClick={quitStarting} />} />}>
+        <Loading>Loading your reviews…</Loading>
+      </Screen>
+    );
+  }
+  if (loading) {
+    return (
+      <Screen tab="review" wide nav={<div className="flat:hidden"><NavBar /></div>}>
         <Loading>Loading your reviews…</Loading>
       </Screen>
     );
   }
 
+  const today = new Date();
+  const tomorrow = new Date(today.getFullYear(), today.getMonth(), today.getDate() + 1);
+  // 今天复习过、答错了的词服务器排在现在，今天不再出现：下一次见到它是明天（同看板）
+  const backTomorrow = dueReviews.length > reviews.length;
+  const comingUp = [...(backTomorrow ? [tomorrow] : []), ...calendarDates(calendar).next.filter(day => day >= tomorrow)];
+  const comingUpNames = Array.from(new Set(comingUp.map(day => day.toLocaleDateString('en-US', { month: 'short', day: 'numeric' }))));
+  // 有到期的词时画两周，要不要第三周看最晚的在哪；没有时画三周。最早的在三周以后，就画到看得见它为止
+  const weeks = comingUp.length === 0 ? 0
+    : Math.max(reviews.length > 0 ? 2 : 3, Math.min(3, weeksTo(comingUp[comingUp.length - 1], today)), weeksTo(comingUp[0], today));
+  const nextTime = backTomorrow && !later ? 'tomorrow' : nextReviewAt ? formatReviewTime(nextReviewAt) : null;
+  const doneToday = reviews.length === 0 && reviewed.length > 0;
+  // 最近三个要复习的日子各有几个词。今天复习过的词今天不再出现，服务器还排在今天的算明天；只写日历上看得到的日子
+  const upcomingDays: { day: Date; words: number }[] = [];
+  if (reviews.length === 0 && schedule?.userId === userId) {
+    const days = new Map<string, { day: Date; words: number }>();
+    schedule.words.forEach(({ wordId, at }) => {
+      const day = at < tomorrow.getTime() && reviewed.includes(wordId) ? tomorrow : new Date(at);
+      if (day <= today || weeksTo(day, today) > weeks) return;
+      const key = day.toDateString();
+      days.set(key, { day: days.get(key)?.day ?? day, words: (days.get(key)?.words ?? 0) + 1 });
+    });
+    upcomingDays.push(...Array.from(days.values()).sort((a, b) => a.day.getTime() - b.day.getTime()).slice(0, 3));
+  }
+  const dayName = (day: Date) => (day.toDateString() === today.toDateString() ? 'Later today'
+    : day.toDateString() === tomorrow.toDateString() ? 'Tomorrow'
+      : day.toLocaleDateString('en-US', { weekday: 'long', month: 'short', day: 'numeric' }));
+  const comingUpPanel = (
+    <Panel className="py-4">
+      <div className="px-3 narrow:px-2">
+        <Calendar weeks={weeks} today={today} next={comingUp} label={`Reviews coming up: ${comingUpNames.join(', ')}`} />
+      </div>
+      {upcomingDays.length > 0 && (
+        <ul className="mt-4 -mb-2 pl-5">
+          {upcomingDays.map(({ day, words }) => (
+            <li key={day.toDateString()} className="min-h-[48px] pr-5 flex items-center justify-between gap-3 border-t border-ios-separator">
+              <span className="text-body">{dayName(day)}</span>
+              <span className="text-note tabular-nums text-ios-secondary">{words} {words === 1 ? 'word' : 'words'}</span>
+            </li>
+          ))}
+        </ul>
+      )}
+    </Panel>
+  );
+
   return (
     <Screen
-      nav={
-        <NavBar
-          title="Review"
-          left={<NavButton direction="back" onClick={leaveReview}>Home</NavButton>}
-          right={reviews.length > 0 && <NavNote>{reviews.length} due</NavNote>}
-        />
-      }
+      tab="review"
+      wide
+      nav={<div className="flat:hidden"><NavBar /></div>}
       footer={reviews.length > 0 ? (
         <>
           {/* 底部只留一个主按钮：从第一个到期词开始 */}
@@ -275,64 +369,77 @@ const TodayReview = () => {
             loading={refreshing}
             onClick={learnNext}
           >
-            {partway ? <>Continue <span lang="zh-CN">{partway.word}</span></> : 'Learn a new word'}
+            {partway ? <>Continue <Zh>{partway.word}</Zh></> : 'Learn a new word'}
           </PrimaryButton>
           <KeyHint><Key>Enter</Key> to {partway ? 'continue' : 'start'}</KeyHint>
         </>
       ) : undefined}
     >
-      <main className="flex flex-col gap-3 desk:gap-4">
-        {error && reviews.length === 0 && (
-          <LoadError title="Couldn’t load your reviews" onRetry={() => void fetchDueReviews()} />
-        )}
-
-        {/* 今天真复习过、都做完了才是成就：暖橙色图标。一个词都没复习过的人看到「复习完了」加徽章，说的不是事实 */}
-        {!error && reviews.length === 0 && (reviewed.length > 0 && later ? (
-          <MessageCard title="Done for now">
-            {`Your next review is today at ${later}.`}
-          </MessageCard>
-        ) : reviewed.length > 0 ? (
-          <MessageCard icon={<DoneIcon />} title="Reviews done for today">
-            {nextReviewAt ? `Your next review is ${formatReviewTime(nextReviewAt)}.` : 'Come back tomorrow, or learn a new word now.'}
-          </MessageCard>
+      <main className="flex-1 flex flex-col">
+        {error && reviews.length === 0 ? (
+          <>
+            <PageTitle className="mb-5 short:mb-3">Review</PageTitle>
+            <LoadError title="Couldn’t load your reviews" onRetry={() => void fetchDueReviews()} />
+          </>
+        ) : reviews.length > 0 ? (
+          <>
+            <PageTitle>Review</PageTitle>
+            {/* 列表已按「最该复习」排好（近期正确率低、拖得久、最近连错的在前）。不给每个词贴高中低标签：
+                到期的词都要复习，标签改变不了要做的事。只说一句为什么这样排 */}
+            <Panel tone="brand" className="mt-4 short:mt-3 px-6 narrow:px-5 py-6 short:py-5 flex items-center gap-4 narrow:gap-3">
+              <span className={`shrink-0 leading-[0.8] font-bold tabular-nums tracking-[-0.03em] ${reviews.length > 99 ? 'text-[52px]' : 'text-[84px] short:text-[68px] narrow:text-[60px]'}`}>{reviews.length}</span>
+              <p className="min-w-0">
+                <span className="block text-headline narrow:text-lead">{reviews.length === 1 ? 'word is due' : 'words are due'}</span>
+                {reviews.length > 1 && <span className="mt-0.5 block text-note text-balance">{reviews.length === 2 ? 'Hardest one first.' : 'Hardest ones first.'}</span>}
+              </p>
+            </Panel>
+            {/* 每个到期的词一行，整行可点。不写掌握度和逾期几天：看着泄气，也不影响要做什么 */}
+            <Panel className="mt-3">
+              {reviews.map((review, index) => (
+                <ListRow
+                  key={`${review.word_id}-${index}`}
+                  label={<span lang="zh-CN" className="block py-1 font-zh font-medium text-[28px] narrow:text-[24px] leading-tight whitespace-nowrap">{review.word}</span>}
+                  detail={reviewNote(review) && <span className="text-note">{reviewNote(review)}</span>}
+                  onClick={() => void startReview(review)}
+                  data-review-word={review.word}
+                />
+              ))}
+            </Panel>
+          </>
         ) : (
-          <MessageCard title="Nothing to review yet">
-            {nextReviewAt
-              ? `Words you learn come back here. Your next review is ${formatReviewTime(nextReviewAt)}.`
-              : 'Words you learn come back here for review, just before you’d forget them.'}
-          </MessageCard>
-        ))}
-
-        {/* 列表已按「最该复习」排好（近期正确率低、拖得久、最近连错的在前）。不给每个词贴高中低标签：
-            到期的词都要复习，标签改变不了要做的事。只说一句为什么这样排 */}
-        {reviews.length > 1 && (
-          <p className="px-1 text-[15px] desk:text-[17px] leading-snug text-ios-secondary text-balance">
-            The words you’re most likely to forget come first.
-          </p>
+          <>
+            {/* 今天真复习过、都做完了才是成就：暖橙色图标。一个词都没复习过的人看到「复习完了」加徽章，说的不是事实 */}
+            <PageTitle
+              sub={later && doneToday ? `Your next review is today at ${later}.`
+                : doneToday ? (nextTime ? `Your next review is ${nextTime}.` : 'Come back tomorrow, or learn a new word now.')
+                  : nextTime ? `Words you learn come back here. Your next review is ${nextTime}.`
+                    : 'Words you learn come back here for review, just before you’d forget them.'}
+            >
+              {!doneToday ? 'Nothing to review yet' : later ? 'Done for now' : 'Reviews done for today'}
+            </PageTitle>
+            {doneToday ? (
+              <Panel className="mt-5 short:mt-3 px-5 py-6 short:py-5 flex items-center gap-4">
+                {later ? <Clock size={40} strokeWidth={2} className="shrink-0 text-ios-secondary" aria-hidden="true" /> : <DoneIcon />}
+                <p className="text-lead font-bold text-balance">{reviewed.length === 1 ? '1 word reviewed today' : `${reviewed.length} words reviewed today`}</p>
+              </Panel>
+            ) : comingUp.length > 0 ? <div className="mt-5 short:mt-3">{comingUpPanel}</div> : !nextTime && (
+              // 还没学过词的：画出今天学一个词，之后哪几天回来
+              <Panel className="mt-5 short:mt-3 px-3 narrow:px-2 py-5">
+                <Calendar
+                  weeks={3}
+                  today={today}
+                  next={PLAN_DAYS.map(day => new Date(today.getFullYear(), today.getMonth(), today.getDate() + day))}
+                  label="Today, then up to six review days over the next two weeks"
+                />
+                <p className="mt-5 short:mt-4 px-4 narrow:px-2 text-center text-body text-balance text-ios-secondary">Learn a word today and it comes back tomorrow, then a few more times over two weeks.</p>
+              </Panel>
+            )}
+          </>
         )}
 
-        {/* 每个到期的词一张卡，整张可点：词和拼音，练过几次、还剩几次。不写掌握度和逾期几天：看着泄气，也不影响要做什么 */}
-        {reviews.map((review, index) => (
-          <button
-            key={`${review.word_id}-${index}`}
-            type="button"
-            onClick={event => {
-              pickedRef.current = review;
-              startPicked(event);
-            }}
-            data-review-word={review.word}
-            className="px-4 py-3 desk:px-5 desk:py-4 flex items-center gap-3 text-left rounded-2xl desk:rounded-[20px] bg-ios-surface leading-snug border-2 border-transparent transition-colors hover:border-ios-tertiary active:bg-ios-fill focus:outline-none focus-visible:ring-2 focus-visible:ring-ios-tint"
-          >
-            <span className="flex-1 min-w-0 flex flex-col gap-0.5">
-              <span className="flex flex-wrap items-baseline gap-x-3">
-                <span className="font-hanzi text-[26px] desk:text-[32px] leading-tight text-ios-label" lang="zh-CN">{review.word}</span>
-                {review.pinyin && review.pinyin !== review.word && <span className="text-[17px] desk:text-xl font-medium text-ios-pinyin">{review.pinyin}</span>}
-              </span>
-              <span className="text-[15px] desk:text-[17px] text-ios-secondary">{reviewNote(review)}</span>
-            </span>
-            <ChevronRight size={18} strokeWidth={2.4} className="text-ios-tertiary shrink-0" aria-hidden="true" />
-          </button>
-        ))}
+        {comingUp.length > 0 && !error && (reviews.length > 0 || doneToday) && (
+          <Section title="Coming up" className="mt-7 short:mt-5">{comingUpPanel}</Section>
+        )}
       </main>
     </Screen>
   );

@@ -65,40 +65,40 @@ A vocabulary learning website for intermediate learners of Chinese (HSK levels 3
     <td align="center"><b>VKS self-rating</b></td>
   </tr>
   <tr>
-    <td><img src="docs/screenshots/01-homepage.png?v=6" width="400" alt="Home page"></td>
-    <td><img src="docs/screenshots/02-vks-entrance.png?v=6" width="400" alt="VKS self-rating"></td>
+    <td><img src="docs/screenshots/01-homepage.png?v=7" width="400" alt="Home page"></td>
+    <td><img src="docs/screenshots/02-vks-entrance.png?v=7" width="400" alt="VKS self-rating"></td>
   </tr>
   <tr>
     <td align="center"><b>Characters</b></td>
     <td align="center"><b>Word</b></td>
   </tr>
   <tr>
-    <td><img src="docs/screenshots/03-character-learning.png?v=6" width="400" alt="Character step"></td>
-    <td><img src="docs/screenshots/04-word-learning.png?v=6" width="400" alt="Word step"></td>
+    <td><img src="docs/screenshots/03-character-learning.png?v=7" width="400" alt="Character step"></td>
+    <td><img src="docs/screenshots/04-word-learning.png?v=7" width="400" alt="Word step"></td>
   </tr>
   <tr>
     <td align="center"><b>Collocations</b></td>
     <td align="center"><b>Sentences</b></td>
   </tr>
   <tr>
-    <td><img src="docs/screenshots/04b-collocation-learning.png?v=6" width="400" alt="Collocation step"></td>
-    <td><img src="docs/screenshots/04c-sentence-learning.png?v=6" width="400" alt="Sentence step"></td>
+    <td><img src="docs/screenshots/04b-collocation-learning.png?v=7" width="400" alt="Collocation step"></td>
+    <td><img src="docs/screenshots/04c-sentence-learning.png?v=7" width="400" alt="Sentence step"></td>
   </tr>
   <tr>
     <td align="center"><b>Practice</b></td>
     <td align="center"><b>Dashboard</b></td>
   </tr>
   <tr>
-    <td><img src="docs/screenshots/07-exercise.png?v=6" width="400" alt="Practice"></td>
-    <td><img src="docs/screenshots/05-dashboard.png?v=6" width="400" alt="Learning dashboard"></td>
+    <td><img src="docs/screenshots/07-exercise.png?v=7" width="400" alt="Practice"></td>
+    <td><img src="docs/screenshots/05-dashboard.png?v=7" width="400" alt="Learning dashboard"></td>
   </tr>
   <tr>
     <td align="center"><b>Today's Review</b></td>
     <td align="center"><b>Confusable Words</b></td>
   </tr>
   <tr>
-    <td><img src="docs/screenshots/06-today-review.png?v=6" width="400" alt="Today's review"></td>
-    <td><img src="docs/screenshots/08-confusable.png?v=6" width="400" alt="Confusable-word contrast"></td>
+    <td><img src="docs/screenshots/06-today-review.png?v=7" width="400" alt="Today's review"></td>
+    <td><img src="docs/screenshots/08-confusable.png?v=7" width="400" alt="Confusable-word contrast"></td>
   </tr>
 </table>
 
@@ -203,7 +203,8 @@ End-to-end tests and the browser regression for multi-device learning position a
 | Confusable words | `/confusable-words` | Opened from the practice page |
 | Today's Review | `/today-review` | Words due for review |
 | Dashboard | `/learning-dashboard` | Progress and the recommended next step |
-| Sign in, sign up | `/login`, `/register` | Accounts can also be deleted from the sign-in page |
+| Settings | `/settings` | HSK level, automatic audio, account (sign in, sign up, sign out, delete), privacy policy |
+| Sign in, sign up | `/login`, `/register` | |
 | Privacy policy | `/privacy` | |
 
 Development and demo pages: `/system-status` (service status), `/learning-stats` (site-wide data overview), `/phase-demo` (recommendation engine demo), `/time-tracking-demo` (learning-time tracking demo).

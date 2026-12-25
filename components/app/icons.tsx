@@ -28,8 +28,8 @@ export const FlameIcon = ({ size = 16 }: { size?: number }) => (
 
 /** 出错、提醒前面的小图标：红色只在图标上，旁边的字是黑的 */
 export const NoticeLine = ({ children, className = '', ...props }: React.HTMLAttributes<HTMLParagraphElement>) => (
-  <p {...props} className={`flex items-start gap-1.5 text-[15px] desk:text-[17px] leading-snug font-semibold text-ios-label ${className}`}>
-    <AlertCircle size={18} strokeWidth={2.4} className="shrink-0 mt-px desk:mt-0.5 text-ios-red" aria-hidden="true" />
+  <p {...props} className={`flex items-start gap-1.5 text-note font-semibold text-ios-label ${className}`}>
+    <AlertCircle size={18} strokeWidth={2.4} className="shrink-0 mt-px text-ios-red" aria-hidden="true" />
     <span className="text-balance">{children}</span>
   </p>
 );

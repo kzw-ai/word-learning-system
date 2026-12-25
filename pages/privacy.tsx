@@ -1,8 +1,8 @@
 import React from 'react';
 import { useRouter } from 'next/router';
-import NavBar, { NavButton } from '@/components/app/NavBar';
+import NavBar, { NavIconButton } from '@/components/app/NavBar';
+import { PageTitle } from '@/components/app/PageTitle';
 import Screen from '@/components/app/Screen';
-import { Card } from '@/components/app/Section';
 import { canGoBackInApp } from '@/src/lib/inAppHistory';
 
 /** 正文和 App 的隐私政策（App 仓库 mobile/src/app/privacy.tsx）同一份，只把存储方式、权限、删号入口改成网页的实际情况。改了要两边一起改 */
@@ -41,7 +41,7 @@ const SECTIONS: { title: string; paragraphs: string[] }[] = [
     title: 'Storage, security and account deletion',
     paragraphs: [
       'When you sign in, a sign-in token is kept in this browser (local storage and a cookie). If you choose to stay signed in, it lasts for 7 days; otherwise it ends when you close the browser. Requests use HTTPS.',
-      'You can permanently delete your account and all associated learning records at any time: open the account menu on the home page and choose Delete account.',
+      'You can permanently delete your account and all associated learning records at any time: open Settings and choose Delete account.',
     ],
   },
   {
@@ -60,30 +60,23 @@ const SECTIONS: { title: string; paragraphs: string[] }[] = [
 const PrivacyPolicy = () => {
   const router = useRouter();
   return (
-    <Screen
-      nav={
-        <NavBar
-          title="Privacy policy"
-          left={<NavButton direction="back" onClick={() => (canGoBackInApp() ? router.back() : router.push('/'))}>Back</NavButton>}
-        />
-      }
-    >
-      <main className="flex flex-col gap-3 desk:gap-4 pb-[env(safe-area-inset-bottom)] desk:pb-10">
-        <p className="px-1 text-[15px] desk:text-base text-ios-secondary">Effective December 2026</p>
+    <Screen nav={<NavBar left={<NavIconButton kind="back" label="Back" onClick={() => (canGoBackInApp() ? router.back() : router.push('/'))} />} />}>
+      <main className="flex flex-col pb-[calc(var(--safe-b)+1rem)]">
+        <PageTitle sub="Effective December 2026">Privacy policy</PageTitle>
         {SECTIONS.map(section => (
-          <Card key={section.title} className="p-4 desk:p-6 flex flex-col gap-2">
-            <h2 className="text-[17px] desk:text-lg font-semibold text-ios-label">{section.title}</h2>
+          <section key={section.title} className="mt-8 short:mt-7">
+            <h2 className="text-lead font-bold text-balance">{section.title}</h2>
             {section.paragraphs.map((paragraph, i) => {
               // 「Guest mode: …」「Server logs: …」：段首的名目加粗，翻的时候找得到（同 App）
               const [, lead, rest] = /^([A-Z][A-Za-z ]{3,24}:)( [\s\S]+)$/.exec(paragraph) ?? [];
               return (
-                <p key={i} className="text-[15px] desk:text-base leading-relaxed text-tidy text-ios-secondary">
-                  {lead && <strong className="font-semibold text-ios-label">{lead}</strong>}
+                <p key={i} className={`${i === 0 ? 'mt-2' : 'mt-3.5'} text-body leading-[1.55] text-tidy text-ios-label`}>
+                  {lead && <strong className="font-semibold">{lead}</strong>}
                   {rest ?? paragraph}
                 </p>
               );
             })}
-          </Card>
+          </section>
         ))}
       </main>
     </Screen>

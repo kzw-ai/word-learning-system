@@ -29,6 +29,11 @@
     --chart-4: 43 74% 66%;
     --chart-5: 27 87% 67%;
     --radius: 0.5rem;
+
+    /* 应用占多高、上下留多少安全区：手机上就是整个屏幕；电脑和平板上是面板（见下面的 .app-shell）。页面里不要直接写 100dvh、env(safe-area-inset-*) */
+    --app-h: 100dvh;
+    --safe-t: env(safe-area-inset-top, 0px);
+    --safe-b: env(safe-area-inset-bottom, 0px);
   }
 
   .dark {
@@ -62,13 +67,123 @@
     @apply border-border;
   }
 
+  /* 字号都写的是像素，间距是 rem：浏览器默认字号调大的人只会看到间距变大、字被挤出去。根字号定死，要放大用浏览器的缩放 */
+  html {
+    font-size: 16px;
+  }
+
   body {
-    /* 和各页的底色一致：打开瞬间、拉过头时露出来的也是浅灰 */
-    @apply bg-ios-bg text-ios-label;
+    /* 和各页的底色一致：打开瞬间、拉过头时露出来的也是白的 */
+    @apply bg-ios-surface text-ios-label;
     margin: 0;
-    /* 中文优先用系统黑体；拼音的声调符号这些字体都能正确显示 */
-    font-family: -apple-system, BlinkMacSystemFont, "PingFang SC", "Hiragino Sans GB",
-      "Microsoft YaHei", "Noto Sans SC", "Segoe UI", Roboto, "Helvetica Neue", Arial, sans-serif;
+    /* 界面英文和拼音用 WordSans（styles/ui-font.css），汉字用系统黑体；次序在 tailwind.config.js 的 fontFamily */
+    font-family: theme('fontFamily.sans');
+    -webkit-font-smoothing: antialiased;
+  }
+
+  /* 中文内容先用中文字体：不然中文引号、省略号会用英文字体的窄字形 */
+  :lang(zh-CN) {
+    font-family: theme('fontFamily.zh');
+  }
+}
+
+/*
+ * 整个应用的外壳。手机：占满屏幕。电脑和平板：装进一个手机大小的面板，居中放在浅灰蓝的底上，里面的排版和手机一模一样。
+ * 宽度跟着窗口高度分三档，宽高比和手机差不多（iPhone 是 0.46）；一律 430 的话，笔记本的窗口矮，看着像平板。
+ * transform 让里面 position: fixed 的弹层、提示都以面板为准，不会盖到面板外面：弹层直接写在页面里，不要 createPortal 到 body
+ */
+.app-shell {
+  position: relative;
+  height: var(--app-h);
+  overflow-y: auto;
+  background: #fff;
+}
+@media (min-width: 600px) and (min-height: 500px) {
+  :root {
+    --app-h: min(calc(100dvh - 32px), 892px);
+    --app-w: 375px;
+    --safe-t: 10px;
+    --safe-b: 14px;
+  }
+  body {
+    background: theme('colors.ios.stage');
+  }
+  .app-stage {
+    min-height: 100dvh;
+    display: grid;
+    place-items: center;
+  }
+  .app-shell {
+    width: var(--app-w);
+    border-radius: 44px;
+    transform: translateZ(0);
+    box-shadow: 0 0 0 1px rgba(18, 21, 28, 0.04), 0 24px 60px -12px rgba(31, 45, 80, 0.22);
+  }
+}
+@media (min-width: 600px) and (min-height: 870px) {
+  :root {
+    --app-w: 390px;
+  }
+}
+@media (min-width: 600px) and (min-height: 924px) {
+  :root {
+    --app-w: 410px;
+  }
+}
+/* 手机浏览器放大到 200%（可用宽度不到 260px）：各页最窄按 320px 排，再窄就互相压。整体缩回去一点，字仍比平时大三成 */
+@media (max-width: 259px) {
+  :root {
+    --app-h: calc(100dvh / 0.65);
+  }
+  .app-shell {
+    zoom: 0.65;
+  }
+}
+
+/* 内容区。用 Tab 往下走时，焦点行不要停在底部渐隐的那一条里；内容区自己被选中时，焦点圈画在里面才看得见 */
+[data-screen-scroll] {
+  scroll-padding-block: 16px 28px;
+}
+[data-screen-scroll]:focus-visible {
+  outline-offset: -4px;
+}
+
+/*
+ * 系统的高对比度模式（Windows「对比度主题」）：阴影和底色都被去掉，选中、进度、目标词就看不出来了。
+ * 靠颜色说话的那几样保留原来的颜色（底色和字色是配好的），能点的画出边，选中的描一圈粗的
+ */
+@media (forced-colors: active) {
+  .bg-ios-tint, .bg-ios-tint-soft, .bg-ios-tint-bg, .bg-ios-fill, .bg-ios-green-bar, .bg-ios-amber-bar, [class~='ring-ios-tint'] {
+    forced-color-adjust: none;
+  }
+  .bg-ios-tint-bg:not([class*='text-ios-']) {
+    color: theme('colors.ios.label');
+  }
+  button, label:has(input[type='radio']), nav[aria-label='Main'] > div {
+    border: 1px solid ButtonText;
+  }
+  /* 步骤条那几段本身就是画出来的 */
+  li[data-step] button {
+    border-width: 0;
+  }
+  button[aria-checked='true'], button[aria-pressed='true'], label:has(input:checked) {
+    outline: 3px solid Highlight;
+    outline-offset: -3px;
+  }
+}
+
+/* 打印：放开高度，不然只打得出内容区里露出来的那一屏 */
+@media print {
+  :root {
+    --app-h: auto;
+  }
+  .app-shell {
+    overflow: visible;
+    transform: none;
+    box-shadow: none;
+  }
+  [data-screen-scroll] {
+    overflow: visible;
   }
 }
 
@@ -89,6 +204,12 @@
     @apply bg-white border border-slate-200/80 shadow-[0_2px_8px_-2px_rgba(15,23,42,0.04)] transition-all duration-200;
   }
 }
+
+/* 答完一题，结果面板从底部升起；日历上的圆圈、答对的勾弹一下 */
+@keyframes sheet-up { from { transform: translateY(100%); } to { transform: none; } }
+@keyframes pop-in { 0% { transform: scale(0.6); opacity: 0; } 60% { transform: scale(1.08); opacity: 1; } 100% { transform: none; } }
+.sheet-up { animation: sheet-up 0.28s cubic-bezier(0.2, 0.9, 0.3, 1); }
+.pop-in { animation: pop-in 0.36s cubic-bezier(0.2, 0.9, 0.3, 1) both; }
 
 /* 学习页翻页：从下一步翻过来时内容从右侧滑入，回到上一步时从左侧滑入（见 src/hooks/useSwipeNavigation.ts） */
 @keyframes learning-slide-from-right {
@@ -111,7 +232,9 @@
 
 @media (prefers-reduced-motion: reduce) {
   .learning-slide-next,
-  .learning-slide-previous {
+  .learning-slide-previous,
+  .sheet-up,
+  .pop-in {
     animation: none;
   }
 }

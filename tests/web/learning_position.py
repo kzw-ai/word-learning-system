@@ -15,10 +15,10 @@ import traceback
 from playwright.sync_api import sync_playwright
 
 from helpers import (BASE, GUEST_KEY, HIDE, MOBILE, PASSWORD, SHOW, STATE, account_button, current_identity,
-                     guest_page, guest_state, local, login, new_user, ok, open_word_page, other_identity, put_log,
-                     open_sign_in_form, put_state, register, results, seed, server_state, session_token, sign_out,
-                     sign_up_in_page, skip_intro,
-                     to_phrases, unsent, wait_until, word_ready)
+                     guest_page, guest_state, local, login, new_user, ok, open_settings, open_sign_in_form,
+                     open_word_page, other_identity, put_log, put_state, register, results, seed, server_state,
+                     session_token, sign_out, sign_up_in_page, signed_in_as, skip_intro, to_phrases, unsent,
+                     wait_until, word_ready)
 
 HOUR = 3600_000
 NOT_SIGNED_IN = '{"success": false, "error": "Not signed in"}'
@@ -197,7 +197,7 @@ def save_401(browser):
 
 
 def sign_out_clears(browser):
-    """退出登录时删掉这个账号在本机没传上的保存"""
+    """在设置页退出登录：删掉这个账号在本机没传上的保存，人回到访客"""
     ctx = browser.new_context(**MOBILE)
     pg = ctx.new_page()
     user = new_user()
@@ -216,11 +216,15 @@ def sign_out_clears(browser):
     ok('the account has an unsent save', len(unsent(pg, account)) == 1)
     pg.goto(BASE + '/')
     skip_intro(pg)
-    account_button(pg, user).click()
-    pg.get_by_role('menuitem', name='Sign out').click()
-    pg.get_by_role('button', name='Sign in').first.wait_for(timeout=10000)
+    open_settings(pg)
+    ok('settings shows the account, its save is still waiting',
+       signed_in_as(pg, user).count() == 1 and len(unsent(pg, account)) == 1)
+    account_button(pg, 'Sign out').click()
+    account_button(pg, 'Sign in').wait_for(timeout=10000)
     pg.wait_for_timeout(1000)
     ok('removed on sign-out', unsent(pg, account) == [])
+    ok('signed out to a guest, the account is not shown any more',
+       current_identity(pg).startswith('guest_') and signed_in_as(pg, user).count() == 0 and session_token(pg) is None)
     ctx.close()
 
 

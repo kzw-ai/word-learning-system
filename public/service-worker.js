@@ -6,7 +6,7 @@
 // /_next/static/ 静态资源缓存优先。改名为 v2 后，activate 会删掉 v1 的旧缓存。
 // v3：界面改为英文，换掉缓存里的中文离线页与清单。
 // v5：离线页的字号跟着新界面改了。v4：界面和图标改成 App 的样子，换掉缓存里的旧离线页、清单和图标。从 v4 起，新版本装好后等旧标签页都关掉再接管（见 install）。
-const CACHE_NAME = 'word-learning-v5';
+const CACHE_NAME = 'word-learning-v6';
 const urlsToCache = [
   '/manifest.json',
   '/offline.html'

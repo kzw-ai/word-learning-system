@@ -1,5 +1,6 @@
-import React, { useEffect } from 'react';
+import React, { useEffect, useRef } from 'react';
 import LearningScreen from '@/components/app/LearningScreen';
+import { Zh } from '@/components/app/PageTitle';
 import { ExampleList } from '@/components/learning/WordBlocks';
 import { useWordData } from '@/hooks/useWordData';
 import { useLearningSession, useStudyingMark } from '@/src/context/LearningSessionContext';
@@ -87,6 +88,9 @@ export default function Component() {
   // 左滑 / → 下一步，右滑 / ← 上一步；词加载出来以后才能翻
   useSwipeNavigation(handleNavigate, Boolean(word));
 
+  // 电脑上按空格听第一条
+  const firstAudio = useRef<HTMLSpanElement>(null);
+
   // 学习位置恢复完还是空的：没有要学的词，回首页选，不拿 1 号词顶上（同 App）
   if (sessionHydrated && sessionRestored && !learningSession.wordId) return <NoWordNotice />;
 
@@ -94,8 +98,9 @@ export default function Component() {
 
   return (
     <LearningScreen
-      title="Sentences"
+      title={word && isRealWordForm(word.hanzi) ? <><Zh>{word.hanzi}</Zh> in {(word.examples?.length ?? 0) > 1 ? `${word.examples?.length} sentences` : 'a sentence'}</> : 'Sentences'}
       word={word}
+      audio={firstAudio}
       module="sentence"
       entry={learningSession.entryModule}
       skipCharacter={singleChar}
@@ -104,13 +109,13 @@ export default function Component() {
       onExit={handleExit}
       onStepSelect={handleStepSelect}
       onContinue={() => handleNavigate('next')}
+      continueLabel="Start practice"
       status={status}
       loadingText="Loading example sentences…"
       errorTitle="Couldn’t load the example sentences"
-      pendingWord={learningSession.word}
       onRetry={reloadWord}
     >
-      {word && <ExampleList word={word} />}
+      {word && <ExampleList word={word} audio={firstAudio} />}
     </LearningScreen>
   );
 }

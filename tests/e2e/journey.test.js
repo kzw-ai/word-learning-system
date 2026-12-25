@@ -1,147 +1,212 @@
 #!/usr/bin/env node
 /**
- * E2E 学习旅程测试：完整走一遍主学习流程
- *   入口 VKS（推荐词）→ 字学习 → 练习（含手写题）→ 易混淆词辨析 → 学习分析
+ * E2E 学习旅程测试：像学习者那样一步步点，走两段主流程
+ *   A. 第一次来：首页 → 自评（没见过）→ 字、词、搭配、例句 → 练习 → 小结 → 看板。
+ *      四级（默认）、三级（先换等级）各走一遍：四级的第一个词是单字词，没有「字」这一页，三级的走全五步
+ *   B. 练完带出易混淆词：练习 → 辨析（看对比、做小测）→ 看板
+ * 每一步都核对：到了哪一页、是不是同一个词。哪一步不对就停，退出码非 0。
  *
- * 前置条件与 smoke.test.js 相同（前端 :3000 + 后端 :5004）；环境变量 BASE_URL 同 smoke.test.js。
+ * 前置条件与 smoke.test.js 相同（前端 :3000 + 后端 :5004）；环境变量 BASE_URL、CHROME_PATH 同 smoke.test.js。
  * 运行: npm run test:e2e:journey
  */
 const puppeteer = require('puppeteer-core');
 
 const BASE = (process.env.BASE_URL || 'http://localhost:3000').replace(/\/$/, '');
+const CHROME =
+  process.env.CHROME_PATH ||
+  '/Applications/Google Chrome.app/Contents/MacOS/Google Chrome';
+
+const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+const pathOf = (page) => new URL(page.url()).pathname;
+
+function check(what, ok, detail = '') {
+  console.log(`  ${ok ? '✓' : '✗'} ${what}${detail ? `（${detail}）` : ''}`);
+  if (!ok) throw new Error(`${what} ${detail}`);
+}
+
+/** 用鼠标点名字（aria-label 或文字）是 name 的按钮：等它出现、能点；换页、换按钮后半秒内的点击不收（防连点两下），先等一下 */
+async function press(page, name) {
+  await sleep(650);
+  const button = await page.waitForFunction((t) => [...document.querySelectorAll('button')].find((b) =>
+    [b.getAttribute('aria-label'), b.innerText].some((text) => (text || '').trim() === t)
+    && !b.disabled && b.getAttribute('aria-disabled') !== 'true'), { timeout: 10000 }, name)
+    .catch(() => null);
+  if (!button) throw new Error(`${pathOf(page)} 没有能点的「${name}」按钮`);
+  await button.asElement().click();
+}
+
+async function arrive(page, path) {
+  await page.waitForFunction((p) => window.location.pathname === p, { timeout: 10000 }, path).catch(() => null);
+  check(`到了 ${path}`, pathOf(page) === path, pathOf(page) === path ? '' : `实际在 ${pathOf(page)}`);
+}
+
+const pageText = (page) => page.evaluate(() => document.querySelector('main')?.textContent ?? '');
+
+async function newVisitor(browser, errors) {
+  const context = await browser.createBrowserContext();
+  const page = await context.newPage();
+  await page.setViewport({ width: 430, height: 932, deviceScaleFactor: 2 });
+  page.on('pageerror', (e) => errors.push(e.message.split('\n')[0]));
+  return { context, page };
+}
+
+/** 逐题作答，直到出了小结或离开练习页。随便选一项：答错了再选、最后再考一遍的也都走到 */
+async function practice(page, word) {
+  const characters = Array.from(word);
+  let answered = 0;
+  for (let i = 0; i < 120; i++) {
+    const state = await page.evaluate(() => {
+      if (window.location.pathname !== '/exercise') return 'left';
+      if (document.querySelector('[data-summary]')) return 'summary';
+      if (document.querySelector('[data-feedback]')) return 'feedback';
+      if (document.querySelector('[data-fill-input]:not([disabled])')) return 'type';
+      const named = (name) => [...document.querySelectorAll('button')].some((b) => b.innerText.trim() === name && !b.disabled);
+      if (named('Type instead')) return 'write';
+      if (document.querySelector('button[aria-pressed]:not([disabled])')) return 'choose';
+      return 'waiting';
+    });
+    if (state === 'left' || state === 'summary') return { ended: state, answered };
+    if (state === 'feedback') {
+      await sleep(650);
+      const next = await page.$('[data-feedback-continue]:not([disabled])');
+      if (next) await next.click().catch(() => null); // 正好在换题
+      await sleep(400);
+    } else if (state === 'write') {
+      // 填字题默认手写：这里改用打字作答（手写判分另有测试）
+      await press(page, 'Type instead');
+    } else if (state === 'type') {
+      await page.type('[data-fill-input]', characters[answered % characters.length]);
+      await page.keyboard.press('Enter');
+      answered += 1;
+      await sleep(600);
+    } else if (state === 'choose') {
+      await (await page.$('button[aria-pressed]:not([disabled])')).click();
+      await press(page, 'Check');
+      answered += 1;
+      await sleep(600);
+    } else {
+      await sleep(500);
+    }
+  }
+  throw new Error('练习一直做不完');
+}
+
+async function firstWord(browser, errors, level) {
+  console.log(`\n== A. 第一次来：学完第一个词（HSK ${level}）==`);
+  const { context, page } = await newVisitor(browser, errors);
+  await page.goto(BASE + '/', { waitUntil: 'networkidle2' });
+  await press(page, 'Skip'); // 新手引导
+  if (level !== 4) {
+    await sleep(650);
+    const radio = await page.evaluateHandle((t) => [...document.querySelectorAll('[role="radio"]')].find((b) => b.innerText.trim().startsWith(t)), `HSK ${level}`);
+    await radio.asElement().click();
+    await sleep(2500); // 存等级、按新等级取第一个词
+  }
+  check('标题写着所选的等级', (await pageText(page)).replace(/\u00a0/g, ' ').includes(`Learn HSK ${level} words`));
+  // 首页画板上「Your first word」就是接下来要自评的那个词
+  const offered = await page.waitForFunction(() => {
+    const main = document.querySelector('main');
+    return main?.textContent.includes('Your first word') && main.querySelector('[lang="zh-CN"]')?.textContent;
+  }, { timeout: 10000 }).then((h) => h.jsonValue());
+  check('首页写着第一个词', Boolean(offered), offered);
+
+  await press(page, 'Start my first word');
+  await arrive(page, '/word-learning-entrance');
+  const word = await page.waitForSelector('[data-target-word]', { timeout: 10000 }).then((el) => el.evaluate((e) => e.textContent.trim()));
+  check('自评问的是同一个词', word === offered, word);
+  const never = await page.evaluateHandle(() => [...document.querySelectorAll('label')].find((l) => l.innerText.includes('never seen')));
+  check('有「没见过」这一项', Boolean(never.asElement()));
+  await never.asElement().click();
+  await press(page, 'Continue');
+
+  // 没见过：从第一步学起。单字词没有「字」这一页，没有搭配的词没有「搭配」这一页
+  const STEPS = [['character', '/character-learning'], ['word', '/word-learning'], ['collocation', '/collocation-learning'], ['sentence', '/sentence-learning']];
+  const first = Array.from(word).length > 1 ? '/character-learning' : '/word-learning';
+  await arrive(page, first);
+  const visited = [];
+  while (pathOf(page) !== '/exercise') {
+    const at = pathOf(page);
+    const index = STEPS.findIndex(([, path]) => path === at);
+    check(`学习页 ${at}`, index >= 0 && !visited.includes(at) && visited.every((v) => STEPS.findIndex(([, path]) => path === v) < index));
+    visited.push(at);
+    const [step] = STEPS[index];
+    await page.waitForFunction((s) => document.querySelector('[data-step][aria-current="step"]')?.dataset.step === s && document.querySelector('main:not([aria-busy])'), { timeout: 10000 }, step);
+    check(`${at} 上是这个词`, (await pageText(page)).includes(word), word);
+    await press(page, step === 'sentence' ? 'Start practice' : 'Continue');
+    await page.waitForFunction((p) => window.location.pathname !== p, { timeout: 10000 }, at);
+  }
+  check('词、例句两页都走过', visited.includes('/word-learning') && visited.includes('/sentence-learning'), visited.join(' → '));
+
+  const { ended, answered } = await practice(page, word);
+  check('练习做完停在小结', ended === 'summary' && answered > 0, `作答 ${answered} 次`);
+  check('小结上是这个词', (await pageText(page)).includes(word), word);
+  await press(page, 'See my progress');
+  await arrive(page, '/learning-dashboard');
+  await context.close();
+}
+
+async function contrast(browser, errors) {
+  console.log('\n== B. 练完带出易混淆词 ==');
+  const { context, page } = await newVisitor(browser, errors);
+  await page.goto(BASE + '/', { waitUntil: 'networkidle2' });
+  await press(page, 'Skip');
+  const pair = await page.evaluate(async () => {
+    const { pairs } = await (await fetch('/api/confusable/pairs?limit=20')).json();
+    return pairs.find((p) => p.word1.hanzi && p.word2.hanzi && p.questions?.length > 1);
+  });
+  check('词库里有带小测的词对', Boolean(pair), pair && `${pair.word1.hanzi} 和 ${pair.word2.hanzi}`);
+
+  // 正在练这一对的目标词。两个词都复习过几天才解锁辨析，一次走不到：假装服务器说该辨析了，只换这一个回答
+  await page.evaluate(({ id, hanzi }) => {
+    const guest = localStorage.getItem('learningSystem.guestId');
+    localStorage.setItem(`learningSession:${guest}`, JSON.stringify({ wordId: id, word: hanzi, module: 'exercise', lastUpdated: new Date().toISOString() }));
+  }, pair.word1);
+  await page.setRequestInterception(true);
+  page.on('request', (request) => {
+    if (new URL(request.url()).pathname === `/api/confusable/for-word/${pair.word1.id}`) {
+      void request.respond({ status: 200, contentType: 'application/json', body: JSON.stringify({ success: true, pair_id: pair.id, attempted: false }) });
+    } else void request.continue();
+  });
+  await page.goto(BASE + '/exercise', { waitUntil: 'networkidle2' });
+  const { answered } = await practice(page, pair.word1.hanzi);
+  check('练习做完', answered > 0, `作答 ${answered} 次`);
+  await arrive(page, '/confusable-words');
+  check('带来的是这一对', new URL(page.url()).searchParams.get('pair') === String(pair.id), page.url());
+  const title = await page.waitForSelector('main h1', { timeout: 10000 }).then((el) => el.evaluate((e) => e.textContent));
+  check('标题是这两个词', title.includes(pair.word1.hanzi) && title.includes(pair.word2.hanzi), title);
+
+  await press(page, 'See the difference');
+  // 展开以后主按钮一道道带去小测，每道选一个，都答完才是「See my progress」
+  await press(page, 'Quick check');
+  for (let i = 0; i < pair.questions.length; i++) {
+    if (i > 0) await press(page, 'Next question');
+    await sleep(900); // 滚到这一题
+    const option = await page.$(`[data-quiz-question="${i}"] button[data-state="idle"]:not([disabled])`);
+    check(`小测第 ${i + 1} 题能答`, Boolean(option));
+    await option.click();
+    await page.waitForSelector('[data-quiz-result]', { timeout: 5000 });
+  }
+  await press(page, 'See my progress');
+  await arrive(page, '/learning-dashboard');
+  await context.close();
+}
 
 (async () => {
-  const browser = await puppeteer.launch({
-    executablePath: '/Applications/Google Chrome.app/Contents/MacOS/Google Chrome',
-    headless: 'new',
-  });
-  const page = await browser.newPage();
-  await page.setViewport({ width: 430, height: 932, deviceScaleFactor: 2 });
+  const browser = await puppeteer.launch({ executablePath: CHROME, headless: 'new' });
   const errors = [];
-  page.on('pageerror', (e) => errors.push(e.message.split('\n')[0]));
-
-  // 用全新用户，保证走 new_learning 路径
-  await page.goto(BASE + '/', { waitUntil: 'networkidle2' });
-  await page.evaluate(() => {
-    localStorage.setItem('learningSystem.userId', 'journey_tester');
-  });
-
-  // 1. 入口页：VKS 问题应显示推荐词（非硬编码发生也可能恰好是；记录它）
-  await page.goto(BASE + '/word-learning-entrance', { waitUntil: 'networkidle2' });
-  await new Promise((r) => setTimeout(r, 2500));
-  const question = await page.evaluate(() => document.querySelector('[data-target-word]')?.innerText);
-  console.log('1. 自评的词:', question);
-
-  // 2. 选择第一项（没见过）→ Continue → 应进入字学习
-  await page.evaluate(() => {
-    const labels = [...document.querySelectorAll('label')];
-    labels.find((l) => l.innerText.includes('never seen'))?.click();
-  });
-  await new Promise((r) => setTimeout(r, 600));
-  await page.evaluate(() => {
-    [...document.querySelectorAll('button')].find((b) => b.innerText.trim() === 'Continue')?.click();
-  });
-  await new Promise((r) => setTimeout(r, 3000));
-  console.log('2. Continue 后落在:', new URL(page.url()).pathname);
-
-  // 3. 字学习页应显示推荐词（读大标题汉字）
-  const bigWord = await page.evaluate(() => document.body.innerText.slice(0, 80).replace(/\n/g, ' '));
-  console.log('3. 字学习页内容片段:', bigWord);
-
-  // 4. 直接去练习页（模拟走完链路），完成一题后看完成路由
-  //    为快速验证辨析衔接，直接设置 session 词为「变化」(有辨析对)
-  const bianhuaId = await page.evaluate(async () => {
-    const resp = await fetch('/words');
-    const words = await resp.json();
-    return words.find((w) => w.hanzi === '变化')?.id;
-  });
-  console.log('4. 变化 word_id =', bianhuaId);
-  await page.evaluate((id) => {
-    localStorage.setItem(
-      'learningSession:journey_tester',
-      JSON.stringify({ wordId: id, word: '变化', module: 'exercise', vksLevel: 'A', lastUpdated: new Date().toISOString() })
-    );
-  }, bianhuaId);
-
-  await page.goto(BASE + '/exercise', { waitUntil: 'networkidle2' });
-  await new Promise((r) => setTimeout(r, 2500));
-
-  // 逐题作答直到完成（最多 10 轮）
-  for (let i = 0; i < 24; i++) {
-    if (new URL(page.url()).pathname !== '/exercise') break;
-    // 这个词没有要辨析的：停在小结，去看板
-    const summary = await page.evaluate(() => {
-      if (!document.querySelector('[data-summary]')) return false;
-      [...document.querySelectorAll('button')].find((b) => b.innerText.trim() === 'See my progress')?.click();
-      return true;
-    });
-    if (summary) {
-      console.log('   小结页 → See my progress');
-      await new Promise((r) => setTimeout(r, 1500));
-      break;
+  let failed = 0;
+  const journeys = [() => firstWord(browser, errors, 4), () => firstWord(browser, errors, 3), () => contrast(browser, errors)];
+  for (const journey of journeys) {
+    try {
+      await journey();
+    } catch (e) {
+      failed += 1;
+      console.log(`  ✗ 停在这一步: ${e.message.split('\n')[0]}`);
     }
-    // 若在答题态：作答并提交
-    const state = await page.evaluate(() => {
-      const feedbackBtn = [...document.querySelectorAll('button')]
-        .find((b) => b.hasAttribute('data-feedback-continue'));
-      if (feedbackBtn) { feedbackBtn.click(); return 'feedback-continue'; }
-      const optionBtn = [...document.querySelectorAll('button')]
-        .find((b) => b.hasAttribute('aria-pressed') && !b.disabled);
-      if (optionBtn) { optionBtn.click(); return 'answered'; }
-      if (document.querySelector('[data-fill-input]')) return 'fill';
-      // 填字题默认手写：这个测试改用打字作答（手写判分另有测试）
-      const typeInstead = [...document.querySelectorAll('button')].find((b) => b.innerText.trim() === 'Type instead');
-      if (typeInstead) { typeInstead.click(); return 'switched'; }
-      return 'answered';
-    });
-    if (state === 'fill') {
-      // 填词题是输入框：输入一个字后回车提交
-      await page.type('[data-fill-input]', '化');
-      await page.keyboard.press('Enter');
-    }
-    await new Promise((r) => setTimeout(r, 500));
-    if (state === 'answered') {
-      // 作答前的提交按钮叫 Check
-      await page.evaluate(() => {
-        [...document.querySelectorAll('button')]
-          .find((b) => /^(Check|Continue)$/.test(b.innerText.trim()) && !b.disabled)?.click();
-      });
-    }
-    await new Promise((r) => setTimeout(r, 1500));
   }
-  const afterExercise = new URL(page.url());
-  console.log('5. 练习完成后落在:', afterExercise.pathname + afterExercise.search);
-
-  // 6. 若在辨析页，验证定位与主线出口
-  if (afterExercise.pathname === '/confusable-words') {
-    await new Promise((r) => setTimeout(r, 1500));
-    const pairText = await page.evaluate(() => document.body.innerText.slice(0, 120).replace(/\n/g, ' '));
-    console.log('6. 辨析页内容:', pairText);
-    await page.evaluate(() => {
-      [...document.querySelectorAll('button')].find((b) => b.innerText.trim() === 'See the difference')?.click();
-    });
-    await new Promise((r) => setTimeout(r, 800));
-    // 展开以后主按钮先一道道带去小测，每道选一个，都答完才是「See my progress」
-    for (let i = 0; i < 6; i++) {
-      const left = await page.evaluate(() => {
-        const option = document.querySelector('[data-quiz-question] button[data-state="idle"]:not([disabled])');
-        option?.click();
-        return Boolean(option);
-      });
-      if (!left) break;
-      await new Promise((r) => setTimeout(r, 700));
-    }
-    await page.evaluate(() => {
-      [...document.querySelectorAll('button')].find((b) => b.innerText.trim() === 'See my progress')?.click();
-    });
-    await new Promise((r) => setTimeout(r, 1500));
-    console.log('7. 完成辨析后落在:', new URL(page.url()).pathname);
-  }
-
-  const finalPath = new URL(page.url()).pathname;
-  console.log('页面 JS 错误:', errors.length ? errors : '无');
+  console.log('\n页面 JS 错误:', errors.length ? errors : '无');
   await browser.close();
-  const ok = errors.length === 0 && finalPath === '/learning-dashboard';
-  console.log(ok ? '\n✅ 学习旅程测试通过' : `\n❌ 学习旅程测试失败（最终页面 ${finalPath}，错误 ${errors.length} 个）`);
+  const ok = failed === 0 && errors.length === 0;
+  console.log(ok ? '\n✅ 学习旅程测试通过' : `\n❌ 学习旅程测试失败（${failed} 段没走完，页面错误 ${errors.length} 个）`);
   process.exit(ok ? 0 : 1);
 })();

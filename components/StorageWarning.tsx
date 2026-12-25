@@ -1,6 +1,6 @@
 import React, { useEffect, useState } from 'react';
 import { AlertCircle } from 'lucide-react';
-import { PrimaryButton } from '@/components/app/PillButton';
+import { SecondaryButton } from '@/components/app/PillButton';
 import { useLearningContext } from '@/src/context/LearningContext';
 import { isGuestId, isGuestIdPersisted } from '@/src/lib/guestIdentity';
 
@@ -21,22 +21,23 @@ export default function StorageWarning() {
   if (!show || dismissed) return null;
 
   return (
-    // 放在顶上：底部是各页的主按钮和首次访问的引导卡片，放在下面会把它们盖住
-    <div className="fixed inset-x-0 top-0 z-50 flex justify-center px-4 pt-[max(0.75rem,env(safe-area-inset-top))] pointer-events-none">
+    // 放在顶上：底部是各页的主按钮和首次访问的引导卡片，放在下面会把它们盖住。
+    // 没有阴影，外面一圈白边把它和页面上的画板分开；按钮用次要样式，蓝色留给页面自己的主按钮
+    <div className="fixed inset-x-0 top-0 z-50 px-4 pt-[max(0.75rem,var(--safe-t))] pointer-events-none">
       <div
         role="alert"
         aria-labelledby="storage-warning-title"
-        className="pointer-events-auto w-full max-w-[400px] p-5 flex flex-col gap-3 rounded-[22px] bg-ios-surface shadow-[0_8px_32px_rgba(0,0,0,0.16)]"
+        className="pointer-events-auto mx-auto w-full max-w-[400px] p-5 flex flex-col gap-2 rounded-panel bg-ios-fill ring-[6px] ring-ios-surface"
       >
-        <h2 id="storage-warning-title" className="flex items-start gap-2 text-[17px] font-semibold leading-snug text-ios-label">
+        <h2 id="storage-warning-title" className="flex items-start gap-2 text-body font-semibold leading-snug text-ios-label">
           <AlertCircle size={20} strokeWidth={2.4} className="mt-0.5 shrink-0 text-ios-red" aria-hidden="true" />
-          Your progress may not be kept
+          <span className="text-balance">Your progress may not be kept</span>
         </h2>
-        <p className="text-[15px] leading-snug text-ios-secondary">
+        <p className="text-note text-ios-secondary">
           This browser isn’t letting this website save data, so what you study may be lost when you reload or
           close this page. To keep your progress, allow site data for this website before you start studying.
         </p>
-        <PrimaryButton className="mt-1" onClick={() => setDismissed(true)}>OK</PrimaryButton>
+        <SecondaryButton onCard className="mt-2" onClick={() => setDismissed(true)}>OK</SecondaryButton>
       </div>
     </div>
   );

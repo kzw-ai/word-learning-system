@@ -2,12 +2,15 @@ import React, { useState, useEffect, useRef } from 'react';
 import { Loader2 } from 'lucide-react';
 import Router, { useRouter } from 'next/router';
 import { Key, KeyHint } from '@/components/app/KeyHint';
-import NavBar, { NavButton } from '@/components/app/NavBar';
+import Calendar from '@/components/app/Calendar';
+import NavBar, { NavButton, NavIconButton } from '@/components/app/NavBar';
+import { PageTitle, Zh } from '@/components/app/PageTitle';
 import { PrimaryButton, SecondaryButton } from '@/components/app/PillButton';
 import Screen from '@/components/app/Screen';
-import { MessageCard } from '@/components/app/Section';
+import { Panel } from '@/components/app/Section';
 import { DoneIcon, NoticeLine } from '@/components/app/icons';
 import { LoadError, Loading } from '@/components/app/LoadState';
+import WordTiles from '@/components/learning/WordTiles';
 import { useComprehensiveTracking } from '@/hooks/useTimeTracking';
 import { stopPendingLoad } from '@/src/lib/stopPendingLoad';
 import { authenticatedFetch, sendRecommendationFeedback } from '@/src/lib/authClient';
@@ -15,7 +18,7 @@ import { isIdentityCurrent, useLearningContext } from '@/src/context/LearningCon
 import { safeGetItem } from '@/src/lib/guestIdentity';
 import { reviewedToday, todayReviewKey, useLearningSession } from '@/src/context/LearningSessionContext';
 import { resumePosition, STUDY_STEPS, type UnfinishedWord } from '@/src/lib/resume';
-import { formatReviewTime } from '@/src/lib/reviewTime';
+import { formatReviewTime, reviewMillis } from '@/src/lib/reviewTime';
 import { fetchWord } from '@/src/lib/apiClient';
 import type { WordResponse } from '@/src/lib/types';
 import { isRealWordForm } from '@/src/lib/wordForm';
@@ -70,6 +73,75 @@ const resolveModuleRoute = (moduleName: string | undefined, fallbackPath: string
   return { path: fallbackPath, label: fallbackLabel, moduleKey: fallbackKey ?? 'word' };
 };
 
+/** 画板里一次最多摆几个到期的词，再多的只说还有几个 */
+const DUE_SHOWN = 6;
+
+/** 正在学的这个词：深蓝画板上的白色田字格，一格多大由外面的 --tile 定（见 TILE、FLUID_TILE）。children：读音（beside，放在词的右边）或下一步（放在词下面） */
+const TargetWord = ({ word, beside = false, children, ...props }: React.HTMLAttributes<HTMLSpanElement> & { word: string; beside?: boolean }) => {
+  const count = Array.from(word).length;
+  return (
+    <div className={`w-full flex items-center justify-center ${beside ? 'gap-5 short:gap-4' : 'flex-col gap-3 short:gap-2'}`}>
+      {/* 田字格里有两份字（读屏的和显示的）。读屏和自动测试读这一份，整个词只有一遍 */}
+      <span {...props} lang="zh-CN" className="sr-only">{word}</span>
+      <div aria-hidden="true" className="max-w-full" style={{ width: `calc(var(--tile) * ${count} + ${(count - 1) * 8}px)` }}>
+        <WordTiles word={word} max={128} />
+      </div>
+      {children}
+    </div>
+  );
+};
+
+/** 画板高度跟内容走时，田字格一格多大 */
+const TILE = '[--tile:128px] short:[--tile:88px]';
+/**
+ * 问题页的画板高度是算出来的（屏幕越矮越小）：田字格按画板多高定，画板 92px 高时一格 72px，176px 高时 128px。
+ * 写在画板里面铺满的一层上，不写在画板自己身上：画板是 flex 分到的高度，Chrome 会按分之前的 0 算 cqh。
+ * 不认 cqh 的浏览器（iOS 15）用 72px
+ */
+const FLUID_TILE = 'absolute inset-0 [container-type:size] [--tile:72px] supports-[height:1cqh]:[--tile:calc((100cqh_+_16px)/1.5)]';
+
+/** 今天到期的词，放在深蓝画板里：一个词用田字格；几个词是认读的，用白底黑体小块排成几行 */
+const DueWords = ({ words }: { words: string[] }) => (
+  <Panel tone="brand" className={`${TILE} mt-5 short:mt-3 px-5 py-6 short:py-4 flex flex-col items-center gap-4 short:gap-3`}>
+    {words.length === 1 ? <TargetWord word={words[0]} /> : (
+      // 行内块加 text-balance：四个词排成两行两个，不是三个加一个
+      <p lang="zh-CN" className="-my-[5px] text-center text-balance leading-none">
+        {words.slice(0, DUE_SHOWN).map((word, i) => (
+          <span key={i} className="inline-block m-[5px] px-4 short:px-3.5 py-2 short:py-1.5 rounded-chip bg-ios-surface text-ios-label font-zh font-medium text-[28px] short:text-[24px] leading-tight whitespace-nowrap">{word}</span>
+        ))}
+      </p>
+    )}
+    {words.length > DUE_SHOWN && <p className="text-body font-medium">and {words.length - DUE_SHOWN} more</p>}
+  </Panel>
+);
+
+/**
+ * 问题页在手机浏览器里也要一眼看到五个选项（iPhone SE 的 Safari 只有 549px 高）：
+ * 标题和说明占掉的以外，剩下的高度由画板（92 到 176px）和选项（每个 44px 起）分，都有余了才在下面留白。
+ * --big 是 0 或 1px：矮屏上放得下两行的大标题就用 25px，放不下降成 20px 一行，说明和选项的字也小一档。
+ * 电脑上（shell）按钮下面多一行快捷键说明，门槛高一些；横屏分两栏，够高
+ */
+const QUESTION_PAGE = 'short:[--big:clamp(0px,calc((var(--app-h)_-_594px)*99),1px)] short:shell:[--big:clamp(0px,calc((var(--app-h)_-_650px)*99),1px)] flat:[--big:1px]';
+// 一行的宽度大约是字号的 16 倍：360px 宽的手机上 20px 差一点放不下，按宽度再小一点；320px 宽的放不下一行，还是两行
+const QUESTION = 'block [text-wrap:inherit] short:text-[length:calc(clamp(19.5px,6.1cqw,20px)_+_var(--big)*5)]';
+const START_NOTE = 'block short:text-[length:calc(15px_+_var(--big)*2)] short:leading-[1.4]';
+
+/** 选项的样子同练习题的长选项（components/learning/OptionTile.tsx 的 long，改了要两边一起改）；这里是真的单选框，所以外层是 label。before 撑出最小高度 44px */
+const OPTION = 'relative flex-[1_0_0px] before:h-10 pl-5 narrow:pl-4 mouse:pl-9 pr-4 narrow:pr-2 py-0.5 flex items-center rounded-tile text-body short:text-[length:calc(15px_+_var(--big))] flat:text-note font-medium !leading-[1.35] short:!leading-[1.3] text-balance transition-[transform,box-shadow] duration-75 has-[:focus-visible]:outline has-[:focus-visible]:outline-2 has-[:focus-visible]:outline-offset-2 has-[:focus-visible]:outline-ios-tint';
+const OPTION_IDLE = 'bg-ios-surface text-ios-label shadow-[inset_0_0_0_1.5px_theme(colors.ios.edge),0_3px_0_theme(colors.ios.edge)]';
+/** 词还没取到、选不了 */
+const OPTION_WAITING = 'bg-ios-surface text-ios-tertiary shadow-[inset_0_0_0_1.5px_theme(colors.ios.separator)]';
+const OPTION_PRESS = 'cursor-pointer hover:bg-ios-bg active:translate-y-[3px] active:shadow-[inset_0_0_0_1.5px_theme(colors.ios.edge)]';
+const OPTION_PICKED = 'bg-ios-tint-bg text-ios-label ring-2 ring-inset ring-ios-tint';
+
+/** 加载中、没取到词的时候：读屏器照样有这一页的标题和正文区，看得见的只有里面的内容 */
+const Waiting = ({ children }: { children: React.ReactNode }) => (
+  <main className="flex-1 flex flex-col">
+    <h1 className="sr-only">Self-check</h1>
+    {children}
+  </main>
+);
+
 // 换了身份（登录失效退回访客等）整页重建：推荐的词、页面上的选择、「用户手选过」都是上一个身份的，
 // 不能带着它们以新身份点「继续」（同首页 HomeBody key={userId}）
 export default function Component() {
@@ -105,11 +177,14 @@ function EntranceBody() {
   // 取不到推荐（断网、超时、服务出错）：不再拿默认词「发生」顶上让人自评，给出重试
   const [recommendationFailed, setRecommendationFailed] = useState(false);
   const [recommendationRetry, setRecommendationRetry] = useState(0);
-  // 今天到期的词；null = 还没取到。存词号、显示时再去掉今天复习过的（同首页）：取到时本机的学习位置可能还没恢复出来，
+  // 今天到期的词；null = 还没取到。全部存着、显示时再去掉今天复习过的（同首页）：取到时本机的学习位置可能还没恢复出来，
   // 当时就去掉的话，刷新这一页会把今天复习过的词又算成到期
-  const [dueIds, setDueIds] = useState<number[] | null>(null);
+  const [allDue, setAllDue] = useState<{ word_id: number; word: string }[] | null>(null);
   const reviewedIds = reviewedToday(learningSession);
-  const dueCount = dueIds === null ? null : dueIds.filter(id => !reviewedIds.includes(id)).length;
+  const due = allDue === null ? null : allDue.filter(({ word_id: id }) => !reviewedIds.includes(id));
+  const dueCount = due === null ? null : due.length;
+  // 往后要复习的日子（UTC 时间，同一个接口给的），都学完了的时候画在日历上
+  const [upcoming, setUpcoming] = useState<string[]>([]);
   // 到期数没取到：新词都学完时不能说「全部完成」，请人自己去今日复习看
   const [dueFailed, setDueFailed] = useState(false);
   // 有到期复习时，先让学习者选「先复习」还是「学新词」；选过学新词的当天不再问
@@ -294,7 +369,8 @@ function EntranceBody() {
           setDueFailed(true);
           return;
         }
-        setDueIds(result.data.map((r: { word_id: number }) => r.word_id));
+        setAllDue(result.data);
+        setUpcoming(result.calendar?.upcoming ?? []);
       })
       .catch(() => {
         // 取不到就不问先复习还是学新词，直接自评
@@ -310,7 +386,7 @@ function EntranceBody() {
   // 从今日复习进来（复习模式）本来就在复习，不再问。这个词已经选了档位、提交了自评（到期列表晚到）也不再问：
   // 选好了正要点继续，界面突然换成「先复习还是学新词」，接着按的回车就成了去复习
   // 到期的只有学到一半的这个词自己：接着学就是在练它，不另外问「先复习」（同首页）
-  const onlyResumeDue = resuming && dueIds !== null && dueIds.every(id => id === resume.wordId || reviewedIds.includes(id));
+  const onlyResumeDue = resuming && due !== null && due.every(({ word_id: id }) => id === resume.wordId);
   const askReviewFirst = !reviewChoiceMade && !learningSession.reviewMode && (dueCount ?? 0) > 0 && !onlyResumeDue
     && !(submittedFor !== null && submittedFor === askedWordId)
     && !(selectedOption !== '' && askedWordId !== null && pickedForRef.current === askedWordId);
@@ -694,12 +770,11 @@ function EntranceBody() {
 
   const nav = (
     <NavBar
-      title={asking ? 'Self-check' : askReviewFirst ? 'Reviews due' : 'Learn'}
-      // 左上角和后面各步一样回首页（以前是看板：新访客从首页来，点了却到一个全是 0 的页面）
-      left={<NavButton direction="back" onClick={() => void leaveTo('/')}>Home</NavButton>}
+      // 和后面各步一样回首页（以前是看板：新访客从首页来，点了却到一个全是 0 的页面）
+      left={<NavIconButton kind="close" label="Back to home" onClick={() => void leaveTo('/')} />}
       // 有到期的才放复习入口；上面正问着「先复习还是学新词」时不重复
       right={(dueCount ?? 0) > 0 && !askReviewFirst && !caughtUp
-        ? <NavButton direction="forward" onClick={() => void leaveTo('/today-review')} aria-label={`Today’s review, ${dueCount} due`}>{dueCount} due</NavButton>
+        ? <NavButton onClick={() => void leaveTo('/today-review')} aria-label={`Today’s review, ${dueCount} due`}>{dueCount} due</NavButton>
         : undefined}
     />
   );
@@ -712,40 +787,63 @@ function EntranceBody() {
     D: 'You’ll skip to example sentences.',
     E: 'You’ll go straight to practice.'
   }[selectedOption] ?? 'This decides where you start.';
-  const dueWords = `${dueCount} ${dueCount === 1 ? 'word' : 'words'}`;
+  const dueText = `${dueCount} ${dueCount === 1 ? 'word' : 'words'}`;
+  const dueForms = (due ?? []).map(({ word }) => word);
 
   if (caughtUp) {
-    const due = dueCount ?? 0;
+    const count = dueCount ?? 0;
     // 到期数还没回来：先不说「全部完成」
     const checking = dueCount === null && !dueFailed;
     // 服务器排在现在、这里又没有到期的：是今天复习过的词，今天不再出现，下一次是明天
     const nextReviewTime = caughtUp.nextReviewAt ? formatReviewTime(caughtUp.nextReviewAt) : null;
     const nextReview = nextReviewTime === 'now' ? 'tomorrow' : nextReviewTime;
+    const today = new Date();
+    const tomorrow = new Date(today.getFullYear(), today.getMonth(), today.getDate() + 1);
+    // 日历上圈出要复习的日子，最早从明天算起（理由同上）
+    const reviewDays = [caughtUp.nextReviewAt, ...upcoming].map(reviewMillis)
+      .filter((at): at is number => at !== null).map(at => new Date(Math.max(at, tomorrow.getTime())));
+    // 只有一两句话、没有词和日历可放的：居中
+    const plain = !checking && count === 0 && (dueFailed || !caughtUp.nextReviewAt);
     return (
       <Screen
         nav={nav}
-        footer={checking ? undefined : due > 0 || dueFailed ? (
-          <PrimaryButton ref={continueButton} onClick={() => void leaveTo(due > 0 ? '/today-review?next=1' : '/today-review')}>{due > 0 ? `Review ${dueWords}` : 'Go to today’s review'}</PrimaryButton>
+        center={plain}
+        footer={checking ? undefined : count > 0 || dueFailed ? (
+          <PrimaryButton ref={continueButton} onClick={() => void leaveTo(count > 0 ? '/today-review?next=1' : '/today-review')}>{count > 0 ? `Review ${dueText}` : 'Go to today’s review'}</PrimaryButton>
         ) : (
           // 不能停在这里没路走：去看板看进度
           <PrimaryButton ref={continueButton} onClick={() => void leaveTo('/learning-dashboard')}>See my progress</PrimaryButton>
         )}
       >
         {checking ? (
-          <Loading>Checking what’s due…</Loading>
-        ) : due > 0 || dueFailed ? (
+          <Waiting><Loading>Checking what’s due…</Loading></Waiting>
+        ) : count > 0 || dueFailed ? (
           // 新词都学完了，但还有到期复习（或者没查到）：不能说「全部完成」
-          <MessageCard title="No new words left">
-            {due > 0
-              ? `${dueWords} ${dueCount === 1 ? 'is' : 'are'} due for review today.`
-              : 'You’ve learned all the new words at this level. Check today’s review for words that are due.'}
-          </MessageCard>
+          <main className={plain ? undefined : 'flex-1 flex flex-col'}>
+            <PageTitle
+              sub={count > 0
+                ? `${dueText} ${dueCount === 1 ? 'is' : 'are'} due for review today.`
+                : 'You’ve learned all the new words at this level. Check today’s review for words that are due.'}
+            >
+              No new words left
+            </PageTitle>
+            {count > 0 && <DueWords words={dueForms} />}
+          </main>
         ) : (
-          <MessageCard icon={<DoneIcon />} title="You’re all caught up">
-            {caughtUp.nextReviewAt
-              ? `Your next review is ${nextReview}.`
-              : 'There are no new words to learn right now.'}
-          </MessageCard>
+          <main className={`flex flex-col ${plain ? 'items-center' : 'flex-1'}`}>
+            <DoneIcon />
+            <PageTitle
+              className="mt-3"
+              sub={caughtUp.nextReviewAt ? `Your next review is ${nextReview}.` : 'There are no new words to learn right now.'}
+            >
+              You’re all caught up
+            </PageTitle>
+            {!plain && (
+              <Panel className="mt-5 short:mt-3 px-3 py-5 short:py-3">
+                <Calendar weeks={3} today={today} next={reviewDays} label={`Next review ${nextReview}`} />
+              </Panel>
+            )}
+          </main>
         )}
       </Screen>
     );
@@ -758,19 +856,22 @@ function EntranceBody() {
         nav={nav}
         footer={
           <>
-            <div className="flex flex-col landscape:flex-row-reverse gap-2 landscape:gap-3">
+            <div className="flex flex-col flat:flex-row-reverse gap-2.5">
               <PrimaryButton ref={continueButton} onClick={() => chooseReviewFirst('review')}>Review first</PrimaryButton>
               <SecondaryButton onClick={() => chooseReviewFirst('new')}>
-                {resuming ? <>Continue <span lang="zh-CN">{resume.word}</span></> : 'Learn a new word'}
+                {resuming ? <>Continue <Zh>{resume.word}</Zh></> : 'Learn a new word'}
               </SecondaryButton>
             </div>
             <KeyHint><Key>Enter</Key> to review first</KeyHint>
           </>
         }
       >
-        <MessageCard data-review-first title={`${dueWords} ${dueCount === 1 ? 'is' : 'are'} due for review`}>
-          {dueCount === 1 ? 'Now is the best time to review it, just before you’d forget.' : 'Now is the best time to review them, just before you’d forget.'}
-        </MessageCard>
+        <main data-review-first className="flex-1 flex flex-col">
+          <PageTitle sub={dueCount === 1 ? 'Now is the best time to review it, just before you’d forget.' : 'Now is the best time to review them, just before you’d forget.'}>
+            {dueText} {dueCount === 1 ? 'is' : 'are'} due for review
+          </PageTitle>
+          <DueWords words={dueForms} />
+        </main>
       </Screen>
     );
   }
@@ -778,7 +879,7 @@ function EntranceBody() {
   if (resumeWaiting) {
     return (
       <Screen nav={nav}>
-        <Loading>Checking what’s due…</Loading>
+        <Waiting><Loading>Checking what’s due…</Loading></Waiting>
       </Screen>
     );
   }
@@ -789,7 +890,7 @@ function EntranceBody() {
         nav={nav}
         footer={
           <>
-            <div className="flex flex-col landscape:flex-row-reverse gap-2 landscape:gap-3">
+            <div className="flex flex-col flat:flex-row-reverse gap-2.5">
               <PrimaryButton ref={continueButton} disabled={navBlocked} onClick={continueUnfinished}>Continue</PrimaryButton>
               <SecondaryButton disabled={navBlocked} onClick={() => setStartOver(true)}>Start over</SecondaryButton>
             </div>
@@ -797,9 +898,14 @@ function EntranceBody() {
           </>
         }
       >
-        <MessageCard data-resume={resume.word} title={<>You’re partway through <span lang="zh-CN" className="whitespace-nowrap">{resume.word}</span></>}>
-          Pick up where you left off, or start this word over.
-        </MessageCard>
+        <main data-resume={resume.word} className="flex-1 flex flex-col">
+          <PageTitle sub="Pick up where you left off, or start this word over.">You’re partway through <Zh>{resume.word}</Zh></PageTitle>
+          <Panel tone="brand" className={`${TILE} mt-5 short:mt-3 px-5 py-6 short:py-4`}>
+            <TargetWord word={resume.word}>
+              <p className="text-body font-medium">Next: {moduleRouteMap[resume.module].label}</p>
+            </TargetWord>
+          </Panel>
+        </main>
       </Screen>
     );
   }
@@ -807,6 +913,7 @@ function EntranceBody() {
   return (
     <Screen
       nav={nav}
+      wide
       footer={recommendationFailed && !targetWord ? undefined : (
         <>
           {recommendationError && <NoticeLine role="alert" className="mb-3 justify-center">{recommendationError}</NoticeLine>}
@@ -817,69 +924,66 @@ function EntranceBody() {
     >
       {recommendationFailed && !targetWord ? (
         // 没取到词：不留着问题和点不了的选项
-        <LoadError
-          title="Couldn’t load a new word"
-          buttonRef={continueButton}
-          onRetry={() => {
-            setRecommendationFailed(false);
-            setRecommendationSettled(false);
-            setRecommendationRetry(n => n + 1);
-          }}
-        />
+        <Waiting>
+          <LoadError
+            title="Couldn’t load a new word"
+            buttonRef={continueButton}
+            onRetry={() => {
+              setRecommendationFailed(false);
+              setRecommendationSettled(false);
+              setRecommendationRetry(n => n + 1);
+            }}
+          />
+        </Waiting>
       ) : (
-      <main className="flex flex-col gap-4 short:gap-3 desk:gap-5 laptop:gap-3">
-        {/* 要自评的词是主角：楷体大字放在白卡中间 */}
-        <div className="bg-ios-surface rounded-[22px] desk:rounded-3xl px-5 py-6 short:py-4 flat:py-3 desk:py-8 snug:py-5 laptop:py-4 flex flex-col items-center gap-2 short:gap-1 laptop:gap-1 text-center">
-          <p className="flat:hidden text-[15px] desk:text-[17px] font-semibold text-ios-secondary">New word</p>
-          {/* 矮窗口和横过来的手机：读音放在大字右边，省下一行，五个选项才露得出来 */}
-          <div className="flex flex-col flat:flex-row laptop:flex-row items-center gap-2 short:gap-1 flat:gap-3 laptop:gap-4">
-            <div className="min-h-[68px] short:min-h-[54px] desk:min-h-[88px] laptop:min-h-[64px] flex items-center justify-center">
-              {wordShown ? (
-                <span data-target-word className="font-hanzi text-[56px] short:text-[44px] desk:text-[72px] laptop:text-[52px] leading-[1.2] text-ios-label" lang="zh-CN">{wordShown.word}</span>
-              ) : (
-                // 推荐的词还没到：占住大字的高度转圈，不先画一个默认词再跳成别的
-                <span role="status" aria-label="Loading"><Loader2 size={28} className="animate-spin text-ios-secondary" aria-hidden="true" /></span>
-              )}
-            </div>
-            {/* 有两个常用读音的字：说清问的是哪一个 */}
-            {wordShown && askedInfo?.reading && (
-              <p className="-mt-1 mb-1 flat:my-0 laptop:my-0 text-[22px] short:text-lg desk:text-2xl laptop:text-xl font-medium leading-tight text-ios-pinyin">{askedInfo.reading}</p>
-            )}
+        // 横过来的手机分两栏：左边问题和大字，不跟着滚；右边五个选项。选的时候一直看得见问的是哪个词
+        <main className={`${QUESTION_PAGE} flex-1 flex flex-col flat:grid flat:grid-cols-2 flat:gap-x-5`}>
+          <div className="contents flat:block flat:sticky flat:top-3 flat:self-start">
+            <PageTitle className="mb-3 short:mb-2 [container-type:inline-size]" sub={<span aria-live="polite" className={START_NOTE}>{startNote}</span>}>
+              <span id="vks-question" className={QUESTION}>How well do you know this word?</span>
+            </PageTitle>
+            {/* 要自评的词是主角 */}
+            <Panel tone="brand" className="relative grow-[3] min-h-[92px] max-h-[176px] flat:h-[116px]">
+              <div className={`${FLUID_TILE} px-5 flex items-center justify-center`}>
+                {wordShown ? (
+                  <TargetWord data-target-word="" word={wordShown.word} beside>
+                    {/* 有两个常用读音的字：说清问的是哪一个 */}
+                    {askedInfo?.reading && <p className="text-[32px] short:text-[28px] font-semibold leading-tight tracking-normal">{askedInfo.reading}</p>}
+                  </TargetWord>
+                ) : (
+                  // 推荐的词还没到：转圈，不先画一个默认词再跳成别的
+                  <span role="status" aria-label="Loading"><Loader2 size={28} className="animate-spin" aria-hidden="true" /></span>
+                )}
+              </div>
+            </Panel>
           </div>
-          <h2 id="vks-question" className="text-[17px] narrow:text-[15px] desk:text-xl font-semibold text-balance text-ios-label">How well do you know this word?</h2>
-          <p aria-live="polite" className="-mt-1 text-[15px] desk:text-[17px] leading-snug text-balance text-ios-secondary">{startNote}</p>
-        </div>
 
-        {/* 1 到 5 对应认识程度由浅到深（论文表 4.2 的五个档位）；样子和练习题的选项一样 */}
-        <div role="radiogroup" aria-labelledby="vks-question" className="flex flex-col gap-2 short:gap-1.5 desk:gap-3 snug:gap-2 laptop:gap-1.5">
-          {learningOptions.map((option, index) => {
-            const active = selectedOption === option.value;
-            return (
-              <label
-                key={option.value}
-                className={`relative min-h-14 short:min-h-12 desk:min-h-[64px] snug:min-h-14 laptop:min-h-11 px-4 desk:px-5 py-2.5 short:py-1.5 snug:py-2 laptop:py-1 flex items-center gap-3 desk:gap-4 rounded-2xl border-2 transition-colors has-[:focus-visible]:ring-2 has-[:focus-visible]:ring-ios-tint has-[:focus-visible]:ring-offset-2 has-[:focus-visible]:ring-offset-ios-bg ${
-                  active ? 'border-ios-tint bg-ios-tint-bg' : `border-transparent bg-ios-surface ${canChoose ? 'hover:border-ios-tertiary active:bg-ios-fill' : ''}`
-                } ${canChoose ? 'cursor-pointer' : 'cursor-default'}`}
-              >
-                <input
-                  type="radio"
-                  name="vks-level"
-                  value={option.value}
-                  checked={active}
-                  // 词还没显示出来不能选：没看到词就选的，不是对它的自评
-                  disabled={!canChoose}
-                  onChange={() => handleOptionChange(option.value)}
-                  className="sr-only"
-                />
-                <span aria-hidden="true" className={`w-7 h-7 desk:w-8 desk:h-8 rounded-full text-[15px] font-bold tabular-nums flex items-center justify-center shrink-0 ${active ? 'bg-ios-tint text-white' : 'bg-ios-fill text-ios-secondary'}`}>
-                  {index + 1}
-                </span>
-                <span className="flex-1 text-base desk:text-lg laptop:text-[17px] font-medium leading-snug text-balance text-ios-label">{option.text}</span>
-              </label>
-            );
-          })}
-        </div>
-      </main>
+          {/* 1 到 5 对应认识程度由浅到深（论文表 4.2 的五个档位）；样子和练习题的长选项（OptionTile long）一样，是真的单选框，方向键能换 */}
+          <div role="radiogroup" aria-labelledby="vks-question" className="mt-3 short:mt-2 flat:mt-0 grow-[2] max-h-[330px] short:max-h-[297px] flex flex-col gap-2.5 short:gap-1.5">
+            {learningOptions.map((option, index) => {
+              const active = selectedOption === option.value;
+              return (
+                <label
+                  key={option.value}
+                  className={`${OPTION} ${active ? OPTION_PICKED : wordShown ? OPTION_IDLE : OPTION_WAITING} ${canChoose ? (active ? 'cursor-pointer' : OPTION_PRESS) : 'cursor-default'}`}
+                >
+                  <input
+                    type="radio"
+                    name="vks-level"
+                    value={option.value}
+                    checked={active}
+                    // 词还没显示出来不能选：没看到词就选的，不是对它的自评
+                    disabled={!canChoose}
+                    onChange={() => handleOptionChange(option.value)}
+                    className="sr-only"
+                  />
+                  {option.text}
+                  <span aria-hidden="true" className="hidden mouse:block absolute left-3 top-1/2 -translate-y-1/2 text-cap font-semibold text-ios-secondary tabular-nums">{index + 1}</span>
+                </label>
+              );
+            })}
+          </div>
+        </main>
       )}
     </Screen>
   );

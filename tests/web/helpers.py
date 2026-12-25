@@ -89,10 +89,26 @@ def sign_up_in_page(page, user):
     page.fill('#password', PASSWORD)
     page.fill('#confirmPassword', PASSWORD)
     page.locator('button[type="submit"]').click()
+    # 注册成功后页面接着用同一个账号登录（第二个请求），登录好了才有 Continue。不等的话，马上换页会把登录掐断，人还是访客
+    page.get_by_role('button', name='Continue').wait_for(timeout=15000)
 
 
-def account_button(page, user):
-    return page.get_by_role('button', name=f'Account: {user}')
+def open_settings(page):
+    """从底部标签栏进设置页（登录、注册、退出、删号都在这里）。要停在有标签栏的页面上（首页、复习、进度），引导先跳过"""
+    page.get_by_role('navigation', name='Main').get_by_role('link', name='Settings').click()
+    page.wait_for_url('**/settings', timeout=15000)
+    page.get_by_role('heading', name='Settings', level=1).wait_for()
+    page.wait_for_timeout(600)   # 离上一次点按不到半秒、换页后才出现的按钮不收点击（防连点两下），脚本按得比人快
+
+
+def signed_in_as(page, user):
+    """设置页「Signed in as」后面的账号名：没登录、登录着别的账号时找不到（count 为 0）"""
+    return page.get_by_role('region', name='Account').locator('p', has_text='Signed in as').get_by_text(user, exact=True)
+
+
+def account_button(page, name):
+    """设置页「Account」一组里的按钮：登录着是 Sign out、Delete account，没登录是 Sign up、Sign in"""
+    return page.get_by_role('region', name='Account').get_by_role('button', name=name, exact=True)
 
 
 def current_identity(page):

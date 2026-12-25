@@ -1,5 +1,5 @@
 import React, { useCallback, useEffect, useRef, useState } from 'react';
-import { NavButton } from '@/components/app/NavBar';
+import NavBar, { NavButton, NavIconButton } from '@/components/app/NavBar';
 import { PrimaryButton } from '@/components/app/PillButton';
 import { ReviewArt, SelfCheckArt, StepsArt } from '@/components/OnboardingArt';
 import { safeGetItem, safeSetItem } from '@/src/lib/guestIdentity';
@@ -25,7 +25,7 @@ const STEPS = [
   {
     art: ReviewArt,
     title: 'Come back to review',
-    body: 'Each word comes back a few times over the next two weeks, then less often. Today’s review shows what\u00a0is\u00a0due.',
+    body: 'Each word comes back a few times over the next two weeks, then less often. The Review tab shows what’s\u00a0due.',
   },
 ] as const;
 
@@ -44,10 +44,19 @@ export function Onboarding({ open, onClose }: { open: boolean; onClose: () => vo
   // 打开前焦点所在的元素（如「How it works」），关闭后把焦点还给它
   const returnFocusRef = useRef<Element | null>(null);
 
+  // 刚收起：同一处露出来的是标签栏、列表。连点 Get started 的第二下会把人带去别的页面，先垫一层透明的接住（同 useCarriedClickGuard 的半秒）
+  const [justClosed, setJustClosed] = useState(false);
+  useEffect(() => {
+    if (!justClosed) return;
+    const timer = setTimeout(() => setJustClosed(false), 500);
+    return () => clearTimeout(timer);
+  }, [justClosed]);
+
   // 关掉即记为看过（跳过也算），之后不再自动弹出
   const close = useCallback(() => {
     seenInMemory = true;
     safeSetItem(SEEN_KEY, '1');
+    setJustClosed(true);
     onClose();
   }, [onClose]);
 
@@ -103,18 +112,18 @@ export function Onboarding({ open, onClose }: { open: boolean; onClose: () => vo
   }, [open, close]);
 
   // 打开和翻页时把焦点放到弹层上：读屏器从标题念起，回车往下走。不放在按钮上：一打开按钮就套着一圈焦点框，像被选中了
-  // 横屏手机上卡片比屏幕高：不跟着焦点滚到底，从标题开始看
+  // 横屏手机上面板比屏幕高：不跟着焦点滚到底，从标题开始看
   useEffect(() => {
     if (open) dialogRef.current?.focus({ preventScroll: true });
   }, [open, index]);
 
-  if (!open) return null;
+  if (!open) return justClosed ? <div className="fixed inset-0 z-50" aria-hidden="true" /> : null;
 
   const last = index === STEPS.length - 1;
 
   return (
-    // 能纵向滚动：横过来的手机、放大字号时卡片比屏幕高，也能滚到「Skip」和按钮
-    <div className="fixed inset-0 z-50 flex flex-col items-center overflow-y-auto bg-black/40 animate-in fade-in duration-200 motion-reduce:animate-none">
+    // 能纵向滚动：横过来的手机、放大字号时面板比屏幕高，也能滚到「Skip」和按钮。电脑上 fixed 以手机面板为界（见 styles/globals.css 的 .app-shell）
+    <div className="fixed inset-0 z-50 flex flex-col overflow-y-auto bg-ios-label/40 animate-in fade-in duration-200 motion-reduce:animate-none">
       <div
         ref={dialogRef}
         role="dialog"
@@ -124,38 +133,40 @@ export function Onboarding({ open, onClose }: { open: boolean; onClose: () => vo
         tabIndex={-1}
         // 换号提示层盖着时打开的话，焦点进不来；提示层收起时按这个标记把焦点交给它（见 LearningContext）
         data-autofocus=""
-        className="mt-auto sm:my-auto shrink-0 w-full max-w-[480px] bg-ios-surface text-ios-label rounded-t-[22px] sm:rounded-[22px] px-6 desk:px-8 pt-3 desk:pt-5 pb-[calc(env(safe-area-inset-bottom)+1.5rem)] desk:pb-8 outline-none animate-in slide-in-from-bottom-8 sm:slide-in-from-bottom-0 sm:zoom-in-95 duration-200 motion-reduce:animate-none"
+        className="sheet-up mt-auto mx-auto shrink-0 w-full max-w-[480px] bg-ios-surface text-ios-label rounded-t-[28px] pt-2 pb-[calc(var(--safe-b)+0.5rem)] outline-none"
       >
-        <div className="flex items-center justify-between min-h-11 mb-3 desk:mb-4 -mx-1">
-          {/* 第一页没有上一页；位置留着，右边的 Skip 不动 */}
-          {index > 0 ? <NavButton direction="back" onClick={() => setIndex(index - 1)}>Back</NavButton> : <span />}
-          <NavButton onClick={close}>Skip</NavButton>
-        </div>
+        <NavBar
+          // 第一页没有上一页；右边的 Skip 不动
+          left={index > 0 && <NavIconButton kind="back" label="Back" onClick={() => setIndex(index - 1)} />}
+          right={<NavButton onClick={close}>Skip</NavButton>}
+        />
 
-        {/* 三页叠在同一格里，高度按最长的一页：翻页时弹层不忽高忽低，按钮不动 */}
-        <div className="grid grid-cols-[minmax(0,1fr)] mb-6">
-          {STEPS.map(({ art: Art, title, body }, i) => (
-            <div key={title} className={`[grid-area:1/1] ${i === index ? '' : 'invisible'}`} aria-hidden={i !== index}>
-              {/* 横过来的手机放不下图 */}
-              <div className="[@media(max-height:500px)]:hidden" aria-hidden="true"><Art /></div>
-              <h2 id={i === index ? 'onboarding-title' : undefined} className="text-2xl font-bold leading-tight text-balance mb-2">{title}</h2>
-              <p id={i === index ? 'onboarding-body' : undefined} className="text-[17px] text-ios-secondary leading-relaxed text-tidy">{body}</p>
-            </div>
-          ))}
-        </div>
+        <div className="px-5">
+          {/* 三页叠在同一格里，高度按最长的一页：翻页时面板不忽高忽低，按钮不动 */}
+          <div className="mt-1 grid grid-cols-[minmax(0,1fr)]">
+            {STEPS.map(({ art: Art, title, body }, i) => (
+              <div key={title} className={`[grid-area:1/1] ${i === index ? '' : 'invisible'}`} aria-hidden={i !== index}>
+                {/* 横过来的手机、上下分屏放不下图 */}
+                <div className="[@media(max-height:499px)]:hidden" aria-hidden="true"><Art /></div>
+                <h2 id={i === index ? 'onboarding-title' : undefined} className="text-headline text-balance">{title}</h2>
+                <p id={i === index ? 'onboarding-body' : undefined} className="mt-1.5 text-body text-ios-secondary text-tidy">{body}</p>
+              </div>
+            ))}
+          </div>
 
-        <div className="flex items-center justify-center gap-2 mb-6" role="img" aria-label={`${index + 1} of ${STEPS.length}`}>
-          {STEPS.map((s, i) => (
-            <span
-              key={s.title}
-              className={`h-2 rounded-full transition-[width,background-color] ${i === index ? 'w-6 bg-ios-label' : 'w-2 bg-ios-separator'}`}
-            />
-          ))}
-        </div>
+          <div className="my-5 short:my-4 flex items-center justify-center gap-2" role="img" aria-label={`${index + 1} of ${STEPS.length}`}>
+            {STEPS.map((s, i) => (
+              <span
+                key={s.title}
+                className={`h-2 rounded-full transition-[width,background-color] motion-reduce:transition-none ${i === index ? 'w-6 bg-ios-label' : 'w-2 bg-ios-separator'}`}
+              />
+            ))}
+          </div>
 
-        <PrimaryButton ref={primaryRef} onClick={() => (last ? close() : setIndex(index + 1))}>
-          {last ? 'Get started' : 'Next'}
-        </PrimaryButton>
+          <PrimaryButton ref={primaryRef} onClick={() => (last ? close() : setIndex(index + 1))}>
+            {last ? 'Get started' : 'Next'}
+          </PrimaryButton>
+        </div>
       </div>
     </div>
   );
