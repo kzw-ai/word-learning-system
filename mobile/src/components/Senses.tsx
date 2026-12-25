@@ -15,7 +15,7 @@ const loosen = (text: string) =>
 /** 释义排成一段：每个词性用灰色粗一点的字写在它那几条意思前面（同网页 Senses）。narrow：放在一百多宽的窄栏里 */
 export function Senses({ definition, narrow = false, style }: { definition: string; narrow?: boolean; style?: StyleProp<TextStyle> }) {
   return (
-    <Text style={style} accessibilityLabel={spokenSenses(definition)}>
+    <Text style={style} accessibilityLabel={spokenSenses(definition)} {...tidyText}>
       {definitionSenses(definition).map((sense, i) => (
         <Fragment key={i}>
           {i > 0 && '; '}
