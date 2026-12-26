@@ -241,7 +241,7 @@ def test_own_distractors_come_before_the_word_list():
     questions = _questions(fillerPinyin={'好看': 'hǎokàn'})
     filler = questions.entry('好看', audio='f1')
     listen = questions.for_word(1, [filler, *own[1:]])['listen']
-    assert {'text': '好看', 'audio': 'f1', 'meaning': 'good-looking'} in listen['options'], '素材给了拼音就能用'
+    assert {'text': '好看', 'audio': 'f1', 'meaning': 'good-looking', 'pinyin': 'hǎokàn'} in listen['options'], '素材给了拼音就能用'
 
 
 def test_preferred_type():
@@ -301,7 +301,7 @@ BEGINNER_ROWS = [
     (23, '旅馆', 'lǚguǎn', 'n. hotel', 'b23', 2, 23), (24, '超市', 'chāoshì', 'n. supermarket', 'b24', 2, 24),
     (25, '常', 'cháng', 'adv. often', 'b25', 2, 25), (26, '春', 'chūn', 'n. spring', 'b26', 2, 26), (27, '错', 'cuò', 'adj. wrong', 'b27', 2, 27),
 ]
-BEGINNER_EXCEPTIONS = {'version': 'b1', 'noMeaning': ['吗'], 'meaningConflicts': [['商店', '超市']]}
+BEGINNER_EXCEPTIONS = {'version': 'b1', 'noMeaning': ['吗'], 'meaningConflicts': [['商店', '超市']], 'listenConflicts': []}
 
 
 def _beginner(learned=(), round_words=(), seed=0, rows=BEGINNER_ROWS, pairs=(), **changes):
@@ -396,15 +396,60 @@ def test_beginner_pick_gives_the_chosen_one_and_a_spare():
     assert questions.pick(12, [('listen', True)], {})['preferred'] == 'listen', '语法词不考意思，又没有别的：再听一次'
 
 
+def test_listening_options_say_how_they_are_read():
+    """只差声调的选错了，光说意思看不出错在哪。词库里写了两个读音的，照素材标的那个（录音读的也是它）；没标的拿不准，不带"""
+    rows = [*ROWS, (90, '只', 'zhǐ / zhī', 'adv. only', 'w90', 3), (91, '差', 'chà / chā', 'adj. poor', 'w91', 3)]
+    shown = {}
+    for word_id in (90, 91):
+        for seed in range(30):
+            question = _questions(rows=rows, seed=seed, pinyinHint={'只': 'zhǐ'}).for_word(word_id)['listen']
+            shown.update({o['text']: o.get('pinyin') for o in question['options']} if question else {})
+    assert shown['只'] == 'zhǐ' and shown['差'] is None
+    spelled = {row[1]: row[2] for row in rows}
+    assert len(shown) > 5 and all(pinyin == spelled[word] for word, pinyin in shown.items() if '/' not in spelled[word])
+    for option in _beginner().listen(7)['options']:
+        assert option['pinyin'] == next(row[2] for row in BEGINNER_ROWS if row[1] == option['text'])
+
+
+def test_no_listening_when_it_is_not_convenient():
+    both = _questions().for_word(1)
+    quiet = _questions().for_word(1, quiet=True)
+    assert both['listen'] and both['meaning'] and quiet['listen'] is None and quiet['preferred'] == 'meaning' and quiet['meaning']
+    assert _questions().for_word(1, last=('listen', False), quiet=True)['preferred'] == 'meaning', '上次听音错了也不再考'
+    assert _questions(noMeaning=['顺利']).for_word(1, quiet=True) is None, '只出得了听音的词，这次没有新题'
+    # 一、二级：听音从没考过，也不等它，在其余几种里轮
+    ready, history = {'part': {'id': 'part-5'}, 'order': {'id': 'order-5'}}, [('listen', False)]
+    for expected in ('meaning', 'part', 'order', 'meaning'):
+        question = _beginner().pick(5, history, ready, quiet=True)
+        assert (question['preferred'], question['listen']) == (expected, None)
+        history.append((expected, True))
+    assert _beginner().pick(12, [], {}, quiet=True) is None and _beginner().pick(12, [], {'order': ready['order']}, quiet=True)['preferred'] == 'order'
+
+
+def test_beginner_words_that_sound_too_close_never_share_a_question():
+    """读音不同、刚学的人却听不出的（吧、八）写在 listenConflicts，两个方向都不同题"""
+    words = lambda word_id, **changes: {w for seed in range(60) for w in _texts(_beginner(seed=seed, **changes).listen(word_id))}
+    assert '吃' in words(5) and '茶' in words(4)
+    for pair in (['吃', '茶'], ['茶', '吃']):
+        assert '吃' not in words(5, listenConflicts=[pair]) and '茶' not in words(4, listenConflicts=[pair])
+
+
 def test_beginner_materials_in_the_repository():
     data = json.loads((PROJECT_ROOT / 'data' / 'beginner_questions.json').read_text(encoding='utf-8'))
     materials = rr.BeginnerMaterials(data, [('好', 'hǎo', 'adj. good')])
     assert materials.version == data['version']
     assert len({frozenset(pair) for pair in data['meaningConflicts']}) == len(data['meaningConflicts']), '没有写重的'
-    for bad in ({**data, 'version': ''}, {**data, 'noMeaning': 'x'}, {**data, 'meaningConflicts': [['好']]}, []):
+    for bad in ({**data, 'version': ''}, {**data, 'noMeaning': 'x'}, {**data, 'meaningConflicts': [['好']]}, {**data, 'listenConflicts': None}, []):
         with pytest.raises(ValueError):
             rr.BeginnerMaterials(bad, [])
-    questions = json.loads((PROJECT_ROOT / 'data' / 'word_questions.json').read_text(encoding='utf-8'))['words']
+
+
+QUESTION_LIST = PROJECT_ROOT / 'data' / 'learning_materials' / 'hsk12' / '词的题目.json'
+
+
+@pytest.mark.skipif(not QUESTION_LIST.exists(), reason='含教材原句，不在仓库里，由 scripts/import_hsk12.py 生成')
+def test_beginner_question_list():
+    questions = json.loads(QUESTION_LIST.read_text(encoding='utf-8'))['words']
     for word, entry in questions.items():
         assert entry['glyph']['char'] in word and entry['glyph']['mode'] in ('write', 'part'), word
         if 'part' in entry:
@@ -412,6 +457,8 @@ def test_beginner_materials_in_the_repository():
             assert part['char'] in word and part['answer'] in [o['part'] for o in part['options']] and len({o['part'] for o in part['options']}) == 4, word
             right = next(o for o in part['options'] if o['part'] == part['answer'])
             assert (right['char'], right['strokes'], right['box']) == (part['char'], part['strokes'], part['box']), word
+            assert {key: right[key] for key in ('meaning', 'pinyin') if key in right}.items() <= part['about'].items(), f'{word}：正确的那个照这个字的讲解说'
+            assert not any(o['part'] == '木' and o['char'] == '条' for o in part['options'] if o is not right), word
         if 'order' in entry:
             order = entry['order']
             assert ''.join(order['tiles']) == order['sentence'].replace(' ', '') and 3 <= len(order['tiles']) <= 10, word

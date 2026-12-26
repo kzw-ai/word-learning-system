@@ -17,6 +17,7 @@ import pytest
 
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 
+import same_words
 from adaptive_engine import AdaptiveRecommendationEngine, SpacedRepetitionAlgorithm
 
 
@@ -621,7 +622,7 @@ class TestNewWordOrder:
         assert engine.get_next_recommendation('u1')['type'] == 'all_caught_up'
 
     def test_partners_stay_on_their_own_side(self, engine, db_path):
-        """二级词的搭档是一级词，跳过一级直接学二级的也要带出来；换到三、四级以后不再回头带，反过来也一样"""
+        """直接从二级开始的人，不先带二级词的一级搭档（多半早就会「了、的」）；换到三、四级以后也不回头带，三、四级自己的照旧"""
         add_words(db_path, [(10, '高频', 1), (11, '高频', 2), (20, None, None), (21, None, None), (22, None, None), (30, None, None)])
         conn = sqlite3.connect(db_path)
         conn.executemany('UPDATE word SET hsk_level = ?, freq_rank = ? WHERE id = ?', [(1, 1, 20), (2, 301, 21), (2, 302, 22)])
@@ -630,7 +631,7 @@ class TestNewWordOrder:
         conn.commit()
         self.study(db_path, 21, first_studied=datetime.utcnow() - timedelta(days=1))
         self.study(db_path, 10, first_studied=datetime.utcnow() - timedelta(days=1))
-        assert self.next_word(engine) == 20, '二级词的搭档'
+        assert self.next_word(engine) == 22, '接着学二级的，不带一级的搭档（20），也不带四级词的（30）'
         conn.execute('UPDATE user_profile SET hsk_level = 4')
         conn.commit()
         assert self.next_word(engine) == 30, '四级词的搭档，不是二级词的'
@@ -638,6 +639,92 @@ class TestNewWordOrder:
         conn.commit()
         conn.close()
         assert self.next_word(engine) == 11
+
+    @staticmethod
+    def both_sides(db_path, words, level=None):
+        """加两边都有的词：[(一、二级的词号, 它的等级, 另一边的词号, 汉字, 一、二级的拼音, 另一边的拼音)]。另一边的词要先用 add_words 加好"""
+        conn = sqlite3.connect(db_path)
+        for word_id, own_level, other, hanzi, pinyin, other_pinyin in words:
+            conn.execute("INSERT INTO word (id, pinyin, definition, hsk_level, freq_rank) VALUES (?, ?, '', ?, ?)", (word_id, pinyin, own_level, word_id))
+            conn.execute("INSERT INTO example (word_id, sentence) VALUES (?, '例句')", (word_id,))
+            conn.execute('UPDATE word SET pinyin = ? WHERE id = ?', (other_pinyin, other))
+            conn.execute('DELETE FROM character WHERE word_id = ?', (other,))
+            conn.executemany('INSERT INTO character (character, word_id) VALUES (?, ?)', [(c, w) for w in (word_id, other) for c in hanzi])
+        if level:
+            conn.execute("INSERT INTO user_profile (user_id, hsk_level) VALUES ('u1', ?)", (level,))
+        conn.commit()
+        conn.close()
+
+    def set_level(self, db_path, level):
+        conn = sqlite3.connect(db_path)
+        conn.execute('UPDATE user_profile SET hsk_level = ?', (level,))
+        conn.commit()
+        conn.close()
+
+    def test_a_word_learned_on_the_other_side_is_not_new(self, engine, db_path):
+        """一、二级和三、四级里的同一个词（汉字、读音都相同）学过一边，另一边不再当新词，两个方向都是；
+        读音不同的（还 hái / huán）是两个词，照常学"""
+        add_words(db_path, [(10, '高频', 1), (11, '高频', 2), (12, '高频', 3), (13, None, None)])
+        self.both_sides(db_path, [(20, 1, 10, '自己', 'zìjǐ', 'zì jǐ'), (21, 1, 11, '还', 'hái', 'huán'), (22, 1, 13, '我', 'wǒ', 'wǒ')], level=1)
+        for word_id in (20, 21, 22):
+            assert self.next_word(engine) == word_id
+            self.study(db_path, word_id)
+        self.set_level(db_path, 4)
+        for word_id in (11, 12):  # 自己（10）学过了；还 huán 没学过
+            assert self.next_word(engine) == word_id
+            self.study(db_path, word_id)
+        assert engine.get_next_recommendation('u1')['type'] == 'all_caught_up', '没有等级的「我」（13）也学过了'
+        # 反过来：四级的学过，换到一级
+        conn = sqlite3.connect(db_path)
+        conn.execute('DELETE FROM user_progress')
+        conn.commit()
+        conn.close()
+        self.study(db_path, 10)
+        self.study(db_path, 11)
+        self.set_level(db_path, 1)
+        assert self.next_word(engine) == 21
+
+    def test_words_learned_elsewhere_do_not_upset_the_turns(self, engine, db_path):
+        """在一、二级学过的多是高频词：不算进「各档学过几个」，不然刚换到三级要先连学一串中低频的"""
+        add_words(db_path, [(10, '高频', 1), (11, '高频', 2), (12, '高频', 3), (13, '中频', 4), (14, '低频', 5)])
+        self.both_sides(db_path, [(20, 1, 10, '自己', 'zìjǐ', 'zìjǐ'), (21, 1, 11, '我', 'wǒ', 'wǒ')], level=4)
+        self.study(db_path, 20)
+        self.study(db_path, 21)
+        picked = []
+        for _ in range(3):
+            picked.append(self.next_word(engine))
+            self.study(db_path, picked[-1])
+        assert picked == [12, 13, 14]
+
+    def test_same_words_are_found_again_when_the_word_list_changes(self, db_path):
+        add_words(db_path, [(10, '高频', 1), (11, '高频', 2)])
+        twins = lambda: same_words.twins(sqlite3.connect(db_path))
+        assert twins() == {}, '还没有一、二级的词'
+        self.both_sides(db_path, [(20, 1, 10, '自己', 'zìjǐ', 'zìjǐ')])
+        assert twins() == {10: (20,), 20: (10,)}
+        self.both_sides(db_path, [(21, 2, 11, '只', 'zhī', 'zhǐ / zhī')])
+        assert twins() == {10: (20,), 20: (10,)}, '只要有一个读音对不上就不算同一个词'
+        assert twins() is twins(), '词库没变不重算'
+
+    def test_when_the_engine_fails_the_level_still_counts(self, engine, db_path, monkeypatch):
+        """推荐出错时的退路：一、二级只给这一级的，按学习顺序；三、四级先给所选的这一级；学过另一边同一个词的不给"""
+        add_words(db_path, [(10, '高频', 1), (11, None, None)])
+        add_words(db_path, [(12, '高频', 1), (13, '高频', 2)], level=3)
+        self.both_sides(db_path, [(20, 2, 10, '自己', 'zìjǐ', 'zìjǐ'), (21, 1, 12, '我', 'wǒ', 'wǒ')], level=1)
+        monkeypatch.setattr(engine, 'recommend_learning_content', lambda *args: 1 / 0)
+        advice = lambda: engine.get_next_recommendation('u1')
+        assert advice()['type'] == 'system_default' and advice()['word_id'] == 21
+        self.study(db_path, 21)
+        assert advice()['word_id'] is None, '一级学完了：不给二级的，也不给没有等级的旧词'
+        self.set_level(db_path, 2)
+        assert advice()['word_id'] == 20
+        self.set_level(db_path, 3)
+        assert advice()['word_id'] == 13, '三级的「我」（12）在一级学过了'
+        self.study(db_path, 13)
+        assert advice()['word_id'] == 10, '这一级没有了再给别的，按词号'
+        self.study(db_path, 10)
+        self.study(db_path, 11)
+        assert advice()['word_id'] is None, '一、二级的不给三级的学习者'
 
     def test_untiered_words_come_after_the_hsk4_words(self, engine, db_path):
         add_words(db_path, [(3, None, None), (14, '低频', 5)])
