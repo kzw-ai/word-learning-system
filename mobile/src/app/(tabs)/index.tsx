@@ -3,6 +3,7 @@ import { Image } from 'expo-image';
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { Pressable, StyleSheet, View } from 'react-native';
 import Calendar from '@/components/Calendar';
+import { useExpiredPromptVisible } from '@/components/ExpiredSignInAlert';
 import HowItWorks from '@/components/HowItWorks';
 import Icon from '@/components/Icon';
 import { Late, LoadError } from '@/components/LoadState';
@@ -31,6 +32,7 @@ import { authenticatedFetch } from '@/lib/authClient';
 import { briefMeaning, definitionPlain } from '@/lib/definition';
 import { atPosition, atStudyStep, partwayWord, resumePosition, type UnfinishedWord } from '@/lib/resume';
 import { formatReviewTime, laterToday } from '@/lib/reviewTime';
+import { useSignInNoticeVisible } from '@/lib/signInNotice';
 import { calendarDates, weekLabel, type StudyCalendar } from '@/lib/studyCalendar';
 import type { FinishedLevel } from '@/lib/types';
 import { useLearningContext } from '@/context/LearningContext';
@@ -212,7 +214,10 @@ function Home() {
   const historyKnown = (dueIds !== null || dueFailed) && (overview !== null || overviewFailed);
   const start = useStartLevel(userId, hsk, { returning, isNewLearner, provenNew, looked: historyKnown && restored });
   const { level } = start;
-  const intro = useIntro(userId, start, { returning, busy: saving });
+  // 登录没读出来、登录失效这些提示层开着：先让他看完，不盖在上面
+  const expiredPrompt = useExpiredPromptVisible();
+  const signInNotice = useSignInNoticeVisible();
+  const intro = useIntro(userId, start, { returning, busy: saving || expiredPrompt || signInNotice });
 
   // 学过的人在统计取回来以前（或取不到时）还不知道是哪一级：不先显示成四级再跳到三级
   const levelKnown = !returning || levelLoaded;

@@ -44,7 +44,7 @@ function Settings() {
           <Segmented label="Your level" options={levelOptions(stats)} value={levelKnown ? level : null} onChange={pickLevel} />
           {levelState.failed ? <NoticeLine>{LEVEL_NOT_SAVED}</NoticeLine>
             : overviewFailed && !levelKnown ? <NoticeLine onRetry={() => setReloadKey(k => k + 1)}>Couldn’t load your level.</NoticeLine>
-              : <Text style={styles.note} {...tidyText}>{levelKnown ? levelNote(level, stats, overviewFailed) : '\u00a0'}</Text>}
+              : <Text style={[styles.note, styles.levelNote]} {...tidyText}>{levelKnown ? levelNote(level, stats, overviewFailed) : '\u00a0'}</Text>}
           <FormSwitch panel label="Play words automatically" value={autoPlay} onValueChange={setAutoPlay} />
         </Section>
 
@@ -87,6 +87,8 @@ const styles = StyleSheet.create({
   content: { gap: 28 },
   contentShort: { gap: 24 },
   note: { ...textStyle.note, color: ios.secondary },
+  // 离下面的开关远一点：说的是上面的等级
+  levelNote: { marginBottom: 10 },
   group: { gap: 10 },
   hidden: { opacity: 0 },
 });

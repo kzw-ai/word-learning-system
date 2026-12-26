@@ -74,16 +74,14 @@ export interface Ask {
 export default function HowItWorks({ open, ask, onClose }: { open: boolean; ask?: Ask; onClose: () => void }) {
   // 窗口出来了没有：第一次打开慢，出来以前就移读屏焦点的话，系统随后又把它放到最上面的 Skip 上
   const [shown, setShown] = useState(false);
-  const close = () => {
-    setShown(false);
-    onClose();
-  };
+  // 收起了才算没出来：关掉时接着问的（见 useIntro），窗口一直在，不会再来一次 onShow
+  if (!open && shown) setShown(false);
   return (
-    <Modal visible={open} transparent animationType="fade" statusBarTranslucent navigationBarTranslucent onShow={() => setShown(true)} onRequestClose={close}>
+    <Modal visible={open} transparent animationType="fade" statusBarTranslucent navigationBarTranslucent onShow={() => setShown(true)} onRequestClose={onClose}>
       {/* Modal 是另一个窗口，安卓上量不到外面的边距 */}
       <SafeAreaProvider initialMetrics={initialWindowMetrics}>
         {/* 自己点开的看完、接着问会多少中文时：换成新的一份，从第一页开始 */}
-        <Sheet key={ask ? 'ask' : 'how'} shown={shown} ask={ask} onClose={close} />
+        <Sheet key={ask ? 'ask' : 'how'} shown={shown} ask={ask} onClose={onClose} />
       </SafeAreaProvider>
     </Modal>
   );

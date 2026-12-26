@@ -50,6 +50,9 @@ jest.mock('@/context/LearningSessionContext', () => ({
   todayReviewKey: () => '2026-12-26', useNotStudyingPage: () => undefined,
   useLearningSession: () => ({ hydrated: true, ...mockSession, updateSession: () => undefined }),
 }));
+const mockNotice = { shown: false };
+jest.mock('@/lib/signInNotice', () => ({ useSignInNoticeVisible: () => mockNotice.shown }));
+jest.mock('@/components/ExpiredSignInAlert', () => ({ useExpiredPromptVisible: () => false }));
 jest.mock('@/hooks/useRoundProgress', () => ({ useRoundProgress: () => ({ openRound: null, reviewed: [], stillDue: due => due }) }));
 const mockElement = name => function Mock({ children, ref, ...props }) { return require('react').createElement(name, props, children); };
 jest.mock('expo-image', () => ({ Image: () => null }));
@@ -78,6 +81,7 @@ beforeEach(() => {
   Object.assign(mockWho, { id: GUEST, saved: true, focused: true });
   Object.assign(mockServer, { people: {}, online: true, canSave: true, words: ALL, saves: [], gate: null, saveGate: null });
   Object.assign(mockSession, { session: {}, restored: true, serverStateLoaded: true });
+  mockNotice.shown = false;
 });
 
 const flush = () => React.act(async () => { for (let i = 0; i < 20; i += 1) await new Promise(resolve => setImmediate(resolve)); });
@@ -252,6 +256,15 @@ describe('第一次打开', () => {
     expect([page.waiting(), page.intro()]).toEqual([true, null]);
     await page.act(saved);
     expect(mockGo.mock.calls).toEqual([['/word-learning-entrance']]);
+  });
+
+  test('「登录没读出来」的提示层开着：先不弹，点了 OK 再弹', async () => {
+    mockNotice.shown = true;
+    const page = await open();
+    expect(page.intro()).toBe(null);
+    mockNotice.shown = false;
+    await page.draw();
+    expect(page.intro()).toBe('asks');
   });
 
   test('访客编号没存上本机：不弹，照样按一级', async () => {

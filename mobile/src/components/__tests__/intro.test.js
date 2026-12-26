@@ -7,6 +7,8 @@ jest.mock('react-native-reanimated', () => ({ __esModule: true, default: { View:
 jest.mock('react-native-safe-area-context', () => ({ SafeAreaProvider: ({ children }) => children, useSafeAreaInsets: () => ({ top: 59, bottom: 34 }), initialWindowMetrics: { insets: { top: 59, bottom: 34 } } }));
 jest.mock('@/context/LearningSessionContext', () => ({ useNoteUserActivity: () => () => undefined, useNotStudyingPage: () => undefined }));
 jest.mock('@/hooks/useTapSettle', () => ({ useCarriedTapGuard: () => run => () => run() }));
+const mockFocus = [];
+jest.mock('@/hooks/useReaderFocus', () => ({ focusReader: find => { mockFocus.push(find()); } }));
 jest.mock('@/components/HowItWorksArt', () => ({ SelfCheckArt: () => null, StepsArt: () => null, ReviewArt: () => null }));
 jest.mock('@/components/Icon', () => ({ __esModule: true, default: () => null }));
 jest.mock('@/lib/haptics', () => ({ hapticSelection: () => undefined }));
@@ -42,6 +44,7 @@ globalThis.IS_REACT_ACT_ENVIRONMENT = true;
 beforeEach(() => {
   Object.assign(mockWindow, { width: 390, height: 844, fontScale: 1 });
   Object.assign(mockSound, { online: true, played: [], spoken: [] });
+  mockFocus.length = 0;
 });
 const plain = text => text.replace(/\u00a0/g, ' ').replace(/\u2011/g, '-');
 const read = node => (typeof node === 'string' ? node : (node.children ?? []).map(read).join(''));
@@ -120,6 +123,23 @@ describe.each([['编译前', () => HowItWorks], ['编译后', compiled]])('开�
     await page.tap(page.label('Skip'));
     React.act(() => page.all(node => node.props.onRequestClose)[0].props.onRequestClose());
     expect(page.closed).toHaveBeenCalledTimes(2);
+  });
+
+  test('读屏焦点：窗口出来以后移到标题；自己点开的关掉时接着问，移到问题上；收起再打开重新算', () => {
+    const Intro = load();
+    const page = draw(<Intro open onClose={() => undefined} />);
+    const put = props => React.act(() => page.root.render(<Intro onClose={() => undefined} {...props} />));
+    const shown = () => React.act(() => page.all(node => node.props.onShow)[0].props.onShow());
+    const last = () => mockFocus.length && plain([mockFocus.at(-1).props.children].flat(9).join(''));
+    expect(last()).toBe(0);
+    shown();
+    expect(last()).toBe('Start with a quick self-check');
+    put({ open: true, ask: { levels: LEVELS, onAnswer: () => undefined } });
+    expect(last()).toBe('How much Chinese do you know?');
+    put({ open: false, ask: { levels: LEVELS, onAnswer: () => undefined } });
+    const count = mockFocus.length;
+    put({ open: true });
+    expect(mockFocus.length).toBe(count);
   });
 
   test('自己点开的：不问，声调放在最后', () => {

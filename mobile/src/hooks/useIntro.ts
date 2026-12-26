@@ -17,7 +17,7 @@ const canAsk = (userId: string) => !isGuestId(userId) || isGuestIdSaved(userId);
  * - 自己点开「How it works」看的不算问过（网页算）：慢网时先点开看完，之后才认出是新来的，算了的话就不问了，还停在四级。
  *   正看着时认出来的，等他看完，关掉时接着问
  * - 连同是谁一起记：弹着的时候登录失效退回访客、换了身份，收起来，也不算问过
- * returning：弹出以后才发现学过词，收起，不算问过。busy：正在等开始（要跳走了），先不弹
+ * returning：弹出以后才发现学过词，收起，不算问过。busy：正在等开始（要跳走了）、别的提示层开着，先不弹
  */
 export const useIntro = (userId: string, { asks, settle }: Pick<ReturnType<typeof useStartLevel>, 'asks' | 'settle'>, { returning, busy }: { returning: boolean; busy: boolean }) => {
   const [intro, setIntro] = useState({ userId: '', ask: false, open: false });
