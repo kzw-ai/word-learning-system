@@ -3,10 +3,11 @@
 // 生成 mobile/src/lib/hanziIndex.ts（char → require 静态索引）。
 // 与网页版 scripts/copy_hanzi_data.js 同源：笔画数据按文鼎公众许可（Arphic Public License）分发。
 //
-// 用法：node scripts/build_hanzi_subset.js [网页仓库的位置]
-//   默认用 word-app-rn 旁边的「word learning system」。需要那里的 public/hanzi-data（网页构建时生成）、
-//   批次素材 data/learning_materials/hsk3、hsk4，和词库 words_extended.db（论文词库的字只在这里）。
-//   词库更新以后要重跑。已经打包的字不会去掉。
+// 用法：node scripts/build_hanzi_subset.js [网页仓库的位置] [词库文件]
+//   默认用 word-app-rn 旁边的「word learning system」，和里面的词库 words_extended.db（论文词库的字只在这里）。
+//   需要那里的 public/hanzi-data（网页构建时生成）、批次素材 data/learning_materials/hsk3、hsk4、hsk12，
+//   和 data/character_parts.json（有讲解的字）。只取里面有哪些字，素材的内容不进 App。
+//   词库、一二级的题、同音字表（src/lib/exercise/homophones.json）更新以后要重跑。已经打包的字不会去掉。
 const { execFileSync } = require('child_process');
 const fs = require('fs');
 const path = require('path');
@@ -14,7 +15,7 @@ const path = require('path');
 const MOBILE = path.resolve(__dirname, '..');
 const WEB = path.resolve(process.argv[2] || process.env.WEB_REPO || path.join(MOBILE, '../../word learning system'));
 const HANZI_SRC = path.join(WEB, 'public/hanzi-data');
-const DB = path.join(WEB, 'words_extended.db');
+const DB = path.resolve(process.argv[3] || path.join(WEB, 'words_extended.db'));
 const DEST = path.join(MOBILE, 'assets/hanzi-data');
 const INDEX = path.join(MOBILE, 'src/lib/hanziIndex.ts');
 
@@ -35,7 +36,7 @@ fs.mkdirSync(DEST, { recursive: true });
 for (const name of fs.readdirSync(DEST)) if (name.endsWith('.json')) add(name.slice(0, -5));
 const before = chars.size;
 
-for (const level of ['hsk3', 'hsk4']) {
+for (const level of ['hsk3', 'hsk4', 'hsk12']) {
   const dir = path.join(WEB, 'data/learning_materials', level);
   if (!fs.existsSync(dir)) {
     console.warn(`没有 ${dir}，只按词库里的字打包`);
@@ -43,12 +44,27 @@ for (const level of ['hsk3', 'hsk4']) {
   }
   for (const name of fs.readdirSync(dir).filter(n => n.endsWith('.json'))) {
     const data = JSON.parse(fs.readFileSync(path.join(dir, name), 'utf8'));
-    for (const w of data.words || []) {
+    // hsk12 里别的文件是按字、按词记的，下面另外取
+    for (const w of Array.isArray(data.words) ? data.words : []) {
       add(w.hanzi);
       for (const c of w.characters || []) add(c.character);
     }
   }
 }
+
+// 一、二级：有讲解的字（部件画在整个字里，不用部件自己的笔画），看拼音写字和补部件要画的字，写错时拿来比的同音字
+const readJson = file => {
+  if (fs.existsSync(file)) return JSON.parse(fs.readFileSync(file, 'utf8'));
+  console.warn(`没有 ${file}，里面的字没算进来`);
+  return {};
+};
+for (const character of Object.keys(readJson(path.join(WEB, 'data/character_parts.json')).characters || {})) add(character);
+for (const { glyph, part } of Object.values(readJson(path.join(WEB, 'data/learning_materials/hsk12/词的题目.json')).words || {})) {
+  if (glyph) add(glyph.char);
+  if (part) for (const { char } of [part, ...part.options]) add(char);
+}
+for (const group of Object.values(readJson(path.join(MOBILE, 'src/lib/exercise/homophones.json')))) for (const [character] of group) add(character);
+
 add(execFileSync('sqlite3', ['-readonly', DB, 'SELECT DISTINCT character FROM character'], { encoding: 'utf8' }));
 
 const bundled = [];
