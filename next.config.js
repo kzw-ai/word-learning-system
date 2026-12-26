@@ -15,10 +15,11 @@ module.exports = {
       { source: '/phase2-demo', destination: '/phase-demo', permanent: true },
     ];
   },
-  // 字体文件名带内容指纹：换了内容就换名字，可以一直缓存
+  // 字体、照片的文件名带内容指纹：换了内容就换名字，可以一直缓存
   async headers() {
     return [
       { source: '/fonts/:file*.woff2', headers: [{ key: 'Cache-Control', value: 'public, max-age=31536000, immutable' }] },
+      { source: '/word-photos/:file*.webp', headers: [{ key: 'Cache-Control', value: 'public, max-age=31536000, immutable' }] },
     ];
   },
   // 浏览器端 API 走相对路径：生产由 Nginx 代理到后端，

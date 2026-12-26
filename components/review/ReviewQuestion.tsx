@@ -19,9 +19,9 @@ import type { WordData } from '@/hooks/useWordData';
 import { useAnswerKeys } from '@/src/hooks/useAnswerKeys';
 import { useClickSettle } from '@/src/hooks/useClickSettle';
 import { hasCharacterNotes } from '@/src/hooks/useLearningNavigation';
-import { describeHandwriting, gradeTyped, gradeWritten, needsHanzi, SHOWN_ANSWER, writtenAnswerText } from '@/src/lib/exercise/answers';
+import { describeHandwriting, gradeTyped, gradeWritten, needsHanzi, prefetchWriting, SHOWN_ANSWER, writtenAnswerText, type WrittenGrade } from '@/src/lib/exercise/answers';
 import { hasMouse, isDesk, preferredFillMode, rememberFillMode } from '@/src/lib/exercise/fillMode';
-import { asksForPart, asPractice, choicesOf, fillPinyin, isBeginnerQuestion, prefetchWriting } from '@/src/lib/exercise/kinds';
+import { asksForPart, asPractice, choicesOf, fillPinyin, isBeginnerQuestion } from '@/src/lib/exercise/kinds';
 import { arrangedTiles, orderText, placeTile, takeLast, type Slot } from '@/src/lib/exercise/order';
 import { answerSentence, isHanzi, sentenceToSay, type FillMode } from '@/src/lib/exercise/questions';
 import type { WroteInstead } from '@/src/lib/exercise/soundAlikes';
@@ -129,9 +129,13 @@ export default function ReviewQuestion({ view, actions, word, exitLabel, onExit,
   useEffect(() => {
     scrollToTop();
     actions.track('question_display', 'review', { questionId: question.id, questionType: question.type, questionIndex: progress.at, totalQuestions: progress.total, repeat });
-    if (isFill) prefetchWriting(question);
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [step]);
+  // 手写要用的笔画先取着；补部件改成手写的也是
+  useEffect(() => {
+    if (isFill) prefetchWriting(question);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [step, isFill]);
   // 刚点的选项、按钮不在了，焦点交给结果面板、「再选一个」那句提示：不然有的浏览器收不到按键，读屏器也没有反应。
   // 结果面板比底栏高：矮屏上刚好露出选项，填字题从头看句子
   useEffect(() => {
@@ -202,9 +206,13 @@ export default function ReviewQuestion({ view, actions, word, exitLabel, onExit,
       const { key } = view;
       gradingRef.current = true;
       setGrading(true);
-      const graded = await gradeWritten(draft.strokes, question.correctAnswer, question.options, () => mountedRef.current && keyRef.current === key, fillPinyin(question));
-      gradingRef.current = false;
-      if (mountedRef.current) setGrading(false);
+      let graded: WrittenGrade;
+      try {
+        graded = await gradeWritten(draft.strokes, question.correctAnswer, question.options, () => mountedRef.current && keyRef.current === key, fillPinyin(question));
+      } finally {
+        gradingRef.current = false;
+        if (mountedRef.current) setGrading(false);
+      }
       if (graded.status === 'stale') return;
       if (graded.status === 'unavailable') {
         actions.uncheck(mark);

@@ -48,6 +48,13 @@ export const definitionParts = (raw: string | null | undefined): string[] =>
 export const keepMeanings = (text: string): string =>
   text.split('; ').map(meaning => (meaning.length <= 18 ? meaning.replace(/ /g, '\u00a0') : meaning)).join('; ');
 
+/**
+ * 放在窄栏里（旁边有方格、照片）：只有十二个字母以内的意思整条不拆开（keepMeanings 粘的是十八个以内，汉字算两个字母宽），
+ * 再长的一行放不下，会从单词或括号中间断开
+ */
+export const loosen = (text: string): string =>
+  text.split('; ').map(meaning => (meaning.replace(/[\u3400-\u9fff]/g, 'xx').length > 12 ? meaning.replace(/\u00a0/g, ' ') : meaning)).join('; ');
+
 /** 按「; 」拆成一条一条的意思，分号在括号里的不拆。接回去（「; 」连着）和原来一样 */
 export const splitMeanings = (text: string): string[] => {
   const meanings: string[] = [];

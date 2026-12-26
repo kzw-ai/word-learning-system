@@ -96,13 +96,17 @@ export function Onboarding({ open, ask, onClose }: {
     return () => clearTimeout(timer);
   }, [justClosed]);
 
-  // 关掉即记为看过（跳过也算），之后不再自动弹出
+  // 问过会多少中文的，关掉即记为看过（跳过也算），之后不再自动弹出。从「How it works」自己点开的不算：
+  // 网慢时可能还没认出是第一次来的，记了就再也不问，停在四级
+  const asks = Boolean(ask);
   const close = useCallback(() => {
-    seenInMemory = true;
-    safeSetItem(SEEN_KEY, '1');
+    if (asks) {
+      seenInMemory = true;
+      safeSetItem(SEEN_KEY, '1');
+    }
     setJustClosed(true);
     onClose();
-  }, [onClose]);
+  }, [asks, onClose]);
 
   useEffect(() => {
     if (open) {

@@ -1,6 +1,5 @@
 // 练习页和混合复习共用：几种题各是什么、选项有哪些、对不对
 import { isRightOrder, orderText, scramble } from '@/src/lib/exercise/order';
-import { prefetchSoundAlikes } from '@/src/lib/exercise/soundAlikes';
 import { parseFillHint } from '@/src/lib/fillHint';
 import { loadCharacterData } from '@/src/lib/handwriting';
 import type { ExerciseQuestionPayload, PartPuzzle, PracticeQuestion } from '@/src/lib/types';
@@ -14,13 +13,6 @@ export const isBeginnerQuestion = (question: PracticeQuestion): boolean => quest
 /** 一、二级的填字题，缺的那个字怎么读（括号里就是完整的拼音）。别的题为 undefined */
 export const fillPinyin = (question: PracticeQuestion): string | undefined =>
   (question.type === 'fill_word' && isBeginnerQuestion(question) ? parseFillHint(question.question, true).hint ?? undefined : undefined);
-
-/** 填字题一出来就预先取笔画，点 Check 时不用等：答案字的，和一、二级里同音的几个字的（写错时要比，见 soundAlikes.ts） */
-export const prefetchWriting = (question: PracticeQuestion): void => {
-  loadCharacterData(question.correctAnswer).catch(() => undefined);
-  const pinyin = fillPinyin(question);
-  if (pinyin) prefetchSoundAlikes(question.correctAnswer, pinyin);
-};
 
 /** 这道题现在是补部件：单独的补部件题，和默认先补部件的填字题（writing：学习者改成手写了） */
 export const asksForPart = (question: PracticeQuestion, writing = false): boolean =>

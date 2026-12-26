@@ -1,11 +1,17 @@
 // 释义拆成一条一条的意思（src/lib/definition.ts 的 splitMeanings、splitAsides、splitLastAside、definitionSenses）。用法：node --test tests/unit/definition.test.js
 const assert = require('node:assert/strict');
 const { test } = require('node:test');
-const { curly, definitionSenses, splitAsides, splitLastAside, splitMeanings } = require('./load_ts').loader()('src/lib/definition');
+const { curly, definitionSenses, loosen, splitAsides, splitLastAside, splitMeanings } = require('./load_ts').loader()('src/lib/definition');
 
 test('短的词里的连字符不断行', () => {
   assert.equal(curly('to ask a yes-or-no question'), 'to ask a yes\u2011or\u2011no question');
   assert.equal(curly('state-of-the-art, fast (-ly)'), 'state-of-the-art, fast (\u2011ly)', '长的照常断');
+});
+
+test('窄栏里：十二个字母以内的意思连着，再长的可以在词间折行', () => {
+  const text = 'to\u00a0rest; to\u00a0take\u00a0a\u00a0break; apple\u00a0(only\u00a0in\u00a0苹果)';
+  assert.equal(loosen(text), 'to\u00a0rest; to take a break; apple (only in 苹果)');
+  assert.equal(loosen('in\u00a0a\u00a0苹果树上'), 'in a 苹果树上', '汉字算两个字母宽');
 });
 
 test('大字释义：最后一句长的补充另起一行', () => {

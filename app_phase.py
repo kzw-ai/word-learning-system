@@ -1534,6 +1534,9 @@ def get_word(id):
     builds = word_builds(hanzi) if beginner else []
     if builds:
         word_data['builds'] = builds
+    photo = word_photo(hanzi) if beginner else None
+    if photo:
+        word_data['photo'] = photo
     return jsonify(word_data)
 
 # 发音音频：学习资料制作第 8 步用 Azure 语音生成的 mp3，文件名是内容指纹。不提交（含教材例句的朗读），
@@ -1556,6 +1559,9 @@ CHARACTER_PARTS_MANIFEST = os.path.join(basedir, 'data', 'character_parts.json')
 _character_parts_cache = {'mtime': None, 'characters': {}}
 WORD_BUILDS_MANIFEST = os.path.join(basedir, 'data', 'word_builds.json')
 _word_builds_cache = {'mtime': None, 'builds': {}}
+# 一、二级能拍出来的词的照片（{词: {file, source, author, license}}，AI 画的是 {file, ai}），由 学习资料制作/工具/一二级/配图.py 生成，照片在 public/word-photos/
+WORD_PHOTOS_MANIFEST = os.path.join(basedir, 'data', 'word_photos.json')
+_word_photos_cache = {'mtime': None, 'photos': {}}
 # 一、二级的词的字形题怎么出（手写还是补部件）、补部件和连词成句两种题（{词: {glyph, part, order}}），同样由导入脚本生成。
 # 连词成句用的是教材原句，不提交，部署时和素材一起复制到服务器；不在时字形题都手写、不出这两种题，启动时报出来
 WORD_QUESTIONS_MANIFEST = os.path.join(basedir, 'data', 'learning_materials', 'hsk12', '词的题目.json')
@@ -1625,6 +1631,12 @@ def known_characters(user_id, word_id, characters):
 def word_builds(hanzi):
     """单字词带出的词（水 → 水果）；没有时为空，接口不带这一项"""
     return _manifest(WORD_BUILDS_MANIFEST, 'builds', _word_builds_cache).get(hanzi) or []
+
+
+def word_photo(hanzi):
+    """这个词的照片地址；画不出来的词（因为、昨天）没有，接口不带这一项"""
+    photo = _manifest(WORD_PHOTOS_MANIFEST, 'photos', _word_photos_cache).get(hanzi)
+    return f"/word-photos/{photo['file']}" if photo else None
 
 
 def word_questions(word, hanzi):
