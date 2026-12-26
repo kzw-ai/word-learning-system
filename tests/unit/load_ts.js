@@ -19,6 +19,7 @@ exports.loader = () => {
         fileName: file,
       });
       const from = name => {
+        if (name.endsWith('.json')) return JSON.parse(fs.readFileSync(name.startsWith('@/') ? path.join(ROOT, name.slice(2)) : path.resolve(path.dirname(file), name), 'utf8'));
         if (name.startsWith('@/')) return load(path.join(ROOT, name.slice(2)));
         return name.startsWith('.') ? load(path.resolve(path.dirname(file), name)) : require(name);
       };

@@ -112,7 +112,7 @@ export const fetchWords = () => fetchJson<WordSummary[]>('/words');
 
 export const fetchWordExercises = async (
   wordId: number | string,
-  params?: { limit?: number; options?: number }
+  params?: { limit?: number; options?: number; quiet?: boolean }
 ) => {
   // can：这个前端认得的新题。没说的（旧版 App）后端只给论文的三种
   const searchParams = new URLSearchParams({ can: 'listen,part,order' });
@@ -121,6 +121,10 @@ export const fetchWordExercises = async (
   }
   if (params?.options) {
     searchParams.set('options', String(params.options));
+  }
+  // 现在不方便听：不出听音题（见 src/lib/exercise/quiet.ts）
+  if (params?.quiet) {
+    searchParams.set('quiet', '1');
   }
 
   // 带上身份：学习期的复习只出还需复习的题型，后端要认得出是谁。

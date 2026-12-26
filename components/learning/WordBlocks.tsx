@@ -2,7 +2,7 @@ import React, { useEffect, useRef, useState, type RefObject } from 'react';
 import { RotateCcw } from 'lucide-react';
 import AudioPlayer from '@/components/AudioPlayer';
 import { cleanCollocation } from '@/components/CollocationText';
-import { Phrases, Spoken, Unbroken } from '@/components/ZhText';
+import { Clause, CLAUSE_END, Phrases, Spoken, Unbroken, useClauses } from '@/components/ZhText';
 import { Zh } from '@/components/app/PageTitle';
 import { Panel } from '@/components/app/Section';
 import CharacterParts from '@/components/learning/CharacterParts';
@@ -323,29 +323,39 @@ const pinyinWidth = (pinyin: string) => Array.from(pinyin.normalize('NFD').repla
 const roomFor = (run: RubyWord[]) => run.reduce((sum, word) => sum + Math.max(Array.from(word.zh).length * 32, pinyinWidth(word.pinyin) * 18) + (word.target ? 16 : 0) + 6, 0) <= 246;
 
 /**
- * 一句话，拼音标在每个词的正上方，正在学的词圈出来。词和词之间才折行；标点跟在词后面，不算在词的宽度里，拼音才对得正。
- * target：练习题里正在考的词另外画（空位、填上的字）。gap：每个词下面留的行距
+ * 一句话，拼音标在每个词的正上方，正在学的词圈出来。词和词之间才折行，一行放得下的小句不拆开；标点跟在词后面，不算在词的宽度里，拼音才对得正。
+ * target：练习题里正在考的词另外画（空位、填上的字），targetEms 是它比字宽出几个字。gap：每个词下面留的行距
  */
-export const RubyText = ({ words, sentence, className, target, gap = 'mb-3.5' }: { words: RubyWord[]; sentence: React.ReactNode; className: string; target?: (word: string) => React.ReactNode; gap?: string }) => {
+export const RubyText = ({ words, sentence, className, target, targetEms = 0, gap = 'mb-3.5' }: { words: RubyWord[]; sentence: React.ReactNode; className: string; target?: (word: string) => React.ReactNode; targetEms?: number; gap?: string }) => {
+  const box = useRef<HTMLParagraphElement>(null);
+  useClauses(box);
   const draw = (word: RubyWord, key: number) => {
     const [before, core, after] = splitMarks(word.zh);
     // 拼音比词宽时（「上 shang」）词的两边有空：标点往回收，挨着字，不挨着拼音
-    const hug = word.target ? undefined : `min(0px, calc((${Array.from(core).reduce((n, char) => n + (/[!-~]/.test(char) ? 0.6 : 1), 0)}em - ${pinyinWidth(word.pinyin).toFixed(2)} * var(--pinyin)) / 2))`;
+    const hug = word.target && !target ? undefined : `min(0px, calc((${(Array.from(core).reduce((n, char) => n + (/[!-~]/.test(char) ? 0.6 : 1), 0) + (word.target ? targetEms : 0)).toFixed(2)}em - ${pinyinWidth(word.pinyin || word.reserved || '').toFixed(2)} * var(--pinyin)) / 2))`;
     return (
       <span key={key} className={`inline-flex items-end mr-1.5 ${gap} leading-[1.25] align-bottom`}>
         {before && <span style={{ marginRight: hug }}>{before}</span>}
         <span className={`inline-flex flex-col items-center ${word.target && !target ? `px-2 -my-1 py-1 rounded-chip ${TARGET}` : ''}`}>
-          <span className={`font-sans text-[length:var(--pinyin)] leading-tight tracking-normal whitespace-nowrap ${word.target && !target ? 'text-ios-tint-pressed' : 'text-ios-pinyin'}`}>{word.pinyin || '\u00a0'}</span>
+          <span className={`font-sans text-[length:var(--pinyin)] leading-tight tracking-normal whitespace-nowrap ${word.target && !target ? 'text-ios-tint-pressed' : 'text-ios-pinyin'}${!word.pinyin && word.reserved ? ' invisible' : ''}`}>{word.pinyin || word.reserved || '\u00a0'}</span>
           <span className="whitespace-nowrap">{word.target && target ? target(core) : core}</span>
         </span>
         {after && <span style={{ marginLeft: hug }}>{after}</span>}
       </span>
     );
   };
+  // 按小句分段：标点跟在词后面，看每一组最后那个词
+  const clauses = keepParticles(words, roomFor).reduce<RubyWord[][][]>((all, run) => {
+    const last = all[all.length - 1];
+    if (last && !CLAUSE_END.test(last[last.length - 1].slice(-1)[0].zh)) last.push(run);
+    else all.push([run]);
+    return all;
+  }, []);
+  const drawRuns = (runs: RubyWord[][]) => runs.map((run, i) => (run.length === 1 ? draw(run[0], i) : <Unbroken key={i}>{run.map(draw)}</Unbroken>));
   return (
-    <p className={`text-balance font-medium text-ios-label ${className}`} lang="zh-CN">
+    <p ref={box} className={`text-balance font-medium text-ios-label ${className}`} lang="zh-CN">
       <Spoken text={sentence}>
-        {keepParticles(words, roomFor).map((run, i) => (run.length === 1 ? draw(run[0], i) : <Unbroken key={i}>{run.map(draw)}</Unbroken>))}
+        {clauses.length > 1 ? clauses.map((runs, i) => <Clause key={i}>{drawRuns(runs)}</Clause>) : drawRuns(clauses[0] ?? [])}
       </Spoken>
     </p>
   );

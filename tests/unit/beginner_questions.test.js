@@ -1,6 +1,9 @@
-// 一、二级的新题：补部件、连词成句的规则（src/lib/exercise/kinds.ts、order.ts），题干标拼音（reading.ts），在混合复习里怎么走。
+// 一、二级的新题：补部件、连词成句的规则（src/lib/exercise/kinds.ts、order.ts），题干标拼音（reading.ts），写成同音字认得出来（soundAlikes.ts），
+// 在混合复习里怎么走。
 // 用法：node --test tests/unit/beginner_questions.test.js
 const assert = require('node:assert/strict');
+const fs = require('node:fs');
+const path = require('node:path');
 const { test } = require('node:test');
 const { loader } = require('./load_ts');
 const { act, fakeDevice, fakeServer, fakeStorage, fakeTime, play, seeded, settle, ORDER, PART } = require('./review_round_env');
@@ -93,11 +96,103 @@ test('答完看的是课文那句：折行不拆开词块；排成另一种也�
   assert.equal(sentenceToSay(part, ''), undefined);
 });
 
-test('从第几块起不对：和最像的那种正确顺序比', () => {
-  assert.equal(order.rightSoFar(ORDER, ['我', '明天', '学校。', '去']), 2);
-  assert.equal(order.rightSoFar(ORDER, ['明天', '我', '学校。', '去']), 2);
-  assert.equal(order.rightSoFar(ORDER, ['去', '我', '明天', '学校。']), 0);
-  assert.equal(order.rightSoFar(ORDER, ORDER.tiles), 4);
+test('哪几块不在位置上：和最接近的那种正确顺序比，位置对的不算', () => {
+  assert.deepEqual(order.wrongPlaces(ORDER, ['我', '明天', '学校。', '去']), [2, 3]);
+  assert.deepEqual(order.wrongPlaces(ORDER, ['明天', '我', '学校。', '去']), [2, 3], '和「明天 我 去 学校。」比');
+  assert.deepEqual(order.wrongPlaces(ORDER, ['去', '明天', '我', '学校。']), [0, 2], '中间、最后排对的不算错');
+  assert.deepEqual(order.wrongPlaces(ORDER, ORDER.tiles), []);
+  assert.deepEqual(order.wrongPlaces(ORDER, ['学校。', '去', '明天', '我']), [0, 1, 2, 3]);
+});
+
+test('从中间拿走一块留空位，下一块先补最前面的空位；最后面的空位不留', () => {
+  const gap = tile => ({ gap: tile });
+  let row = [0, 1, 2, 3].reduce(order.placeTile, []);
+  assert.deepEqual(row, [0, 1, 2, 3]);
+  assert.deepEqual(order.arrangedTiles(row, ORDER.tiles), ORDER.tiles);
+  row = order.takeTile(row, 2);
+  assert.deepEqual(row, [0, 1, gap(2), 3]);
+  assert.equal(order.arrangedTiles(row, ORDER.tiles), null, '有空位不能交');
+  row = order.takeTile(row, 0);
+  assert.deepEqual(row, [gap(0), 1, gap(2), 3]);
+  row = order.placeTile(row, 2);
+  assert.deepEqual(row, [2, 1, gap(2), 3]);
+  assert.deepEqual(order.placeTile(row, 1), row, '已经在上面的不再放');
+  assert.deepEqual(order.takeTile(row, 3), [2, 1], '最后一块拿走，它前面的空位也不留');
+  assert.deepEqual(order.takeLast([2, 1, gap(2), 3]), [2, 1], '退格键拿回最后那块');
+  assert.deepEqual(order.takeLast(order.takeLast([2, 1])), []);
+  assert.deepEqual(order.placeTile(row, 0), [2, 1, 0, 3]);
+});
+
+test('打乱的词块上面标拼音：要考的词答完再标，和它一样的另一块也不标；对不上就都不标', () => {
+  const marked = { ...ORDER, tilePinyin: ['wǒ', 'míngtiān', 'qù', 'xuéxiào'], target: 1 };
+  assert.deepEqual(order.pinyinOnTiles(marked, ['去', '明天', '学校。', '我'], false), ['qù', '', 'xuéxiào', 'wǒ']);
+  assert.deepEqual(order.pinyinOnTiles(marked, ['去', '明天', '学校。', '我'], true), ['qù', 'míngtiān', 'xuéxiào', 'wǒ']);
+  assert.equal(order.pinyinOnTiles(ORDER, ['去', '明天', '学校。', '我'], false), undefined, '旧后端没给');
+  assert.equal(order.pinyinOnTiles({ ...marked, tilePinyin: ['wǒ'] }, ['去', '明天', '学校。', '我'], false), undefined);
+  assert.equal(order.pinyinOnTiles(marked, ['去', '明天', '学校。', '你'], false), undefined);
+  const twice = { ...ORDER, tiles: ['他', '不', '是', '他'], accept: [], tilePinyin: ['tā', 'bú', 'shì', 'tā'], target: 0 };
+  assert.deepEqual(order.pinyinOnTiles(twice, ['是', '他', '他', '不'], false), ['shì', '', '', 'bú']);
+});
+
+// ---- 写成了同音字 ----
+
+/** 照标准笔画写一遍的笔迹 */
+const HANZI = path.join(__dirname, '../../node_modules/hanzi-writer-data');
+const strokesOf = char => JSON.parse(fs.readFileSync(path.join(HANZI, `${char}.json`), 'utf8'));
+const written = char => strokesOf(char).medians.map(stroke => stroke.map(([x, y]) => [x * 0.2 + 10, (900 - y) * 0.2 + 10]));
+const withStrokes = async (run, missing = []) => {
+  const real = globalThis.fetch;
+  const asked = [];
+  globalThis.fetch = async url => {
+    const char = decodeURIComponent(/hanzi-data\/(.+)\.json/.exec(url)[1]);
+    asked.push(char);
+    return missing.includes(char) ? new Response('', { status: 404 }) : new Response(JSON.stringify(strokesOf(char)));
+  };
+  try {
+    return { asked, result: await run(loader()) };
+  } finally {
+    globalThis.fetch = real;
+  }
+};
+
+test('写错的字像哪个同音字就说哪个，声调不同的也比；写得谁都不像的不说', async () => {
+  const wrote = (char, answer, pinyin) => withStrokes(fresh => fresh('src/lib/exercise/soundAlikes').wroteInstead(written(char), answer, pinyin));
+  const { result, asked } = await wrote('她', '他', 'tā');
+  assert.deepEqual(result, { wrote: { char: '她', pinyin: 'tā', meaning: 'she' }, answer: { char: '他', pinyin: 'tā', meaning: 'he' } });
+  assert.deepEqual([...asked].sort(), ['她', '它'].sort(), '只比同音的几个');
+  assert.equal((await wrote('再', '在', 'zài')).result.wrote.char, '再');
+  assert.equal((await wrote('买', '卖', 'mài')).result.wrote.char, '买');
+  assert.equal((await wrote('得', '的', 'de')).result.wrote.pinyin, 'de', '有两个读音的，先取和题目一样的那个');
+  assert.equal((await wrote('绿', '旅', 'lǚ')).result.wrote.char, '绿', 'ü 的两点不是声调');
+  assert.equal((await wrote('一', '他', 'tā')).result, null);
+  assert.equal((await wrote('我', '你', 'nǐ')).result, null, '没有同音字');
+  assert.equal((await withStrokes(fresh => fresh('src/lib/exercise/soundAlikes').wroteInstead(written('她'), '他', 'tā'), ['她', '它'])).result, null, '笔画没取到');
+});
+
+test('手写判分：给了拼音的（一、二级）才比同音字，不改对错', async () => {
+  const grade = (char, pinyin) => withStrokes(fresh => fresh('src/lib/exercise/answers').gradeWritten(written(char), '他', [], () => true, pinyin));
+  const wrong = await grade('她', 'tā');
+  assert.deepEqual([wrong.result.status, wrong.result.result.correct, wrong.result.instead.wrote.char], ['graded', false, '她']);
+  const plain = await grade('她');
+  assert.deepEqual([plain.result.result.correct, plain.result.instead, plain.asked], [false, null, ['他']], '三、四级不多取');
+  const right = await grade('他', 'tā');
+  assert.deepEqual([right.result.result.correct, right.result.instead], [true, null]);
+  assert.equal(kinds.fillPinyin({ ...fill, part: undefined }), 'méi');
+  assert.equal(kinds.fillPinyin({ ...fill, reading: undefined }), undefined);
+  assert.equal(kinds.fillPinyin(part), undefined);
+});
+
+test('同音字表：每组两个字以上、读音对得上，都有笔画数据', () => {
+  const table = JSON.parse(fs.readFileSync(path.join(__dirname, '../../src/lib/exercise/homophones.json'), 'utf8'));
+  const toneless = pinyin => pinyin.normalize('NFD').replace(/[\u0300\u0301\u0304\u030c]/g, '').normalize('NFC');
+  Object.entries(table).forEach(([sound, rows]) => {
+    assert.ok(new Set(rows.map(([char]) => char)).size > 1, sound);
+    assert.equal(new Set(rows.map(([char, pinyin]) => char + pinyin)).size, rows.length, sound);
+    rows.forEach(([char, pinyin, meaning]) => {
+      assert.equal(toneless(pinyin), sound, char);
+      assert.ok(meaning && fs.existsSync(path.join(HANZI, `${char}.json`)), char);
+    });
+  });
 });
 
 // ---- 题干标拼音 ----
@@ -116,6 +211,20 @@ test('搭配题的词块：开头不大写，考的词是空位', () => {
   assert.deepEqual(tilePinyin(phrase, '请', false), ['', 'péngyou chīfàn']);
   assert.deepEqual(tilePinyin(phrase, '请', true), ['qǐng', 'péngyou chīfàn']);
   assert.equal(tilePinyin({ ...phrase, reading: '' }, '请', false), undefined);
+});
+
+test('搭配开头的专名照样大写：中国、李先生', () => {
+  const phrase = (question, correctAnswer, reading) => ({ id: 'authored-3', type: 'collocation', question, options: [], correctAnswer, reading });
+  assert.deepEqual(tilePinyin(phrase('中国 ( )', '人', '中国/Zhōngguó 人/rén'), '人', true), ['Zhōngguó', 'rén']);
+  assert.equal(marks(stemWords(phrase('李 ( )', '先生', '李/Lǐ 先生/xiānsheng'), '先生', true)), '李:Lǐ 先生:xiānsheng*');
+  assert.equal(marks(stemWords(phrase('( ) 菜', '中国', 'Zhōngguó cài'), '中国', true)), '中国:Zhōngguó* 菜:cài', '没有斜杠的写法');
+  assert.equal(marks(stemWords(phrase('( ) 菜', '好', 'hǎo cài'), '好', true)), '好:hǎo* 菜:cài');
+});
+
+test('写字题答题前给拼音留好位置，选词的题不留：空格宽窄看不出是哪个词', () => {
+  const reserved = question => stemWords(question, '没有', false).words.map(item => item.reserved);
+  assert.deepEqual(reserved(fill), [undefined, 'méiyǒu', undefined]);
+  assert.deepEqual(reserved({ id: 'a', type: 'collocation', question: '( ) 车', options: [], correctAnswer: '没有', reading: '没有/méiyǒu 车/chē' }), [undefined, undefined]);
 });
 
 // ---- 混合复习 ----
@@ -209,6 +318,25 @@ test('不方便听的时候：补部件、连词成句照出', async () => {
   page.round.cannotListen();
   const asked = await play(page, time);
   assert.ok(asked.includes('part-1') && asked.includes('order-2') && asked.includes('meaning-3') && !asked.includes('listen-3'), `${asked}`);
+});
+
+test('在练习页说过不方便听：接着做存着的一轮时去掉听音题', async () => {
+  const { time, server, device } = setup({ 1: 'listen', 3: 'listen' });
+  let page = await device.open();
+  assert.deepEqual(server.quietAsked, [false]);
+  assert.ok(Object.keys(JSON.parse(Object.entries(device.storage.all()).find(([key]) => key.startsWith('reviewRound:'))[1]).questions).includes('listen-3'));
+  page.kill();
+  device.quiet = true;   // 在练习页点了「I can’t listen right now」
+  page = await device.open();
+  const asked = await play(page, time);
+  assert.ok(asked.length > 4 && !asked.some(id => id.startsWith('listen')), `${asked}`);
+});
+
+test('听音题带着各选项的拼音，没有的不放', async () => {
+  const { time, device } = setup({ 1: 'listen' });
+  const page = await device.open();
+  const { question } = await until(page, time, 'listen-1');
+  assert.deepEqual(question.optionPinyin, { 词1: 'pīn 词1', x: 'pīn x', y: 'pīn y' });
 });
 
 test('重考时四个部件换过先后', async () => {

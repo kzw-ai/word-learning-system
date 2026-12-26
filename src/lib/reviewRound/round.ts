@@ -18,8 +18,8 @@ const IDLE = { eliminated: [], done: null, copying: false };
 
 export const isExtra = (question: ReviewQuestion): boolean => isExtraType(question.type);
 
-/** 各选项的一样东西（录音、意思、是哪个词的），没有的不放 */
-const byOption = (extra: ExtraPayload, field: 'audio' | 'meaning' | 'word'): Record<string, string> =>
+/** 各选项的一样东西（录音、意思、读音、是哪个词的），没有的不放 */
+const byOption = (extra: ExtraPayload, field: 'audio' | 'meaning' | 'pinyin' | 'word'): Record<string, string> =>
   extra.options.reduce<Record<string, string>>((all, option) => {
     const value = option[field];
     return value ? { ...all, [option.text]: value } : all;
@@ -35,6 +35,7 @@ const extraQuestion = (wordId: number, extra: ExtraPayload): ReviewQuestion => o
   options: extra.options.map(option => option.text),
   optionAudio: byOption(extra, 'audio'),
   optionMeaning: byOption(extra, 'meaning'),
+  optionPinyin: byOption(extra, 'pinyin'),
   optionWord: byOption(extra, 'word'),
   correctAnswer: extra.answer,
   ...(extra.part ? { part: extra.part } : {}),

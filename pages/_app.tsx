@@ -38,8 +38,9 @@ const PAGE_TITLES: Record<string, string> = {
   '/404': 'Page not found',
 };
 const APP_TITLE = 'Word Learning';
-/** 这几页的标题前面带上正在学的词：几个标签页、历史记录里分得清是哪个词，「Word · Word Learning」也读着重复 */
-const STUDY_PAGES = ['/character-learning', '/word-learning', '/collocation-learning', '/sentence-learning', '/exercise'];
+/** 这几页的标题前面带上正在学的词：几个标签页、历史记录里分得清是哪个词，「Word · Word Learning」也读着重复。
+ * 练习页不带：听音选词、看英文选词、选搭配的答案就是它 */
+const STUDY_PAGES = ['/character-learning', '/word-learning', '/collocation-learning', '/sentence-learning'];
 
 const PageTitle = ({ pathname }: { pathname: string }) => {
   const { session } = useLearningSession();

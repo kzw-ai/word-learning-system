@@ -4,6 +4,8 @@ export interface RubyWord {
   pinyin: string;
   /** 正在学的词（markTarget 标上的） */
   target?: boolean;
+  /** 先不显示、只占住宽度的拼音（写字题答题前）：揭晓时句子不会变宽、换行 */
+  reserved?: string;
 }
 
 const HAN = /[㐀-鿿]/;

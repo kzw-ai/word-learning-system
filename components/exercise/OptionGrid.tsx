@@ -12,7 +12,7 @@ const SPOKEN: Partial<Record<OptionState, string>> = { right: '(correct answer)'
  * 选择题的选项：两列大方块，有英文或四个字以上的排成一列。第一次选错先不揭晓，划掉那一项（eliminated）再选一次；
  * 揭晓（revealed）以后几个选项都留着，标出正确的和选错的
  */
-export default function OptionGrid({ options, answer, selected, eliminated, revealed, optionAudio, wrongOf, onChoose, onPlay, gridRef, noticeRef, answerAudioRef, draw }: {
+export default function OptionGrid({ options, answer, selected, eliminated, revealed, optionAudio, wrongOf, onChoose, onPlay, gridRef, noticeRef, answerAudioRef, draw, waiting = false }: {
   options: string[];
   answer: string;
   selected: string;
@@ -30,6 +30,8 @@ export default function OptionGrid({ options, answer, selected, eliminated, reve
   answerAudioRef?: React.Ref<HTMLDivElement>;
   /** 选项照笔画画，不写字（补部件）：没有发音 */
   draw?: (option: string) => React.ReactNode;
+  /** 选项还没画出来：不能选，也不像能按的 */
+  waiting?: boolean;
 }) {
   const long = !draw && hasLongOptions(options);
   const wrong = eliminated.length > 0 && !revealed ? wrongOf(eliminated[eliminated.length - 1]) : null;
@@ -41,7 +43,7 @@ export default function OptionGrid({ options, answer, selected, eliminated, reve
     if (revealed && option === answer) return 'right';
     if (revealed && option === selected) return 'wrong';
     if (eliminated.includes(option)) return 'tried';
-    if (revealed) return 'dimmed';
+    if (revealed || waiting) return 'dimmed';
     return option === selected ? 'picked' : 'idle';
   };
   return (
@@ -59,8 +61,8 @@ export default function OptionGrid({ options, answer, selected, eliminated, reve
               <OptionTile
                 state={state}
                 long={long}
-                hotkey={revealed ? undefined : index + 1}
-                disabled={revealed || state === 'tried'}
+                hotkey={revealed || waiting ? undefined : index + 1}
+                disabled={revealed || waiting || state === 'tried'}
                 onClick={() => onChoose(option)}
                 aria-pressed={option === selected}
                 className={long ? '!min-h-[54px] short:!min-h-[48px] flat:!min-h-[40px] !py-1.5 flat:!py-1' : tight ? 'narrow:!text-[20px]' : undefined}

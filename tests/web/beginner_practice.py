@@ -26,7 +26,7 @@ HANZI_DATA = os.path.join(os.path.dirname(os.path.abspath(__file__)), '..', '..'
 # 自评到小结都走一遍的十个词：单字补部件、上下结构、语气词、叠字词、助词、平时手写的、三个字的
 JOURNEY = ['请', '吗', '妈妈', '得', '学生', '水', '明天', '找', '出租车', '电影院']
 TITLES = {'Which word do you hear?': 'listen', 'Which word means this?': 'definition', 'Complete the phrase': 'collocation', 'Which part is missing?': 'part',
-          'Put the words in order': 'order', 'Write the missing character': 'write', 'Type the missing character': 'type', 'What does this word mean?': 'meaning'}
+          'Put the words in order': 'order', 'Write the missing character': 'write', 'Trace the character': 'write', 'Type the missing character': 'type', 'What does this word mean?': 'meaning'}
 
 
 def rows(sql, *args):
@@ -108,9 +108,14 @@ def other_option(page, text):
     return options(page).filter(has_not_text=re.compile(r'[A-D]\.\s*' + re.escape(text) + r'\s*\d?$')).last
 
 
+def bank_tile(page, tile):
+    """下面还没放上去的那块。词块上面可能标着拼音，只看中文那行"""
+    return page.locator('[data-bank] button').filter(has=page.locator('[lang="zh-CN"]', has_text=re.compile('^' + re.escape(tile) + '$'))).first
+
+
 def put(page, tiles):
     for tile in tiles:
-        page.locator('[data-bank] button').filter(has_text=re.compile(r'^\d?\s*' + re.escape(tile) + '$')).first.click()
+        bank_tile(page, tile).click()
 
 
 def respond(page, question, right=True):
@@ -259,10 +264,47 @@ def review(page, wrong=lambda now: False, name=None):
     raise AssertionError('the round never ended')
 
 
+def review_until(page, stop):
+    """混合复习：一题题答对，做到 stop(题) 成立的那道停下，返回这道题；没有就到小结，返回 None"""
+    for _ in range(60):
+        phase = rounds.reach(page, 'summary', 'material', 'question')
+        if phase == 'summary':
+            return None
+        page.wait_for_timeout(500)
+        state = rounds.state(page)
+        if state['step']['kind'] == 'material':
+            page.get_by_role('button', name='Continue').click()
+            page.wait_for_timeout(300)
+            continue
+        if stop(state['question']):
+            return state['question']
+        solve(page, state['question'])
+        go_on(page)
+    raise AssertionError('the round never ended')
+
+
+def order_due(browser):
+    """一个人的复习里轮到「吗」的连词成句，停在那道题上。句子「你想喝茶吗？」里的词都学过、这个词复习过一次、另外几种都考过才出，
+    后两样直接写进数据库。返回 (ctx, page, 那道题)"""
+    ctx, page, guest, _ = rounds.reviewer(browser, words=[IDS[word] for word in ('吗', '你', '想', '喝', '茶')])
+    page.goto(BASE + '/')
+    days_pass(page, guest, 5)
+    rounds.study(guest, IDS['吗'])
+    con = sqlite3.connect(DB, timeout=10)
+    con.executemany("INSERT INTO extra_exercise_record (session_id, word_id, question_type, options, selected, is_correct, is_retry, answered_at, created_at) "
+                    "SELECT session_id, word_id, ?, '[]', '吗', 1, 0, start_time, start_time FROM learning_session WHERE user_id = ? AND word_id = ? ORDER BY start_time LIMIT 1",
+                    [(done, guest, IDS['吗']) for done in ('listen', 'meaning', 'part')])
+    con.commit()
+    con.close()
+    page.goto(BASE + f"/review?words={IDS['吗']}")
+    return ctx, page, review_until(page, lambda question: question['type'] == 'order')
+
+
 # ---------- 场景 ----------
 
 def t_journey(browser):
-    """十个词从自评做到小结，有对有错；过几天一轮一轮复习，补部件、连词成句都轮得到"""
+    """十个词从自评做到小结，有对有错；过几天一轮一轮复习，听音、看词选意思、补部件都轮得到。
+    连词成句要句子里的词大多学过才出，这十个词凑不齐，另查（order_due）"""
     ctx, page, guest = guest_page(browser)
     errors = []
     page.on('pageerror', lambda e: errors.append(str(e)))
@@ -310,7 +352,7 @@ def t_journey(browser):
             page.wait_for_timeout(1500)
             if not left.count():
                 break
-    ok(f'review: all four kinds took their turn {dict(kinds)}', all(kinds[k] for k in ('listen', 'meaning', 'part', 'order')))
+    ok(f'review: the kinds took their turn, no ordering with words not learned yet {dict(kinds)}', all(kinds[k] for k in ('listen', 'meaning', 'part')) and not kinds['order'])
     ok('journey: no page errors', not errors)
     if errors:
         print('  ', errors[:3])
@@ -340,38 +382,21 @@ def t_leave_and_return(browser):
     # 答对的释义题也不再考（原有的规则），从选搭配接着做
     ok('return: the listening question is not asked again', kind(page) == 'collocation' and {q['type'] for q in questions} == {'collocation', 'fill_word'})
     practice(page, questions)
-    open_practice(page, guest, '吗')
-    practice(page, questions)
-    for _ in range(3):   # 连词成句第二次复习起才出
-        days_pass(page, guest, 40)
-        page.goto(BASE + '/review')
-        stop = lambda: page.evaluate(rounds.PHASE) == 'summary' or (rounds.state(page) or {}).get('question', {}).get('type') == 'order'
-        while True:
-            rounds.reach(page, 'summary', 'material', 'question', 'other')
-            page.wait_for_timeout(500)
-            if stop():
-                break
-            state = rounds.state(page)
-            if state['step']['kind'] == 'material':
-                page.get_by_role('button', name='Continue').click()
-                page.wait_for_timeout(400)
-                continue
-            solve(page, state['question'])
-            go_on(page)
-        if page.evaluate(rounds.PHASE) != 'summary':
-            break
-    ok('return: got to an ordering question in a review', kind(page) == 'order')
-    question = rounds.state(page)['question']
+    ctx.close()
+
+    ctx, page, question = order_due(browser)
+    ok('return: got to an ordering question in a review', question is not None and kind(page) == 'order')
     respond(page, question, False)
-    line = page.locator('[data-line]').inner_text()
+    placed = lambda: page.locator('[data-line] button [lang="zh-CN"]').all_inner_texts()
+    line = placed()
     check(page)
     page.get_by_text(re.compile('^Not quite')).first.wait_for()
-    ok('return: the wrong order stays put, in red from the first wrong word', page.locator('[data-line]').inner_text() == line and page.locator('[data-look="wrong"]').count() > 0)
+    ok('return: the wrong order stays put, the misplaced words in red', len(line) > 1 and placed() == line and page.locator('[data-look="wrong"]').count() > 0)
     ok('return: the same order cannot be handed in twice', page.get_by_role('button', name='Check', exact=True).is_disabled())
     before = rounds.state(page)['question']['options']
     page.reload()
     page.get_by_text(re.compile('^Not quite')).first.wait_for()
-    ok('return: after a reload the words are in the same places', [t.strip().lstrip('0123456789').strip() for t in page.locator('[data-bank] button').all_inner_texts()] == before)
+    ok('return: after a reload the words are in the same places', page.locator('[data-bank] button [lang="zh-CN"]').all_inner_texts() == before)
     respond(page, question)
     check(page)
     ok('return: the right order after that', feedback(page) == 'correct')
@@ -473,7 +498,7 @@ def t_double_click(browser):
         now = kind(page)
         if now == 'order':
             for tile in question['order']['tiles']:
-                double(page.locator('[data-bank] button').filter(has_text=re.compile(r'^\d?\s*' + re.escape(tile) + '$')).first)
+                double(bank_tile(page, tile))
             ok('double click: a word goes up once', page.locator('[data-line] button').count() == len(question['order']['tiles']))
         elif now == 'write':
             draw(page, question['correctAnswer'])
@@ -509,8 +534,7 @@ def t_keyboard(browser):
             now = kind(page)
             page.wait_for_timeout(300)
             if now == 'order':
-                bank = page.locator('[data-bank] button').all_inner_texts()
-                tiles = [re.sub(r'^\d\s*', '', text).strip() for text in bank]
+                tiles = page.locator('[data-bank] button [lang="zh-CN"]').all_inner_texts()
                 press(str(tiles.index(question['order']['tiles'][-1]) + 1))
                 press('Backspace')
                 ok('keyboard: Backspace takes the last word back', page.locator('[data-line] button').count() == 0)

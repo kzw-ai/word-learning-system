@@ -8,7 +8,7 @@ import { PageTitle, Zh } from '@/components/app/PageTitle';
 import { PrimaryButton, SecondaryButton } from '@/components/app/PillButton';
 import Screen from '@/components/app/Screen';
 import { Panel, Section } from '@/components/app/Section';
-import MissedRow from '@/components/exercise/MissedRow';
+import MissedRows from '@/components/exercise/MissedRows';
 import PracticeBar from '@/components/learning/PracticeBar';
 import WordTiles from '@/components/learning/WordTiles';
 import type { WordData } from '@/hooks/useWordData';
@@ -157,7 +157,7 @@ export default function PracticeSummary({ result, wordLabel, word, definition, a
         </div>
         {missed.length > 0 && (
           <Section title="Missed the first time" className="mt-7 short:mt-5">
-            <Panel><ul>{missed.map(question => <MissedRow key={question.id} question={question} word={word} wordLabel={wordLabel} definition={definitionPlain(definition)} />)}</ul></Panel>
+            <Panel><MissedRows items={missed.map(question => ({ question, word, wordLabel, definition: definitionPlain(definition) }))} full={fullMeaning} /></Panel>
           </Section>
         )}
       </main>

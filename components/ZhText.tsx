@@ -1,4 +1,4 @@
-import React from 'react';
+import React, { useEffect, useLayoutEffect, useRef } from 'react';
 import { splitWords } from '@/src/lib/zhText';
 
 /** 折行时不拆开的一段 */
@@ -8,6 +8,53 @@ export const Unbroken = ({ children }: { children: React.ReactNode }) => <span c
 export const Words = ({ text }: { text: string }) => (
   <>{splitWords(text).map((run, i) => (run.word ? <Unbroken key={i}>{run.text}</Unbroken> : <React.Fragment key={i}>{run.text}</React.Fragment>))}</>
 );
+
+/** 一小句后面的标点。顿号不算：「苹果、香蕉」是一口气读的 */
+export const CLAUSE_END = /[，。！？；：…][”’》）]?$/;
+
+/**
+ * 一小句（两个标点之间）：一行放得下就整句换到下一行，不从中间断开；初学者靠断句理解意思。放不下的照常从词中间折。
+ * 外面那层要用 useClauses：放不放得下要排出来才知道
+ */
+export const Clause = ({ children }: { children: React.ReactNode }) => <span className="inline-block max-w-full" data-clause="">{children}</span>;
+
+/** 量这一块里的 Clause：一行放不下的改回普通文字，接着上一句往下排，不另起一行、不多占行数。直接改样式，每次画完就定下来 */
+export const useClauses = (root: React.RefObject<HTMLElement>) => {
+  const fit = () => {
+    const el = root.current;
+    const clauses = Array.from(el?.querySelectorAll<HTMLElement>('[data-clause]') ?? []);
+    if (!el || clauses.length === 0) return;
+    // 不许折行时有多宽
+    clauses.forEach(({ style }) => Object.assign(style, { display: '', whiteSpace: 'nowrap', maxWidth: 'none' }));
+    const width = el.getBoundingClientRect().width;
+    const long = clauses.map(clause => clause.getBoundingClientRect().width > width);
+    clauses.forEach(({ style }, i) => Object.assign(style, { display: long[i] ? 'inline' : '', whiteSpace: '', maxWidth: '' }));
+  };
+  const latest = useRef(fit);
+  latest.current = fit;
+  useLayoutEffect(() => latest.current());
+  useEffect(() => {
+    const el = root.current;
+    if (!el) return;
+    const observer = new ResizeObserver(() => latest.current());
+    observer.observe(el);
+    void document.fonts?.ready.then(() => latest.current());
+    return () => observer.disconnect();
+  }, [root]);
+};
+
+/** 一段中文，按小句断行（见 Clause），词也不拆开 */
+export const Clauses = ({ text }: { text: string }) => {
+  const box = useRef<HTMLSpanElement>(null);
+  useClauses(box);
+  const pieces = text.match(/[^，。！？；：…]*[，。！？；：…]*[”’》）]*/g)?.filter(Boolean) ?? [text];
+  if (pieces.length < 2) return <ZhText text={text} />;
+  return (
+    <span ref={box} className="block">
+      <Spoken text={text}>{pieces.map((piece, i) => <Clause key={i}>{splitWords(piece).map((run, n) => <span key={n} className={run.word ? 'whitespace-nowrap' : undefined}>{run.text}</span>)}</Clause>)}</Spoken>
+    </span>
+  );
+};
 
 /**
  * 看得见的那份按词分了好几段，iPhone 的读屏器会一段停一下、还把句子念断；另放一份完整的原文给读屏器。

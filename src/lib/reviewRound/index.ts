@@ -15,6 +15,7 @@
 //   controller.ts  把上面这些接起来
 import { isIdentityCurrent } from '@/src/context/LearningContext';
 import { activeNow } from '@/src/lib/activeClock';
+import { goQuiet, isQuiet } from '@/src/lib/exercise/quiet';
 import { reviewApi } from './api';
 import { ReviewRoundController, type RoundOptions } from './controller';
 import { AnswerOutbox } from './outbox';
@@ -87,7 +88,9 @@ export const createReviewRound = (options: RoundOptions): ReviewRoundController 
   // 同 TimeTracker.getDeviceType
   deviceType: () => (/Mobi|Android/i.test(navigator.userAgent) ? 'mobile' : 'web'),
   pageUrl: () => window.location.pathname,
-  delay: ms => new Promise(resolve => setTimeout(resolve, ms))
+  delay: ms => new Promise(resolve => setTimeout(resolve, ms)),
+  isQuiet,
+  goQuiet
 });
 
 /** 本机有没有没做完的（几轮合起来算）：有就把「Start reviewing」换成「Continue your review」，进 /review 会从最早的那轮接着做 */

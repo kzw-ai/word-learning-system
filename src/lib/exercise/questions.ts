@@ -30,12 +30,12 @@ export const shuffled = <T,>(items: T[]): T[] => {
   return out;
 };
 
-/** 题目上面的大标题：这一题要做什么 */
-export const questionTitle = (type: ExerciseQuestionPayload['type'], mode: FillMode): string => ({
+/** 题目上面的大标题：这一题要做什么。tracing：格子里垫着字，照着描 */
+export const questionTitle = (type: ExerciseQuestionPayload['type'], mode: FillMode, tracing = false): string => ({
   definition: 'Which word means this?',
   collocation: 'Complete the phrase',
   choose_word: 'Complete the sentence',
-  fill_word: `${mode === 'write' ? 'Write' : 'Type'} the missing character`
+  fill_word: tracing ? 'Trace the character' : `${mode === 'write' ? 'Write' : 'Type'} the missing character`
 })[type];
 
 export const isHanzi = (text: string): boolean => /[\u4e00-\u9fa5]/.test(text);

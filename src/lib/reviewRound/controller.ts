@@ -45,6 +45,9 @@ export interface ControllerDeps {
   /** 现在的页面地址，行为事件里带上 */
   pageUrl: () => string;
   delay: (ms: number) => Promise<void>;
+  /** 学习者说过现在不方便听（练习页里说的也算，见 src/lib/exercise/quiet.ts）：不出听音题 */
+  isQuiet: () => boolean;
+  goQuiet: () => void;
 }
 
 export interface RoundOptions {
@@ -101,8 +104,6 @@ export class ReviewRoundController {
   private readonly tab: string;
   private words: number[];
   private showSummary: boolean;
-  /** 不方便听：之后各轮的新题也先用看词选意思 */
-  private quiet = false;
   private oneByOne: number[] = [];
   /** 刚去掉了几个词，跟着下一屏说一声为什么 */
   private note: RoundNote | null = null;
@@ -244,9 +245,9 @@ export class ReviewRoundController {
     if (this.round && this.owns()) this.move(writeAgain(this.round));
   };
 
-  /** 「现在不方便听」：这一轮剩下的听音题都换成看词选意思，没有的去掉；同一次打开里之后的轮也这样 */
+  /** 「现在不方便听」：这一轮剩下的听音题都换成看词选意思，没有的去掉；同一次打开里之后的轮、练习页也不再出 */
   cannotListen = (): void => {
-    this.quiet = true;
+    this.deps.goQuiet();
     this.dropListening(false);
   };
 
@@ -300,6 +301,8 @@ export class ReviewRoundController {
       }
       if (!alive()) return true;
       round = this.drop(round, outdated);
+      // 存着的一轮里有听音题，学习者在练习页说过现在不方便听
+      if (this.deps.isQuiet()) round = withoutListening(round, now(), shuffle);
       if (wordsLeft(round).length > 0) {
         this.words = this.words.filter(id => !round.words.some(word => word.wordId === id));
         this.move(round);
@@ -444,7 +447,7 @@ export class ReviewRoundController {
       queue = queue.slice(ids.length);
       let payload: RoundPayload;
       try {
-        payload = await api.round(userId, ids, wantsExtras(day));
+        payload = await api.round(userId, ids, wantsExtras(day), this.deps.isQuiet());
       } catch (error) {
         if (!isMissingOrBroken(error)) throw error;
         // 只回滚了后端、没有这个接口，或者它一直出错：已经取到几个就用几个，一个都没有就退回逐词，不能让复习整个停下
@@ -477,7 +480,7 @@ export class ReviewRoundController {
       version: first.version,
       now: at,
       sessionIdFor: wordId => `${userId}_${wordId}_${at}_${newId().replace(/[^a-z0-9]/gi, '').slice(0, 9)}`,
-      quiet: this.quiet
+      quiet: this.deps.isQuiet()
     }));
   }
 

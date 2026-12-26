@@ -1,3 +1,4 @@
+import { wroteInstead, type WroteInstead } from '@/src/lib/exercise/soundAlikes';
 import { gradeHandwriting, loadCharacterData, type HandwritingResult, type Stroke } from '@/src/lib/handwriting';
 
 /** 一次作答的编号：重传沿用同一个，服务器据此认出重复，不多记一条 */
@@ -33,17 +34,21 @@ export const normaliseAnswer = (value: string): string =>
 export const gradeTyped = (typed: string, correctAnswer: string, alsoCorrect: string[] = []): boolean =>
   [correctAnswer, ...alsoCorrect].some(a => normaliseAnswer(typed) === normaliseAnswer(a));
 
+/** 「Show me」：没写出来，按答错记，作答里写这个 */
+export const SHOWN_ANSWER = '[show me]';
+
 /** stale：等笔画数据的时候题目换了、离开了页面，结果作废；unavailable：笔画数据取不到，判不了 */
 export type WrittenGrade =
-  | { status: 'graded'; result: HandwritingResult; writtenAs: string }
+  | { status: 'graded'; result: HandwritingResult; writtenAs: string; instead: WroteInstead | null }
   | { status: 'unavailable' }
   | { status: 'stale' };
 
 /**
  * 手写判分：按笔画和答案字的标准笔画配对（不限笔顺）；没对上时再和也算对的字比。
- * 没对上答案字、另一种也对的写法的笔画又取不到时，判不了是不是写的它，不能按错记，算 unavailable
+ * 没对上答案字、另一种也对的写法的笔画又取不到时，判不了是不是写的它，不能按错记，算 unavailable。
+ * pinyin（一、二级的题才给）：写错了再看是不是写成了同音的另一个字（instead），只用来说明，不改对错
  */
-export const gradeWritten = async (strokes: Stroke[], correctAnswer: string, alsoCorrect: string[], stillHere: () => boolean): Promise<WrittenGrade> => {
+export const gradeWritten = async (strokes: Stroke[], correctAnswer: string, alsoCorrect: string[], stillHere: () => boolean, pinyin?: string): Promise<WrittenGrade> => {
   const data = await loadCharacterData(correctAnswer).catch(() => null);
   if (!stillHere()) return { status: 'stale' };
   if (!data) return { status: 'unavailable' };
@@ -61,7 +66,9 @@ export const gradeWritten = async (strokes: Stroke[], correctAnswer: string, als
       writtenAs = alt;
     }
   }
-  return !result.correct && altMissing ? { status: 'unavailable' } : { status: 'graded', result, writtenAs };
+  if (!result.correct && altMissing) return { status: 'unavailable' };
+  const instead = result.correct || !pinyin ? null : await wroteInstead(strokes, correctAnswer, pinyin);
+  return stillHere() ? { status: 'graded', result, writtenAs, instead } : { status: 'stale' };
 };
 
 /** 手写没有识别成具体的字：对了记答案字，错了记笔画配对情况 */
