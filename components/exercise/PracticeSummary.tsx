@@ -109,6 +109,8 @@ export default function PracticeSummary({ result, wordLabel, word, definition, a
     ...(lastReview ? ['That was your last review for today.'] : [])
   ].join(' ');
   const letters = Array.from(wordLabel).length;
+  // 画板里意思写全了：三、四级的最多两行，几个词性的只写第一个，都不算
+  const writtenInFull = fullMeaning && definitionSenses(definition).length === 1;
 
   return (
     <Screen
@@ -161,7 +163,7 @@ export default function PracticeSummary({ result, wordLabel, word, definition, a
         </div>
         {missed.length > 0 && (
           <Section title="Missed the first time" className="mt-7 short:mt-5">
-            <Panel><MissedRows items={missed.map(question => ({ question, word, wordLabel, definition: definitionPlain(definition) }))} full={fullMeaning} shown={definitionSenses(definition).length > 1 ? undefined : wordLabel} /></Panel>
+            <Panel><MissedRows items={missed.map(question => ({ question, word, wordLabel, definition: definitionPlain(definition) }))} full={fullMeaning} shown={writtenInFull ? wordLabel : undefined} /></Panel>
           </Section>
         )}
       </main>

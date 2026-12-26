@@ -346,7 +346,8 @@ const FEW = 2;
 /** 画板下面提一下这个词的意思：从搭配、例句回想词义时不用翻回词页。几个词性的不写：上面用的不一定是第一条（「去过中国」下面写 to spend (time)） */
 const WordReminder = ({ word, className }: { word: WordData; className: string }) => {
   const [sense, ...others] = definitionSenses(word.definition);
-  return sense && others.length === 0 ? <p className={`text-body text-tidy text-ios-secondary line-clamp-2 narrow:line-clamp-3 ${className}`}><Zh className="mr-1.5 font-semibold text-ios-label">{word.hanzi}</Zh><Phrases text={sense.text} /></p> : null;
+  // 显示不显示写在外面这层：line-clamp 自己带 display，和 hidden 写在一起会盖过它
+  return sense && others.length === 0 ? <div className={className}><p className="text-body text-tidy text-ios-secondary line-clamp-2 narrow:line-clamp-3"><Zh className="mr-1.5 font-semibold text-ios-label">{word.hanzi}</Zh><Phrases text={sense.text} /></p></div> : null;
 };
 
 export function CollocationList({ word, audio }: { word: WordData; audio?: AudioRef }) {

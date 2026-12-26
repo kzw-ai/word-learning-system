@@ -11,7 +11,7 @@ import ResultSheet from '@/components/learning/ResultSheet';
 import StrokeOrderAnimation from '@/components/learning/StrokeOrderAnimation';
 import type { WordData } from '@/hooks/useWordData';
 import { autoPlayOn } from '@/src/lib/autoPlay';
-import { curly, definitionPlain, definitionSenses, keepReading } from '@/src/lib/definition';
+import { curly, definitionPlain, definitionSenses, keepReading, splitMeanings } from '@/src/lib/definition';
 import { normaliseAnswer } from '@/src/lib/exercise/answers';
 import type { WroteInstead } from '@/src/lib/exercise/soundAlikes';
 import { answerPhrase, answerSentence, briefMeaning, everyMeaning, isHanzi, type AnswerText, type FillMode } from '@/src/lib/exercise/questions';
@@ -21,8 +21,8 @@ import type { ExerciseQuestionPayload } from '@/src/lib/types';
 
 /** 自己写的字和标准写法并排对照，两个方格一样大（--pair 在下面按屏幕定，横过来的手机上小一号） */
 const PAIR = 'var(--pair)';
-/** 填字题的释义不超过这么多个字母才写在两个方格右边 */
-const BESIDE = 24;
+/** 填字题：每个词性头一条意思加起来不超过这么多个字母，就写在两个方格右边（那一栏三行放得下） */
+const BESIDE = 40;
 
 /** 正确的那一条：中文、拼音、英文，右边是发音。lines 是英文最多几行（见 Gloss），整句的翻译不限 */
 const AnswerLine = ({ answer, lines, label, onPlay, autoPlay = false }: { answer: AnswerText; lines?: string; label: string; onPlay: () => void; autoPlay?: boolean }) => (
@@ -129,10 +129,6 @@ const AnswerSheet = React.forwardRef<HTMLDivElement, {
   // 搭配、整句上面已经带着拼音和英文。不再重复；搭配答错了多给一行这个词本身的意思（整句的英文已经有两三行，不再加；几个词性的也不加）
   const complete = phrase?.pinyin || sentence?.pinyin;
   const typed = fill?.mode === 'type' ? fill.text.trim() : '';
-  // 填字题：短的写在两个方格右边；长的（吗：used at the end of a sentence…）在那一栏里会挤成五行，放到方格下面。
-  // 横过来的手机上面板矮，右边那栏也宽：一律写在右边
-  const fillMeanings = everyMeaning(definition);
-  const below = fillMeanings.join('; ').length > BESIDE;
   const own = fill && (
     fill.mode === 'write' && fill.strokes.length > 0 ? <HandwritingThumb strokes={fill.strokes} size={PAIR} result={correct ? 'right' : 'wrong'} />
       // 打的就是答案字时不放：和右边的标准写法一模一样。用系统字体：楷体只收了词库里的字
@@ -146,6 +142,11 @@ const AnswerSheet = React.forwardRef<HTMLDivElement, {
         </span>
       ) : null
   );
+
+  // 填字题：意思写在方格右边，不加高面板；头一条就长的（吗：used at the end of a sentence…）在那一栏里会挤成五行，才放到方格下面。
+  // 横过来的手机上面板矮、只有一个方格时右边宽：一律写在右边
+  const fillMeanings = everyMeaning(definition);
+  const below = Boolean(own) && fillMeanings.map(text => splitMeanings(text)[0]).join('; ').length > BESIDE;
 
   const sense = (phrase || sentence) && (!complete || (phrase && !correct && !several)) && brief && (
     <Gloss

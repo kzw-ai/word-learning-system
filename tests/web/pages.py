@@ -366,6 +366,8 @@ def t_review_left_open_until_due(browser):
         # 服务器的钟慢，取回来还是没到：同一个时间不再反复取
         page.clock.fast_forward(100 * 1000)
         ok(f'{path}: asked once after it is due', wait_until(page, lambda: answers['count'] == asked + 1))
+        if path == '/today-review':
+            ok(f'{path}: does not say none are due today and the next one is now', not text(page, 'No reviews due today') and not text(page, 'Your next review is now'))
         # 清早 4 点换天时取一次，过了宽限再为到期的词取一次；之后不再取
         page.clock.fast_forward(3 * 60 * 1000)
         page.wait_for_timeout(300)

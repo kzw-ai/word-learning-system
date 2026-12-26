@@ -855,6 +855,24 @@ def t_other_levels(browser):
     ok('HSK 4: the same three kinds as before', {q['type'] for q in questions} == {'definition', 'collocation', 'fill_word'} and all('part' not in q and 'reading' not in q for q in questions))
     done = practice(page, questions)
     ok('HSK 4: no new kinds on the page', {now for _, now, _ in done} == {'definition', 'collocation', 'write'})
+    # 画板里最多两行、写不全：小结里错过的意思题照旧写着意思
+    page.set_viewport_size({'width': 320, 'height': 568})
+    ids = {name: word_id for word_id, name in rows("SELECT w.id, group_concat(c.character, '') FROM word w JOIN character c ON c.word_id = w.id WHERE w.hsk_level > 2 GROUP BY w.id")}
+    seed(page, guest, ids['被'], '被', 'exercise', when='2031-01-01T00:00:00.000Z', extra={'entryModule': 'exercise', 'vksLevel': 'B'})
+    page.goto(BASE + '/exercise')
+    page.wait_for_selector('[data-round-progress]')
+    page.wait_for_timeout(700)
+    practice(page, questions, {'definition'})
+    ok('HSK 3: the summary says what the missed word means', 'passive voice' in page.locator('[data-missed]').inner_text())
+    # 搭配页底部那行意思只在高屏上写
+    seed(page, guest, ids['发生'], '发生', 'collocation', when='2031-01-01T00:00:00.000Z', extra={'entryModule': 'collocation', 'vksLevel': 'A'})
+    page.goto(BASE + '/collocation-learning')
+    page.get_by_role('button', name='Play phrase 1').wait_for()
+    page.wait_for_timeout(500)
+    meaning = page.get_by_text('happen; occur; take place')
+    short = meaning.count() > 0 and meaning.first.is_visible()
+    page.set_viewport_size({'width': 390, 'height': 844})
+    ok('HSK 4: the word’s meaning is under the phrases on tall screens only', not short and meaning.first.is_visible())
     ctx.close()
 
 
