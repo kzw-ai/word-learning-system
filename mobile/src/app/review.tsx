@@ -72,7 +72,7 @@ export default function Review() {
 
   // 填字题手写还是打字：自己换过的，以后都照旧
   const [fillMode, setFillMode] = useState<FillMode>(preferredFillMode);
-  // 换掉了一道题（录音放不出来）：说一声，看过这道题就收起
+  // 换掉了一道题（录音放不出来、部件画不出来）：说一声，看过这道题就收起
   const [notice, setNotice] = useState<string | null>(null);
   useEffect(() => {
     if (view.phase === 'summary') setNotice(null);
@@ -160,13 +160,15 @@ export default function Review() {
       case 'empty': {
         const done = reviewed.length > 0;
         const later = laterToday(view.nextReviewAt);
-        const next = view.nextReviewAt ? formatReviewTime(view.nextReviewAt) : null;
-        const nextLine = next && next !== 'now' ? `Your next review is ${next}.` : null;
+        const at = view.nextReviewAt ? formatReviewTime(view.nextReviewAt) : null;
+        // 时间刚到、还没重取的那一下是 now：和没有一样写
+        const next = at === 'now' ? null : at;
+        const nextLine = next ? `Your next review is ${next}.` : null;
         if (view.note?.kind === 'elsewhere') {
           return <Message done title="You already finished these on another device" onHome={goHome} onExit={exit}>{nextLine ?? 'Come back tomorrow, or learn a new word now.'}</Message>;
         }
         return (
-          <Message done={done && !later} title={!done ? 'Nothing to review yet' : later ? 'Done for now' : 'Reviews done for today'} onHome={goHome} onExit={exit}>
+          <Message done={done && !later} title={!done ? (next && !later ? 'No reviews due today' : 'Nothing to review yet') : later ? 'Done for now' : 'Reviews done for today'} onHome={goHome} onExit={exit}>
             {nextLine ?? (done ? 'Come back tomorrow, or learn a new word now.' : 'Words you learn come back here for review.')}
           </Message>
         );

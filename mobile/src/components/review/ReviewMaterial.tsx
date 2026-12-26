@@ -7,15 +7,15 @@ import RoundNoteLine from '@/components/review/RoundNoteLine';
 import Screen from '@/components/Screen';
 import Text from '@/components/Text';
 import { CharacterBreakdown, CharacterCards, CollocationList, DefinitionBlock, ExampleList, WordHero } from '@/components/WordBlocks';
-import { hasNoPhrases, isSingleCharacter } from '@/hooks/useLearningNavigation';
+import { hasNoCharacterPage, hasNoPhrases, isSingleCharacter } from '@/hooks/useLearningNavigation';
 import { useReaderFocus } from '@/hooks/useReaderFocus';
 import type { UseWordDataValue, WordData } from '@/hooks/useWordData';
 import type { MaterialModule, RoundView } from '@/lib/reviewRound';
 import { ios, textStyle, useScreenClass } from '@/theme';
 
-/** 这个词没有那一页的（单字词没有字页，有的词没有搭配、例句），看别的页，同学习页的跳法 */
+/** 这个词没有那一页的（没有讲解的单字词没有字页，有的词没有搭配、例句），看别的页，同学习页的跳法 */
 const pageOf = (word: WordData, module: MaterialModule): MaterialModule => {
-  if (module === 'character' && isSingleCharacter(word)) return 'word';
+  if (module === 'character' && hasNoCharacterPage(word)) return 'word';
   const next = module === 'collocation' && hasNoPhrases(word) ? 'sentence' : module;
   return next === 'sentence' && !word.examples?.length ? 'word' : next;
 };
