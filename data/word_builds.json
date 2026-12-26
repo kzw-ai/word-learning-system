@@ -71,7 +71,7 @@
   "男": [{"hanzi": "男朋友", "pinyin": "nánpéngyou", "definition": "boyfriend", "audio": "/api/audio/9ea2ce2177d2a604.mp3"}],
   "病": [{"hanzi": "生病", "pinyin": "shēngbìng", "definition": "to get sick; to be sick", "audio": "/api/audio/e239672a75f087b6.mp3"}, {"hanzi": "看病", "pinyin": "kànbìng", "definition": "to see a doctor", "audio": "/api/audio/f468ef56239300e0.mp3"}],
   "读": [{"hanzi": "读书", "pinyin": "dúshū", "definition": "to read a book; to read", "audio": "/api/audio/374a75d56daf7697.mp3"}],
-  "分": [{"hanzi": "分钟", "pinyin": "fēnzhōng", "definition": "measure word for how many minutes something takes", "audio": "/api/audio/23118db446bec0df.mp3"}],
+  "分": [{"hanzi": "分钟", "pinyin": "fēnzhōng", "definition": "measure word: minutes (how long something takes)", "audio": "/api/audio/23118db446bec0df.mp3"}],
   "过": [{"hanzi": "过去", "pinyin": "guòqù", "definition": "to go over (there)", "audio": "/api/audio/f11fe2e5014787ba.mp3"}, {"hanzi": "过来", "pinyin": "guòlái", "definition": "to come over (here)", "audio": "/api/audio/d369b7b3fa5a5352.mp3"}, {"hanzi": "过年", "pinyin": "guònián", "definition": "to celebrate Chinese New Year", "audio": "/api/audio/22dcc799ccb997ed.mp3"}],
   "快": [{"hanzi": "快乐", "pinyin": "kuàilè", "definition": "happy", "audio": "/api/audio/f6fa0b0123f20f60.mp3"}, {"hanzi": "快要", "pinyin": "kuàiyào", "definition": "about to; soon", "audio": "/api/audio/748799e062ad6423.mp3"}],
   "但": [{"hanzi": "但是", "pinyin": "dànshì", "definition": "but", "audio": "/api/audio/10d7c87eedb1dae2.mp3"}],

@@ -1082,9 +1082,16 @@ def review_summary(state):
     }
 
 
-def study_module(word_id, module):
+def study_module(user_id, word_id, module):
     """没有搭配的词没有搭配这一步（网页和 App 都跳过）：该从搭配开始的改从例句开始。
+    一、二级的词，字全在以前的词里学过的（学过你、好，再学「你好」），没有字页这一步，改从词页开始。
     复习列表、看板会写出从哪一步开始，不改的话写着 Phrases、打开的却是例句"""
+    if module == 'character' and word_id:
+        word = db.session.get(Word, word_id)
+        if word is not None and word.hsk_level in BEGINNER_LEVELS:
+            characters = Character.query.filter_by(word_id=word_id).all()
+            if characters and all(known_characters(user_id, word_id, characters)):
+                return 'word'
     if module != 'collocation' or not word_id:
         return module
     pre = g.get('review_prefetch') if has_request_context() else None
@@ -1104,7 +1111,7 @@ def review_entry_module(user_id, word_id, state=None):
     if state is None:
         return None
     modules = [REVIEW_MATERIAL_MODULE[t] for t in state['last_wrong_types'] if t in REVIEW_MATERIAL_MODULE]
-    return study_module(word_id, min(modules, key=MODULE_ORDER.index)) if modules else 'exercise'
+    return study_module(user_id, word_id, min(modules, key=MODULE_ORDER.index)) if modules else 'exercise'
 
 
 def finite_number(value):
@@ -1486,6 +1493,7 @@ def get_word(id):
     
     hanzi = ''.join([char.character for char in characters]) if characters else None
     beginner = word.hsk_level in BEGINNER_LEVELS
+    known = known_characters(viewer_or_none(), id, characters) if beginner else []
 
     word_data = {
         'id': word.id,
@@ -1518,9 +1526,9 @@ def get_word(id):
                 'pinyin': char.pinyin,
                 'definition': char.definition,
                 'audio': char.audio,
-                **(character_notes(char.character) if beginner else {})
+                **({**character_notes(char.character), 'known': known[i]} if beginner else {})
             }
-            for char in characters
+            for i, char in enumerate(characters)
         ]
     }
     builds = word_builds(hanzi) if beginner else []
@@ -1585,6 +1593,33 @@ def character_notes(character):
     """这个字的部件、讲解、同部件的字，附加在单词接口的 characters[] 上；清单里没有的字、空着的项不带，接口和以前一样"""
     known = _manifest(CHARACTER_PARTS_MANIFEST, 'characters', _character_parts_cache).get(character) or {}
     return {key: known[key] for key in ('parts', 'note', 'family') if known.get(key)}
+
+
+def viewer_or_none():
+    """发请求的人；没带身份、认证库出错认不出来时为 None。只给少了它也能用的地方：词条接口谁都能看"""
+    try:
+        return get_current_user_from_request()[0]
+    except AuthBackendUnavailable:
+        return None
+
+
+def known_characters(user_id, word_id, characters):
+    """这个词的各个字（Character 行）是不是在以前学的别的词里学过了 [True/False]，和 characters 一一对应：
+    同一个字、读音也相同（觉得的觉 jué、睡觉的觉 jiào 不算）。一、二级的字页只细讲没学过的字，全学过的跳过。
+    「以前」：这个词自己也学过的，只算比它先学的。学完「你」再学「你好」，两个词互相都有「你」，都算的话，
+    回头看哪个词都没有「你」的讲解了"""
+    if user_id is None or not characters:
+        return [False] * len(characters)
+    started = func.coalesce(UserProgress.first_studied, UserProgress.created_at)
+    mine = db.session.query(started, UserProgress.id).filter_by(user_id=user_id, word_id=word_id).first()
+    learned = set()
+    for character, pinyin, *when in (
+            db.session.query(Character.character, Character.pinyin, started, UserProgress.id)
+            .join(UserProgress, UserProgress.word_id == Character.word_id)
+            .filter(UserProgress.user_id == user_id, Character.character.in_({char.character for char in characters}))):
+        if mine is None or (when[0] or datetime.min, when[1]) < (mine[0] or datetime.min, mine[1]):
+            learned.add((character, review_round.character_readings(pinyin)))
+    return [(char.character, review_round.character_readings(char.pinyin)) in learned for char in characters]
 
 
 def word_builds(hanzi):
@@ -2477,7 +2512,9 @@ def quiet_now():
 
 def order_payload(word, hanzi):
     """连词成句这道题，带上整句的拼音、英文和录音；这个词没有时为 None。选项（打乱的词块）由前端排：
-    重考时还要另打乱一次，规则只写一处"""
+    重考时还要另打乱一次，规则只写一处。
+    order 里 pinyin 是整句的拼音行；tilePinyin 是各词块的，和 tiles 一一对应，target 是要考的词在第几块（从 0 起，
+    答完以前不标它的拼音），这两样来自清单，对不出来的没有（scripts/import_hsk12.py 的 tile_notes）"""
     order = word_questions(word, hanzi).get('order')
     if not order:
         return None
@@ -3251,7 +3288,7 @@ def get_adaptive_recommendation(user_id, current_user_id=None, **kwargs):
             elif recommendation.get('recommended_module') is None and recommendation.get('word_id'):
                 recommendation['recommended_module'] = 'word'
             recommendation['recommended_module'] = study_module(
-                recommendation.get('word_id'), recommendation.get('recommended_module'))
+                user_id, recommendation.get('word_id'), recommendation.get('recommended_module'))
 
             # 保存推荐记录。暂无任务（all_caught_up，没有词）不算一次推荐，不记
             recommendation['recommendationId'] = (recommendation_engine.save_recommendation(user_id, recommendation)
@@ -3446,8 +3483,8 @@ def unfinished_word(user_id, steps=None):
         return {
             'wordId': word_id,
             'word': hanzi,
-            'module': study_module(word_id, opened[0][0]),
-            'entryModule': study_module(word_id, min((module for module, *_ in opened), key=MODULE_ORDER.index)),
+            'module': study_module(user_id, word_id, opened[0][0]),
+            'entryModule': study_module(user_id, word_id, min((module for module, *_ in opened), key=MODULE_ORDER.index)),
             'vksLevel': next((vks for _, vks, _ in opened if vks), None),
             'recommendationId': next((rec for *_, rec in opened if rec), None),
         }
@@ -3516,7 +3553,7 @@ def get_due_reviews(user_id, current_user_id=None, **kwargs):
         for review in reviews:
             state = review_state(user_id, review['word_id'])
             if state is None:
-                review['recommended_module'] = study_module(review['word_id'], review.get('recommended_module'))
+                review['recommended_module'] = study_module(user_id, review['word_id'], review.get('recommended_module'))
                 continue
             review['recommended_module'] = review_entry_module(user_id, review['word_id'], state)
             review.update(review_summary(state))
@@ -3646,8 +3683,20 @@ def round_extras(user_id, items, materials, can=frozenset(), quiet=False):
     return {**standard_extras(user_id, others, materials, quiet), **beginner_round_extras(user_id, beginners, can, quiet)}
 
 
+# 连词成句的句子里，要考的词以外最多几个没学过的一、二级词。再多就只能猜（学到第 5 个词，句子里的谢谢、来、看都没学过）
+ORDER_NEW_WORDS = 1
+
+
+def order_words_known(question, hanzi, lexicon, learned):
+    """复习时这句话排得出来：别的词（照拼音行里分好的，词表以外的不管）没学过的不超过 ORDER_NEW_WORDS 个。
+    question：order_payload；hanzi：要考的词；learned：学过的词（汉字）"""
+    words = {token.partition('/')[0] for token in question['order']['pinyin'].split()}
+    return len({word for word in words if word in lexicon.by_word} - learned - {hanzi}) <= ORDER_NEW_WORDS
+
+
 def beginner_round_extras(user_id, items, can, quiet):
-    """一、二级的词：四种题轮着来（review_round.next_beginner_type）。连词成句要学过至少两次，也就是第二次复习起才出"""
+    """一、二级的词：四种题轮着来（review_round.next_beginner_type）。连词成句要学过至少两次，也就是第二次复习起才出，
+    而且句子里的词大多学过（order_words_known）；出不了的轮到别的题"""
     if not items or not EXTRA_EXERCISE_SCHEMA_READY:
         return {}
     try:
@@ -3660,12 +3709,17 @@ def beginner_round_extras(user_id, items, can, quiet):
                    for (word_id,) in db.session.query(UserProgress.word_id).filter_by(user_id=user_id)
                    if word_id in lexicon.by_id]
         builder = review_round.BeginnerQuestions(materials, lexicon, learned, [item['word'] for item in items])
+        # 三、四级里学过的同一个词，句子里碰到也认得
+        familiar = ({entry.word for entry in learned} | {lexicon.by_id[word_id].word for word_id in words_learned_elsewhere(user_id)
+                                                         if word_id in lexicon.by_id}) if 'order' in can else set()
         found = {}
         for item in items:
             word = db.session.get(Word, item['wordId'])
             state = review_state(user_id, word.id)
             ready = {'part': 'part' in can and part_payload(word, item['word']),
                      'order': 'order' in can and state['reviews_done'] + state['after_completion'] >= 1 and order_payload(word, item['word'])}
+            if ready['order'] and not order_words_known(ready['order'], item['word'], lexicon, familiar):
+                ready['order'] = None
             extra = builder.pick(word.id, history.get(word.id, []), {kind: round_payload(question) for kind, question in ready.items() if question}, quiet)
             if extra and not can & {'part', 'order'}:
                 # 旧版 App 只认得这两种，字段也只给这两个
@@ -4024,7 +4078,7 @@ def get_simple_recommendation(user_id, context):
         'word_id': word.id,
         'word': hanzi or word.pinyin,
         'reason': '',  # 看板的标题已经写着「New word」
-        'recommended_module': study_module(word.id, vks_modules.get(vks_level, 'word')),
+        'recommended_module': study_module(user_id, word.id, vks_modules.get(vks_level, 'word')),
         'confidence': 0.5,
         'estimated_time': 300,
         'algorithm_version': 'simple_1.0'

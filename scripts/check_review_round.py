@@ -6,7 +6,7 @@
 同一轮两道题的选项重复多少、取一轮要多久，以及两种不看题就能猜中的情况：听音题三个干扰项开头都不像答案，
 选意思只有答案的词性对得上（占比高了只提醒，不算违反规则）。
 一、二级的词（库里导入过才查），例外写在 data/beginner_questions.json：刚学完 4 个、按顺序学到这里、随便学过 40 个的学习者。
-查写到的词都在库里、每个词出得了题、该挡的一对没有同题、干扰项的级别不比答案高。
+查写到的词都在库里、每个词出得了题、该挡的一对没有同题、干扰项的级别不比答案高、连词成句的词块拼音和例句的拼音行对得上。
 
 换了素材文件、一、二级词的释义或词库以后跑一遍。规则在这里另写一份，不用 review_round.py 里的判断，
 不然两边错得一样就查不出来。词库先复制到临时目录，不改原库。
@@ -244,6 +244,18 @@ class BeginnerRules:
         return problems + (['只差声调的不止一对'] if tone_only > 1 else []) + [f'字数不同 {name}' for name in names if len(name) != len(word)]
 
 
+def check_order(word, order, pinyin_line):
+    """连词成句的词块拼音：和词块一一对应，去掉空格连起来就是例句的拼音行；target 那块里有要考的词。返回违反了哪几条"""
+    problems, readings = [], order.get('tilePinyin') or []
+    if len(readings) != len(order['tiles']) or not all(readings):
+        problems.append('词块拼音和词块不是一一对应')
+    elif re.sub(r'\s', '', ''.join(readings)) != ''.join(token.partition('/')[2] for token in pinyin_line.split()):
+        problems.append('词块拼音和例句的拼音行不一样')
+    if type(order.get('target')) is not int or not 0 <= order['target'] < len(order['tiles']) or word not in order['tiles'][order['target']]:
+        problems.append('target 那块里没有要考的词')
+    return problems
+
+
 def check_beginner(mod, client, times):
     """一、二级那份。返回违反规则的 Counter；库里没有一、二级的词时为空"""
     problems = Counter()
@@ -258,6 +270,10 @@ def check_beginner(mod, client, times):
         with open(mod.BEGINNER_QUESTIONS_PATH, encoding='utf-8') as f:
             data = json.load(f)
         rules = BeginnerRules(data, words, confusable)
+        orders = {hanzi[w.id]: mod.order_payload(w, hanzi[w.id]) for w in rows}
+        for word, question in orders.items():
+            for problem in check_order(word, question['order'], question['order']['pinyin']) if question else ():
+                problems[f'一、二级 order {word}：{problem}'] += 1
         if rules.unknown:
             problems[f'{os.path.basename(mod.BEGINNER_QUESTIONS_PATH)} 里写的词库里没有：{"、".join(rules.unknown)}'] += 1
         order, learners = list(hanzi), []
@@ -268,7 +284,7 @@ def check_beginner(mod, client, times):
                 add_learner(mod, user, list(dict.fromkeys([*chunk, *learned])))
                 learners.append((user, chunk))
         mod.db.session.commit()
-    print(f'\n一、二级：词 {len(words)} 个，例外 {data["version"]}，学习者 {len(learners)} 个，每轮取 {times} 次')
+    print(f'\n一、二级：词 {len(words)} 个，连词成句 {sum(map(bool, orders.values()))} 道，例外 {data["version"]}，学习者 {len(learners)} 个，每轮取 {times} 次')
     made, asked = {'listen': Counter(), 'meaning': Counter()}, Counter()
     for user, chunk in learners:
         fetch = lambda extra: client.get(f'/api/review/user/{user}/round?words={",".join(map(str, chunk))}{extra}', headers={'X-Guest-Id': user}).get_json()['data']

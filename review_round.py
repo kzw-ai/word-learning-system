@@ -62,6 +62,17 @@ def without_tones(spelling):
     return unicodedata.normalize('NFC', unicodedata.normalize('NFD', spelling).translate(_TONES))
 
 
+def character_readings(pinyin):
+    """一个字的读音 {(不带声调的拼音, 声调)}，比两个词里的同一个字读音是不是相同用；轻声的声调是 0。
+    四级批次有一些写成 mian4、zi5，和 miàn、zi 算同一个写法"""
+    found = set()
+    for spelling in spellings_of(pinyin):
+        letters, number = re.fullmatch(r'(.*?)([1-5]?)', sound_key(spelling)).groups()
+        marks = [n for n, mark in enumerate('\u0304\u0301\u030c\u0300', 1) if mark in unicodedata.normalize('NFD', letters)]
+        found.add((without_tones(letters), marks[0] if marks else int(number or 0) % 5))
+    return frozenset(found)
+
+
 def first_syllable(spelling):
     """第一个音节的 (声母, 韵母)，平翘舌、前后鼻音按一样算：学习者最容易听混的就是这几组。
     韵母按读音，不按写法：shì 的 i 和 qǐ 的 i 不是一个音，记成 -i；jù 的 u 其实是 ü。认不出的为空"""
@@ -79,9 +90,10 @@ def first_syllable(spelling):
 # ---- 词 ----
 
 _POS = re.compile(r'(?:^|\|)\s*((?:[a-z]+\.\s*/?\s*)+)')
-# 一、二级的释义里写全称的词性，换成和别的一样的缩写
+# 一、二级的释义里写全称的词性，换成和别的一样的缩写。量词有两种写法：数什么的「measure word for books」，
+# 自己有意思的「measure word: years old」
 _FULL_POS = {'measure word': 'm.', 'modal verb': 'aux.', 'phrase': 'phr.', 'suffix': 'suf.', 'prefix': 'pref.'}
-_FULL = re.compile(rf'((?:^|\|)\s*)({"|".join(_FULL_POS)})(?=\s)')
+_FULL = re.compile(rf'((?:^|\|)\s*)({"|".join(_FULL_POS)})(?=[\s:])')
 
 
 def parts_of_speech(definition):
