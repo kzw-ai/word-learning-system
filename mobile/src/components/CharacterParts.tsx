@@ -6,6 +6,7 @@ import { curly, keepReading } from '@/lib/definition';
 import { familyColumns, layoutParts, PART, partGap, partGlyph, partPadding, type PartText } from '@/lib/partsLayout';
 import { loadCharacterData } from '@/lib/strokeData';
 import type { CharacterPart, WordCharacter } from '@/lib/types';
+import { glueWords } from '@/lib/zhText';
 import { GUTTER, hanzi, ios, proseText, radius, textStyle, useBigText, useScale, useScreenClass, useTextScale, zhFont } from '@/theme';
 
 // 部件是黑的，字的其余部分是浅灰，和笔顺动画里还没写到的笔画一个意思；比那个（ios.grid）深一点，小图里才看得出是同一个字（同网页）
@@ -57,19 +58,28 @@ function PartGlyph({ part, strokes, size }: { part: CharacterPart; strokes: stri
 }
 
 /**
- * 夹在英文里、只在字的左边出现的部件，黑体只画在左半格里：右边空着的那半收回来，不和后面的字、标点隔开一大截。
+ * 只在字的左边出现的部件，黑体只画在左半格里：夹在英文里时，右边空着的那半收回来，不和后面的字、标点隔开一大截。
  * 彳、犭 画得宽一些，少收一点。收的是字距，安卓上字距是两边各分一半、会把字往左推，所以那边不收；刂 要收左边，也不收
  */
-const HALF = /(?<![\u3400-\u9fff])([讠氵亻扌忄饣纟钅礻衤冫彳犭])(?![\u3400-\u9fff])/;
+const HALF: [RegExp, number][] = [[/^[讠氵亻扌忄饣纟钅礻衤冫]$/, 0.4], [/^[彳犭]$/, 0.2]];
+const HAN_RUN = /([\u2e80-\u9fff\u2060]+)/;
+
+/** 一句讲解：英文里夹着汉字，汉字粗一档（同样是 400，黑体比英文细，同网页）、几个字的不拆到两行；最后两个词连着，最后一行不只剩一个「土.」 */
 function Note({ text, large }: { text: string; large: boolean }) {
   const type = large ? textStyle.body : textStyle.note;
   const size = type.fontSize * useTextScale(type.fontSize);
-  const shown = keepReading(curly(text));
+  const whole = curly(text);
+  const shown = glueWords(keepReading(whole).replace(/ ([^ ]{1,9}) ([^ ]{1,9})$/, ' $1\u00a0$2'), []);
   return (
-    <Text style={type} {...proseText}>
-      {Platform.OS !== 'ios' ? shown : shown.split(HALF).map((piece, i) => (
-        i % 2 === 0 ? piece : <NativeText key={i} style={[zhFont(400), { letterSpacing: -(/[彳犭]/.test(piece) ? 0.2 : 0.4) * size }]}>{piece}</NativeText>
-      ))}
+    <Text style={type} accessibilityLabel={whole} {...proseText}>
+      {shown.split(HAN_RUN).map((piece, i) => {
+        if (i % 2 === 0) return piece;
+        const tuck = Platform.OS === 'ios' ? HALF.find(([parts]) => parts.test(piece))?.[1] : undefined;
+        return tuck === undefined
+          ? <Text key={i} style={styles.han}>{piece}</Text>
+          // 不用我们的 Text：它给汉字的字距定死是 0
+          : <NativeText key={i} style={[zhFont(500), { letterSpacing: -tuck * size }]}>{piece}</NativeText>;
+      })}
     </Text>
   );
 }
@@ -120,7 +130,7 @@ export default function CharacterParts({ item, large = false, inner }: { item: W
             return (
               <View
                 key={i}
-                style={[styles.part, inside, quiet ? !large && styles.bare : styles.useful, { width: widths[i] }]}
+                style={[styles.part, inside, quiet ? !column && styles.bare : styles.useful, { width: widths[i] }]}
                 accessible
                 accessibilityLabel={`${part.part} ${label.toLowerCase()}${value ? ` ${value}` : ''}`}
               >
@@ -165,6 +175,7 @@ const styles = StyleSheet.create({
   flex: { flex: 1, minWidth: 0 },
   center: { textAlign: 'center' },
   glyph: { alignItems: 'center', justifyContent: 'center' },
+  han: { fontWeight: '500' },
   parts: { flexDirection: 'row', flexWrap: 'wrap' },
   part: { alignItems: 'center', borderRadius: radius.chip },
   useful: { backgroundColor: ios.surface },

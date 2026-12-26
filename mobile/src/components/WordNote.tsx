@@ -15,8 +15,8 @@ const Py = ({ children }: { children: string }) => <Text style={styles.pinyin}>{
  * 两个三声连着：拼音照规矩不改（nǐ hǎo），录音里第一个字却是往上的，照着标的读就不对
  */
 const NOTES: Record<string, ReactNode> = {
-  一: <>On its own and in dates it’s <Py>yī</Py>. When the next word has a falling tone (<Py>à</Py>), it’s said <Py>yí</Py>: <Py>yí gè</Py>. With any other tone, <Py>yì</Py>: <Py>yì tiān</Py>. The meaning stays the same.</>,
-  不: <>When the next word has a falling tone (<Py>à</Py>), it’s said <Py>bú</Py>: <Py>bú qù</Py>, not <Py>bù qù</Py>. The meaning stays the same.</>,
+  一: <>On its own and in dates it’s <Py>yī</Py>. When the next word has a falling tone (<Py>à</Py>), it’s said <Py>yí</Py>: <Py>yí gè</Py>. With any other tone, <Py>yì</Py>: <Py>yì tiān</Py>. The meaning stays the{'\u00a0'}same.</>,
+  不: <>When the next word has a falling tone (<Py>à</Py>), it’s said <Py>bú</Py>: <Py>bú qù</Py>, not <Py>bù qù</Py>. The meaning stays the{'\u00a0'}same.</>,
 };
 
 /** 两个三声连着的词：念起来是什么样 */
@@ -24,10 +24,10 @@ const TWO_DIPS: Record<string, string> = {
   你好: 'ní hǎo', 可以: 'kéyǐ', 有点儿: 'yóudiǎnr', 水果: 'shuíguǒ', 哪里: 'nálǐ', 所以: 'suóyǐ', 手表: 'shóubiǎo', 洗手间: 'xíshǒujiān',
 };
 const twoDips = (word: WordData) => TWO_DIPS[word.hanzi] && (
-  <>When two dipping tones (<Py>ǎ</Py>) come together, the first one rises (<Py>á</Py>). It’s written <Py>{word.pinyin}</Py> but said <Py>{TWO_DIPS[word.hanzi]}</Py>.</>
+  <>When two dipping tones (<Py>ǎ</Py>) come together, the first one rises (<Py>á</Py>). It’s written <Py>{word.pinyin}</Py> but said{'\u00a0'}<Py>{TWO_DIPS[word.hanzi]}</Py>.</>
 );
 
-const MEASURE_WORD = <>A measure word goes between a number and a noun, like “cups” in “two cups of tea”. Chinese uses one for almost everything you count.</>;
+const MEASURE_WORD = <>A measure word goes between a number and a noun, like “cups” in “two cups of tea”. Chinese uses one for almost everything you{'\u00a0'}count.</>;
 
 export default function WordNote({ word }: { word: WordData }) {
   if (!word.characters.some(hasCharacterNotes)) return null;

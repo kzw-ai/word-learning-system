@@ -26,15 +26,25 @@ export interface PartsLayout {
 
 interface Block { natural: number; min: number; grow: boolean }
 
-/** 一行里几块分宽度：放得下时把多出来的分给要撑开的；放不下时从宽的里面匀，谁也不窄过自己最长的那个词 */
+/**
+ * 一行里几块分宽度：放得下时把多出来的分给要撑开的。放不下时谁也不窄过自己最长的那个词，剩下的先给差得最少的那块，
+ * 让它不折行，只折另一块（大家一起匀的话，差一点点也两块都折）
+ */
 const share = (blocks: Block[], room: number): number[] => {
   const natural = blocks.reduce((sum, block) => sum + block.natural, 0);
   if (natural <= room) {
     const growing = blocks.filter(block => block.grow).length;
     return blocks.map(block => Math.floor(block.natural + (block.grow ? (room - natural) / growing : 0)));
   }
-  const min = blocks.reduce((sum, block) => sum + block.min, 0);
-  return blocks.map(block => Math.floor(Math.min(room, block.min + ((room - min) * (block.natural - block.min)) / (natural - min || 1))));
+  let spare = room - blocks.reduce((sum, block) => sum + block.min, 0);
+  const widths = blocks.map(block => block.min);
+  const short = (i: number) => blocks[i].natural - blocks[i].min;
+  for (const i of blocks.map((_, at) => at).sort((a, b) => short(a) - short(b))) {
+    const more = Math.max(0, Math.min(short(i), spare));
+    widths[i] += more;
+    spare -= more;
+  }
+  return widths.map(Math.floor);
 };
 
 /** 几块一样宽；有一块不够宽的先给够，其余的平分 */
@@ -77,7 +87,8 @@ export const layoutParts = (texts: PartText[], room: number, { large, short, nar
   const gap = partGap(large);
   const { left, right, between } = partPadding(large, narrow);
   const blocks = texts.map((text): Block => {
-    const around = glyph + between + (!large && text.quiet ? 0 : left + right);
+    // 没有底色的两边不留空，少折一些行
+    const around = glyph + between + (text.quiet ? 0 : left + right);
     return { natural: Math.min(room, around + whole(text)), min: Math.min(room, around + longest(text, false, large ? 0 : 8)), grow: large || !text.quiet };
   });
   const rows: Block[][] = [];
@@ -94,7 +105,7 @@ export const layoutParts = (texts: PartText[], room: number, { large, short, nar
   return { style: 'row', widths: rows.flatMap(row => share(row, room - gap * (row.length - 1))) };
 };
 
-/** 卡片里面的留白 */
+/** 卡片里面的留白。图在左的，没有底色的（quiet）左右不留 */
 export const PART = { column: { x: 8, y: 10, between: 6 } } as const;
 export const partPadding = (large: boolean, narrow: boolean) =>
   (large ? { left: 6, right: narrow ? 6 : 10, between: narrow ? 6 : 8 } : { left: 4, right: 6, between: 6 });

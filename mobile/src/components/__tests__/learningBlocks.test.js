@@ -162,6 +162,24 @@ describe('部件', () => {
     expect(page.text()).toBe('亻MeanspersonMeanshand');
   });
 
+  test('讲解：汉字粗一档、几个字的不拆开，最后两个词连着；读屏器念原文', async () => {
+    const note = 'Two people 人 and 为什么 sit on the ground 土.';
+    const page = await parts({ parts: [], note });
+    const line = page.labelled(note);
+    expect(textOf(line)).toBe('Two people 人 and 为\u2060什\u2060么 sit on the ground\u00a0土.');
+    expect(style(page.all('Text').find(node => textOf(node) === '人')).fontWeight).toBe('500');
+  });
+
+  test('偏旁只画在左半格：夹在英文里的收回空着的那半，收多少跟着系统字号；整个的字不收', async () => {
+    const spacing = async () => {
+      const page = await parts({ parts: [], note: '讠 means speech, 彳 and 言 too.' });
+      return ['讠', '彳', '言'].map(han => style(page.all('Text').find(node => textOf(node) === han)).letterSpacing);
+    };
+    expect(await spacing()).toEqual([-6, -3, 0]);
+    Object.assign(mockWindow, { fontScale: 1.3 });
+    expect((await spacing())[0]).toBeCloseTo(-7.8);
+  });
+
   test('同部件的字：读音、意思一个字念一句，不能点', async () => {
     const page = await parts({ family: { part: '讠', chars: [{ character: '说', pinyin: 'shuō', definition: 'say' }, { character: '请', pinyin: 'qǐng', definition: 'to ask politely' }] } });
     expect(page.text()).toContain('More\nwith 讠说 shuōsay请 qǐngto ask politely');

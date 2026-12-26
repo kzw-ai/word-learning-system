@@ -54,6 +54,9 @@ describe('部件卡片', () => {
   test('矮屏的单字词：图在左，两块都撑开；三块放不下时换行', () => {
     const { style, widths } = layoutParts([MEANS('walk, go'), SHAPE], 303, { ...large, short: true, glyph: 48 });
     expect(style).toBe('row');
+    // 差一点放不下：只折「Only a shape」，「walk, go」还在一行
+    expect(widths[1]).toBeLessThan(48 + 8 + lineEms('Only a shape') * 15);
+    expect(widths[0]).toBeGreaterThanOrEqual(48 + 8 + 16 + lineEms('walk, go', 600) * 17);
     expect(widths.reduce((all, width) => all + width, 10)).toBeGreaterThan(300);
     const three = layoutParts([MEANS('person'), MEANS('person'), MEANS('earth, ground')], 303, { ...large, short: true, glyph: 48 });
     expect(rowsOf(three.widths, 303, 10)).toBe(2);
