@@ -55,6 +55,8 @@ export interface ExerciseData {
   attemptId?: string;
   /** 只算 App 在前台的用时（秒，见 activeClock）；没有时按结束减开始 */
   responseTimeSeconds?: number;
+  /** 听音选词、补部件、连词成句（不排复习，后端另存一张表）：当时的几个选项和选的那个 */
+  extra?: { selectedAnswer: string; options: string[] };
 }
 
 /** 上报一次作答的结果。saved：服务器存上了；rejected：服务器明确拒收（重传也没用）；retryable：没送到或出错，要重传 */
@@ -259,6 +261,7 @@ export class TimeTracker {
       attemptCount: exerciseData.attemptCount ?? 1,
       isFirstAttempt: (exerciseData.attemptCount ?? 1) === 1,
       attemptId: exerciseData.attemptId,
+      ...exerciseData.extra,
       // 答题那一刻当地和 UTC 差几分钟（补传时也用当时的）：服务器把下次复习排到学习者当地那一天的清早
       tzOffset: exerciseData.endTime.getTimezoneOffset(),
     };

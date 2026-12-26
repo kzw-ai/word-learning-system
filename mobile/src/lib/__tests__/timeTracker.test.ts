@@ -213,6 +213,23 @@ describe('TimeTracker', () => {
     tracker.dispose();
   });
 
+  it('新题另外带的选项、选了哪项：随作答一起发，也进补传队列', async () => {
+    const bodies: any[] = [];
+    mockAuthFetch.mockImplementation((path: string, init?: any) => {
+      if (path === '/api/learning/exercise/record') bodies.push(JSON.parse(String(init?.body)));
+      return Promise.resolve({ ok: true, json: async () => ({ success: true }) } as any);
+    });
+    const tracker = new TimeTracker({ userId: 'guest_test1234567890', wordId: 8, moduleType: 'exercise', sessionType: 'exercise' });
+    const extra = { selectedAnswer: '讠', options: ['讠', '氵'] };
+    const answer = { questionId: 'part-1', questionType: 'part', questionContent: 'x', userAnswer: '讠', correctAnswer: '氵', isCorrect: false, startTime: new Date(), endTime: new Date() };
+    await tracker.trackExercise({ ...answer, attemptId: 'att-extra', extra });
+    await tracker.trackExercise({ ...answer, attemptId: 'att-plain' });
+    expect(bodies[0]).toMatchObject(extra);
+    expect('extra' in bodies[0] || 'options' in bodies[1]).toBe(false);
+    expect(mockOutboxItems.find(item => item.attemptId === 'att-extra').record).toMatchObject(extra);
+    tracker.dispose();
+  });
+
   it('takes sentAt after a slow session start, not before it', async () => {
     const bodies: any[] = [];
     let finishStart: (() => void) | null = null;

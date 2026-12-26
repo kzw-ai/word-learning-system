@@ -9,6 +9,7 @@ import { activeNow } from '@/lib/activeClock';
 import { isRealWordForm } from '@/lib/wordForm';
 import { describeHandwriting, gradeTyped, gradeWritten, needsHanzi, newAttemptId, writtenAnswerText, type WrittenGrade } from '@/lib/exercise/answers';
 import { preferredFillMode, rememberFillMode } from '@/lib/exercise/fillMode';
+import { asPractice } from '@/lib/exercise/kinds';
 import { answerSentence, shuffled, type FillMode, type RoundQuestion } from '@/lib/exercise/questions';
 import { reviewedInRounds, stillToReview, unfinishedRound } from '@/lib/reviewRound';
 import type { ExerciseData } from '@/lib/timeTracker';
@@ -261,6 +262,8 @@ export default function Exercise() {
   const current = questions[index] ?? null;
   const isRepeat = baseCount > 0 && index >= baseCount;
   const isFill = current?.type === 'fill_word';
+  // 题目卡、选项、结果面板认的样子。听音、补部件、连词成句还没有界面，也没向服务器声明能做（见 lib/exercise/drawable.ts）
+  const practice = current && asPractice(current, true);
   const isWriting = isFill && fillMode === 'write';
 
   const tracking = useComprehensiveTracking({
@@ -814,7 +817,7 @@ export default function Exercise() {
       if (allSaved) hapticSuccess();
       setSummary({
         firstTries: round.map((_, i) => firstTryRef.current[i] === true),
-        missed: round.filter((_, i) => firstTryRef.current[i] !== true),
+        missed: round.filter((_, i) => firstTryRef.current[i] !== true).map(question => asPractice(question, true)),
         nextReviewAt,
         level,
         dueLeft,
@@ -887,7 +890,7 @@ export default function Exercise() {
     return <NoWordNotice />;
   }
 
-  if (!current) {
+  if (!current || !practice) {
     return (
       <Screen nav={<NavBar left={<NavIconButton kind="close" label="Back to home" onPress={goHome} />} />}>
         <LoadError title="Couldn’t load the exercises" onRetry={() => setReloadKey(k => k + 1)} />
@@ -932,7 +935,7 @@ export default function Exercise() {
       footer={<PrimaryButton title="Check" onPress={handleSubmit} disabled={!hasAnswer || submitting || finishing || followingAway} decides loading={submitting} />}
       sheet={showFeedback && (
         <AnswerSheet
-          question={current}
+          question={practice}
           wordLabel={wordLabel}
           word={word}
           definition={word?.definition ?? ''}
@@ -962,25 +965,25 @@ export default function Exercise() {
     >
       <QuestionCard
         turn={`${roundId}:${index}${copyMode ? ':copy' : ''}`}
-        question={current}
+        question={practice}
         word={wordLabel}
         mode={fillMode}
         revealed={showFeedback}
         selected={selected}
         copying={copyMode}
-        sentence={answerSentence(current, word)}
+        sentence={answerSentence(practice, word)}
       >
         {/* 填字题答完以后作答区收起：写的（打的）字缩小放进结果面板，和标准写法并排 */}
         {!isFill ? (
           <OptionGrid
             ref={optionsRef}
-            options={current.options}
-            answer={current.correctAnswer}
+            options={practice.options}
+            answer={practice.correctAnswer}
             selected={selected}
             eliminated={eliminated}
             revealed={showFeedback}
             optionAudio={current.optionAudio}
-            wrongOf={option => wrongOption(current, option)}
+            wrongOf={option => wrongOption(practice, option)}
             onChoose={option => {
               // 手机忙的时候，点了 Check 以后又点的：已经在看结果的、刚划掉的那一项不再收
               if (isLocked() || eliminatedRef.current.includes(option)) return;

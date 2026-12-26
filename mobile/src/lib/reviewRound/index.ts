@@ -20,6 +20,7 @@ import * as Crypto from 'expo-crypto';
 import { activeNow } from '@/lib/activeClock';
 import { getActiveAuthUserId, isAuthTransitioning } from '@/lib/authHeaders';
 import { shuffled } from '@/lib/exercise/questions';
+import { goQuiet, isQuiet } from '@/lib/exercise/quiet';
 import { LOCAL_STEP_TIMEOUT_MS } from '@/lib/storage';
 import { isMissing, reviewApi, type ReviewApi } from './api';
 import { ReviewRoundController, type RoundOptions } from './controller';
@@ -110,7 +111,9 @@ export const createReviewRound = (options: RoundOptions): ReviewRoundController 
   // 同 TimeTracker
   deviceType: () => 'mobile',
   pageUrl: () => '/review',
-  delay: wait
+  delay: wait,
+  isQuiet,
+  goQuiet
 });
 
 /** 本机存着的有没有变化：界面用 useRoundProgress，不直接用这两个 */

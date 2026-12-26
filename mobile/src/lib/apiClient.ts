@@ -2,12 +2,14 @@
 // 去掉 window/localStorage/SSR 分支，保留相对路径拼接逻辑。
 import type {
   ExerciseSetResponse,
+  Level,
   RecentSessionSummary,
   UserProfileSummary,
   WordResponse,
   WordSummary,
 } from './types';
 import { getAuthEpoch, getAuthHeaders, notifyIfUnauthorized } from './authHeaders';
+import { DRAWABLE } from './exercise/drawable';
 import { fetchWithTimeout } from './fetchWithTimeout';
 import { withTimeout } from './withTimeout';
 
@@ -96,11 +98,15 @@ export const fetchWords = () => fetchJson<WordSummary[]>('/words');
 
 export const fetchWordExercises = async (
   wordId: number | string,
-  params?: { limit?: number; options?: number }
+  params?: { limit?: number; options?: number; quiet?: boolean }
 ) => {
   const searchParams = new URLSearchParams();
+  // can：这个 App 画得出的新题。没说的后端只给论文的三种
+  if (DRAWABLE.length) searchParams.set('can', DRAWABLE.join(','));
   if (params?.limit) searchParams.set('limit', String(params.limit));
   if (params?.options) searchParams.set('options', String(params.options));
+  // 现在不方便听：不出听音题（见 exercise/quiet.ts）
+  if (params?.quiet) searchParams.set('quiet', '1');
   const query = searchParams.toString();
   const suffix = query ? `?${query}` : '';
   const result = await fetchJson<{ success: boolean; data: ExerciseSetResponse; error?: string }>(
@@ -244,8 +250,8 @@ export const saveLearningState = async (
   };
 };
 
-/** 学习者选等级：3（三级词）或 4（四级词） */
-export const saveHskLevel = async (userId: string, level: 3 | 4): Promise<void> => {
+/** 学习者选等级：一到四级。之后推荐的新词、首页进度只看这一级 */
+export const saveHskLevel = async (userId: string, level: Level): Promise<void> => {
   const result = await fetchJson<{ success: boolean; error?: string }>(
     `/api/users/${userId}/hsk-level`,
     {

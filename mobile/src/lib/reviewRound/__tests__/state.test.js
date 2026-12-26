@@ -269,7 +269,7 @@ test('存了再读出来一样；坏了的、对不上的删掉，不影响别�
 test('不认得的格式版本：不用也不删，30 天后清掉', async () => {
   const raw = fakeStorage();
   let store = await open(raw);
-  raw.setItem('reviewRound:u:new', JSON.stringify({ format: 2, savedAt: NOW }));
+  raw.setItem('reviewRound:u:new', JSON.stringify({ format: 3, savedAt: NOW }));
   store = await open(raw);
   assert.deepEqual(storage.readRounds(store, 'u'), []);
   assert.equal(storage.unfinishedOf(store, 'u', NOW), null);

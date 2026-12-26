@@ -1,4 +1,4 @@
-import { definitionParts, definitionPlain, definitionSenses, keepMeanings, splitAsides, splitMeanings, tidyDefinition } from '../definition';
+import { curly, definitionParts, definitionPlain, definitionSenses, keepMeanings, splitAsides, splitLastAside, splitMeanings, tidyDefinition } from '../definition';
 
 describe('tidyDefinition', () => {
   it('去掉量词、反义词，繁简并列只留简体', () => {
@@ -6,7 +6,7 @@ describe('tidyDefinition', () => {
     expect(tidyDefinition('n. key (for a lock); CL: 把')).toBe('n. key (for a lock)');
     expect(definitionParts('n. sofa; CL:條|条,張|张 | adj. soft')).toEqual(['n. sofa', 'adj. soft']);
     expect(tidyDefinition('similar to 於|于[yu2]')).toBe('similar to 于');
-    expect(tidyDefinition('adj. first-rate(opp. 最坏 )')).toBe('adj. first-rate');
+    expect(tidyDefinition('adj. first-rate(opp. 最坏 )')).toBe('adj. first\u2011rate');
   });
 
   it('括号统一成半角，和前后的单词隔开，friend(s) 不拆', () => {
@@ -76,4 +76,41 @@ describe('splitAsides', () => {
       expect(parts.filter((_, i) => i % 2 === 0).join('')).toBe(short);
     });
   });
+});
+
+test('词性：缩写换成全称，一、二级直接写全称的也认出来；量词带冒号的拆开，「measure word for …」是整句话不拆', () => {
+  const cases = {
+    'aux. must | v. to need': [['modal verb', 'must'], ['verb', 'to need']],
+    'modal verb can; may (it is allowed)': [['modal verb', 'can; may (it is allowed)']],
+    'phrase for a moment | n. noodles': [['phrase', 'for a moment'], ['noun', 'noodles']],
+    'suffix side': [['suffix', 'side']],
+    'interj. hello (on the phone)': [['interjection', 'hello (on the phone)']],
+    'measure word for people': [[null, 'measure word for people']],
+    'measure word: some; a few': [['measure word', 'some; a few']],
+    'measure word: minutes (how long something takes)': [['measure word', 'minutes (how long something takes)']],
+    'measure word: yuan (Chinese money) | measure word for a piece (of bread, meat)':
+      [['measure word', 'yuan (Chinese money)'], [null, 'measure word for a piece (of bread, meat)']],
+    'num. two (before a measure word)': [['number', 'two (before a measure word)']],
+    'pron. you': [['pronoun', 'you']],
+  };
+  Object.entries(cases).forEach(([raw, senses]) => {
+    expect(definitionSenses(raw).map(({ pos, text }) => [pos, text.replace(/\u00a0/g, ' ')])).toEqual(senses);
+  });
+});
+
+test('短的词里的连字符不断行', () => {
+  expect(curly('to ask a yes-or-no question')).toBe('to ask a yes\u2011or\u2011no question');
+  // 长的照常断
+  expect(curly('state-of-the-art, fast (-ly)')).toBe('state-of-the-art, fast (\u2011ly)');
+});
+
+test('大字释义：最后一句长的补充另起一行', () => {
+  const plain = (text: string) => { const { main, aside } = splitLastAside(text); return [main.replace(/\u00a0/g, ' '), aside]; };
+  expect(plain('to spend (time); to celebrate (a birthday, a holiday)')).toEqual(['to spend (time); to celebrate', '(a birthday, a holiday)']);
+  // 很短的是一口气读的
+  expect(plain('to wait (for)')).toEqual(['to wait (for)', null]);
+  // 不在最后
+  expect(plain('(read guo) used after a verb')).toEqual(['(read guo) used after a verb', null]);
+  // 整条都在括号里
+  expect(plain('(only a sound)')).toEqual(['(only a sound)', null]);
 });

@@ -1,6 +1,6 @@
 import { Fragment, type ReactNode } from 'react';
 import { Platform, StyleSheet, View, type StyleProp, type TextStyle, type ViewStyle } from 'react-native';
-import { cleanCollocation } from './CollocationText';
+import { splitCollocation } from './CollocationText';
 import Text from './Text';
 import { GUTTER, ios, MAX_SCALE, useScale, useScreenClass, zhFont } from '@/theme';
 
@@ -18,10 +18,7 @@ const LIFT = Platform.OS === 'android' ? -0.055 : 0;
 const centered = (size: number) => ({ fontSize: size, lineHeight: Math.round(size * 1.3), transform: [{ translateY: size * LIFT }] });
 
 const split = (text: string, target: string) => {
-  const clean = cleanCollocation(text);
-  // 少数搭配的原文里不含目标词，整条一块
-  const parts = target && clean.includes(target) ? clean.split(target) : [clean];
-  const tiles = parts.flatMap((part, i) => [...(i > 0 ? [{ text: target, target: true }] : []), ...(part.trim() ? [{ text: part.trim(), target: false }] : [])]);
+  const tiles = splitCollocation(text, target);
   return { tiles, chars: tiles.reduce((n, tile) => n + Array.from(tile.text).length, 0) };
 };
 

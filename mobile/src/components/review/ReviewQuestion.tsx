@@ -18,15 +18,15 @@ import { useLatestState } from '@/hooks/useLatestState';
 import { penSettled } from '@/components/HandwritingPad';
 import type { WordData } from '@/hooks/useWordData';
 import { describeHandwriting, gradeTyped, gradeWritten, needsHanzi, writtenAnswerText } from '@/lib/exercise/answers';
+import { asPractice } from '@/lib/exercise/kinds';
 import { answerSentence, type FillMode } from '@/lib/exercise/questions';
 import { isExpiredPromptVisible } from '@/lib/expiredPrompt';
 import type { Stroke } from '@/lib/handwriting';
 import { hapticError, hapticSuccess, hapticWarning } from '@/lib/haptics';
-import type { ReviewQuestion as Question, RoundView } from '@/lib/reviewRound';
+import type { RoundView } from '@/lib/reviewRound';
 import { noteReviewActivity } from '@/lib/reviewRound/page';
 import type { RoundActions } from '@/lib/reviewRound/useReviewRound';
 import { loadCharacterData } from '@/lib/strokeData';
-import type { ExerciseQuestionPayload } from '@/lib/types';
 import { ios, textStyle, useScreenClass } from '@/theme';
 
 type QuestionView = Extract<RoundView, { phase: 'question' }>;
@@ -50,10 +50,6 @@ interface Draft {
 
 const emptyDraft = (step: string): Draft =>
   ({ step, selected: '', hesitations: 0, text: '', strokes: [], hint: null, needHanzi: false, writeUnavailable: false });
-
-/** 题目卡、结果面板只认练习页的几种题：两种新题的答案都是整个词，照释义题显示（正确的词、拼音、意思、发音） */
-const asPractice = (question: Question): ExerciseQuestionPayload =>
-  (question.type === 'listen' || question.type === 'meaning' ? { ...question, type: 'definition' } : question as ExerciseQuestionPayload);
 
 /**
  * 混合复习的一道题（同网页 ReviewQuestion）：作答、第一次选错再选、结果、照着再写。样子和手感都同练习页，用的是同一套组件；
@@ -96,7 +92,8 @@ export default function ReviewQuestion({ view, actions, word, fillMode, onFillMo
   // 揭晓以后以交上去的为准
   const selected = revealed && !isFill ? result?.answer ?? '' : draft.selected;
   const hasAnswer = isFill ? (writing ? draft.strokes.length > 0 : draft.text.trim().length > 0) : draft.selected.length > 0;
-  const practice = asPractice(question);
+  // 补部件还没有界面：带着部件的填字题照旧手写（见 lib/exercise/drawable.ts）
+  const practice = asPractice(question, true);
   const info: WordData = word ?? { characters: [], collocations: [], examples: [], ...view.word, id: view.word.wordId, hanzi: view.word.word } as WordData;
 
   // 正在判手写（第一次要等笔画数据）：锁住作答区，判的是点 Check 时的那一份
@@ -245,7 +242,7 @@ export default function ReviewQuestion({ view, actions, word, fillMode, onFillMo
   const audioFailed = () => {
     actions.track('audio_failed', 'listen-question', { questionId: question.id });
     // 声音还没出来就答完了的：题没有换，不能说换了
-    if (actions.audioFailed()) onNotice('The recording didn’t play, so here’s another question.');
+    if (actions.cannotAsk()) onNotice('The recording didn’t play, so here’s another question.');
   };
 
   // Check 和答完以后的 Continue、Write it again 在底栏同一个位置

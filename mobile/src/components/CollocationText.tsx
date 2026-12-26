@@ -15,6 +15,30 @@ export function cleanCollocation(text: string) {
   return text.replace(NOTE, '').replace(CJK_SPACE, '$1').trim();
 }
 
+/**
+ * 一条搭配按目标词拆开：「容易（三级） 发生」→「容易」「发生」，目标词以外挨着的并成一块。
+ * 原文按空格分好了词，先按它认目标词：「用 信用卡」里只有前面那个「用」是；没有分词的（「生活方便了」）直接找。
+ * 不含目标词的整条一块（同网页 components/CollocationText.tsx）
+ */
+export const splitCollocation = (text: string, target: string): { text: string; target: boolean }[] => {
+  const words = text.replace(NOTE, '').split(/\s+/).filter(Boolean);
+  if (target && words.includes(target)) {
+    const parts: { text: string; target: boolean }[] = [];
+    words.forEach(word => {
+      const last = parts[parts.length - 1];
+      if (word === target || !last || last.target) parts.push({ text: word, target: word === target });
+      else last.text = cleanCollocation(`${last.text} ${word}`);
+    });
+    return parts;
+  }
+  const clean = cleanCollocation(text);
+  if (!target || !clean.includes(target)) return [{ text: clean, target: false }];
+  return clean.split(target).flatMap((part, i) => [
+    ...(i > 0 ? [{ text: target, target: true }] : []),
+    ...(part.trim() ? [{ text: part.trim(), target: false }] : []),
+  ]);
+};
+
 /** 正在学的词：浅蓝底（同 PhraseTiles 的 TARGET，行内的字画不了圈） */
 const Target = ({ children }: { children: string }) => <Text style={styles.target}>{glue(children)}</Text>;
 
