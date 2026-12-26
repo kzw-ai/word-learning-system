@@ -13,7 +13,7 @@ import PracticeBar from '@/components/learning/PracticeBar';
 import WordTiles from '@/components/learning/WordTiles';
 import type { WordData } from '@/hooks/useWordData';
 import { useClickSettle } from '@/src/hooks/useClickSettle';
-import { definitionPlain } from '@/src/lib/definition';
+import { definitionPlain, definitionSenses } from '@/src/lib/definition';
 import { briefMeaning } from '@/src/lib/exercise/questions';
 import { formatHiddenReviewTime, formatReviewTime, reviewMillis, nextStudyDay } from '@/src/lib/reviewTime';
 import type { PracticeQuestion } from '@/src/lib/types';
@@ -161,7 +161,7 @@ export default function PracticeSummary({ result, wordLabel, word, definition, a
         </div>
         {missed.length > 0 && (
           <Section title="Missed the first time" className="mt-7 short:mt-5">
-            <Panel><MissedRows items={missed.map(question => ({ question, word, wordLabel, definition: definitionPlain(definition) }))} full={fullMeaning} shown={wordLabel} /></Panel>
+            <Panel><MissedRows items={missed.map(question => ({ question, word, wordLabel, definition: definitionPlain(definition) }))} full={fullMeaning} shown={definitionSenses(definition).length > 1 ? undefined : wordLabel} /></Panel>
           </Section>
         )}
       </main>

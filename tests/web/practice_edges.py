@@ -395,6 +395,29 @@ def t_quiet(browser):
     ctx.close()
 
 
+def t_quiet_order(browser):
+    """说了听不了：连词成句第一次排错不放整句、没有喇叭，答对以后也不自己出声"""
+    ctx, page, guest = fresh(browser)
+    questions = watch_questions(page)
+    open_practice(page, guest, '我')
+    page.get_by_role('button', name='I can’t listen right now').click()
+    page.wait_for_timeout(700)
+    left = [q for q in questions if q['type'] != 'listen']
+    question = practice_until(page, left, 'order')
+    played = []
+    page.on('request', lambda request: played.append(request.url) if '/api/audio/' in request.url else None)
+    respond(page, question, False)
+    check(page)
+    page.get_by_text(re.compile('^Not quite')).first.wait_for()
+    page.wait_for_timeout(900)
+    ok(f'quiet order: nothing plays after a wrong try {played}', not played and page.get_by_role('button', name='Play the sentence').count() == 0)
+    respond(page, question)
+    check(page)
+    page.wait_for_timeout(900)
+    ok(f'quiet order: nor after the right one {played}', page.locator('[data-feedback="correct"]').count() == 1 and not played)
+    ctx.close()
+
+
 def t_no_second_play(browser):
     """听音题答完点 Continue：录音不会又放一次"""
     ctx, page, guest = fresh(browser, init=[COUNT_PLAYS])
@@ -547,7 +570,7 @@ def t_listening_pinyin(browser):
 
 
 TESTS = {'title': t_title, 'write instead': t_write_instead, 'strokes slow': t_strokes_slow, 'last listening': t_last_listening, 'away while ordering': t_away_while_ordering,
-         'spoken sentence': t_spoken_sentence, 'order focus': t_order_focus, 'double tap to pad': t_double_tap_to_pad, 'quiet': t_quiet, 'no second play': t_no_second_play,
+         'spoken sentence': t_spoken_sentence, 'order focus': t_order_focus, 'double tap to pad': t_double_tap_to_pad, 'quiet': t_quiet, 'silent order': t_quiet_order, 'no second play': t_no_second_play,
          'word not found': t_word_not_found, 'one start event': t_one_start_event, 'part tiles': t_part_tiles, 'listening pinyin': t_listening_pinyin}
 
 if __name__ == '__main__':

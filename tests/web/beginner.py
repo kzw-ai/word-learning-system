@@ -15,7 +15,7 @@ import sys
 import traceback
 import urllib.request
 
-from playwright.sync_api import sync_playwright
+from playwright.sync_api import Error as PlaywrightError, sync_playwright
 
 from beginner_practice import expected_kinds, go_on, solve
 from review_round import serve_audio
@@ -676,6 +676,57 @@ def t_start_level_accounts(browser):
         ctx.close()
 
 
+def t_sign_in_slow(browser):
+    """访客答过再登录，网慢：统计、学习位置有一样没回来就点开始，先等着；标题和第一个词不会一个二级一个四级；学到一半的账号等级不动"""
+    word_id, word = rows("SELECT w.id, group_concat(c.character, '') FROM word w JOIN character c ON c.word_id = w.id WHERE w.hsk_level = 4 GROUP BY w.id LIMIT 1")[0]
+    for slow, partway in (('dashboard', False), ('learning-state', False), ('learning-state', True)):
+        ctx, page = first_visit(browser)
+        user = new_user()
+        register(page, user)
+        page.goto(BASE + '/')
+        asked(page).wait_for()
+        answer(page, 2)
+        guest = current_identity(page)
+        wait_until(page, lambda: saved_level(guest) == 2, 8000)
+        page.wait_for_timeout(600)
+        page.get_by_role('button', name='Skip').click()
+        if partway:
+            signed_in = page.request.post(BASE + '/api/auth/login', data={'username': user, 'password': PASSWORD}).json()['data']
+            page.request.put(f"{BASE}/api/users/{signed_in['user_id']}/learning-state", headers={'X-Session-Token': signed_in['session_token']},
+                             data={'wordId': word_id, 'word': word, 'module': 'word', 'vksLevel': 'A', 'recommendationId': None})
+        held = []
+        page.route(re.compile(rf'/api/.*user_[^/]*/{slow}'), lambda route: held.append(route) if route.request.method == 'GET' else route.continue_())
+        login(page, user, True)
+        if not page.url.rstrip('/') == BASE:
+            page.goto(BASE + '/')
+        account = current_identity(page)
+        start = page.get_by_role('button', name='Start my first word')
+        start.wait_for()
+        page.wait_for_timeout(900)
+        shown = plain_text(page)
+        ok(f'slow {slow}{" (partway)" if partway else ""}: HSK 2 in the title, no HSK 4 word under it', 'Learn HSK 2 words' in shown
+           and not page.locator('main [lang="zh-CN"]').filter(has_text='得').count())
+        start.click()
+        page.wait_for_timeout(500)
+        ok(f'slow {slow}: the tap waits', path_of(page) == '/' and held)
+        page.unroute(re.compile(rf'/api/.*user_[^/]*/{slow}'))
+        for route in held:
+            try:
+                route.continue_()
+            except PlaywrightError:  # 登录后跳转时断掉的那次
+                pass
+        if partway:
+            page.get_by_role('button', name=f'Continue {word}').last.wait_for()
+            page.wait_for_timeout(1000)
+            ok('slow: the word half done is still there, no level written', saved_level(account) is None)
+        else:
+            page.wait_for_url('**/word-learning-entrance**')
+            page.locator('[data-target-word]').wait_for()
+            first = page.locator('[data-target-word]').inner_text()
+            ok(f'slow {slow}: then the first HSK 2 word ({first})', saved_level(account) == 2 and beginner_words().get(first) is not None)
+        ctx.close()
+
+
 def t_how_it_works(browser):
     """从首页、设置页再打开说明：不再问水平，最后一页是声调；几级的人都一样"""
     ctx, page, _ = guest_page(browser, level=3)
@@ -728,7 +779,8 @@ def t_word_notes(browser):
 def t_stays_put(browser):
     """例句页滚到底以后，后台重取的词条到了：页面不自己往回退（量小句宽度的那一下变矮过）"""
     known = dict(rows("SELECT group_concat(c.character, ''), w.id FROM word w JOIN character c ON c.word_id = w.id WHERE w.hsk_level IN (3, 4) GROUP BY w.id"))
-    for word, word_id, size in (('长', beginner_words()['长']['id'], {'width': 320, 'height': 568}), ('科学', known['科学'], {'width': 390, 'height': 844})):
+    for word, word_id, size in (('长', beginner_words()['长']['id'], {'width': 320, 'height': 568}), ('科学', known['科学'], {'width': 390, 'height': 844}),
+                                ('长', beginner_words()['长']['id'], {'width': 260, 'height': 520})):  # 手机浏览器放大到 150%：面板带 zoom
         ctx, page, guest = guest_page(browser, viewport=size, is_mobile=True, has_touch=True)
         seed(page, guest, word_id, word, 'collocation', when='2031-01-01T00:00:00.000Z', extra={'entryModule': 'character'})
         page.goto(BASE + PATHS['collocation'])
@@ -746,7 +798,7 @@ def t_stays_put(browser):
         page.unroute(re.compile(r'/word/\d+$'))
         page.wait_for_timeout(900)
         after = page.evaluate("() => document.querySelector('[data-screen-scroll]').scrollTop")
-        ok(f'stays put: {word} scrolled to {round(at)}, then {round(after)}', held and at > 0 and abs(after - at) < 2)
+        ok(f"stays put: {word} at {size['width']} scrolled to {round(at)}, then {round(after)}", held and at > 0 and abs(after - at) < 2)
         ctx.close()
 
 
@@ -901,7 +953,7 @@ def t_finished_home(browser):
 
 
 TESTS = {'walk': t_walk, 'back and resume': t_back_and_resume, 'parts': t_parts, 'levels': t_levels, 'ask': t_ask, 'start level': t_start_level,
-         'accounts': t_start_level_accounts, 'how it works': t_how_it_works, 'notes': t_word_notes, 'stays put': t_stays_put, 'known': t_known, 'other person': t_known_other_person,
+         'accounts': t_start_level_accounts, 'sign in slow': t_sign_in_slow, 'how it works': t_how_it_works, 'notes': t_word_notes, 'stays put': t_stays_put, 'known': t_known, 'other person': t_known_other_person,
          'repeated': t_repeated, 'finished': t_finished_home}
 
 if __name__ == '__main__':

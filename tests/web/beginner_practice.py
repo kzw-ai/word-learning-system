@@ -805,6 +805,15 @@ def t_pairs_in_sight(browser):
         ctx.close()
 
 
+def practice_until_write(page, questions):
+    for question in list(questions):
+        if kind(page) == 'write':
+            return question
+        solve(page, question)
+        go_on(page)
+    raise AssertionError('no writing question')
+
+
 def t_several_meanings(browser):
     """几个词性的词：搭配答错了不写它的第一条意思（「花钱」下面写 flower 对不上）；写字题几个意思都写"""
     ctx, page, guest = guest_page(browser)
@@ -813,16 +822,22 @@ def t_several_meanings(browser):
     open_practice(page, guest, '花')
     said = []
     for question in list(questions):
-        if kind(page) == 'collocation':
-            solve(page, question, False)
+        solve(page, question, kind(page) != 'collocation')
+        if question['type'] == 'collocation':
             said.append(page.locator('[data-feedback]').inner_text())
-        elif kind(page) in ('write', 'type'):
-            solve(page, question, False)
-            ok('meanings: the writing panel has both', all(part in page.locator('[data-feedback]').inner_text() for part in ('flower', 'to spend')))
-        else:
-            solve(page, question)
         go_on(page)
     ok(f'meanings: not in the phrase panel {said}', len(said) == 2 and not any('flower;' in text or ': flower' in text for text in said))
+    ctx.close()
+    ctx, page, guest = guest_page(browser)
+    rounds.serve_audio(page)
+    questions = watch_questions(page)
+    open_practice(page, guest, '花')
+    practice(page, questions, {'definition'})
+    ok('meanings: the summary still has the second one', 'to spend' in page.locator('[data-missed]').inner_text())
+    open_practice(page, guest, '画')
+    question = practice_until_write(page, questions)
+    solve(page, question, False)
+    ok('meanings: the writing panel has both', all(part in page.locator('[data-feedback]').inner_text().replace('\u00a0', ' ') for part in ('to draw', 'picture')))
     ctx.close()
 
 

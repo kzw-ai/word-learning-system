@@ -29,7 +29,7 @@ const answerOf = ({ question, word, wordLabel, definition }: Missed): { text: st
 /**
  * 小结里第一次就答错的题：中文、英文，和考的是什么。中文相同的几道（同一个词听错、意思选错、部件补错）合成一行，
  * 下面写考过哪几样，不把同一个词写好几遍。full：意思写全，不限几行（一、二级的语法词，意思是一整句用法）。
- * shown：上面已经写了意思的那个词，这里不再写一遍
+ * shown：意思在上面写全了的那个词，这里不再写一遍
  */
 export default function MissedRows({ items, full = false, shown }: { items: Missed[]; full?: boolean; shown?: string }) {
   const rows: { text: string; translation: string; names: string[]; whole: boolean }[] = [];

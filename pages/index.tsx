@@ -176,7 +176,7 @@ const HomeBody = () => {
   const [showOnboarding, setShowOnboarding] = useState(false);
   const [autoOpened, setAutoOpened] = useState(false);
   // 也要看学过几个词：在别的设备上把到期的都复习完了、这里又没有学习位置的老用户，到期列表也是空的
-  const isNewLearner = serverStateLoaded && dueLoaded && !session.wordId && (dueIds?.length ?? 0) === 0 && stats?.studiedWords === 0;
+  const isNewLearner = serverStateLoaded && dueLoaded && !session.wordId && !unfinished && (dueIds?.length ?? 0) === 0 && stats?.studiedWords === 0;
   // 学过的人：本机或服务器上有学习位置、有到期复习、或学过词。认出来以后不再变回去：过夜重取、重取失败时到期列表会先清空，
   // 只靠它认出来的人（换了设备、统计又没取到）会闪回新用户页。换身份时整个首页重建，从头判断
   const returningRef = useRef(false);
@@ -184,10 +184,12 @@ const HomeBody = () => {
   const returning = returningRef.current;
   // 新访客默认从一级学起，先问他会多少（见 useStartLevel）
   // 统计没取到时，看学习位置、到期的词、以后要复习的都是空的，也算没学过；都不知道时不替他定等级
-  const provenNew = !returning && (stats?.studiedWords !== undefined || (serverStateLoaded && dueLoaded && !nextReviewAt));
-  const { level, undecided, settle } = useStartLevel(userId, hsk, { returning, isNewLearner, provenNew });
-  // 还在查他是不是第一次来（三样里有一样没回来，也没说取不到）。这时点了开始，记着
-  const checkingNew = undecided && ((stats?.studiedWords === undefined && !statsFailed) || (!dueLoaded && !dueFailed) || !sessionRestored);
+  const provenNew = !returning && !unfinished && (stats?.studiedWords !== undefined || (serverStateLoaded && dueLoaded && !nextReviewAt));
+  // 三样都有结果了：取到了，或者取不到
+  const looked = (stats?.studiedWords !== undefined || statsFailed) && (dueLoaded || dueFailed) && sessionRestored;
+  const { level, undecided, unsure, pending: levelPending, settle } = useStartLevel(userId, hsk, { returning, isNewLearner, provenNew, looked });
+  // 还在查他是不是第一次来。这时点了开始，记着
+  const checkingNew = unsure && !looked;
   const [startWaiting, setStartWaiting] = useState(false);
   // 网站数据被浏览器禁用时不自动弹开头说明：看没看过记不住，每次打开都会弹，还会和「Your progress may not be kept」叠在一起
   const introduces = isNewLearner && !onboardingSeen() && isGuestIdPersisted();
@@ -429,7 +431,7 @@ const HomeBody = () => {
   const firstDue = hasDue ? openRound?.words[0]?.word ?? due?.find(item => !reviewed.includes(item.word_id))?.word : undefined;
   // 还没取回来：先占住位置，不拿别的词顶替
   const waiting = !partway && dueLoadedFor === null && !dueFailed;
-  const firstWordHidden = !returning && (undecided || levelUnsaved || firstWordStale);
+  const firstWordHidden = !returning && (undecided || levelPending || levelUnsaved || firstWordStale);
   const lastFace = shownWord && {
     word: shownWord.word,
     // 还在取的时候占着这一行，取到了大字不跳

@@ -14,6 +14,7 @@ import { curly, definitionPlain, definitionSenses, keepReading } from '@/src/lib
 import { normaliseAnswer } from '@/src/lib/exercise/answers';
 import type { WroteInstead } from '@/src/lib/exercise/soundAlikes';
 import { answerPhrase, answerSentence, briefMeaning, isHanzi, type AnswerText, type FillMode } from '@/src/lib/exercise/questions';
+import { isQuiet } from '@/src/lib/exercise/quiet';
 import type { Stroke } from '@/src/lib/handwriting';
 import type { ExerciseQuestionPayload } from '@/src/lib/types';
 
@@ -151,6 +152,8 @@ const AnswerSheet = React.forwardRef<HTMLDivElement, {
       text={brief}
     />
   );
+  // 答对了就念出来：关了自动播放、说了听不了的不出声
+  const says = speak && correct && autoPlayOn() && !isQuiet();
   const wrong = wrongOne ?? wrongOption(question, wrongPick);
   const sheetRef = useRef<HTMLDivElement>(null);
   useImperativeHandle(ref, () => sheetRef.current as HTMLDivElement);
@@ -190,7 +193,7 @@ const AnswerSheet = React.forwardRef<HTMLDivElement, {
           <div className="flex items-center gap-3">
             <p className="flex-1 min-w-0 text-body leading-snug text-tidy text-ios-label" data-about=""><Phrases text={keepReading(curly(about))} special={halfPart} /></p>
             <span className="inline-flex rounded-full bg-ios-surface">
-              <AudioPlayer text={wordLabel} audioUrl={word?.audio || undefined} language="zh-CN" label="Play the word" onPlay={() => onPlay('answer-word')} autoPlay={speak && correct && autoPlayOn()} />
+              <AudioPlayer text={wordLabel} audioUrl={word?.audio || undefined} language="zh-CN" label="Play the word" onPlay={() => onPlay('answer-word')} autoPlay={says} />
             </span>
           </div>
         )}
@@ -201,7 +204,7 @@ const AnswerSheet = React.forwardRef<HTMLDivElement, {
             lines={whole ? undefined : '[--lines:3] short:[--lines:2] flat:[--lines:1]'}
             label={whole ? 'Play the sentence' : 'Play the word'}
             onPlay={() => onPlay(whole ? 'answer-sentence' : 'answer-word')}
-            autoPlay={speak && correct && autoPlayOn()}
+            autoPlay={says}
           />
         )}
         {whole?.another && <p className="text-note text-ios-secondary" data-another="">Your order is right too.</p>}
