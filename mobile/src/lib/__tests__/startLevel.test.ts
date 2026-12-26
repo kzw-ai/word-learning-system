@@ -8,7 +8,7 @@ jest.mock('../storage', () => ({
 jest.mock('../apiClient', () => ({ saveHskLevel: jest.fn() }));
 jest.mock('../authHeaders', () => ({ getActiveAuthUserId: () => 'u1', isAuthTransitioning: () => false }));
 
-import { rememberChosen } from '../chosenLevel';
+import type { ChosenLevel } from '../chosenLevel';
 import { getLevelState, type LevelState } from '../levelStore';
 import { hasLevel, levelToSave, levelToSettle, startLevel, unsavedLevel, type StartInput } from '../startLevel';
 import type { DashboardData, Level } from '../types';
@@ -16,6 +16,8 @@ import type { DashboardData, Level } from '../types';
 const GUEST = 'guest_aaaaaaaaaaaaaaaa';
 type Stats = DashboardData['overallProgress'];
 const row = (words: number) => ({ words, studied: 0 });
+/** 这台设备上选过几级 */
+let chosen: ChosenLevel | null = null;
 /** 有一、二级的新后端，什么都没学过的人 */
 const stats = (more: Partial<Stats> = {}): Stats => ({
   studiedWords: 0, levelChosen: false, hskLevel: 4, levels: { 1: row(300), 2: row(197), 3: row(300), 4: row(600) }, ...more,
@@ -23,17 +25,16 @@ const stats = (more: Partial<Stats> = {}): Stats => ({
 const state = (more: Partial<LevelState> = {}): LevelState => ({ ...getLevelState('nobody'), ...more });
 /** 第一次打开、什么都查清了的访客 */
 const input = (more: Partial<StartInput> = {}): StartInput => ({
-  userId: GUEST, saved: 4, levelKnown: true, stats: stats(), seen: false, loaded: true, returning: false, isNewLearner: true, provenNew: true, looked: true, ...more,
+  userId: GUEST, saved: 4, levelKnown: true, stats: stats(), chosen, seen: false, loaded: true, returning: false, isNewLearner: true, provenNew: true, looked: true, ...more,
 });
-const chose = (userId: string, level: Level, saved = true) => rememberChosen({ userId, level, saved });
+const chose = (userId: string, level: Level, saved = true) => { chosen = { userId, level, saved }; };
 /** 开头要显示、要存的一起看 */
 const start = (facts: StartInput, unsaved = false) => {
   const found = startLevel(facts);
   return { level: found.level, undecided: found.undecided, unsure: found.unsure, pending: found.pending, save: levelToSave(facts, found), settle: levelToSettle(facts, found, unsaved) };
 };
 
-// 没有「没存过」的写法：记成别人的，就和没选过一样
-beforeEach(() => chose('someone', 3));
+beforeEach(() => { chosen = null; });
 
 describe('从几级学起', () => {
   it('第一次打开的访客：按一级显示，认出是新来的就存成一级', () => {
@@ -45,7 +46,7 @@ describe('从几级学起', () => {
   it('选过的、看过开头说明的：不再替他定', () => {
     chose(GUEST, 3);
     expect(start(input({ saved: 3 }))).toEqual({ level: 3, undecided: false, unsure: false, pending: false, save: null, settle: null });
-    chose('someone', 3);
+    chosen = null;
     expect(start(input({ seen: true }))).toMatchObject({ level: 4, undecided: false, save: null, settle: null });
   });
 
@@ -93,24 +94,24 @@ describe('从几级学起', () => {
 describe('选过、没存上的等级', () => {
   it('没学过词的人，照本机记着的补存；学过的以服务器上的为准', () => {
     chose(GUEST, 1, false);
-    expect(unsavedLevel(GUEST, stats(), state({ confirmed: null }))).toBe(1);
-    expect(unsavedLevel(GUEST, stats({ studiedWords: 3 }), state({ confirmed: null }))).toBeNull();
-    expect(unsavedLevel(GUEST, stats(), state({ confirmed: 1 }))).toBeNull();
-    expect(unsavedLevel(GUEST, undefined, state())).toBeNull();
-    expect(unsavedLevel('u1', stats(), state())).toBeNull();
+    expect(unsavedLevel(chosen, GUEST, stats(), state({ confirmed: null }))).toBe(1);
+    expect(unsavedLevel(chosen, GUEST, stats({ studiedWords: 3 }), state({ confirmed: null }))).toBeNull();
+    expect(unsavedLevel(chosen, GUEST, stats(), state({ confirmed: 1 }))).toBeNull();
+    expect(unsavedLevel(chosen, GUEST, undefined, state())).toBeNull();
+    expect(unsavedLevel(chosen, 'u1', stats(), state())).toBeNull();
   });
 
   it('存过的：访客也对一遍（名下清空过），账号不管（可能在别的设备上改过）', () => {
     chose(GUEST, 1);
-    expect(unsavedLevel(GUEST, stats(), state({ confirmed: 4 }))).toBe(1);
+    expect(unsavedLevel(chosen, GUEST, stats(), state({ confirmed: 4 }))).toBe(1);
     chose('u1', 1);
-    expect(unsavedLevel('u1', stats(), state({ confirmed: 4 }))).toBeNull();
+    expect(unsavedLevel(chosen, 'u1', stats(), state({ confirmed: 4 }))).toBeNull();
     chose('u1', 1, false);
-    expect(unsavedLevel('u1', stats(), state({ confirmed: 4 }))).toBe(1);
+    expect(unsavedLevel(chosen, 'u1', stats(), state({ confirmed: 4 }))).toBe(1);
   });
 
   it('后端没有那一级的词：不补存，不会一直存不上', () => {
     chose(GUEST, 1, false);
-    expect(unsavedLevel(GUEST, stats({ levels: { 3: row(300), 4: row(600) } } as unknown as Partial<Stats>), state())).toBeNull();
+    expect(unsavedLevel(chosen, GUEST, stats({ levels: { 3: row(300), 4: row(600) } } as unknown as Partial<Stats>), state())).toBeNull();
   });
 });

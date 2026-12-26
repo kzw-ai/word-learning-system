@@ -1,6 +1,6 @@
 import { useEffect, useSyncExternalStore } from 'react';
 import type { useHskLevel } from '@/hooks/useHskLevel';
-import { chosenLevelLoaded, subscribeChosenLevel } from '@/lib/chosenLevel';
+import { chosenLevel, chosenLevelLoaded, subscribeChosenLevel } from '@/lib/chosenLevel';
 import { onboardingLoaded, onboardingSeen, subscribeOnboarding } from '@/lib/onboarding';
 import { levelToSave, levelToSettle, startLevel, type StartFacts, type StartInput } from '@/lib/startLevel';
 
@@ -9,11 +9,12 @@ import { levelToSave, levelToSettle, startLevel, type StartFacts, type StartInpu
  * settle 在关掉开头说明、点开始时调；unsure 时点了开始要等一等（facts.looked 为真以后再走）
  */
 export const useStartLevel = (userId: string, hsk: ReturnType<typeof useHskLevel>, facts: StartFacts) => {
+  const chosen = useSyncExternalStore(subscribeChosenLevel, chosenLevel, chosenLevel);
   const loaded = useSyncExternalStore(subscribeChosenLevel, chosenLevelLoaded, chosenLevelLoaded);
   const seenLoaded = useSyncExternalStore(subscribeOnboarding, onboardingLoaded, onboardingLoaded);
   const seen = useSyncExternalStore(subscribeOnboarding, onboardingSeen, onboardingSeen);
   const { level: saved, levelKnown, levelUnsaved, pickLevel, overview } = hsk;
-  const input: StartInput = { ...facts, userId, saved, levelKnown, stats: overview?.overallProgress ?? null, seen, loaded: loaded && seenLoaded };
+  const input: StartInput = { ...facts, userId, saved, levelKnown, stats: overview?.overallProgress ?? null, chosen, seen, loaded: loaded && seenLoaded };
   const start = startLevel(input);
 
   const { isNewLearner } = facts;

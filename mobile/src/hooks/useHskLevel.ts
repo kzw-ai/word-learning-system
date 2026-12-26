@@ -64,6 +64,8 @@ export const useLevelUp = (userId: string) => {
 
 /** refreshKey：变了就重取统计（回到前台、点重试）。页面每次得到焦点也重取 */
 export const useHskLevel = (userId: string, refreshKey: string | number = 0) => {
+  // 下面取统计的依赖里，refreshKey 和 version 只用来触发重取，函数里没用到：编译器会把它们去掉，存完等级、回到前台就不重取了
+  'use no memo';
   const levelState = useSyncExternalStore(
     useCallback((listener: () => void) => subscribeLevel(userId, listener), [userId]),
     () => getLevelState(userId)
@@ -113,7 +115,7 @@ export const useHskLevel = (userId: string, refreshKey: string | number = 0) => 
 
   const stats = overview?.overallProgress;
   // 选过、还没存上的（以前那次断了网、没存完就关了 App）：照它显示，下面补存
-  const unsaved = unsavedLevel(userId, stats, levelState);
+  const unsaved = unsavedLevel(chosen, userId, stats, levelState);
   // 还没取回统计时先按这台设备上选过的，也没有就按四级
   const level = levelState.chosen ?? unsaved ?? levelState.confirmed
     ?? (!overview && chosen?.userId === userId ? chosen.level : shownLevel(levelState));

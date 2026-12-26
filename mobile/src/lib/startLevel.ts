@@ -1,6 +1,7 @@
 // 从几级学起：新访客、答过会多少的人、存不上时怎么办（网页 src/hooks/useStartLevel.ts、useHskLevel.ts 里的判断，抽成纯函数，改动两边要一起改）。
-// 界面用 hooks/useStartLevel、hooks/useHskLevel
-import { chosenLevel } from './chosenLevel';
+// 界面用 hooks/useStartLevel、hooks/useHskLevel。
+// chosen（这台设备上选过几级）由外面传进来，不在这里读：打包时 React Compiler 看不出它会变，会把旧结果缓存住
+import type { ChosenLevel } from './chosenLevel';
 import { isGuestId } from './guestIdentity';
 import type { LevelState } from './levelStore';
 import type { DashboardData, Level } from './types';
@@ -19,23 +20,18 @@ export const hasLevel = (stats: Stats | null | undefined, level: Level): boolean
  * 访客只在这台设备上，存过的也对一遍：注册以后等级并进了账号、访客名下清空了，退出登录时不变回四级。
  * 账号存过的不管：可能在别的设备上改过。还是访客时选的、登录的账号没选过，由首页照它存（见 startLevel 的 fromGuest）
  */
-export const unsavedLevel = (userId: string, stats: Stats | null | undefined, state: LevelState): Level | null => {
-  const chosen = chosenLevel();
+export const unsavedLevel = (chosen: ChosenLevel | null, userId: string, stats: Stats | null | undefined, state: LevelState): Level | null => {
   if (!userId || chosen?.userId !== userId || stats?.studiedWords !== 0 || (chosen.saved && !isGuestId(userId))) return null;
   return chosen.level === state.confirmed || !hasLevel(stats, chosen.level) ? null : chosen.level;
 };
 
 /** 在这台设备上选过（或默认过）等级。还是访客时选的，注册、登录以后照样算 */
-export const hasChosen = (userId: string): boolean => {
-  const chosen = chosenLevel();
-  return chosen !== null && (chosen.userId === userId || isGuestId(chosen.userId));
-};
+export const hasChosen = (chosen: ChosenLevel | null, userId: string): boolean =>
+  chosen !== null && (chosen.userId === userId || isGuestId(chosen.userId));
 
 /** 登录着的账号：这台设备上还是访客时选的（或默认的）等级，之后没以账号的身份选过；没有时是空 */
-const guestLevel = (userId: string): Level | null => {
-  const chosen = chosenLevel();
-  return chosen && !isGuestId(userId) && isGuestId(chosen.userId) ? chosen.level : null;
-};
+const guestLevel = (chosen: ChosenLevel | null, userId: string): Level | null =>
+  (chosen && !isGuestId(userId) && isGuestId(chosen.userId) ? chosen.level : null);
 
 export interface StartFacts {
   /** 学过的人：有学习位置、有到期复习、学过词 */
@@ -54,6 +50,8 @@ export interface StartInput extends StartFacts {
   saved: Level;
   levelKnown: boolean;
   stats: Stats | null;
+  /** 这台设备上选过几级 */
+  chosen: ChosenLevel | null;
   /** 开头说明看过没有 */
   seen: boolean;
   /** 本机记着的（选过几级、看没看过说明）读回来了没有 */
@@ -79,17 +77,17 @@ export interface StartLevel {
  * - 答完了才登录的，账号又没选过等级：照这台设备上还是访客时答的存
  * - 学过词的、学到一半的、服务器上选过等级的都不动
  */
-export const startLevel = ({ userId, saved, levelKnown, stats, seen, loaded, returning, isNewLearner, looked }: StartInput): StartLevel => {
+export const startLevel = ({ userId, saved, levelKnown, stats, chosen, seen, loaded, returning, isNewLearner, looked }: StartInput): StartLevel => {
   // 本机记着的还没读回来：不知道选没选过，先不定
   if (!loaded) return { level: saved, undecided: false, unsure: Boolean(userId) && !returning, pending: false, fromGuest: null };
   const guest = isGuestId(userId);
   const undecided = Boolean(userId) && !returning && (guest || isNewLearner) && (!levelKnown || (saved === 4 && !stats?.levelChosen))
-    && !seen && !hasChosen(userId) && hasLevel(stats, DEFAULT_LEVEL);
+    && !seen && !hasChosen(chosen, userId) && hasLevel(stats, DEFAULT_LEVEL);
   // 服务器上选没选过还不知道时也先照访客答的显示：标题和下面的词对得上
-  const answered = !returning && (stats?.studiedWords === undefined ? !looked : stats.levelChosen === false) ? guestLevel(userId) : null;
+  const answered = !returning && (stats?.studiedWords === undefined ? !looked : stats.levelChosen === false) ? guestLevel(chosen, userId) : null;
   const fromGuest = answered !== null && hasLevel(stats, answered) ? answered : null;
   const pending = fromGuest !== null;
-  const unsure = undecided || pending || (Boolean(userId) && !guest && !returning && !stats?.levelChosen && !seen && !hasChosen(userId));
+  const unsure = undecided || pending || (Boolean(userId) && !guest && !returning && !stats?.levelChosen && !seen && !hasChosen(chosen, userId));
   return { level: undecided ? DEFAULT_LEVEL : fromGuest ?? saved, undecided, unsure, pending, fromGuest };
 };
 
@@ -102,8 +100,8 @@ export const levelToSave = ({ userId, stats, seen, isNewLearner }: StartInput, {
 };
 
 /** 关掉开头说明、点开始时该存的：还没定的按一级（或访客时答的），没存上的再存一次。没有要存的是 null */
-export const levelToSettle = ({ userId, stats, isNewLearner, provenNew, looked }: StartInput, { level, undecided, fromGuest }: StartLevel, unsaved: boolean): Level | null => {
-  if (undecided && provenNew && !hasChosen(userId)) return DEFAULT_LEVEL;
+export const levelToSettle = ({ userId, stats, chosen, isNewLearner, provenNew, looked }: StartInput, { level, undecided, fromGuest }: StartLevel, unsaved: boolean): Level | null => {
+  if (undecided && provenNew && !hasChosen(chosen, userId)) return DEFAULT_LEVEL;
   if (fromGuest && stats?.levelChosen === false && (isNewLearner || (looked && provenNew))) return fromGuest;
   return unsaved ? level : null;
 };
