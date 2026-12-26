@@ -29,7 +29,7 @@ const HOW_MUCH: Page = {
 /** 按会做什么选，不按词数：多数人不知道自己认识几个词。知道自己是 HSK 几的看下面那行小字 */
 const ANSWERS: { level: Level; text: string }[] = [
   { level: 1, text: 'I’m new to Chinese' },
-  { level: 2, text: 'I know a few basics' },
+  { level: 2, text: 'I know the basics' },
   { level: 3, text: 'I can have a simple chat' },
   { level: 4, text: 'I can talk about daily life' },
 ];
