@@ -4,6 +4,7 @@ import { useCallback, useEffect, useRef, useState } from 'react';
 import { Pressable, StyleSheet, View } from 'react-native';
 import Calendar from '@/components/Calendar';
 import HowItWorks from '@/components/HowItWorks';
+import Icon from '@/components/Icon';
 import { Late, LoadError } from '@/components/LoadState';
 import Meter from '@/components/Meter';
 import NavBar, { NavButton } from '@/components/NavBar';
@@ -16,32 +17,41 @@ import Segmented from '@/components/Segmented';
 import TabPage from '@/components/TabPage';
 import Text from '@/components/Text';
 import WordTiles from '@/components/WordTiles';
+import Zh from '@/components/Zh';
 import { fetchWord } from '@/lib/apiClient';
 import { acknowledgeLevelFailure, levelSaved, type Level } from '@/lib/levelStore';
 import { useForegroundRefresh } from '@/hooks/useForegroundRefresh';
-import { LEVEL_NOT_SAVED, TWO_LEVEL_OPTIONS, useHskLevel } from '@/hooks/useHskLevel';
+import { finishedTitle, LEVEL_NOT_SAVED, levelNote, levelOptions, startLevelLabel, useHskLevel } from '@/hooks/useHskLevel';
+import { useIntro } from '@/hooks/useIntro';
 import { moduleRouteMap } from '@/hooks/useLearningNavigation';
 import { useRoundProgress } from '@/hooks/useRoundProgress';
+import { useStartLevel } from '@/hooks/useStartLevel';
 import { useCarriedTapGuard } from '@/hooks/useTapSettle';
 import { authenticatedFetch } from '@/lib/authClient';
 import { briefMeaning, definitionPlain } from '@/lib/definition';
 import { atPosition, atStudyStep, partwayWord, resumePosition, type UnfinishedWord } from '@/lib/resume';
 import { formatReviewTime, laterToday } from '@/lib/reviewTime';
 import { calendarDates, weekLabel, type StudyCalendar } from '@/lib/studyCalendar';
+import type { FinishedLevel } from '@/lib/types';
 import { useLearningContext } from '@/context/LearningContext';
 import { todayReviewKey, useLearningSession, useNotStudyingPage } from '@/context/LearningSessionContext';
-import { GUTTER, ios, MAX_SCALE, radius, textStyle, tidyText, useBigText, useScreenClass } from '@/theme';
+import { GUTTER, ios, MAX_SCALE, radius, textStyle, tidyText, useBigText, useScreenClass, warm } from '@/theme';
 
 // 首页分两版（同网页）：第一次来的人看到要学的第一个词和每个词的五步学法，选好等级就开始；
 // 学过的人看到今天该做什么、这一周的日历、主按钮要做的那个词和本级学了多少，一个按钮开始。换等级、账号在设置页
 
-/** 示例词（学习页上的真实内容）：下一个新词取不到时顶上 */
+/** 示例词（学习页上的真实内容）：下一个新词取不到时顶上。二级的是二级学的第一个词：一级学完了，首页摆的就是它 */
 const EXAMPLES: Record<Level, { word: string; pinyin: string; meaning: string }> = {
   1: { word: '学生', pinyin: 'xuésheng', meaning: 'student' },
   2: { word: '一起', pinyin: 'yìqǐ', meaning: 'together' },
   3: { word: '礼物', pinyin: 'lǐwù', meaning: 'gift; present' },
   4: { word: '师傅', pinyin: 'shīfu', meaning: 'master; qualified worker' },
 };
+
+/** 一级的第一个词是「一」：单独一格里一道横，像减号、像没加载出来。第一次来的人把前三个词一起摆出来，一眼看得出是数字 */
+const FIRST_WORDS = '一二三';
+
+const NOT_CONNECTED = 'Couldn’t connect. Check your connection and try again.';
 
 /** 每个词的学习步骤，名称同学习页（grow：长的名字格子宽一点） */
 const STEPS = [
@@ -81,8 +91,11 @@ function WordFace({ word, caption, pinyin, meaning, note }: { word: string; capt
 }
 
 function Home() {
+  // 取数的几处依赖里 refreshKey、reloadKey 只用来触发重取，编译器会把它们去掉，回到前台、点 Try again 就不重取了
+  // （现在碰巧因为有 try finally 编不了，不靠这个）
+  'use no memo';
   const { userId } = useLearningContext();
-  const { hydrated, restored, session, updateSession } = useLearningSession();
+  const { hydrated, restored, serverStateLoaded, session, updateSession } = useLearningSession();
   // 不在学的页面：刚离开的学习页不用等交接时间，暂存的服务器位置马上按时间比较
   useNotStudyingPage();
   // Start、进度行每点一次加一：等保存的时候又点了另一个，只按最后点的那个跳
@@ -110,7 +123,9 @@ function Home() {
   const [error, setError] = useState(false);
   // 连同是哪个词一起记：学习位置换了词（服务器上的晚到）、新词的详情还没取到或取失败时，不能把新词配上旧词的拼音和释义
   const [lastWordData, setLastWord] = useState<{ wordId: number; pinyin: string; definition: string } | null>(null);
-  const [due, setDue] = useState<{ word_id: number; word?: string }[] | null>(null);
+  // 连同是谁的一起记：换了身份的那一下，上一个人的到期词不能让新来的人被当成学过的（见 returning）
+  const [dueData, setDue] = useState<{ userId: string; items: { word_id: number; word?: string }[] } | null>(null);
+  const due = dueData?.userId === userId ? dueData.items : null;
   const dueIds = due && due.map(item => item.word_id);
   const [dueFailed, setDueFailed] = useState(false);
   // 到期列表正在重取（回前台、回到首页）：显示的还是上次的。学过的人这时点主按钮先去复习页（那里重新取），
@@ -128,8 +143,8 @@ function Home() {
   const [currentWord, setCurrentWord] = useState<{ wordId: number; practiced: boolean } | null>(null);
   // 服务器从学习记录里推出来的、学到一半的词（中间去复习了别的词、换了设备，学习位置就不在它上面了）
   const [unfinished, setUnfinished] = useState<UnfinishedWord | null>(null);
-  // 下一个新词（和自评页问的是同一个），和到期列表一起回来；旧接口没有
-  const [nextWord, setNextWord] = useState<{ wordId: number; word: string } | null>(null);
+  // 下一个新词（和自评页问的是同一个），和到期列表一起回来；旧接口没有。version：取它的时候等级存过几次，之后又存过的就是上一级的词了
+  const [nextWord, setNextWord] = useState<{ wordId: number; word: string; version: number } | null>(null);
   const partway = partwayWord(session, currentWord, unfinished);
   // 首页要显示的词：学到一半的那个；没有就是上次学的（选好了、还停在自评的不算学过）
   const shownWord = partway ?? (atStudyStep(session) ? { wordId: session.wordId as number, word: session.word as string } : null);
@@ -144,12 +159,17 @@ function Home() {
   // 点「Try again」时加一：到期列表和统计都重取
   const [reloadKey, setReloadKey] = useState(0);
   // 切换等级立刻保存（同网页版）：只改本地的话，点进进度页读到的还是服务器上的旧等级。等它存完再跳转
-  const { level, levelKnown: levelLoaded, levelState, pickLevel, overview, overviewFailed } = useHskLevel(userId, `${refreshKey}-${reloadKey}`);
+  const hsk = useHskLevel(userId, `${refreshKey}-${reloadKey}`);
+  const { levelKnown: levelLoaded, levelState, levelUnsaved, pickLevel, overview, overviewFailed } = hsk;
+  const stats = overview?.overallProgress;
   overviewFailedRef.current = overviewFailed;
   // 到期列表上次是按第几次等级保存取的：只因为换了等级重取时，到期的词不变（只是学到一半的词按新等级算），
   // 点主按钮不用先去复习页
   const dueLevelRef = useRef(levelState.version);
-  const [showHow, setShowHow] = useState(false);
+  // 正在去下一级：等它存上的时候等级已经变了，标题、画板先照学完这一级的样子不动
+  const [movingOn, setMovingOn] = useState<{ userId: string; finished: FinishedLevel } | null>(null);
+  // 不知道是不是第一次来就点了开始、重取了一次（见 handleStart）：还是连不上的话在按钮上面说一声
+  const [retriedFor, setRetriedFor] = useState<string | null>(null);
 
   // 切换账号 / 退回访客时立刻清掉上一个用户的首页缓存
   useEffect(() => {
@@ -164,6 +184,8 @@ function Home() {
     setCurrentWord(null);
     setUnfinished(null);
     setNextWord(null);
+    setMovingOn(null);
+    setRetriedFor(null);
     dueDayRef.current = null;
     dueRefreshFailedRef.current = false;
     setError(false);
@@ -174,10 +196,25 @@ function Home() {
   const dueCount = dueIds === null ? null : stillDue(dueIds).length;
 
   // 学过的人（同网页）：有学习位置，或有到期复习，或服务器上学过词，或本机有没做完的复习。只看学习位置的话，新设备上（服务器没有位置、
-  // 或位置 3 秒内没回来）老用户会被当成新用户，主按钮直接去学新词，到期复习被跳过
-  const returning =
-    Boolean(session.wordId) || openRound !== null || (dueIds?.length ?? 0) > 0 || (overview?.overallProgress?.studiedWords ?? 0) > 0;
-  // 学过的人在统计取回来以前（或取不到时）还不知道是哪一级：两个都不选中，不先显示成四级再跳到三级
+  // 或位置 3 秒内没回来）老用户会被当成新用户，主按钮直接去学新词，到期复习被跳过。
+  // 认出来以后不再变回去：重取失败时到期列表会先清空，只靠它认出来的人会闪回新用户页
+  const [returningFor, setReturningFor] = useState('');
+  const studied = Boolean(session.wordId) || openRound !== null || (dueIds?.length ?? 0) > 0 || (stats?.studiedWords ?? 0) > 0;
+  if (userId && studied && returningFor !== userId) setReturningFor(userId);
+  const returning = studied || (Boolean(userId) && returningFor === userId);
+
+  // 第一次来的人从几级学起、要不要先问他会多少中文（规则见 lib/startLevel、hooks/useIntro）。
+  // isNewLearner：学习位置、到期列表、统计都取到了，什么都没学过；老用户换了设备，本机是空的，要从服务器取回才知道
+  const isNewLearner = serverStateLoaded && !returning && !unfinished && dueIds?.length === 0 && stats?.studiedWords === 0;
+  // 没全取到、但也看得出没学过：统计没取到时，学习位置、到期的、以后要复习的都是空的也算。都不知道时不替他定等级
+  const provenNew = !returning && !unfinished && (stats !== undefined || (serverStateLoaded && dueIds !== null && !nextReviewAt));
+  // 到期列表和统计都有了结果（取到或明确失败）才知道是不是学过的人：之前 returning 为假只是还不知道
+  const historyKnown = (dueIds !== null || dueFailed) && (overview !== null || overviewFailed);
+  const start = useStartLevel(userId, hsk, { returning, isNewLearner, provenNew, looked: historyKnown && restored });
+  const { level } = start;
+  const intro = useIntro(userId, start, { returning, busy: saving });
+
+  // 学过的人在统计取回来以前（或取不到时）还不知道是哪一级：不先显示成四级再跳到三级
   const levelKnown = !returning || levelLoaded;
 
   // 首页那个词的拼音和释义
@@ -224,12 +261,12 @@ function Home() {
             dueDayRef.current = requestedDay;
             dueRefreshFailedRef.current = false;
             setDueFailed(false);
-            setDue(result.data);
+            setDue({ userId, items: result.data });
             setNextReviewAt(result.nextReviewAt ?? null);
             setCalendar(result.calendar ?? null);
             setCurrentWord(result.current ?? null);
             setUnfinished(result.unfinished ?? null);
-            setNextWord(result.nextWord ?? null);
+            setNextWord(result.nextWord ? { ...result.nextWord, version: levelState.version } : null);
           } else {
             dueRefreshFailedRef.current = true;
             setDueFailed(true);
@@ -267,8 +304,6 @@ function Home() {
   const onlyCurrentDue = partway !== null && dueIds !== null && dueIds.every(id => id === partway.wordId || reviewed.includes(id));
   // 本机有没做完的一轮：不用等到期列表，断网也能接着做
   const hasDue = openRound !== null || ((dueCount ?? 0) > 0 && !onlyCurrentDue);
-  // 到期列表和统计都有了结果（取到或明确失败）才知道是不是学过的人：之前 returning 为假只是还不知道
-  const historyKnown = (dueIds !== null || dueFailed) && (overview !== null || overviewFailed);
   // Start 等保存时这些可能变了（到期列表、统计晚到）：等完读最新的
   const latest = useRef({ returning, hasDue, dueFailed, dueStale, dueCount, overview, overviewFailed, partway });
   latest.current = { returning, hasDue, dueFailed, dueStale, dueCount, overview, overviewFailed, partway };
@@ -281,21 +316,34 @@ function Home() {
     router.replace(moduleRouteMap[word.module] as any);
   };
 
-  // 主按钮（同网页版）：有到期复习先复习，没有就学新词。新访客先把所选等级存上
-  // Start 进行中等级分段锁住（saving）：新访客那次保存用的就是这时显示的等级，不会和等待期间新选的并发
-  const handleStart = async () => {
+  /**
+   * 主按钮（同网页版）：有到期复习先复习，没有就学新词。Start 进行中等级分段锁住（saving）：不会和等待期间新选的并发。
+   * next：一、二级学完了，换到下一级学新词。skipReviews：他自己点了「start HSK 2」，有到期的也先不去复习
+   */
+  const handleStart = async (next?: FinishedLevel, skipReviews = false) => {
     if (!userId) return;
+    // 打开时断网，又没在这台设备上选过等级：不知道是不是第一次来。替他定成一级，可能改掉学过的人的；就这么开始，连上以后
+    // 零基础的人学的是四级的词。先重取：取到了，第一次来的会弹出说明问他；还是连不上就停在首页说一声
+    if (start.unsure && historyUnknown) {
+      setRetriedFor(userId);
+      setReloadKey(k => k + 1);
+      return;
+    }
     const owner = userId;
     const here = stayingHere();
     setSaving(true);
     setError(false);
     acknowledgeLevelFailure(owner);
+    if (next) {
+      setMovingOn({ userId, finished: next });
+      pickLevel(next.next);
+      // 第一次来的：没答会多少中文的按一级存，以前没存上的再存一次
+    } else if (!returning) start.settle();
     try {
       // 等级没存上：提示由 levelStore 管（重取统计读到其实存上了会清掉），这里不另记一份
       if (!(await levelSaved(owner))) return;
       if (!here()) return;
       const now = latest.current;
-      // 等级在选择时就存了（上面等它存完）。没选过的新访客不用存：服务器没存过等级时按 4 算，和默认显示的一样
       // 学过的人：到期列表没取到（或还在取）时先去复习页，那里会重新取；不能按「没有到期」直接去学新词，
       // 那会跳过到期的复习（同网页）。新用户只在确实有到期时才去；到期列表和统计都没取到的，不知道是不是新用户，也先去复习页
       const dueFromAnotherDay = dueDayRef.current !== null && dueDayRef.current !== todayReviewKey();
@@ -304,7 +352,7 @@ function Home() {
       // 到期列表正在重取的（显示的是上次的）、别的日子取的也先去复习页。确知的新用户不这样：上次取到的没学过、没到期，
       // 去复习页只会看到「复习完了」
       // 学到一半的词（没有别的到期）直接接着学：重取的这一会儿不把人岔到复习页去
-      const reviewFirst = now.partway ? now.hasDue
+      const reviewFirst = skipReviews ? false : now.partway ? now.hasDue
         : now.returning ? now.hasDue || now.dueFailed || now.dueCount === null || now.dueStale || dueFromAnotherDay
           : now.hasDue || unsure;
       if (reviewFirst) router.replace(now.hasDue ? '/review' : '/today-review');
@@ -314,15 +362,25 @@ function Home() {
       if (here()) setError(true);
     } finally {
       // 收起转圈只看页面还在、身份没变（又点了进度行也要收起：进度行没跳成时不能一直转）
-      if (mountedRef.current && userIdRef.current === owner) setSaving(false);
+      if (mountedRef.current && userIdRef.current === owner) {
+        setSaving(false);
+        setMovingOn(null);
+      }
     }
   };
 
-  const progress = overview?.overallProgress?.levels?.[String(level)];
+  const progress = stats?.levels?.[String(level)];
   // 这一级的词都学过了：不再说「该学个新词了」
   const levelDone = levelKnown && progress !== undefined && progress.words > 0 && progress.studied >= progress.words;
   const otherLevel = (level === 4 ? 3 : level + 1) as Level;
-  const other = overview?.overallProgress?.levels?.[String(otherLevel)];
+  const other = stats?.levels?.[String(otherLevel)];
+  // 一、二级学完了、没有新词了：带到下一级，不让人点进「Learn a new word」却什么都没有。刚换了等级、统计还是旧的时不算
+  const finished = movingOn?.userId === userId ? movingOn.finished
+    : levelKnown && !partway && stats?.finishedLevel?.level === level ? stats.finishedLevel : null;
+  // 没有别的要先做的，主按钮就是去下一级。正在重取到期的（换标签回来）也这样显示，点下去照旧先去复习页看一眼（见 handleStart）
+  const startsNextLevel = returning && !hasDue && !partway && !dueFailed && dueCount !== null ? finished : null;
+  // 这一级学满了、又没有别的新词可学：一、二级学满了还有没学过的（这一级的词换过一批）就照常学新词
+  const nothingNew = levelDone && (level > 2 || !nextWord);
 
   const levelFailed = error || levelState.failed;
   // 画板连点的第二下会落到下一页的按钮上：也要记（同主次按钮）
@@ -349,26 +407,30 @@ function Home() {
 
   const wordAfterReviews = returning && (openRound || !dueFailed) && hasDue && partway !== null && !partwayDue ? partway : null;
   const questionsLeft = openRound && `${openRound.questionsLeft} ${openRound.questionsLeft === 1 ? 'question' : 'questions'} left`;
+  // 学完了这一级、还有到期的：先说学完了，下面一行给两个去处
+  const finishedFirst = returning && hasDue && !openRound && !wordAfterReviews ? finished : null;
   const title = !returning ? `Learn HSK\u00a0${level} words`
     : openRound ? 'Pick up your review'
       : hasDue ? `${dueCount} ${dueCount === 1 ? 'word' : 'words'} to review`
         : partway ? 'Pick up where you left off'
           : dueFailed || dueCount === null ? 'Welcome back'
-            : levelDone ? `You’ve studied every HSK\u00a0${level} word`
-              : 'Ready for a new word?';
+            : finished ? finishedTitle(finished)
+              : nothingNew ? `You’ve studied every HSK\u00a0${level} word`
+                : 'Ready for a new word?';
   const sub = !returning ? 'A few minutes a day. Each word comes back just before you forget it.'
     : wordAfterReviews ? null // 见 subLink
       : questionsLeft ? `${questionsLeft}.`
         : dueFailed ? 'Couldn’t load your reviews.'
           : dueCount === null ? 'Checking what’s due…'
-            : hasDue ? (levelDone ? `You’ve studied every HSK\u00a0${level} word. Reviews keep them fresh.` : 'Reviews first, then a new word.')
-              : !partway && levelDone && other && other.studied < other.words
+            : hasDue ? (finished ? `${finishedTitle(finished)}.` : nothingNew ? `You’ve studied every HSK\u00a0${level} word. Reviews keep them fresh.` : 'Reviews first, then a new word.')
+              : !partway && !finished && levelDone && other && other.studied < other.words
                 ? `${reviewsNow} ${nextLine} For more new words, switch to HSK\u00a0${otherLevel} in Settings.`
                 // 一行放不下：第二句整句换行，不从句子中间断开
                 : [reviewsNow, nextLine].filter(Boolean).join('\n');
 
   const subLink = wordAfterReviews
-    ? { before: questionsLeft ? `${questionsLeft}, then` : 'Reviews first, then', link: `back to ${wordAfterReviews.word}`, after: '.', label: `Continue ${wordAfterReviews.word}`, onPress: guard(() => continueWord(wordAfterReviews)) }
+    ? { before: questionsLeft ? `${questionsLeft}, then` : 'Reviews first, then', link: <>back to <Zh>{wordAfterReviews.word}</Zh></>, after: '.', label: `Continue ${wordAfterReviews.word}`, onPress: guard(() => continueWord(wordAfterReviews)) }
+    : finishedFirst ? { before: 'Review these first, or', link: `start HSK\u00a0${finishedFirst.next}`, after: '.', label: `Start HSK ${finishedFirst.next}`, onPress: guard(() => void handleStart(finishedFirst, true)) }
     : returning && dueFailed && !openRound ? { before: 'Check your connection.', link: 'Try again', label: 'Try again', onPress: () => setReloadKey(k => k + 1) } : null;
 
   // 画板里放主按钮要做的那个词：第一个到期的 → 没学完的那个 → 下一个新词；
@@ -383,6 +445,9 @@ function Home() {
     meaning: lastWord ? briefMeaning(definitionPlain(lastWord.definition)) || 'You studied this word last time.' : '\u00a0',
   };
   const example = EXAMPLES[level];
+  // 换了等级、列表还没重取回来，或者等级还没定、还没存上：里面「下一个新词」是上一级的，画板先空着
+  const nextWordHidden = (nextWord !== null && nextWord.version !== levelState.version)
+    || (!returning && (start.undecided || start.pending || levelUnsaved || levelState.pending));
   const gap = short ? 12 : 20;
   const face = [styles.face, { marginTop: gap }];
   const wordOnly = (word: string, caption: string, note?: string) => (
@@ -402,13 +467,17 @@ function Home() {
         <WordFace {...lastFace} />
       </Pressable>
     )
-      : nextWord && levelKnown ? wordOnly(nextWord.word, returning ? 'Up next' : 'Your first word')
-        // 还没取回来：先占住位置，不拿别的词顶替
-        : dueIds === null && !dueFailed ? <Panel tone="brand" style={[face, { minHeight: roomy ? 216 : short ? 158 : 186 }]} accessibilityElementsHidden importantForAccessibility="no-hide-descendants" />
-          : returning && lastFace ? <Panel tone="brand" style={face}><WordFace {...lastFace} caption="Last studied" /></Panel>
-            : levelKnown ? <Panel tone="brand" style={face}><WordFace {...example} caption={'A word from the HSK\u00a02.0 list'} /></Panel>
-              // 学过、但还不知道是哪一级：不拿默认的四级冒充
-              : null;
+      // 下一个新词：和自评页问的是同一个
+      : nextWord && levelKnown && !nextWordHidden ? (returning ? wordOnly(nextWord.word, 'Up next')
+        : level === 1 && nextWord.word === FIRST_WORDS[0] ? wordOnly(FIRST_WORDS, 'Your first words') : wordOnly(nextWord.word, 'Your first word'))
+        // 一、二级学完了，主按钮是去下一级：摆下一级的词，不摆刚学过的
+        : startsNextLevel ? wordOnly(EXAMPLES[startsNextLevel.next].word, startsNextLevel.next === 2 && stats?.levels?.['2']?.studied === 0 ? 'First word in HSK\u00a02' : `A word from HSK\u00a0${startsNextLevel.next}`)
+          // 还没取回来：先占住位置，不拿别的词顶替
+          : (dueIds === null || (nextWordHidden && !levelFailed)) && !dueFailed ? <Panel tone="brand" style={[face, { minHeight: roomy ? 216 : short ? 158 : 186 }]} accessibilityElementsHidden importantForAccessibility="no-hide-descendants" />
+            : returning && lastFace ? <Panel tone="brand" style={face}><WordFace {...lastFace} caption="Last studied" /></Panel>
+              : levelKnown ? <Panel tone="brand" style={face}><WordFace {...example} caption={`A word from HSK\u00a0${level}`} /></Panel>
+                // 学过、但还不知道是哪一级：不拿默认的四级冒充
+                : null;
 
   return (
     <>
@@ -422,17 +491,18 @@ function Home() {
                 <Text style={styles.brandName} numberOfLines={1} adjustsFontSizeToFit minimumFontScale={0.7} maxFontSizeMultiplier={MAX_SCALE.nav}>Word Learning</Text>
               </View>
             }
-            right={<NavButton label="How it works" onPress={() => setShowHow(true)} />}
+            right={<NavButton label="How it works" onPress={intro.show} />}
           />
         }
         style={short && styles.short}
         footer={hydrated && (
           <>
             {/* 等级没存上时点开始会停在首页：原因写在按钮上面，不用往下滚才看得到 */}
-            {levelFailed && <NoticeLine style={styles.notice}>{LEVEL_NOT_SAVED}</NoticeLine>}
+            {levelFailed ? <NoticeLine style={styles.notice}>{LEVEL_NOT_SAVED}</NoticeLine>
+              : retriedFor === userId && historyUnknown && start.unsure ? <NoticeLine style={styles.notice}>{NOT_CONNECTED}</NoticeLine> : null}
             <PrimaryButton
-              // key：说明弹层收起时算新出现的，连点「Got it」的第二下不会接着点中它（弹层盖着的时候它就在同一处）
-              key={showHow ? 'covered' : 'open'}
+              // key：说明弹层收起时算新出现的，连点「Get started」的第二下不会接着点中它（弹层盖着的时候它就在同一处）
+              key={intro.open ? 'covered' : 'open'}
               title={
                 historyUnknown
                   ? 'Start'
@@ -445,9 +515,9 @@ function Home() {
                         // 到期的没取到时也一样：有学到一半的词就直接接着学，写的和去的是同一个地方
                         : partway
                           ? `Continue ${partway.word}`
-                          : dueFailed ? 'Go to today’s review' : 'Learn a new word'
+                          : dueFailed ? 'Go to today’s review' : startsNextLevel ? startLevelLabel(startsNextLevel) : 'Learn a new word'
               }
-              onPress={handleStart}
+              onPress={() => void handleStart(startsNextLevel ?? undefined)}
               // 等本地与服务端状态恢复完毕再放开主按钮；复习接口失败（dueFailed）时放开按钮避免卡死。
               // 等的时候转圈，不是灰的：灰的看着像不能用
               loading={saving || !restored || (openRound ? false : returning ? dueIds === null && !dueFailed : !historyKnown)}
@@ -455,12 +525,19 @@ function Home() {
           </>
         )}
       >
-        {/* 本机的学习位置读出来才知道是不是学过的人（同网页）：先按新访客画，会闪一下 */}
-        {hydrated && (
+        {/* 本机的学习位置读出来才知道是不是学过的人（同网页）：先按新访客画，会闪一下。
+            第一次来的人还要等选过几级读出来（start.loaded），不闪一下四级；本机存储卡住、一直读不出的不等 */}
+        {hydrated && (returning || start.loaded || restored) && (
           <>
             {/* 到期的还没回来、又不知道学到哪：过一会儿才显示，网快的时候标题不闪一下 */}
             <Late active={returning && dueCount === null && !dueFailed && !partway && !openRound}>
-              <PageTitle sub={sub}>{title}</PageTitle>
+              {startsNextLevel ? (
+                // 学完了一级：是成就，和看板、自评页一样放徽章。矮屏上放在标题旁边，不把画板挤下去
+                <View style={[styles.finished, short && styles.finishedShort]}>
+                  <Icon name="done" size={short ? 40 : 48} maxScale={1.3} color={warm.icon} />
+                  <PageTitle sub={sub} style={short && styles.finishedTitle}>{title}</PageTitle>
+                </View>
+              ) : <PageTitle sub={sub}>{title}</PageTitle>}
             </Late>
             {/* 标题下面这句带着一个去处：没取到的重取；画板和主按钮都是复习时，想先接着学那个词的从这里去。
                 单独一个按钮，不嵌在句子里：嵌着的话安卓读屏器选不中 */}
@@ -487,7 +564,8 @@ function Home() {
             ) : (
               // 第一次来的人先选等级，下面的示例词跟着变
               <View style={{ marginTop: gap }}>
-                <Segmented label="Your level" options={TWO_LEVEL_OPTIONS} value={level} disabled={saving} onChange={next => { setError(false); pickLevel(next); }} />
+                <Segmented label="Your level" options={levelOptions(stats)} value={level} disabled={saving} onChange={next => { setError(false); pickLevel(next); }} />
+                <Text style={[styles.levelNote, short && styles.levelNoteShort]}>{levelNote(level, stats, overviewFailed)}</Text>
               </View>
             )}
 
@@ -532,7 +610,7 @@ function Home() {
           </>
         )}
       </Screen>
-      <HowItWorks open={showHow} onClose={() => setShowHow(false)} />
+      <HowItWorks open={intro.open} ask={intro.asking ? { levels: stats?.levels, onAnswer: pickLevel } : undefined} onClose={intro.close} />
     </>
   );
 }
@@ -549,6 +627,11 @@ const styles = StyleSheet.create({
   logo: { width: 28, height: 28, borderRadius: 7 },
   brandName: { flexShrink: 1, ...textStyle.note, fontWeight: '700' },
   notice: { marginBottom: 12 },
+  finished: { gap: 12 },
+  finishedShort: { flexDirection: 'row', gap: 10 },
+  finishedTitle: { flex: 1 },
+  levelNote: { ...textStyle.note, color: ios.secondary, marginTop: 8 },
+  levelNoteShort: { marginTop: 6 },
   dim: { opacity: 0.6 },
   sub: { flexDirection: 'row', flexWrap: 'wrap', marginTop: 6 },
   subShort: { marginTop: 4 },

@@ -2,11 +2,12 @@ import { useEffect, useSyncExternalStore } from 'react';
 import type { useHskLevel } from '@/hooks/useHskLevel';
 import { chosenLevel, chosenLevelLoaded, subscribeChosenLevel } from '@/lib/chosenLevel';
 import { onboardingLoaded, onboardingSeen, subscribeOnboarding } from '@/lib/onboarding';
-import { levelToSave, levelToSettle, startLevel, type StartFacts, type StartInput } from '@/lib/startLevel';
+import { asksLevel, levelToSave, levelToSettle, startLevel, type StartFacts, type StartInput } from '@/lib/startLevel';
 
 /**
  * 新访客从几级学起（首页用）：规则和说明见 lib/startLevel.ts 的 startLevel。
- * settle 在关掉开头说明、点开始时调；unsure 时点了开始要等一等（facts.looked 为真以后再走）
+ * settle 在关掉开头说明、点开始时调；unsure 时点了开始要等一等（facts.looked 为真以后再走）；
+ * asks：要自动弹出开头说明、先问会多少中文（见 useIntro）
  */
 export const useStartLevel = (userId: string, hsk: ReturnType<typeof useHskLevel>, facts: StartFacts) => {
   const chosen = useSyncExternalStore(subscribeChosenLevel, chosenLevel, chosenLevel);
@@ -33,5 +34,5 @@ export const useStartLevel = (userId: string, hsk: ReturnType<typeof useHskLevel
   };
 
   // loaded 为假时（刚打开的头几毫秒）还不知道他选过几级，level 不可信：标题和大画板先空着，不闪一下四级
-  return { level: start.level, loaded: input.loaded, undecided: start.undecided, unsure: start.unsure, pending: start.pending, settle };
+  return { level: start.level, loaded: input.loaded, undecided: start.undecided, unsure: start.unsure, pending: start.pending, asks: asksLevel(input), settle };
 };

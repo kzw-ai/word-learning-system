@@ -11,6 +11,9 @@ import { ios, radius, useScreenClass, zhFont } from '@/theme';
  */
 const fixed = { allowFontScaling: false } as const;
 
+/** 例子用一级的词，几级的人都看得懂：零基础的人先看到满屏生字，会以为走错了 */
+const WORD = '学生';
+
 function Frame({ gap = 0, row = false, children }: { gap?: number; row?: boolean; children: ReactNode }) {
   const { short } = useScreenClass();
   return <View style={[styles.frame, short && styles.frameShort, row && styles.row, { gap }]}>{children}</View>;
@@ -36,7 +39,7 @@ export function SelfCheckArt() {
   const width = short || narrow ? 104 : 132;
   return (
     <Frame row gap={narrow ? 8 : 12}>
-      <View style={[styles.word, { width, height: short ? 105 : 142 }]}><WordTiles word="发生" max={56} room={width - 20} /></View>
+      <View style={[styles.word, { width, height: short ? 105 : 142 }]}><WordTiles word={WORD} max={56} room={width - 20} /></View>
       <View style={{ gap: short ? 6 : 8 }}>
         <Option>Never seen it</Option>
         <Option selected>I’ve seen it before</Option>
@@ -52,19 +55,19 @@ export function StepsArt() {
   const box = short ? styles.tileShort : styles.tile;
   const text = [styles.tileText, short && styles.tileTextShort];
   const sentence = [styles.sentence, short && styles.sentenceShort];
-  const target = <View style={[box, TARGET]}><Text {...fixed} style={text}>发生</Text></View>;
+  const target = <View style={[box, TARGET]}><Text {...fixed} style={text}>{WORD}</Text></View>;
   return (
     <Frame gap={short ? 4 : 6}>
-      <WordTiles word="发生" max={short ? 30 : 45} />
+      <WordTiles word={WORD} max={short ? 30 : 45} />
       {target}
       <View style={styles.phrase}>
+        <View style={box}><Text {...fixed} style={text}>好</Text></View>
         {target}
-        <View style={box}><Text {...fixed} style={text}>变化</Text></View>
       </View>
       <View style={[box, styles.row]}>
-        <Text {...fixed} style={sentence}>这里</Text>
-        <View style={[styles.mark, TARGET]}><Text {...fixed} style={sentence}>发生</Text></View>
-        <Text {...fixed} style={sentence}>了很大的变化。</Text>
+        <Text {...fixed} style={sentence}>他是</Text>
+        <View style={[styles.mark, TARGET]}><Text {...fixed} style={sentence}>{WORD}</Text></View>
+        <Text {...fixed} style={sentence}>。</Text>
       </View>
     </Frame>
   );

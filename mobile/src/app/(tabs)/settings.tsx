@@ -13,7 +13,7 @@ import Segmented from '@/components/Segmented';
 import TabPage from '@/components/TabPage';
 import Text from '@/components/Text';
 import { useForegroundRefresh } from '@/hooks/useForegroundRefresh';
-import { LEVEL_NOT_SAVED, TWO_LEVEL_NOTE, TWO_LEVEL_OPTIONS, useHskLevel } from '@/hooks/useHskLevel';
+import { LEVEL_NOT_SAVED, levelNote, levelOptions, useHskLevel } from '@/hooks/useHskLevel';
 import { autoPlaySetting, setAutoPlay, subscribeAutoPlay } from '@/lib/autoPlay';
 import { isGuestId } from '@/lib/guestIdentity';
 import { useLearningContext } from '@/context/LearningContext';
@@ -27,7 +27,8 @@ function Settings() {
   useNotStudyingPage();
   // 等级没读到时点「Try again」加一：重取
   const [reloadKey, setReloadKey] = useState(0);
-  const { level, levelKnown, levelState, pickLevel, overviewFailed } = useHskLevel(userId, `${useForegroundRefresh()}-${reloadKey}`);
+  const { level, levelKnown, levelState, pickLevel, overview, overviewFailed } = useHskLevel(userId, `${useForegroundRefresh()}-${reloadKey}`);
+  const stats = overview?.overallProgress;
   const autoPlay = useSyncExternalStore(subscribeAutoPlay, autoPlaySetting, autoPlaySetting);
   const [showHow, setShowHow] = useState(false);
   const guest = !userId || isGuestId(userId);
@@ -39,11 +40,11 @@ function Settings() {
         <PageTitle>Settings</PageTitle>
 
         <Section title="Learning">
-          {/* 还不知道是哪一级时两个都不选中 */}
-          <Segmented label="Your level" options={TWO_LEVEL_OPTIONS} value={levelKnown ? level : null} onChange={pickLevel} />
+          {/* 还不知道是哪一级时都不选中，下面的说明空着 */}
+          <Segmented label="Your level" options={levelOptions(stats)} value={levelKnown ? level : null} onChange={pickLevel} />
           {levelState.failed ? <NoticeLine>{LEVEL_NOT_SAVED}</NoticeLine>
             : overviewFailed && !levelKnown ? <NoticeLine onRetry={() => setReloadKey(k => k + 1)}>Couldn’t load your level.</NoticeLine>
-              : <Text style={styles.note} {...tidyText}>{TWO_LEVEL_NOTE}</Text>}
+              : <Text style={styles.note} {...tidyText}>{levelKnown ? levelNote(level, stats, overviewFailed) : '\u00a0'}</Text>}
           <FormSwitch panel label="Play words automatically" value={autoPlay} onValueChange={setAutoPlay} />
         </Section>
 

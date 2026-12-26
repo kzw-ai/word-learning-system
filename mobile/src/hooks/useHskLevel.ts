@@ -32,13 +32,6 @@ export const levelNote = (level: Level, stats: Stats | null | undefined, failed 
   return words ? `${words}\u00a0words · ${list}` : failed ? list.replace(/^./, first => first.toUpperCase()) : '\u00a0';
 };
 
-/** 首页和设置页现在还只有三、四级两项，换成上面的四级（和 levelNote）以后，下面这两个删掉 */
-export const TWO_LEVEL_OPTIONS: { value: Level; label: string; note: string }[] = [
-  { value: 3, label: 'HSK 3', note: '300 words' },
-  { value: 4, label: 'HSK 4', note: '600 words' },
-];
-export const TWO_LEVEL_NOTE = 'New words at each level, from the HSK\u00a02.0 list';
-
 export const LEVEL_NOT_SAVED = 'Couldn’t save your level. Check your connection and try again.';
 
 /** 学完一级说的话：标题和按钮，首页、看板、自评页都一样 */
