@@ -2,6 +2,7 @@
 import json
 import os
 import random
+import re
 import sys
 from pathlib import Path
 
@@ -39,6 +40,8 @@ def test_parts_of_speech_written_in_full():
     """一、二级的释义里写全称的词性，和三、四级的缩写算同一种"""
     assert rr.parts_of_speech('modal verb can; may') == rr.parts_of_speech('aux. can') == ['aux']
     assert rr.parts_of_speech('measure word for people') == ['m']
+    assert rr.parts_of_speech('measure word: yuan (Chinese money) | measure word for a piece') == ['m', 'm']
+    assert rr.parts_of_speech('n. door | measure word: years old') == ['n', 'm'] and rr.parts_of_speech('n. word: what you say') == ['n']
     assert rr.parts_of_speech('v. to want | modal verb to be going to') == ['v', 'aux']
     assert rr.parts_of_speech('n. a phrase you say') == ['n'], '只认每一段开头的'
 
@@ -174,6 +177,13 @@ def test_listen_options_have_the_same_length_and_different_sounds():
         for options in _many(word_id, 'listen', rows=rows, times=100):
             assert len(set(options) & {'买', '卖', '麦', '埋'}) <= limit, '两个干扰项同音或只差声调，学习者就知道都不是答案'
             assert '的' not in options, '虚词不当选项'
+
+
+@pytest.mark.parametrize('one, other, same', [
+    ('hǎo', 'hào', False), ('miàn', 'mian4', True), ('zi', 'zi5', True), ('zǐ', 'zi', False), ('zhǐ / zhī', 'zhī', False),
+    ('Zhōng', 'zhōng', True), ('lǜ', 'lù', False), ('nǚ', 'nü3', True), ('jué', 'jiào', False), ('', 'a', False)])
+def test_same_reading_of_a_character(one, other, same):
+    assert (rr.character_readings(one) == rr.character_readings(other)) is same
 
 
 def test_listen_prefers_similar_first_syllable():
@@ -317,6 +327,16 @@ def test_beginner_glosses_come_from_the_word_list():
     assert '吗' not in materials.gloss and materials.meanings['吗'] == 'used at the end of a question', '语法词不考意思，选错了照样告诉它的意思'
     assert rr.first_meaning('modal verb can; may (it is allowed)') == 'can; may (it is allowed)'
     assert rr.first_meaning('phrase hello; hi') == 'hello; hi'
+
+
+def test_measure_words_written_either_way_go_together():
+    """自己有意思的量词写成「measure word: years old」：照样只和量词同题，选项照原样写"""
+    texts = {'岁': 'measure word: years old', '次': 'measure word: times (as in “three times”)', '本': 'measure word for books', '间': 'measure word for rooms',
+             '水': 'n. water', '茶': 'n. tea', '人': 'n. person', '去': 'v. to go'}
+    rows = [(i, word, f'{"bpmfdtnl"[i - 1]}ā', text, f'/a/{i}.mp3', 1, i) for i, (word, text) in enumerate(texts.items(), 1)]
+    for seed in range(20):
+        questions = _beginner(learned='水茶人', seed=seed, rows=rows)
+        assert {o['text'] for o in questions._meaning(1, questions.lexicon.by_id[1], ())['options']} == {texts[word] for word in '岁次本间'}
 
 
 def test_beginner_meanings_that_are_too_close_never_share_a_question():
@@ -463,4 +483,6 @@ def test_beginner_question_list():
             order = entry['order']
             assert ''.join(order['tiles']) == order['sentence'].replace(' ', '') and 3 <= len(order['tiles']) <= 10, word
             assert all(sorted(other) == sorted(order['tiles']) and other != order['tiles'] for other in order['accept']), word
+            assert len(order['tilePinyin']) == len(order['tiles']) and word in order['tiles'][order['target']], word
+            assert all(re.fullmatch(r"[^\W\d_]+(?:['’ ][^\W\d_]+)*", reading) for reading in order['tilePinyin']), f'{word}：词块拼音只有音节，{order["tilePinyin"]}'
         assert entry['glyph']['mode'] == 'write' or entry['part']['char'] == entry['glyph']['char'], word

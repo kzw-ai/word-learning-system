@@ -20,6 +20,8 @@
   手写在 data/part_strokes.json 里（{字: [第一个部件的笔画, 第二个部件的笔画…]}）。漏了的、分得像是不对的，导入时会列出来。
 - 补部件的四个选项各记下照哪个字里的哪几笔画（𠃓、𢀖、⺍ 这些字体里没有）：从有这个部件的字里挑位置、大小和缺口最像的。
   选错以后说的「X means …」：正确的那个照这个字自己的讲解，别的先查手写的 data/part_meanings.json，没有的取各字讲解里最常见的说法。
+- 连词成句各词块的拼音（tilePinyin）从这句例句的拼音行里按字对出来，另记要考的词在第几块（target）：对不上的列出来，那道题不带拼音。
+  所以 --extras 里的词，素材也要一起给。
 """
 
 from __future__ import annotations
@@ -312,6 +314,24 @@ def part_question(glyphs, characters, question):
             'about': role, **({'note': characters[character]['note']} if characters[character].get('note') else {})}, None
 
 
+def tile_readings(tiles, line):
+    """各词块的拼音，和 tiles 一一对应；line 是这句例句校对过的拼音行（「谢谢/xièxie 你/nǐ 。」）。一块里有几个词就用空格
+    连起来，标点不带。大小写照拼音行：专名大写，句首的普通词小写，大写了一眼就看出哪块排最前面。对不上时返回 (None, 原因)"""
+    words, readings = [token.partition('/') for token in line.split()], []
+    if ''.join(hanzi for hanzi, _, _ in words) != ''.join(tiles):
+        return None, f'拼音行和词块对不上：{line or "没有拼音行"}'
+    for tile in tiles:
+        inside = []
+        while sum(len(hanzi) for hanzi, _, _ in inside) < len(tile):
+            inside.append(words.pop(0))
+        if ''.join(hanzi for hanzi, _, _ in inside) != tile:
+            return None, f'词块「{tile}」从一个词中间断开'
+        if any(not reading and re.search(r'\w', hanzi) for hanzi, _, reading in inside) or not any(reading for *_, reading in inside):
+            return None, f'词块「{tile}」有词没有拼音'
+        readings.append(' '.join(reading for *_, reading in inside if reading))
+    return readings, None
+
+
 def order_question(question):
     """连词成句：正确顺序、也算对的顺序、原句和英文。做不出来时返回 (None, 原因)"""
     tiles, accept = question['tiles'], question.get('accept', [])
@@ -324,8 +344,20 @@ def order_question(question):
     return {key: question[key] for key in ('sentence', 'translation', 'tiles')} | {'accept': accept}, None
 
 
-def word_questions(extras, characters):
-    """一个个词的两种新题和字形题的出法 {词: {glyph, part, order}}。做不出来的那道不写，列出来"""
+def tile_notes(word, question, line):
+    """连词成句的词块上标什么：tilePinyin 各块的拼音，target 要考的词在第几块（从 0 起；答完以前这一块不标拼音）。
+    缺哪一样，那道题照出，只是没有拼音可标，返回 (标的, [原因])"""
+    readings, problem = tile_readings(question['tiles'], line)
+    places = [i for i, tile in enumerate(question['tiles']) if word in tile]
+    problems = [problem] if problem else []
+    if len(places) != 1:
+        problems.append(f'要考的词在 {len(places)} 个词块里')
+    return ({} if problems else {'tilePinyin': readings, 'target': places[0]}), problems
+
+
+def word_questions(extras, characters, lines=None):
+    """一个个词的两种新题和字形题的出法 {词: {glyph, part, order}}。做不出来的那道不写，列出来。
+    lines：例句的拼音行 {(词, 例句): 拼音行}"""
     glyphs, out = PartGlyphs(characters), {}
     for word, extra in extras.items():
         entry = {'glyph': extra['glyph']}
@@ -336,6 +368,11 @@ def word_questions(extras, characters):
                     entry[kind] = question
                 else:
                     print(f'⚠️  「{word}」的{"补部件" if kind == "part" else "连词成句"}出不了：{problem}', file=sys.stderr)
+        if 'order' in entry:
+            notes, problems = tile_notes(word, entry['order'], (lines or {}).get((word, entry['order']['sentence']), ''))
+            entry['order'] = {**entry['order'], **notes}
+            for problem in problems:
+                print(f'⚠️  「{word}」的连词成句标不了拼音：{problem}', file=sys.stderr)
         # 字形题要补部件、补部件又出不了的：退回手写
         if entry['glyph']['mode'] == 'part' and entry.get('part', {}).get('char') != entry['glyph']['char']:
             entry['glyph'] = {**entry['glyph'], 'mode': 'write'}
@@ -378,13 +415,14 @@ def main(argv):
         return 1 if check_parts(args.check_parts) else 0
     if not args.materials:
         parser.error('要给素材.json')
-    order, builds, missing, pairs = read_order(args.order) if args.order else {}, {}, [], []
+    order, builds, missing, pairs, lines = read_order(args.order) if args.order else {}, {}, [], [], {}
     for path in args.materials:
         material = read_json(path)
         counts = import_words(args.db, material, order)
         builds.update({w['hanzi']: w.get('builds', []) for w in material['words']})
         missing += without_pinyin(material)
         pairs += material.get('confusable_pairs', [])
+        lines.update({(w['hanzi'], e['sentence']): e['pinyin'] for w in material['words'] for e in w['examples']})
         print(f'{material["batch"]}：' + '，'.join(f'{k} {v}' for k, v in counts.items()))
     added, updated, unknown = import_pairs(args.db, pairs)
     print(f'易混淆词对：新增 {added}，更新 {updated}，一共 {len(pairs)}')
@@ -394,7 +432,7 @@ def main(argv):
     characters = update_manifest(CHARACTER_PARTS, 'characters', {
         c: {**{k: v for k, v in info.items() if k not in ('basis', 'level')}, 'parts': with_strokes(c, info.get('parts', []))} for c, info in parts.items()})
     extras = {word: extra for path in args.extras for word, extra in read_json(path).items()}
-    questions = update_manifest(WORD_QUESTIONS, 'words', word_questions(extras, characters))
+    questions = update_manifest(WORD_QUESTIONS, 'words', word_questions(extras, characters, lines))
     print(f'清单里有 {len(characters)} 个字的部件、{len(update_manifest(WORD_BUILDS, "builds", builds))} 个词的带出词、'
           f'{len(questions)} 个词的新题（补部件 {sum("part" in q for q in questions.values())}、连词成句 {sum("order" in q for q in questions.values())}）')
     for what, names in zip(('词', '易混淆词对'), not_in_materials(args.db, set(builds), pairs)):

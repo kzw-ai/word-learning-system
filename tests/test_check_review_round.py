@@ -65,3 +65,12 @@ class TestBeginnerRules:
 
     def test_words_that_are_not_in_the_list(self):
         assert self.rules(noMeaning=['吗'], listenConflicts=[['叫', '教']]).unknown == ['叫', '吗', '教']
+
+
+@pytest.mark.parametrize('changes, problem', [
+    ({}, None), ({'tilePinyin': None}, '不是一一对应'), ({'tilePinyin': ['tā de shū', 'zài']}, '不是一一对应'), ({'tilePinyin': ['tā de shū', 'zài', '']}, '不是一一对应'),
+    ({'tilePinyin': ['tā de shū', 'zài', 'zhèli']}, '拼音行不一样'), ({'target': None}, '没有要考的词'), ({'target': 1}, '没有要考的词'), ({'target': 3}, '没有要考的词')])
+def test_tile_pinyin(changes, problem):
+    order = {'tiles': ['他的书', '在', '这儿。'], 'tilePinyin': ['tā de shū', 'zài', 'zhèr'], 'target': 0, **changes}
+    found = check_review_round.check_order('书', order, '他/tā 的/de 书/shū 在/zài 这儿/zhèr 。')
+    assert found == [] if problem is None else problem in ''.join(found)
