@@ -22,8 +22,8 @@ import { useLatestState } from '@/hooks/useLatestState';
 import { penSettled } from '@/components/HandwritingPad';
 import { hasCharacterNotes } from '@/hooks/useLearningNavigation';
 import type { WordData } from '@/hooks/useWordData';
-import { describeHandwriting, gradeTyped, gradeWritten, needsHanzi, SHOWN_ANSWER, writtenAnswerText } from '@/lib/exercise/answers';
-import { asksForPart, asPractice, fillPinyin, isBeginnerQuestion, prefetchWriting } from '@/lib/exercise/kinds';
+import { describeHandwriting, gradeTyped, gradeWritten, needsHanzi, prefetchWriting, SHOWN_ANSWER, writtenAnswerText, type WrittenGrade } from '@/lib/exercise/answers';
+import { asksForPart, asPractice, fillPinyin, isBeginnerQuestion } from '@/lib/exercise/kinds';
 import { arrangedTiles, orderText, type Slot } from '@/lib/exercise/order';
 import { answerSentence, sentenceToSay, type FillMode } from '@/lib/exercise/questions';
 import type { WroteInstead } from '@/lib/exercise/soundAlikes';
@@ -50,7 +50,7 @@ interface Draft {
   strokes: Stroke[];
   /** 手写判错时说清楚差在哪 */
   hint: string | null;
-  /** 写成了读音相同的另一个字 */
+  /** 写成了读音相同、样子相近的另一个字 */
   instead: WroteInstead | null;
   /** 只打了拼音 */
   needHanzi: boolean;
@@ -152,10 +152,13 @@ export default function ReviewQuestion({ view, actions, word, fillMode, onFillMo
     scrollRef.current?.scrollTo({ y: 0, animated: false });
     setPenDown(false);
     actions.track('question_display', 'review', { questionId: question.id, questionType: question.type, questionIndex: progress.at, totalQuestions: progress.total, repeat });
-    // 答案字的笔画数据先取着，点 Check 时不用等
-    if (question.type === 'fill_word') prefetchWriting(question);
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [step]);
+  // 手写要用的笔画先取着，点 Check 时不用等。补部件改成手写时再取一次：刚才没取到的重新取
+  useEffect(() => {
+    if (question.type === 'fill_word') prefetchWriting(question);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [step, isFill]);
   // 一、二级写字题上面多一行英文、下面多一个「Show me」：矮屏上滚到手写格露全
   useShowWhole(padRef, scrollRef, beginner && writing && !revealed ? `${step}:${stage}` : null);
   // 填字题答完：作答区收起，题目回到顶上，看得到填好的整句（选择题滚到哪由 AnswerSheet 定）
@@ -220,9 +223,11 @@ export default function ReviewQuestion({ view, actions, word, fillMode, onFillMo
       await penSettled();
       settlingRef.current = false;
       const { strokes } = latest();
-      // 只有正写着的那一笔，又没写成（被系统打断）：当没点
+      // 只有正写着的那一笔，又没写成（被系统打断）：当没点。判的时候出了错同判不了：不锁住 Check，改成打字
       const graded = strokes.length > 0 && here()
-        ? await gradeWritten(strokes, question.correctAnswer, question.options, here, fillPinyin(question)) : { status: 'stale' as const };
+        ? await gradeWritten(strokes, question.correctAnswer, question.options, here, fillPinyin(question))
+          .catch((): WrittenGrade => ({ status: here() ? 'unavailable' : 'stale' }))
+        : { status: 'stale' as const };
       gradingRef.current = false;
       if (mountedRef.current) setGrading(false);
       if (graded.status === 'stale') return;

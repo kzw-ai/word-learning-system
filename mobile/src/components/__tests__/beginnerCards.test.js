@@ -158,6 +158,12 @@ describe('结果面板', () => {
     expect((await show(sheet({ fill }))).text()).toContain('Matched 1 of 6 strokes.');
   });
 
+  test('写成形近字：三、四级要写的字只写字，多音字也只写字，不多出空格和引号', async () => {
+    const said = async instead => (await show(sheet({ fill: { ...fill, instead } }))).text();
+    expect(await said({ wrote: { char: '白', pinyin: 'bái', meaning: 'white' }, answer: { char: '百' } })).toContain('You wrote 白 bái “white”. This one is 百.');
+    expect(await said({ wrote: { char: '行' }, answer: { char: '很' } })).toContain('You wrote 行. This one is 很.');
+  });
+
   test('几个词性的意思都写；搭配答错时不写这个词的第一条意思（对不上）', async () => {
     const two = 'n. flower | v. to spend';
     expect((await show(sheet({ fill, definition: two }))).text()).toContain('flower; to spend');

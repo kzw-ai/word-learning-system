@@ -7,7 +7,7 @@
 //   默认用 word-app-rn 旁边的「word learning system」，和里面的词库 words_extended.db（论文词库的字只在这里）。
 //   需要那里的 public/hanzi-data（网页构建时生成）、批次素材 data/learning_materials/hsk3、hsk4、hsk12，
 //   和 data/character_parts.json（有讲解的字）。只取里面有哪些字，素材的内容不进 App。
-//   词库、一二级的题、同音字表（src/lib/exercise/homophones.json）更新以后要重跑。已经打包的字不会去掉。
+//   词库、一二级的题、同音字表和形近字名单（src/lib/exercise/homophones.json、lookAlikes.json）更新以后要重跑。已经打包的字不会去掉。
 const { execFileSync } = require('child_process');
 const fs = require('fs');
 const path = require('path');
@@ -64,6 +64,8 @@ for (const { glyph, part } of Object.values(readJson(path.join(WEB, 'data/learni
   if (part) for (const { char } of [part, ...part.options]) add(char);
 }
 for (const group of Object.values(readJson(path.join(MOBILE, 'src/lib/exercise/homophones.json')))) for (const [character] of group) add(character);
+// 写字题判对以后要比的形近字（「体+7」的「体」），断网也要判得出来。四个等级都有
+for (const [answer, alike] of Object.entries(readJson(path.join(MOBILE, 'src/lib/exercise/lookAlikes.json')).pairs || {})) add(answer + alike);
 
 add(execFileSync('sqlite3', ['-readonly', DB, 'SELECT DISTINCT character FROM character'], { encoding: 'utf8' }));
 

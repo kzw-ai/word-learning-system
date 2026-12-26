@@ -11,11 +11,20 @@ const CACHE_PREFIX = 'hanziData:';
 
 const cache = new Map<string, Promise<CharacterData>>();
 
+/** 取回来的是不是完整的笔画数据：不完整的（{}、没有 medians、一笔只有一个点）画不出来也判不了，当成没取到 */
+const isCharacterData = (data: unknown): data is CharacterData => {
+  const { strokes, medians } = (data ?? {}) as Partial<CharacterData>;
+  return Array.isArray(strokes) && Array.isArray(medians) && medians.length > 0 && strokes.length === medians.length
+    && strokes.every(outline => typeof outline === 'string' && outline.length > 0)
+    && medians.every(stroke => Array.isArray(stroke) && stroke.length > 1 && stroke.every(p => Array.isArray(p) && Number.isFinite(p[0]) && Number.isFinite(p[1])));
+};
+
 const readCache = async (char: string): Promise<CharacterData | null> => {
   const raw = await getLocal(CACHE_PREFIX + char);
   if (!raw) return null;
   try {
-    return JSON.parse(raw) as CharacterData;
+    const data: unknown = JSON.parse(raw);
+    return isCharacterData(data) ? data : null;
   } catch {
     return null;
   }
@@ -29,7 +38,9 @@ const downloadFromWeb = async (char: string): Promise<CharacterData> => {
   // 有时限：弱网下挂住的话，判分一直等、退不回打字输入（失败后缓存会删掉，下次再下）
   const resp = await fetchWithTimeout(`${DOWNLOAD_BASE}/${encodeURIComponent(char)}.json`, { credentials: 'omit' });
   if (!resp.ok) throw new Error(`no stroke data for ${char}`);
-  const data = (await resp.json()) as CharacterData;
+  const data: unknown = await resp.json();
+  // 坏的不存进本机：存了就一直用坏的
+  if (!isCharacterData(data)) throw new Error(`no stroke data for ${char}`);
   await writeCache(char, data);
   return data;
 };

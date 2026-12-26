@@ -104,23 +104,26 @@ export const targetStrokes = (data: CharacterData): Stroke[] =>
 // 连笔最多连几笔（按标准笔顺相邻）
 const MAX_JOIN = 3;
 
-export const gradeHandwriting = (drawn: Stroke[], data: CharacterData): HandwritingResult => {
-  const target = normalise(targetStrokes(data));
-  const user = normalise(drawn.filter(s => s.length > 0));
-  const expected = target.length;
-  if (user.length === 0) return { correct: false, expected, matched: 0, extra: 0, meanCost: 1 };
+/** 写的第 u 笔配上标准的第 ids 笔（连笔时几笔） */
+export interface StrokeMatch {
+  u: number;
+  ids: number[];
+  cost: number;
+}
 
-  // 标准笔画的候选：单独一笔，以及按笔顺相邻的两三笔连成的一笔
+/** 写的每一笔配标准的哪一笔（几笔）。两边都先归一过（normalise） */
+export const matchStrokes = (user: Stroke[], target: Stroke[]): StrokeMatch[] => {
+  // 标准笔画的候选：单独一笔，以及按笔顺相邻的两三笔连成的一笔。连起来的笔更长，取点也按笔数加倍
   const candidates: { ids: number[]; points: Stroke }[] = [];
-  for (let start = 0; start < expected; start += 1) {
-    for (let k = 1; k <= MAX_JOIN && start + k <= expected; k += 1) {
+  for (let start = 0; start < target.length; start += 1) {
+    for (let k = 1; k <= MAX_JOIN && start + k <= target.length; k += 1) {
       const ids = Array.from({ length: k }, (_, j) => start + j);
       candidates.push({ ids, points: resample(ids.flatMap(i => target[i]), SAMPLES * k) });
     }
   }
   const userSamples = user.map(u => Array.from({ length: MAX_JOIN }, (_, j) => resample(u, SAMPLES * (j + 1))));
 
-  // 所有（写的笔, 候选）按偏差从小到大配对，每笔只用一次
+  // 所有（写的笔, 候选）按偏差从小到大配对，每笔只用一次；分开写的笔和单笔候选偏差最小，会先配上
   const pairs: { u: number; c: number; cost: number }[] = [];
   userSamples.forEach((samples, ui) =>
     candidates.forEach((cand, ci) => {
@@ -132,21 +135,33 @@ export const gradeHandwriting = (drawn: Stroke[], data: CharacterData): Handwrit
   pairs.sort((a, b) => a.cost - b.cost);
   const usedU = new Set<number>();
   const usedT = new Set<number>();
-  const costs: number[] = [];
-  let matched = 0;
+  const matches: StrokeMatch[] = [];
   for (const { u, c, cost } of pairs) {
     if (cost > MATCH_COST) break;
     const { ids } = candidates[c];
     if (usedU.has(u) || ids.some(i => usedT.has(i))) continue;
     usedU.add(u);
     ids.forEach(i => usedT.add(i));
-    costs.push(cost);
-    matched += ids.length;
+    matches.push({ u, ids, cost });
   }
-  const extra = user.length - usedU.size;
-  const meanCost = costs.length ? costs.reduce((a, b) => a + b, 0) / costs.length : 1;
-  // 笔画多的字允许一两笔对不上；笔画少的字不放宽
+  return matches;
+};
+
+/** 配对的结果算不算写对。expected：标准笔画数，drawn：写了几笔 */
+export const judgeMatches = (matches: StrokeMatch[], expected: number, drawn: number): HandwritingResult => {
+  const matched = matches.reduce((sum, { ids }) => sum + ids.length, 0);
+  const extra = drawn - matches.length;
+  const meanCost = matches.length ? matches.reduce((sum, { cost }) => sum + cost, 0) / matches.length : 1;
+  // 宽松：笔画多的字允许一两笔对不上（把一笔写成两笔、漏一笔）；漏写和多写合起来算。
+  // 笔画少的字不放宽，否则「一」写成「十」、「大」写成「太」也算对
   const allowed = expected >= 11 ? 2 : expected >= 6 ? 1 : 0;
   const correct = (expected - matched) + extra <= allowed && meanCost <= MEAN_COST;
   return { correct, expected, matched, extra, meanCost };
+};
+
+export const gradeHandwriting = (drawn: Stroke[], data: CharacterData): HandwritingResult => {
+  const target = normalise(targetStrokes(data));
+  const user = normalise(drawn.filter(s => s.length > 0));
+  if (user.length === 0) return { correct: false, expected: target.length, matched: 0, extra: 0, meanCost: 1 };
+  return judgeMatches(matchStrokes(user, target), target.length, user.length);
 };

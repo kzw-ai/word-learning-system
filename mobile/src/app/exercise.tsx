@@ -7,11 +7,11 @@ import { hapticError, hapticSuccess, hapticWarning } from '@/lib/haptics';
 import type { Stroke } from '@/lib/handwriting';
 import { activeNow } from '@/lib/activeClock';
 import { isRealWordForm } from '@/lib/wordForm';
-import { describeHandwriting, gradeTyped, gradeWritten, needsHanzi, newAttemptId, SHOWN_ANSWER, writtenAnswerText, type WrittenGrade } from '@/lib/exercise/answers';
+import { describeHandwriting, gradeTyped, gradeWritten, needsHanzi, newAttemptId, prefetchWriting, SHOWN_ANSWER, writtenAnswerText, type WrittenGrade } from '@/lib/exercise/answers';
 import { isAnswerable } from '@/lib/exercise/answerable';
 import { preferredFillMode, rememberFillMode } from '@/lib/exercise/fillMode';
 import { endFirstPractice, isFirstPractice, startFirstPractice } from '@/lib/exercise/firstPractice';
-import { asksForPart, asPractice, fillPinyin, isBeginnerQuestion, isExtraType, isRightChoice, mixedChoices, partAnswerText, prefetchPart, prefetchWriting, withChoices } from '@/lib/exercise/kinds';
+import { asksForPart, asPractice, fillPinyin, isBeginnerQuestion, isExtraType, isRightChoice, mixedChoices, partAnswerText, prefetchPart, withChoices } from '@/lib/exercise/kinds';
 import { arrangedTiles, orderQuestion, orderText, type Slot } from '@/lib/exercise/order';
 import { answerSentence, sentenceToSay, shuffled, type FillMode, type RoundQuestion } from '@/lib/exercise/questions';
 import { goQuiet, isQuiet } from '@/lib/exercise/quiet';
@@ -138,7 +138,7 @@ export default function Exercise() {
   // 第一次就答错的题记进 repeatQueueRef，一轮最后再考一次（选项打乱顺序）
   const [eliminated, setEliminated, eliminatedRef] = useLatestState<string[]>([]);
   const [copyMode, setCopyMode, copyModeRef] = useLatestState(false);
-  // 手写判错时说清楚差在哪；writtenInstead：写成了读音相同的另一个字
+  // 手写判错时说清楚差在哪；writtenInstead：写成了读音相同、样子相近的另一个字
   const [handwritingHint, setHandwritingHint] = useState<string | null>(null);
   const [writtenInstead, setWrittenInstead] = useState<WroteInstead | null>(null);
   const attemptsRef = useRef<Record<string, number>>({});
@@ -313,6 +313,10 @@ export default function Exercise() {
   // 部件刚等过、没等到（partsFailed）：不再对着空格子等一遍
   const tracing = wantsTrace && (Boolean(traced.data) || !(traced.failed || partsFailed));
   const parts = usePartData(asPart ? current?.part : undefined);
+  // 手写要用的笔画先取着，点 Check 时不用等。补部件改成手写时再取一次：刚才没取到的重新取
+  useEffect(() => {
+    if (current?.type === 'fill_word') prefetchWriting(current);
+  }, [current, writeInstead]);
 
   const tracking = useComprehensiveTracking({
     userId,
@@ -598,8 +602,9 @@ export default function Exercise() {
           const strokes = handStrokesRef.current;
           // 只有正写着的那一笔，又没写成（被系统打断）：当没点
           if (strokes.length === 0) return;
-          // 手写：按笔画和答案字的标准笔画配对判分（不限笔顺）
-          const grade = await gradeWritten(strokes, current.correctAnswer, current.options ?? [], () => !isSubmitStale(), fillPinyin(current));
+          // 手写：按笔画和答案字的标准笔画配对判分（不限笔顺）。判的时候出了错同判不了：改成打字
+          const grade = await gradeWritten(strokes, current.correctAnswer, current.options ?? [], () => !isSubmitStale(), fillPinyin(current))
+            .catch((): WrittenGrade => ({ status: isSubmitStale() ? 'stale' : 'unavailable' }));
           if (grade.status === 'stale') return;
           if (grade.status === 'unavailable') {
             // 取不到笔画数据：这道题改打字作答，说明原因；接着计时，等数据的这段不算进用时

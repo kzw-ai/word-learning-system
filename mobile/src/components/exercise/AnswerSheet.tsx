@@ -40,13 +40,13 @@ const Answer = ({ answer, lines, label, onPlay, autoPlay = false }: { answer: An
   />
 );
 
-/** 「You wrote 她 tā “she”. This one is 他 “he”.」：写成了同音的另一个字。虚字的意思是一句说明，本来就在括号里，不加引号 */
+/** 「You wrote 她 tā “she”. This one is 他 “he”.」：写成了同音、形近的另一个字。虚字的意思是一句说明，本来就在括号里，不加引号；没有意思的只写字 */
 const WroteAnother = ({ wrote, answer }: WroteInstead) => {
   const meaning = (text: string) => (text.startsWith('(') ? text : `“${text}”`).replace(/ /g, '\u00a0');
   const hanzi = (char: string) => <Text style={styles.wroteZh} accessibilityLanguage="zh-CN">{char}</Text>;
   return (
     <Text style={[styles.hint, styles.hintMixed, styles.wrote]} {...tidyText}>
-      You wrote {hanzi(wrote.char)}{'\u00a0'}<Text style={styles.wrotePinyin}>{wrote.pinyin}</Text> {meaning(wrote.meaning)}. This one is {hanzi(answer.char)}{'\u00a0'}{meaning(answer.meaning)}.
+      You wrote {hanzi(wrote.char)}{wrote.pinyin ? <>{'\u00a0'}<Text style={styles.wrotePinyin}>{wrote.pinyin}</Text></> : null}{wrote.meaning ? ` ${meaning(wrote.meaning)}` : ''}. This one is {hanzi(answer.char)}{answer.meaning ? `\u00a0${meaning(answer.meaning)}` : ''}.
     </Text>
   );
 };

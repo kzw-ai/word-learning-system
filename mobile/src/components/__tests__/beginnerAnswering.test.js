@@ -1,5 +1,6 @@
 // 一、二级的新题在练习页、混合复习的真页面里各走一遍：听音、补部件、连词成句、照着描、Show me。
-// 连点、两下排在一起处理、录音放不出来、部件画不出来、没存上、切走，都不能卡住、不能多交、不能丢
+// 连点、两下排在一起处理、录音放不出来、部件画不出来、没存上、切走，都不能卡住、不能多交、不能丢。
+// 写成形近的另一个字（四个等级都有）也在这里走：真的写一遍、真的判
 /* global jest, test, expect, describe, beforeEach, afterEach */
 const mockPen = {};
 jest.mock('react-native-gesture-handler', () => {
@@ -21,17 +22,31 @@ jest.mock('@/lib/announce', () => ({ announce: message => { mockSaid.push(messag
 jest.mock('@/lib/expiredPrompt', () => ({ isExpiredPromptVisible: () => false, addBackListener: () => ({ remove: () => undefined }) }));
 jest.mock('@/lib/autoPlay', () => ({ autoPlayOn: () => true }));
 jest.mock('@/hooks/useTapSettle', () => ({ TAP_SETTLE_MS: 500, useCarriedTapGuard: () => run => run, useTapSettle: () => run => run }));
-// 笔画：ready 取得到，fail 取不到
-const mockStrokes = { state: 'ready' };
+// 笔画：ready 取得到（一份假的），fail 取不到；real 用打包的真笔画，missing 里的取不到，late 里的一直没回来。asked：取过哪些
+const mockStrokes = { state: 'ready', missing: '', late: '', asked: [] };
 const mockCharacter = { strokes: ['M0 0', 'M1 1', 'M2 2', 'M3 3'], medians: [[[0, 0], [9, 9]], [[1, 1], [9, 9]], [[2, 2], [9, 9]], [[3, 3], [9, 9]]] };
-jest.mock('@/lib/strokeData', () => ({ loadCharacterData: async () => { if (mockStrokes.state === 'fail') throw new Error('offline'); return mockCharacter; } }));
-jest.mock('@/lib/exercise/bundledStrokes', () => ({ bundledStrokes: () => null }));
-jest.mock('@/lib/exercise/soundAlikes', () => ({ prefetchSoundAlikes: () => undefined, wroteInstead: async () => null }));
-const mockGrade = { correct: true, calls: [] };
-jest.mock('@/lib/handwriting', () => ({
-  ...jest.requireActual('@/lib/handwriting'),
-  gradeHandwriting: strokes => { mockGrade.calls.push(strokes.map(stroke => stroke[0][1])); return { correct: mockGrade.correct, matched: 1, expected: 1, extra: 0 }; },
+jest.mock('@/lib/strokeData', () => ({
+  loadCharacterData: async char => {
+    mockStrokes.asked.push(char);
+    if (mockStrokes.state === 'fail' || mockStrokes.missing.includes(char)) throw new Error('offline');
+    if (mockStrokes.state !== 'real') return mockCharacter;
+    return mockStrokes.late.includes(char) ? new Promise(() => undefined) : require(`../../../assets/hanzi-data/${char}.json`);
+  },
 }));
+jest.mock('@/lib/exercise/bundledStrokes', () => ({ bundledStrokes: () => null }));
+jest.mock('@/lib/exercise/soundAlikes', () => ({ ...jest.requireActual('@/lib/exercise/soundAlikes'), prefetchSoundAlikes: () => undefined, wroteInstead: async () => null }));
+const mockGrade = { correct: true, calls: [], real: false, broken: false };
+jest.mock('@/lib/handwriting', () => {
+  const actual = jest.requireActual('@/lib/handwriting');
+  return {
+    ...actual,
+    gradeHandwriting: (strokes, data) => {
+      mockGrade.calls.push(strokes.map(stroke => stroke[0][1]));
+      if (mockGrade.broken) throw new Error('grading broke');
+      return mockGrade.real ? actual.gradeHandwriting(strokes, data) : { correct: mockGrade.correct, matched: 1, expected: 1, extra: 0 };
+    },
+  };
+});
 // 发音按钮：记下画了哪些、出来几次，由测试说它响没响
 const mockAudio = { live: new Map(), mounts: [] };
 jest.mock('@/components/AudioPlayer', () => ({
@@ -127,12 +142,12 @@ beforeEach(() => {
   mockSaved.length = 0;
   mockSaid.length = 0;
   mockGrade.calls.length = 0;
-  mockGrade.correct = true;
+  Object.assign(mockGrade, { correct: true, real: false, broken: false });
   mockSheet.props = null;
   mockSummary.props = null;
   mockAudio.live.clear();
   mockAudio.mounts.length = 0;
-  mockStrokes.state = 'ready';
+  Object.assign(mockStrokes, { state: 'ready', missing: '', late: '', asked: [] });
   Object.assign(mockNet, { saves: true, nextReview: null, asked: [] });
   mockSession.session = { wordId: 1, word: '没有' };
   // 上一个用例没练完的那个词不算
@@ -700,4 +715,141 @@ test('练习页：「Write it instead」换上手写格，同一处连点的第�
   mockPen.onFinalize({ x: 170, y: 140 }, true);
   await wait(30);
   expect(page.off('Check')).toBe(false);
+});
+
+/** 在手写格里照标准笔画把这个字写一遍。格子 240 见方，hanzi-writer 的数据 1024 见方、y 朝上 */
+const writeCharacter = async char => {
+  for (const median of require(`../../../assets/hanzi-data/${char}.json`).medians) {
+    const [first, ...rest] = median.map(([x, y]) => ({ x: 20 + x * 0.19, y: 20 + (900 - y) * 0.19 }));
+    mockPen.onBegin({ ...first, absoluteX: first.x, absoluteY: 500 + first.y });
+    rest.forEach(point => mockPen.onUpdate(point));
+    mockPen.onFinalize(rest[rest.length - 1], true);
+  }
+  await wait();
+};
+
+both('%s：写成形近的另一个字', (_name, open) => {
+  // 三、四级：没有拼音
+  const HUNDRED = { id: 'sentence-1-1', type: 'fill_word', question: '一 (  ) 块钱', options: [], correctAnswer: '百' };
+  const BAI = { ...HUNDRED, question: '一 ( bǎi ) 块钱', reading: '一/yì 百/bǎi 块/kuài 钱/qián' };
+  const answers = page => page.records().map(({ userAnswer, isCorrect }) => [userAnswer, isCorrect]);
+  const WROTE_BAI = '[handwriting 5/6 strokes, 0 extra, like 白]';
+  beforeEach(() => {
+    mockStrokes.state = 'real';
+    mockGrade.real = true;
+    // 练过的词默写
+    mockNet.nextReview = '2026-12-20 20:00:00';
+  });
+  const check = async (page, ms) => {
+    page.press('Check')();
+    await wait(ms);
+  };
+
+  test('三、四级：百写成白判错，说写的是哪个；照着再写还写成白也判错，写对了判对；题目一出来就取着笔画', async () => {
+    const page = await open([HUNDRED, MEANING]);
+    expect(mockStrokes.asked).toEqual(expect.arrayContaining(['百', '白']));
+    await writeCharacter('白');
+    await check(page);
+    expect(mockSheet.props).toMatchObject({ correct: false, comesBack: true, fill: { instead: { wrote: { char: '白', pinyin: 'bái', meaning: 'white' }, answer: { char: '百' } } } });
+    for (const [char, correct] of [['白', false], ['百', true]]) {
+      if (mockSheet.props) page.press('Write it again')();
+      await wait();
+      expect(mockCard.props.copying).toBe(true);
+      await writeCharacter(char);
+      await check(page);
+      expect(mockSheet.props.correct).toBe(correct);
+      expect(mockSheet.props.fill.instead?.wrote.char).toBe(correct ? undefined : '白');
+    }
+    expect(answers(page)).toEqual([[WROTE_BAI, false], [WROTE_BAI, false], ['百', true]]);
+  });
+
+  test('一、二级：「Show me」以后照着写也一样判，要写的字带上意思', async () => {
+    const page = await open([BAI, MEANING]);
+    page.press('Show me')();
+    await wait();
+    await writeCharacter('白');
+    await check(page);
+    expect(mockSheet.props).toMatchObject({ correct: false, fill: { instead: { wrote: { char: '白' }, answer: { char: '百', pinyin: 'bǎi', meaning: 'hundred' } } } });
+    expect(answers(page)).toEqual([['[show me]', false], [WROTE_BAI, false]]);
+  });
+
+  test('写对的不受影响；形近字的笔画取不到：按写对算', async () => {
+    let page = await open([HUNDRED, MEANING]);
+    await writeCharacter('百');
+    await check(page);
+    expect(answers(page)).toEqual([['百', true]]);
+    mockSaved.length = 0;
+    mockStrokes.missing = '白';
+    page = await open([HUNDRED, MEANING]);
+    await writeCharacter('白');
+    await check(page);
+    expect(answers(page)).toEqual([['百', true]]);
+    expect(mockSheet.props.correct).toBe(true);
+  });
+
+  test('形近字的笔画一直不来：等不到一秒就按写对算；等的时候连点 Check、又写了一笔都不算', async () => {
+    mockStrokes.late = '白';
+    const page = await open([HUNDRED, MEANING]);
+    await writeCharacter('白');
+    await check(page, 100);
+    expect(answers(page)).toEqual([]);
+    page.press('Check')();
+    await write(200);
+    await wait(900);
+    expect(answers(page)).toEqual([['百', true]]);
+    expect(mockSheet.props).toMatchObject({ correct: true, fill: { strokes: { length: 5 } } });
+  });
+
+  test('等的时候离开了这一页：不记作答', async () => {
+    mockStrokes.late = '白';
+    const page = await open([HUNDRED, MEANING]);
+    await writeCharacter('白');
+    await check(page, 100);
+    page.root.unmount();
+    roots = roots.filter(root => root !== page.root);
+    await wait(900);
+    expect(answers(page)).toEqual([]);
+  });
+
+  test('判的时候出了错：Check 不锁住，改成打字，说一声', async () => {
+    const page = await open([HUNDRED, MEANING]);
+    await writeCharacter('百');
+    mockGrade.broken = true;
+    await check(page);
+    expect(answers(page)).toEqual([]);
+    expect(page.says('Couldn’t check handwriting right now.')).toBe(true);
+    page.press('Write instead')();
+    await wait();
+    mockGrade.broken = false;
+    await check(page);
+    expect(answers(page)).toEqual([['百', true]]);
+  });
+
+  test('补部件改成手写：没取到的笔画再取一次', async () => {
+    const page = await open([{ ...BY_PART, correctAnswer: '百' }, MEANING]);
+    expect(mockStrokes.asked).toContain('白');
+    mockStrokes.asked = [];
+    page.press('Write it instead')();
+    await wait();
+    expect(mockStrokes.asked).toEqual(expect.arrayContaining(['百', '白']));
+  });
+});
+
+test('练习页：最后重考写成形近字也判错，写对了才算；第一次练习照着描也一样', async () => {
+  mockStrokes.state = 'real';
+  mockGrade.real = true;
+  const page = await practice([{ id: 'sentence-1-1', type: 'fill_word', question: '一 ( bǎi ) 块钱', options: [], correctAnswer: '百', reading: '一/yì 百/bǎi 块/kuài 钱/qián' }]);
+  expect(mockCard.props.tracing).toBe(true);
+  for (const char of ['白', '白', '百']) {
+    await writeCharacter(char);
+    page.press('Check')();
+    await wait();
+    expect(mockSheet.props).toMatchObject({ correct: char === '百' });
+    expect(mockSheet.props.fill.instead?.wrote.char).toBe(char === '百' ? undefined : '白');
+    // 描错了直接往下：最后重考那道写错了再写一遍
+    page.press(mockSaved.length === 2 ? 'Write it again' : 'Continue')();
+    await wait(100);
+  }
+  expect(mockSaved.map(({ isCorrect }) => isCorrect)).toEqual([false, false, true]);
+  expect(mockSummary.props).not.toBeNull();
 });
