@@ -107,16 +107,19 @@ export const targetStrokes = (data: CharacterData): Stroke[] =>
 // 连笔最多连几笔（按标准笔顺相邻）
 const MAX_JOIN = 3;
 
-export const gradeHandwriting = (drawn: Stroke[], data: CharacterData): HandwritingResult => {
-  const target = normalise(targetStrokes(data));
-  const user = normalise(drawn.filter(s => s.length > 0));
-  const expected = target.length;
-  if (user.length === 0) return { correct: false, expected, matched: 0, extra: 0, meanCost: 1 };
+/** 写的第 u 笔配上标准的第 ids 笔（连笔时几笔） */
+export interface StrokeMatch {
+  u: number;
+  ids: number[];
+  cost: number;
+}
 
+/** 写的每一笔配标准的哪一笔（几笔）。两边都先归一过（normalise） */
+export const matchStrokes = (user: Stroke[], target: Stroke[]): StrokeMatch[] => {
   // 标准笔画的候选：单独一笔，以及按笔顺相邻的两三笔连成的一笔。连起来的笔更长，取点也按笔数加倍
   const candidates: { ids: number[]; points: Stroke }[] = [];
-  for (let start = 0; start < expected; start += 1) {
-    for (let k = 1; k <= MAX_JOIN && start + k <= expected; k += 1) {
+  for (let start = 0; start < target.length; start += 1) {
+    for (let k = 1; k <= MAX_JOIN && start + k <= target.length; k += 1) {
       const ids = Array.from({ length: k }, (_, j) => start + j);
       candidates.push({ ids, points: resample(ids.flatMap(i => target[i]), SAMPLES * k) });
     }
@@ -135,19 +138,23 @@ export const gradeHandwriting = (drawn: Stroke[], data: CharacterData): Handwrit
   pairs.sort((a, b) => a.cost - b.cost);
   const usedU = new Set<number>();
   const usedT = new Set<number>();
-  const costs: number[] = [];
-  let matched = 0;
+  const matches: StrokeMatch[] = [];
   for (const { u, c, cost } of pairs) {
     if (cost > MATCH_COST) break;
     const { ids } = candidates[c];
     if (usedU.has(u) || ids.some(i => usedT.has(i))) continue;
     usedU.add(u);
     ids.forEach(i => usedT.add(i));
-    costs.push(cost);
-    matched += ids.length;
+    matches.push({ u, ids, cost });
   }
-  const extra = user.length - usedU.size;
-  const meanCost = costs.length ? costs.reduce((a, b) => a + b, 0) / costs.length : 1;
+  return matches;
+};
+
+/** 配对的结果算不算写对。expected：标准笔画数，drawn：写了几笔 */
+export const judgeMatches = (matches: StrokeMatch[], expected: number, drawn: number): HandwritingResult => {
+  const matched = matches.reduce((sum, { ids }) => sum + ids.length, 0);
+  const extra = drawn - matches.length;
+  const meanCost = matches.length ? matches.reduce((sum, { cost }) => sum + cost, 0) / matches.length : 1;
   // 宽松：笔画多的字允许一两笔对不上（把一笔写成两笔、漏一笔）；漏写和多写合起来算。
   // 笔画少的字不放宽，否则「一」写成「十」、「大」写成「太」也算对
   const allowed = expected >= 11 ? 2 : expected >= 6 ? 1 : 0;
@@ -155,36 +162,30 @@ export const gradeHandwriting = (drawn: Stroke[], data: CharacterData): Handwrit
   return { correct, expected, matched, extra, meanCost };
 };
 
-// 写成了形近字的判据，取值用模拟笔迹量出来的（tests/handwriting/eval_grading.js），以外框边长为 1：
-// 没配上的笔画一样多时，平均偏差至少差这么多才算。标准写法两两相差 0.05 到 0.1，写得潦草时会晃 0.02 左右
-const CLEARLY_CLOSER = 0.025;
-// 答案漏了一笔、剩下的正好是另一个字时，和那个字的平均偏差在这以内才算。再宽，两笔连得潦草、没认出来的也会算成漏了一笔
-const CLOSE_FIT = 0.08;
-
-/** 没配上的笔画：漏写的和多写的 */
-const unmatched = ({ expected, matched, extra }: HandwritingResult) => expected - matched + extra;
-
-/**
- * 判对的笔迹（own：和答案字比的结果）其实是形近的另一个字（other：和那个字比的结果）：百写成白、午写成牛。
- * 那个字也判得上，并且没配上的笔画更少、偏差也不更大；一样多时，偏差要明显小。拿不准的算写对
- */
-export const writtenAsOther = (own: HandwritingResult, other: HandwritingResult): boolean => {
-  if (!other.correct) return false;
-  const fewer = unmatched(own) - unmatched(other);
-  if (fewer === 0) return own.meanCost - other.meanCost > CLEARLY_CLOSER;
-  const leftOut = own.matched < own.expected && other.meanCost <= CLOSE_FIT;
-  return fewer > 0 && (leftOut || other.meanCost <= own.meanCost);
+export const gradeHandwriting = (drawn: Stroke[], data: CharacterData): HandwritingResult => {
+  const target = normalise(targetStrokes(data));
+  const user = normalise(drawn.filter(s => s.length > 0));
+  if (user.length === 0) return { correct: false, expected: target.length, matched: 0, extra: 0, meanCost: 1 };
+  return judgeMatches(matchStrokes(user, target), target.length, user.length);
 };
 
 const cache = new Map<string, Promise<CharacterData>>();
+
+/** 取回来的是不是完整的笔画数据：不完整的（{}、没有 medians）画不出来也判不了，当成没取到 */
+const isCharacterData = (data: unknown): data is CharacterData => {
+  const { strokes, medians } = (data ?? {}) as Partial<CharacterData>;
+  return Array.isArray(strokes) && Array.isArray(medians) && medians.length > 0 && strokes.length === medians.length
+    && medians.every(stroke => Array.isArray(stroke) && stroke.length > 0 && stroke.every(p => Array.isArray(p) && Number.isFinite(p[0]) && Number.isFinite(p[1])));
+};
 
 /** 按字取笔画数据（构建时复制到 public/hanzi-data/，见 scripts/copy_hanzi_data.js） */
 export const loadCharacterData = (char: string): Promise<CharacterData> => {
   if (!cache.has(char)) {
     // 带超时：挂住时手写判分会一直等，CHECK 没反应（见 fetchWithTimeout）
-    const request = fetchWithTimeout(`/hanzi-data/${encodeURIComponent(char)}.json`).then(resp => {
-      if (!resp.ok) throw new Error(`no stroke data for ${char}`);
-      return resp.json() as Promise<CharacterData>;
+    const request = fetchWithTimeout(`/hanzi-data/${encodeURIComponent(char)}.json`).then(async resp => {
+      const data: unknown = resp.ok ? await resp.json() : null;
+      if (!isCharacterData(data)) throw new Error(`no stroke data for ${char}`);
+      return data;
     });
     request.catch(() => cache.delete(char));
     cache.set(char, request);

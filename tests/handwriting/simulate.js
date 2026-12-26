@@ -50,6 +50,64 @@ const warp = (strokes, rand) => {
   return strokes.map(s => s.map(([x, y]) => [(x - 512) * sx + (y - 512) * slant + 512 + bend(x, y, 0), (y - 512) * sy + 512 + bend(x, y, 9)]));
 };
 
+const turn = (strokes, degrees, wide, tall) => {
+  const cos = Math.cos(degrees * Math.PI / 180), sin = Math.sin(degrees * Math.PI / 180);
+  return strokes.map(s => s.map(([x, y]) => {
+    const X = (x - 512) * wide, Y = (y - 512) * tall;
+    return [512 + X * cos - Y * sin, 512 + X * sin + Y * cos];
+  }));
+};
+
+/**
+ * 字写对了，只是写的时候出了点状况：误碰一个点、滑了短短一下、一笔中途抬了一下（接得上的、错开一点的）、描了两遍、
+ * 两三笔连着写、整个字转一点或者拉宽压扁，和这几样叠在工整、一般的笔迹上。加上三种模拟笔迹。返回 [{ kind, strokes }]
+ */
+const KINDS = ['误碰一个点', '滑了一小下', '一笔中途抬了一下', '抬了一下又没接准', '描了两遍', '相邻两笔连着写', '相邻三笔连着写', '整个字转、拉宽、压扁', '又转又连着写', '一般', '潦草', '一般，整个字也歪'];
+const awkward = (standard, rand, { resample }) => {
+  const out = [];
+  const add = (kind, strokes) => out.push({ kind, strokes });
+  const dense = s => resample(s, Math.max(6, s.length * 3));
+  const any = size => (rand() - 0.5) * size;
+  for (const level of [null, LEVELS.neat, LEVELS.normal, LEVELS.normal]) {
+    const base = level ? vary(standard, { ...level, join: 0 }, rand) : standard;
+    const put = (i, count, ...items) => [...base.slice(0, i), ...items, ...base.slice(i + count)];
+    const xs = base.flat().map(p => p[0]), ys = base.flat().map(p => p[1]);
+    const [left, top, right, bottom] = [Math.min(...xs), Math.min(...ys), Math.max(...xs), Math.max(...ys)];
+    for (let i = 0; i < 36; i += 1) add('误碰一个点', [...base, [[left - 40 + (right - left + 80) * (i % 6) / 5 + any(40), top - 40 + (bottom - top + 80) * Math.floor(i / 6) / 5 + any(40)]]]);
+    for (let i = 0; i < 10; i += 1) {
+      const [x, y, angle, far] = [left + (right - left) * rand(), top + (bottom - top) * rand(), rand() * 2 * Math.PI, 30 + rand() * 50];
+      add('滑了一小下', [...base, [[x, y], [x + Math.cos(angle) * far, y + Math.sin(angle) * far]]]);
+    }
+    base.forEach((stroke, i) => {
+      const points = dense(stroke);
+      [0.25, 0.4, 0.5, 0.6, 0.75].map(part => Math.round((points.length - 1) * part)).filter(at => at > 0 && at < points.length - 1).forEach(at => {
+        const [dx, dy] = [any(50), any(50)];
+        add('一笔中途抬了一下', put(i, 1, points.slice(0, at + 1), points.slice(at)));
+        add('抬了一下又没接准', put(i, 1, points.slice(0, at + 1), points.slice(at).map(([x, y]) => [x + dx, y + dy])));
+      });
+      const [again] = vary([stroke], LEVELS.neat, rand);
+      add('描了两遍', put(i, 1, stroke, again));
+      add('描了两遍', [...base, again]);
+      if (i > 0) add('相邻两笔连着写', put(i - 1, 2, [...base[i - 1], ...stroke]));
+      if (i > 1) add('相邻三笔连着写', put(i - 2, 3, [...base[i - 2], ...base[i - 1], ...stroke]));
+    });
+    for (const degrees of [-12, -8, -4, 0, 4, 8, 12]) {
+      for (const [wide, tall] of [[1, 1], [1.25, 1], [1, 1.25], [0.8, 1], [1, 0.8]]) {
+        const turned = turn(base, degrees, wide, tall);
+        add('整个字转、拉宽、压扁', turned);
+        const i = 1 + Math.floor(rand() * (turned.length - 1));
+        if (turned.length > 1) add('又转又连着写', [...turned.slice(0, i - 1), [...turned[i - 1], ...turned[i]], ...turned.slice(i + 1)]);
+      }
+    }
+  }
+  for (let i = 0; i < 100; i += 1) {
+    add('一般', vary(standard, LEVELS.normal, rand));
+    add('潦草', vary(standard, LEVELS.sloppy, rand));
+    add('一般，整个字也歪', vary(warp(standard, rand), LEVELS.normal, rand));
+  }
+  return out;
+};
+
 const DATA = path.join(ROOT, 'node_modules/hanzi-writer-data');
 const cache = new Map();
 /** 一个字的笔画数据，没有时为 null */
@@ -89,4 +147,4 @@ const inThreads = async (file, data, parts = 4) => (await Promise.all(Array.from
   new Worker(file, { workerData: { ...data, part, parts } }).on('message', resolve).on('error', reject);
 })))).flat();
 
-module.exports = { ROOT, LEVELS, random, vary, warp, strokeData, vocabulary, inThreads };
+module.exports = { ROOT, LEVELS, KINDS, random, vary, warp, turn, awkward, strokeData, vocabulary, inThreads };

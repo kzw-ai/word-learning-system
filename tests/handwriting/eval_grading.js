@@ -1,49 +1,46 @@
-// 手写判分准不准：用模拟的笔迹（见 simulate.js）把词库里要写的字全写一遍，一、二级和三、四级分开量两个数：
-//   写对的判对（越高越好），写成别的字也判对（越低越好；别的字：四个等级教的字里，标准写法会被判成答案的）。
-//   每个数写成「只看笔画（src/lib/handwriting.ts） → 判对以后再和形近字比（src/lib/exercise/lookAlikes.ts）」。
-// 用法：node --no-warnings tests/handwriting/eval_grading.js <词库副本.db>     （只读）
-//   环境变量：N 每个字写几遍（默认 40）；SEED 换一批笔迹；SHOW=1 列出改判的字
-// 改了判分、CLEARLY_CLOSER 或形近字名单以后跑：写对的判对最多降 0.3 个百分点。
-//
-// 2026-10-31 加连笔处理：写对的判对约 40% → 98%。
+// 手写判分准不准：用模拟的笔迹（见 simulate.js）把词库里要写的字全写一遍，一、二级和三、四级分开量：
+//   一、写对的判对。每个数写成「只看笔画（src/lib/handwriting.ts） → 判对以后再看是不是形近字（src/lib/exercise/lookAlikes.ts）」。
+//   二、写对了、只是误碰一个点、中途抬笔、连着写、写歪写扁的（simulate.js 的 awkward），有几份被说成写了形近字。要求是 0。
+//   三、写成别的字也判对：名单里的全部字对；和四个等级教的字里、标准写法会被判成答案的全部字对（不收进名单的也算）。
+// 用法：node --no-warnings tests/handwriting/eval_grading.js <词库副本.db>     （只读，约五分钟）
+//   环境变量：SEED 换一批笔迹（默认 1；生成名单用的是 11 到 14，不要用这几个）；N 每个字每种写几遍（默认 40）；SHOW=1 列出是哪些字
+// 模拟的笔迹不等于真人写的：每一笔各自乱动，没有真人的习惯和笔误。改了判分或名单以后，用两个种子各跑一遍。
 const { isMainThread, parentPort, workerData } = require('worker_threads');
-const { LEVELS, inThreads, random, strokeData, vary, vocabulary, warp } = require('./simulate');
+const { KINDS, LEVELS, awkward, inThreads, random, strokeData, vary, vocabulary, warp } = require('./simulate');
 const { loader } = require('../unit/load_ts');
 
-const KINDS = ['neat', 'normal', 'sloppy', 'warp'];
-const NAMES = { neat: '工整', normal: '一般', sloppy: '潦草', warp: '一般，整个字也歪' };
+const HANDS = { neat: '工整', normal: '一般', sloppy: '潦草', warp: '一般，整个字也歪' };
 
 const measure = ({ dbFile, times, seed, part, parts }) => {
   const load = loader();
-  const { gradeHandwriting, targetStrokes, writtenAsOther } = load('src/lib/handwriting');
+  const { gradeHandwriting, resample, targetStrokes } = load('src/lib/handwriting');
+  const { wroteOther } = load('src/lib/handwritingLookAlike');
   const { lookAlikes } = load('src/lib/exercise/lookAlikes');
   const { answers, chars } = vocabulary(dbFile);
-  const strokesOf = new Map([...new Set([...chars, ...answers.keys()])].filter(strokeData).map(char => [char, targetStrokes(strokeData(char))]));
-  const write = (char, kind, rand) => {
-    const strokes = strokesOf.get(char);
-    return kind === 'warp' ? vary(warp(strokes, rand), LEVELS.normal, rand) : vary(strokes, LEVELS[kind], rand);
-  };
+  const standard = new Map([...new Set([...chars, ...answers.keys()])].filter(strokeData).map(char => [char, targetStrokes(strokeData(char))]));
   const rows = [];
-  for (const answer of [...answers.keys()].filter((_, i) => i % parts === part)) {
-    if (!strokesOf.has(answer)) continue;
+  for (const answer of [...answers.keys()].filter((char, i) => standard.has(char) && i % parts === part)) {
     const data = strokeData(answer);
     const levels = [...answers.get(answer)];
-    const others = lookAlikes(answer);
-    const try_ = char => KINDS.forEach(kind => {
-      const rand = random(seed * 7919 + char.codePointAt(0) * 31 + answer.codePointAt(0));
-      let before = 0;
-      let after = 0;
-      for (let i = 0; i < times; i += 1) {
-        const strokes = write(char, kind, rand);
-        const own = gradeHandwriting(strokes, data);
-        if (!own.correct) continue;
-        before += 1;
-        if (!others.some(other => writtenAsOther(own, gradeHandwriting(strokes, strokeData(other))))) after += 1;
-      }
-      rows.push({ answer, char, kind, levels, before, after });
+    const listed = lookAlikes(answer);
+    const called = strokes => listed.find(({ char, difference }) => wroteOther(strokes, data, strokeData(char), difference))?.char;
+    const count = (group, char, kind, all) => {
+      const right = all.filter(strokes => gradeHandwriting(strokes, data).correct);
+      const wrong = right.map(called).filter(Boolean);
+      rows.push({ group, answer, char, kind, levels, listed: listed.length > 0, written: all.length, before: right.length, after: right.length - wrong.length, wrong: [...new Set(wrong)].join('') });
+    };
+    const write = (group, char) => Object.keys(HANDS).forEach((kind, k) => {
+      const rand = random(seed * 7919 + char.codePointAt(0) * 31 + answer.codePointAt(0) + k * 101);
+      const strokes = standard.get(char) ?? targetStrokes(strokeData(char));
+      count(group, char, kind, Array.from({ length: times }, () => (kind === 'warp' ? vary(warp(strokes, rand), LEVELS.normal, rand) : vary(strokes, LEVELS[kind], rand))));
     });
-    try_(answer);
-    for (const [char, strokes] of strokesOf) if (char !== answer && Math.abs(strokes.length - data.medians.length) <= 2 && gradeHandwriting(strokes, data).correct) try_(char);
+    write('own', answer);
+    if (listed.length > 0) {
+      const all = awkward(standard.get(answer), random(seed * 104729 + answer.codePointAt(0) * 31), { resample });
+      KINDS.forEach(kind => count('awkward', answer, kind, all.filter(item => item.kind === kind).map(({ strokes }) => strokes)));
+    }
+    listed.forEach(({ char }) => write('listed', char));
+    for (const [char, strokes] of standard) if (char !== answer && Math.abs(strokes.length - data.medians.length) <= 2 && gradeHandwriting(strokes, data).correct) write('other', char);
   }
   return rows;
 };
@@ -59,26 +56,33 @@ if (!isMainThread) {
   const times = Number(process.env.N || 40);
   const seed = Number(process.env.SEED || 1);
   void inThreads(__filename, { dbFile, times, seed }).then(rows => {
+    const sum = (list, key) => list.reduce((total, row) => total + row[key], 0);
+    const share = list => `${(100 * sum(list, 'before') / sum(list, 'written')).toFixed(2)}% → ${(100 * sum(list, 'after') / sum(list, 'written')).toFixed(2)}%`;
     const beginner = level => level === 1 || level === 2;
-    for (const [name, has] of [['一、二级', levels => levels.some(beginner)], ['三、四级', levels => levels.some(level => !beginner(level))]]) {
-      const mine = rows.filter(row => has(row.levels));
-      const own = mine.filter(row => row.char === row.answer);
-      const wrong = mine.filter(row => row.char !== row.answer);
-      console.log(`\n${name}：要写的字 ${own.length / KINDS.length} 个，写进去会判对的别的字 ${wrong.length / KINDS.length} 对，每个写 ${times} 遍`);
-      for (const kind of KINDS) {
-        const share = list => ['before', 'after'].map(key => {
-          const some = list.filter(row => row.kind === kind);
-          return `${(100 * some.reduce((sum, row) => sum + row[key], 0) / (some.length * times)).toFixed(2)}%`;
-        }).join(' → ');
-        console.log(`  ${NAMES[kind]}：写对的判对 ${share(own)}；写成别的字也判对 ${share(wrong)}`);
+    console.log(`种子 ${seed}，每个字每种写 ${times} 遍`);
+    for (const [name, has] of [['一、二级', beginner], ['三、四级', level => !beginner(level)]]) {
+      const mine = rows.filter(({ levels }) => levels.some(has));
+      const of = group => mine.filter(row => row.group === group);
+      const pairs = list => new Set(list.map(({ char, answer }) => char + answer)).size;
+      console.log(`\n${name}：要写的字 ${pairs(of('own'))} 个，有形近字的 ${pairs(of('awkward'))} 个；名单 ${pairs(of('listed'))} 对，写进去会判对的别的字 ${pairs(of('other'))} 对`);
+      for (const [kind, label] of Object.entries(HANDS)) {
+        const pick = group => of(group).filter(row => row.kind === kind);
+        const listed = pick('own').filter(row => row.listed);
+        console.log(`  ${label}：写对的判对 ${share(pick('own'))}（改判 ${sum(pick('own'), 'before') - sum(pick('own'), 'after')} 份；只算有形近字的 ${share(listed)}）；写成名单里的字也判对 ${share(pick('listed'))}；写成别的字也判对 ${share(pick('other'))}`);
       }
     }
+    console.log('\n写对了、只是出了点状况的（有形近字的字，四个等级一起）');
+    for (const kind of KINDS) {
+      const some = rows.filter(row => row.group === 'awkward' && row.kind === kind);
+      console.log(`  ${kind}：写了 ${sum(some, 'written')} 份，原来判对 ${sum(some, 'before')} 份，被说成写了形近字 ${sum(some, 'before') - sum(some, 'after')} 份`);
+    }
+    const awkwardRows = rows.filter(row => row.group === 'awkward');
+    console.log(`  合计：${sum(awkwardRows, 'written')} 份，原来判对 ${sum(awkwardRows, 'before')} 份，被冤枉 ${sum(awkwardRows, 'before') - sum(awkwardRows, 'after')} 份`);
     if (!process.env.SHOW) return;
-    const changed = list => [...new Set(list.map(row => row.char + row.answer))].map(key => {
-      const some = list.filter(row => row.char + row.answer === key);
-      return { key, lost: some.reduce((sum, row) => sum + row.before - row.after, 0), left: some.reduce((sum, row) => sum + row.after, 0) };
-    });
-    console.log(`\n写对了却改判错的（${KINDS.length * times} 遍里）：${changed(rows.filter(row => row.char === row.answer)).filter(({ lost }) => lost > 0).sort((a, b) => b.lost - a.lost).map(({ key, lost }) => `${key[0]} ${lost}`).join('、') || '没有'}`);
-    console.log(`\n写成别的字还判对的，最多的几对：${changed(rows.filter(row => row.char !== row.answer)).sort((a, b) => b.left - a.left).slice(0, 40).map(({ key, left }) => `${key[0]}→${key[1]} ${left}`).join('、')}`);
+    const harmed = rows.filter(row => (row.group === 'own' || row.group === 'awkward') && row.after < row.before);
+    console.log(`\n被冤枉的：${harmed.map(row => `${row.answer} 说成 ${row.wrong}（${HANDS[row.kind] ?? row.kind} ${row.before - row.after}）`).join('、') || '没有'}`);
+    const left = new Map();
+    rows.filter(row => row.group === 'other').forEach(row => left.set(row.char + row.answer, (left.get(row.char + row.answer) ?? 0) + row.after));
+    console.log(`\n写成别的字还判对的，最多的几对：${[...left].sort((a, b) => b[1] - a[1]).slice(0, 60).map(([key, count]) => `${key[0]}→${key[1]} ${count}`).join('、')}`);
   });
 }

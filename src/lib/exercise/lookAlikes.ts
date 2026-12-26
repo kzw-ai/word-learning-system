@@ -1,31 +1,59 @@
 // 写字题判对了：是不是写成了形近的另一个字（百写成白、午写成牛、休写成体）。判分宽松，多一笔少一笔、长一点短一点也算对，
-// 有的字正好就差这么多。是的话判错，说出写的是哪个。
-// 名单 lookAlikes.json 由 scripts/build_look_alikes.js 算好：一个字平均不到一个，分不清的（千、干）不在里面
-import { closestTo, type KnownCharacter, type WroteInstead } from '@/src/lib/exercise/soundAlikes';
-import { loadCharacterData, writtenAsOther, type HandwritingResult, type Stroke } from '@/src/lib/handwriting';
+// 有的字正好就差这么多。是的话判错，说出写的是哪个。怎么认的见 handwritingLookAlike.ts。
+// 名单 lookAlikes.json 由 scripts/build_look_alikes.js 算好，一个字平均不到一个：「体+7」多它的第 7 笔，「白-1」少答案的第 1 笔，
+// 「牛~4」笔画一样多、第 4 笔不一样；分不清的（千、干）不在里面
+import { sameSound, strokesInTime, type KnownCharacter, type WroteInstead } from '@/src/lib/exercise/soundAlikes';
+import { gradeHandwriting, loadCharacterData, type Stroke } from '@/src/lib/handwriting';
+import { wroteOther, type Difference } from '@/src/lib/handwritingLookAlike';
 import table from './lookAlikes.json';
 
 const pairs = table.pairs as Record<string, string>;
 const known = table.characters as Record<string, string[]>;
 
-/** 写进去会被判成 answer 的别的字 */
-export const lookAlikes = (answer: string): string[] => Array.from(pairs[answer] ?? '');
+export interface LookAlike {
+  char: string;
+  difference: Difference;
+}
+/** 写进去会被判成 answer 的别的字，和 answer 差在哪一笔 */
+export const lookAlikes = (answer: string): LookAlike[] => (pairs[answer]?.split(' ') ?? []).map(entry => {
+  const [char, sign, ...digits] = Array.from(entry);
+  const at = digits.join('').split(',').map(n => Number(n) - 1);
+  return { char, difference: sign === '~' ? { kind: 'changed', at } : { kind: sign === '+' ? 'more' : 'fewer', at: at[0] } };
+});
 
 /** 题目出来时先取着，判分时不用等 */
 export const prefetchLookAlikes = (answer: string): void =>
-  lookAlikes(answer).forEach(char => void loadCharacterData(char).catch(() => undefined));
+  lookAlikes(answer).forEach(({ char }) => void loadCharacterData(char).catch(() => undefined));
 
-const describe = (char: string): KnownCharacter => {
-  const [pinyin, meaning] = known[char] ?? [];
-  return { char, pinyin, meaning };
+/** 拼音和意思。多音字的表里没有：题目给了读音（一、二级）、同音字表里又有这个读音的才写，不然只写字 */
+const describe = (char: string, pinyin?: string): KnownCharacter => {
+  const read = pinyin ? sameSound(pinyin).find(item => item.char === char && item.pinyin === pinyin) : undefined;
+  return read ?? { char, pinyin: known[char]?.[0], meaning: known[char]?.[1] };
+};
+
+/** 写成了这个字吗。笔画数据怪得算不下去时当成不是 */
+const isWritten = (test: () => boolean): boolean => {
+  try {
+    return test();
+  } catch {
+    return false;
+  }
 };
 
 /**
- * 判对的笔迹（own：判分结果）其实写成了哪个形近字；写的就是答案、分不清、形近字的笔画没取到时为 null。
- * accepted：也算对的几种写法，写成它们不算写错
+ * 判对的笔迹其实写成了哪个形近字；写的就是答案、说不准时为 null。
+ * accepted：也算对的几种写法，写成它们、更像它们的不算写错。有的字笔画没取到时说不准是哪个，也不算
  */
-export const wroteLookAlike = async (strokes: Stroke[], answer: string, own: HandwritingResult, accepted: string[] = []): Promise<WroteInstead | null> => {
-  const others = lookAlikes(answer).filter(char => accepted.indexOf(char) < 0);
-  const wrote = await closestTo(strokes, others, other => writtenAsOther(own, other));
-  return wrote ? { wrote: describe(wrote), answer: describe(answer) } : null;
+export const wroteLookAlike = async (strokes: Stroke[], answer: string, accepted: string[] = [], pinyin?: string): Promise<WroteInstead | null> => {
+  const others = lookAlikes(answer).filter(({ char }) => accepted.indexOf(char) < 0);
+  if (others.length === 0) return null;
+  const right = accepted.filter(char => char !== answer);
+  const [own, ...data] = await strokesInTime([answer, ...others.map(({ char }) => char), ...right]);
+  if (!own || data.some(item => !item)) return null;
+  const like = (i: number) => gradeHandwriting(strokes, data[i]!).meanCost;
+  const wrote = others.map((item, i) => ({ ...item, i })).filter(({ i, difference }) => isWritten(() => wroteOther(strokes, own, data[i]!, difference)))
+    .sort((a, b) => like(a.i) - like(b.i))[0];
+  if (!wrote) return null;
+  const better = right.some((_, i) => gradeHandwriting(strokes, data[others.length + i]!).correct && like(others.length + i) <= like(wrote.i));
+  return better ? null : { wrote: describe(wrote.char), answer: describe(answer, pinyin) };
 };

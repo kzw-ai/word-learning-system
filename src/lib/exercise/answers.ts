@@ -61,7 +61,7 @@ export type WrittenGrade =
  * 手写判分：按笔画和答案字的标准笔画配对（不限笔顺）；没对上时再和也算对的字比。
  * 没对上答案字、另一种也对的写法的笔画又取不到时，判不了是不是写的它，不能按错记，算 unavailable。
  * 对上了再看是不是写成了形近的另一个字，是的话判错；照着描、照着写的也一样看：字就在眼前，写得只会更准，
- * 还像另一个字就是漏了、多了一笔。形近字的笔画取不到就不看，按写对算。
+ * 还像另一个字就是漏了、多了一笔。形近字的笔画有没取到的就不看，按写对算。
  * pinyin（一、二级的题才给）：写错了再看是不是写成了同音的另一个字，只用来说明，不改对错。写成了哪个字都在 instead 里
  */
 export const gradeWritten = async (strokes: Stroke[], correctAnswer: string, alsoCorrect: string[], stillHere: () => boolean, pinyin?: string): Promise<WrittenGrade> => {
@@ -85,7 +85,7 @@ export const gradeWritten = async (strokes: Stroke[], correctAnswer: string, als
   if (!result.correct && altMissing) return { status: 'unavailable' };
   let instead: WroteInstead | null = null;
   if (result.correct) {
-    instead = await wroteLookAlike(strokes, writtenAs, result, [correctAnswer, ...alsoCorrect]);
+    instead = await wroteLookAlike(strokes, writtenAs, [correctAnswer, ...alsoCorrect], pinyin);
     if (instead) result = { ...result, correct: false };
   } else if (pinyin) instead = await wroteInstead(strokes, correctAnswer, pinyin);
   return stillHere() ? { status: 'graded', result, writtenAs, instead } : { status: 'stale' };

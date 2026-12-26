@@ -8,6 +8,7 @@
 import re
 import sys
 import traceback
+from urllib.parse import unquote
 
 from playwright.sync_api import sync_playwright
 
@@ -246,6 +247,31 @@ def t_look_alike(browser):
     again = review_until(page, writing)
     solve(page, again)
     ok('look alike in a review: 午 at the end is right', question['id'] == again['id'] and feedback(page) == 'correct')
+    ctx.close()
+
+    # 复习里从补部件改成手写：形近字的笔画马上取。取回来的内容是坏的：照常判分，按钮不会一直按不了
+    ctx, page, guest = to_review(browser, ['身体'])
+    question = review_until(page, lambda q: q['type'] == 'fill_word' and bool(q.get('part')))
+    page.route(re.compile('hanzi-data/' + '%'.join(['', *(f'{b:02X}' for b in '休'.encode())])), lambda route: route.fulfill(status=200, content_type='application/json', body='{}'))
+    fetched = []
+    page.on('request', lambda request: fetched.append(unquote(request.url)) if 'hanzi-data/' in request.url else None)
+    page.get_by_role('button', name='Write it instead').click()
+    ok(f'look alike in a review: fetched as soon as it is to be written {fetched[-3:]}', wait_until(page, lambda: any('休.json' in url for url in fetched), 2000))
+    draw(page, question['correctAnswer'])
+    check(page)
+    ok('look alike in a review: bad data for the other character does not matter', feedback(page) == 'correct')
+    ctx.close()
+
+    # 误碰了一个点：还是对的
+    ctx, page, guest = fresh(browser)
+    questions = watch_questions(page)
+    open_practice(page, guest, '百')
+    practice_until(page, questions, 'write')
+    draw(page, '百')
+    box = page.locator('canvas').bounding_box()
+    page.mouse.click(box['x'] + box['width'] * 0.5, box['y'] + box['height'] * 0.93)
+    check(page)
+    ok('look alike: a stray dot changes nothing', feedback(page) == 'correct' and page.locator(said).count() == 0)
     ctx.close()
 
     # 形近字的笔画一直没到：不等它，按写对算
