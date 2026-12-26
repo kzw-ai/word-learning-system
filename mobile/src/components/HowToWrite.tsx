@@ -11,7 +11,7 @@ import { BUTTON_HEIGHT, ios, textStyle, tidyText, useScreenClass } from '@/theme
 const COVERED = BUTTON_HEIGHT + 24;
 
 /**
- * 单字词没有字页：在词页的释义下面写一遍给学习者看（同网页 WordBlocks 的 HowToWrite）。
+ * 没有字页的单字词（三、四级的，和一、二级里这个字以前学过的）：在词页的释义下面写一遍给学习者看（同网页 WordBlocks 的 HowToWrite）。
  * 露出来了才开始写：矮屏上要往下滚，提前写完就看不到了。笔画取不到时整块不显示。换了词要重新来：用的地方给 key={word.id}
  */
 export default function HowToWrite({ character }: { character: string }) {

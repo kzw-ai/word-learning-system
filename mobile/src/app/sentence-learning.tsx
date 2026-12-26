@@ -1,10 +1,11 @@
 import { useEffect } from 'react';
 import LearningScreen from '@/components/LearningScreen';
 import { ExampleList } from '@/components/WordBlocks';
+import { withZh } from '@/components/Zh';
 import { useWordData } from '@/hooks/useWordData';
 import { useLearningContext } from '@/context/LearningContext';
 import { useLearningSession, useStudyingMark } from '@/context/LearningSessionContext';
-import { hasNoPhrases, isSingleCharacter, useLearningNavigation } from '@/hooks/useLearningNavigation';
+import { hasNoPhrases, skipsCharacterPage, useLearningNavigation } from '@/hooks/useLearningNavigation';
 import { useComprehensiveTracking } from '@/hooks/useTimeTracking';
 import { isRealWordForm } from '@/lib/wordForm';
 
@@ -12,12 +13,13 @@ export default function SentenceLearning() {
   const { userId } = useLearningContext();
   const { session, hydrated, restored, serverStateLoaded, updateSession } = useLearningSession();
   const { word, loading, error, refresh } = useWordData({ initialWordId: session.wordId ?? undefined });
-  const singleChar = isSingleCharacter(word);
+  // 没有讲解的单字词、字全在以前的词里学过的词没有字页（同网页）
+  const noCharacterPage = skipsCharacterPage(word);
   // 词显示出来了、就是学习位置里的那个：登记「正在学」（服务器位置重试才到、又是另一个词时不打断）
   useStudyingMark(word && word.id === session.wordId ? word.id : null);
   // 没有搭配的词跳过搭配页（同网页）
   const noPhrases = hasNoPhrases(word);
-  const { previous, next, goTo } = useLearningNavigation('sentence', { skipCharacter: singleChar, skipCollocation: noPhrases });
+  const { previous, next, goTo } = useLearningNavigation('sentence', { skipCharacter: noCharacterPage, skipCollocation: noPhrases });
 
   const tracking = useComprehensiveTracking({
     userId,
@@ -57,10 +59,10 @@ export default function SentenceLearning() {
 
   return (
     <LearningScreen
-      title={word && isRealWordForm(word.hanzi) ? `${word.hanzi} in ${count > 1 ? `${count} sentences` : 'a sentence'}` : 'Sentences'}
+      title={word && isRealWordForm(word.hanzi) ? withZh(`${word.hanzi} in ${count > 1 ? `${count} sentences` : 'a sentence'}`) : 'Sentences'}
       module="sentence"
       entry={session.entryModule}
-      skipCharacter={singleChar}
+      skipCharacter={noCharacterPage}
       skipCollocation={noPhrases}
       reviewMode={Boolean(session.reviewMode)}
       word={word}
