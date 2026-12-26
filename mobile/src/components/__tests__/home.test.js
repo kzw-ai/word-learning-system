@@ -19,7 +19,7 @@ jest.mock('expo-router', () => ({
 }));
 
 /** 后端：每个人一份 */
-const mockServer = { people: {}, online: true, canSave: true, words: null, saves: [], gate: null };
+const mockServer = { people: {}, online: true, canSave: true, words: null, saves: [], gate: null, saveGate: null };
 const NEXT = { 1: '一', 2: '一起', 3: '礼物', 4: '得' };
 const mockPerson = id => (mockServer.people[id] ??= { level: null, studied: {}, due: [] });
 const mockReply = async url => {
@@ -39,6 +39,7 @@ jest.mock('@/lib/apiClient', () => ({
   fetchWord: async () => ({ pinyin: '', definition: '' }),
   saveHskLevel: async (id, level) => {
     mockServer.saves.push(level);
+    await mockServer.saveGate;
     if (!mockServer.online || !mockServer.canSave) throw new Error('offline');
     mockPerson(id).level = level;
   },
@@ -75,7 +76,7 @@ beforeEach(() => {
   mockDisk.clear();
   mockGo.mockClear();
   Object.assign(mockWho, { id: GUEST, saved: true, focused: true });
-  Object.assign(mockServer, { people: {}, online: true, canSave: true, words: ALL, saves: [], gate: null });
+  Object.assign(mockServer, { people: {}, online: true, canSave: true, words: ALL, saves: [], gate: null, saveGate: null });
   Object.assign(mockSession, { session: {}, restored: true, serverStateLoaded: true });
 });
 
@@ -240,6 +241,19 @@ describe('第一次打开', () => {
     expect([mockServer.people[GUEST].level, mockGo.mock.calls]).toEqual([1, [['/word-learning-entrance']]]);
   });
 
+  test('点了开始、等级还在存的时候才认出是新来的：正要走，不弹', async () => {
+    Object.assign(mockSession, { serverStateLoaded: false });
+    let saved;
+    mockServer.saveGate = new Promise(resolve => { saved = resolve; });
+    const page = await open();
+    await page.press();
+    Object.assign(mockSession, { serverStateLoaded: true });
+    await page.draw();
+    expect([page.waiting(), page.intro()]).toEqual([true, null]);
+    await page.act(saved);
+    expect(mockGo.mock.calls).toEqual([['/word-learning-entrance']]);
+  });
+
   test('访客编号没存上本机：不弹，照样按一级', async () => {
     mockWho.saved = false;
     const page = await open();
@@ -353,6 +367,16 @@ describe('登录、换账号', () => {
     expect([page.intro(), page.level()]).toEqual(['asks', 1]);
   });
 
+  test('有到期词的账号退出登录：新来的访客不因为上一个人的到期词被当成学过的', async () => {
+    mockWho.id = 'u1';
+    mockServer.people.u1 = { level: 3, studied: {}, due: ['顺利'] };
+    const page = await open();
+    expect(page.start()).toBe('Review 1 word');
+    await become(page, 'guest_b');
+    await closed();
+    expect([page.intro(), page.start(), mockServer.people.guest_b.level]).toEqual(['asks', 'Start my first word', 1]);
+  });
+
   test('注册后访客编号换新、又退出登录：新的访客照以前选的，不变回四级，也不再问', async () => {
     const page = await open();
     await page.answer(1);
@@ -374,6 +398,17 @@ describe('学完一级', () => {
     expect(page.text()).toMatch(/You’ve learned all 300 HSK 1 words.*First word in HSK 2/);
     await page.press();
     expect([mockServer.people[GUEST].level, mockGo.mock.calls]).toEqual([2, [['/word-learning-entrance']]]);
+  });
+
+  test('等级还在存的时候：标题、徽章、画板不变，不闪一下别的', async () => {
+    const page = await open();
+    const before = [page.badge(), page.tiles(), page.start(), page.text().split('|')[1].split('.')[0]];
+    let saved;
+    mockServer.saveGate = new Promise(resolve => { saved = resolve; });
+    await page.press();
+    expect([page.waiting(), page.badge(), page.tiles(), page.start(), page.text().split('|')[1].split('.')[0]]).toEqual([true, ...before]);
+    await page.act(saved);
+    expect(mockGo.mock.calls).toEqual([['/word-learning-entrance']]);
   });
 
   test('没存上：停在首页说一声，还是学完一级的样子，可以再点', async () => {

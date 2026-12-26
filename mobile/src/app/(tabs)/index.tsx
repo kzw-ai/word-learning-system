@@ -392,7 +392,7 @@ function Home() {
     if ((await levelSaved(userId)) && here()) router.replace('/learning-dashboard');
   };
 
-  const { short, roomy, width } = useScreenClass();
+  const { short, roomy, narrow, width } = useScreenClass();
   const today = new Date();
   const days = calendarDates(calendar);
 
@@ -600,8 +600,8 @@ function Home() {
                   {STEPS.map(({ label, grow }, i) => (
                     <View key={label} style={{ flexGrow: grow, flexBasis: 0 }}>
                       <View style={styles.stepBar} />
-                      {/* 五个名字同一个大小，放大的上限按屏宽取刚好放得下的；窄屏上第一个用短的 */}
-                      <Text style={styles.stepName} numberOfLines={1} maxFontSizeMultiplier={width >= 430 ? 1.15 : width >= 390 ? 1.05 : 1}>{i === 0 && width < 375 ? 'Chars' : label}</Text>
+                      {/* 五个名字同一个大小，放大的上限按屏宽取刚好放得下的；窄屏上第一个用短的，字小一点 */}
+                      <Text style={[styles.stepName, narrow && styles.stepNameNarrow]} numberOfLines={1} maxFontSizeMultiplier={width >= 430 ? 1.15 : width >= 390 ? 1.05 : 1}>{i === 0 && width < 375 ? 'Chars' : label}</Text>
                     </View>
                   ))}
                 </View>
@@ -659,4 +659,5 @@ const styles = StyleSheet.create({
   stepsShort: { marginTop: 6 },
   stepBar: { height: 8, borderRadius: 4, backgroundColor: ios.tintSoft, marginBottom: 6 },
   stepName: { ...textStyle.cap, color: ios.secondary, textAlign: 'center' },
+  stepNameNarrow: { fontSize: 11, lineHeight: 15 },
 });
