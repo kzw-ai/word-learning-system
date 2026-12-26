@@ -52,8 +52,8 @@ export const joinStem = (words: RubyWord[], answer: string, size: StemSize): Rub
   return best.map((word, i) => (i === at ? { ...word, joined: from > 0 } : i === at + 1 ? { ...word, joined: from < run.length - 1 } : word));
 };
 
-/** 选项右上角的勾叉（同 OptionTile）：多大、最多放大几倍、离边多远。tight 是有三个字的词 */
-const TICK = { plain: { size: 24, inset: 8 }, tight: { size: 20, inset: 4 }, scale: 1.3 };
+/** 选项右上角的勾叉（同 OptionTile）：多大、最多放大几倍、离方块外边多远（连 2 的圈）。tight 是有三个字的词 */
+const TICK = { plain: { size: 24, inset: 10 }, tight: { size: 20, inset: 6 }, scale: 1.3 };
 
 /**
  * 系统字号调大以后，选项里的词放大到不碰勾叉为止，也不从中间断成两行：两边都让出勾叉的位置，词还在正中间。
