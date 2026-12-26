@@ -750,7 +750,8 @@ both('%s：写成形近的另一个字', (_name, open) => {
     expect(mockStrokes.asked).toEqual(expect.arrayContaining(['百', '白']));
     await writeCharacter('白');
     await check(page);
-    expect(mockSheet.props).toMatchObject({ correct: false, comesBack: true, fill: { instead: { wrote: { char: '白', pinyin: 'bái', meaning: 'white' }, answer: { char: '百' } } } });
+    expect(mockSheet.props).toMatchObject({ correct: false, comesBack: true });
+    expect(mockSheet.props.fill.instead).toEqual({ wrote: { char: '白', pinyin: 'bái', meaning: 'white' }, answer: { char: '百' } });
     for (const [char, correct] of [['白', false], ['百', true]]) {
       if (mockSheet.props) page.press('Write it again')();
       await wait();
