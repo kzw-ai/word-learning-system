@@ -347,7 +347,8 @@ function ContrastQuiz({ ref, pair, content, hasSheet, shown, onShow, onResult, o
   /** 一、二级：系统字号调大时选项里的词小一点，不碰勾叉。平常的字号不变（字号同 OptionTile） */
   const fitted = (q: ContrastQuestion) => {
     const base = letters > 2 ? (width >= 390 ? 26 : width >= 360 ? 23 : 20) : short ? 26 : 30;
-    const size = q.reading ? optionSize(base, letters, (width - GUTTER * 2 - 12) / 2, fontScale) : base;
+    const chars = Math.max(...q.options.map(option => Array.from(option).length));
+    const size = q.reading ? optionSize(base, chars, (width - GUTTER * 2 - 12) / 2, fontScale) : base;
     return size < base ? { fontSize: size, lineHeight: size * 1.3 } : undefined;
   };
 
@@ -627,8 +628,8 @@ export default function ConfusableWordsPage() {
   const keepTimer = useRef<ReturnType<typeof setTimeout>>(undefined);
   useEffect(() => () => clearTimeout(keepTimer.current), []);
   const keepInView = useCallback(() => {
-    if (resultFor === null) return;
     clearTimeout(keepTimer.current);
+    if (resultFor === null) return;
     keepTimer.current = setTimeout(() => {
       const at = quizRef.current?.question(resultFor);
       const { y, height } = view.current;
@@ -636,8 +637,12 @@ export default function ConfusableWordsPage() {
       if (to !== null) scrollRef.current?.scrollTo({ y: to, animated: true });
     }, 120);
   }, [resultFor]);
-  // 上一题的结果还升着就接着答下一题：两题的面板一样高时（系统字号调大，都到了最高）内容区没变，不会再报尺寸
-  useEffect(keepInView, [keepInView]);
+  // 上一题的结果还升着就接着答下一题：两题的面板一样高时（系统字号调大，都到了最高）内容区没变，不会再报尺寸。
+  // 只有这一对、没有底栏的，结果写在题目下面，不用滚
+  const rises = single || pairs.length > 1;
+  useEffect(() => {
+    if (rises) keepInView();
+  }, [rises, keepInView]);
 
   // 停留时长：每对按目标词（word1）记一个学习会话，模块记作 contrast；不计入论文表 4.2 的复习。
   // 换到另一对时结束上一个会话，目标词相同的两对也分开记（sessionKey）。

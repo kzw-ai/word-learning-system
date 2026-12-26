@@ -167,6 +167,21 @@ describe.each([['编译前', () => Page], ['编译后', Compiled]])('%s', (_name
     expect(mockScroll.to).toEqual([420 + 72 + 16 - 200]);
   });
 
+  test('上一题的结果还升着就答下一题，面板一样高、内容区没变：照样滚到位', async () => {
+    const page = await open(NEW);
+    jest.useFakeTimers();
+    await page.choose(0, '从');
+    await React.act(async () => {
+      mockScroll.props.onLayout({ nativeEvent: { layout: { height: 200 } } });
+      jest.runAllTimers();
+    });
+    mockScroll.to = [];
+    await page.choose(1, '从');
+    await React.act(async () => { jest.runAllTimers(); });
+    jest.useRealTimers();
+    expect(mockScroll.to).toEqual([420 + 72 + 16 - 200]);
+  });
+
   test('三、四级没有拼音：例句、常见错误、题干、规则都是原来的画法', async () => {
     const page = await open(OLD);
     expect(page.ruby()).toEqual([]);
@@ -185,6 +200,6 @@ describe.each([['编译前', () => Page], ['编译后', Compiled]])('%s', (_name
     const three = pair => ({ ...pair, questions: [{ ...pair.questions[0], options: ['有时候', '在'] }] });
     expect(await size(three(NEW))).toBeUndefined();
     mockWindow.fontScale = 2;
-    expect([(await size(three(NEW))) < 26, await size(three(OLD))]).toEqual([true, undefined]);
+    expect([(await size(three(NEW))) < 26, await size(three(OLD)), await size(NEW)]).toEqual([true, undefined, undefined]);
   });
 });
