@@ -12,7 +12,7 @@ import WordTiles from '@/components/learning/WordTiles';
 import type { WordData } from '@/hooks/useWordData';
 import { hasCharacterNotes } from '@/src/hooks/useLearningNavigation';
 import { autoPlayOn } from '@/src/lib/autoPlay';
-import { curly, definitionSenses, loosen, splitLastAside } from '@/src/lib/definition';
+import { curly, definitionSenses, loosen, splitLastAside, splitMeanings } from '@/src/lib/definition';
 import { loadCharacterData } from '@/src/lib/handwriting';
 import { pinyinLine, toneMarks } from '@/src/lib/pinyinLine';
 import { keepParticles, markTarget, rubyPinyin, splitMarks, type RubyWord } from '@/src/lib/rubyPinyin';
@@ -258,6 +258,11 @@ const WordPhoto = ({ src, onMissing }: { src: string; onMissing: () => void }) =
   <img src={src} alt="" width={128} height={128} onError={onMissing} className="shrink-0 w-[116px] h-[116px] roomy:w-32 roomy:h-32 [@media(max-width:374px)]:w-[100px] [@media(max-width:374px)]:h-[100px] rounded-tile bg-ios-bg object-cover" />
 );
 
+/** 旁边有照片、栏窄的时候：先在分号后面换行，一条意思自己放不下一行才在词间断开（不断成「to rest; to / take a break」） */
+const Meanings = ({ text }: { text: string }) => (
+  <>{splitMeanings(loosen(text)).map((meaning, i, all) => <React.Fragment key={i}><span className="inline-block"><Phrases text={i < all.length - 1 ? `${meaning};` : meaning} weight="" /></span>{' '}</React.Fragment>)}</>
+);
+
 /**
  * 释义：素材里多个词性用「 | 」隔开（「n. science | adj. scientific」），一个词性一段，第一段最大。
  * 一、二级的最后那句补充另起一行、小一号，和练习的题干一样
@@ -274,7 +279,7 @@ export function DefinitionBlock({ word }: { word: WordData }) {
       {senses.map((sense, i) => (
         <div key={i}>
           {sense.pos && <p className="text-note font-semibold text-ios-secondary">{sense.pos}</p>}
-          <p className={`mt-0.5 text-tidy break-words text-ios-label ${senseSize(sense.main, i === 0)}`}><Phrases text={photo ? loosen(sense.main) : sense.main} weight="" /></p>
+          <p className={`mt-0.5 text-tidy break-words text-ios-label ${senseSize(sense.main, i === 0)}`}>{photo ? <Meanings text={sense.main} /> : <Phrases text={sense.main} weight="" />}</p>
           {sense.aside && <p className="mt-1 text-body text-tidy text-ios-secondary"><Phrases text={sense.aside} /></p>}
         </div>
       ))}
