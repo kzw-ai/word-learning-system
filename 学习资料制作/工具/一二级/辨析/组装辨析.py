@@ -1,6 +1,13 @@
-"""辨析初稿 → 导入用的 confusable_pairs，并核对。python3 辨析/组装辨析.py 第1份 …  → 辨析/第N份-素材.json、第N份-卷子.md"""
+"""辨析初稿 → 导入用的 confusable_pairs，并核对。python3 辨析/组装辨析.py 第1份 第2份 第3份 第4份  → 辨析/第N份-素材.json、第N份-卷子.md
+（四份要一起重做：选项的先后是连着排的，单独重做一份会变。有词表里没有的词时改用 学习资料制作/.venv/bin/python。）
+
+例句、常见错误、小测题干的拼音由 辨析拼音.py 配，看出来的错登记在 辨析/拼音改正.json。素材比三、四级多三样：
+- readings：{例句或常见错误里的句子: 拼音行}；questions 每题的 reading：题干填好以后的拼音行。
+- word1_reading、word2_reading：这一对讲的用法和词条读音不一样时，这个词在这一对里的拼音、录音、释义，取自初稿的 say1、say2
+  （「过/了」讲的是动词后面的「过」，读轻声 guo，不是词条的 guò）。"""
 import csv, json, random, re, sys
 from pathlib import Path
+from 辨析拼音 import readings
 CODE = Path(__file__).resolve().parent; HERE = CODE.parents[2] / '2_加工结果/一二级/辨析'; W = HERE.parent
 LEVEL = {r['词']: int(r['级别']) for r in csv.DictReader(open(W / '词序.csv', encoding='utf-8-sig'))}
 PLACE = {r['词']: int(r['序']) for r in csv.DictReader(open(W / '词序.csv', encoding='utf-8-sig'))}
@@ -68,12 +75,18 @@ def build(p, bad):
             if piece and not fits(han(piece)): say('above level', piece)
     mark = lambda ok: '✓' if ok else '✗'
     stats = f"In the HSK Dynamic Composition Corpus, learners made {row['errors']} mistakes where {row['needed']} was needed; {row['times']} of them ({row['share']:.0%}) used {row['wrote']} instead."
-    first = f"{a} {PINYIN[a]} = {p.get('gloss1') or row['def1']}; {b} {PINYIN[b]} = {p.get('gloss2') or row['def2']}"
-    return dict(word1=a, word2=b, reason='\n'.join([p['why'], stats, 'Common mistakes:', *('· ' + m for m in p['mistakes'])]),
+    says = {f'word{i}_reading': p[f'say{i}'] for i in (1, 2) if f'say{i}' in p}
+    sound = lambda i, w: says.get(f'word{i}_reading', {}).get('pinyin') or PINYIN[w]
+    first = f"{a} {sound(1, a)} = {p.get('gloss1') or row['def1']}; {b} {sound(2, b)} = {p.get('gloss2') or row['def2']}"
+    made = dict(word1=a, word2=b, reason='\n'.join([p['why'], stats, 'Common mistakes:', *('· ' + m for m in p['mistakes'])]),
                 difference='\n'.join([first, *p['points'], 'Collocations:', *(f"· {x[0].replace(' ', '')} {mark(x[1])} ({x[2]}) / {x[3].replace(' ', '')} {mark(x[4])} ({x[5]})" for x in p['phrases'])]),
                 examples='\n'.join(f"{mark(ok)} {s} ({e}){' ' + n if n else ''}" if ok else f"{mark(ok)} {s} → {f} ({e}) {n}" for ok, s, f, e, n in sorted(p['examples'], key=lambda x: not x[0])),
                 tips=p['tips'], difficulty_level=1 if row['level1'] == 1 else 2, questions=out,
-                corpus=dict(needed=row['needed'], wrote=row['wrote'], times=row['times'], errors=row['errors'], share=row['share']), word2_level=row['level2'])
+                corpus=dict(needed=row['needed'], wrote=row['wrote'], times=row['times'], errors=row['errors'], share=row['share']), word2_level=row['level2'], **says)
+    made['readings'], stems, _, wrong = readings(made)
+    for q, line in zip(made['questions'], stems): q['reading'] = line
+    for x in wrong: say('pinyin', *x)
+    return made
 
 
 total = 0

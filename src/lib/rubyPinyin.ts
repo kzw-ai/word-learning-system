@@ -2,6 +2,8 @@
 export interface RubyWord {
   zh: string;
   pinyin: string;
+  /** 和前一个词排在同一行（辨析小测的空位和它前后的词）；中间隔着标点时不算 */
+  joined?: boolean;
   /** 正在学的词（markTarget 标上的） */
   target?: boolean;
 }
@@ -121,15 +123,15 @@ const PARTICLES: Record<string, string> = { 的: 'de', 地: 'de', 得: 'de', 了
 
 /**
  * 哪几个词要排在同一行：「的、了、吗」跟着前一个词，不单独掉到下一行开头。
- * 中间隔着标点的不算；room 说这几个词连着放不放得下，放不下就照常换行
+ * 中间隔着标点的不算；room 说这几个词连着放不放得下，放不下就照常换行。写明 joined 的也跟着前一个词，放不放得下由写的人算好
  */
 export const keepParticles = (words: RubyWord[], room: (run: RubyWord[]) => boolean = () => true): RubyWord[][] => {
   const runs: RubyWord[][] = [];
   for (const word of words) {
     const [before, core] = splitMarks(word.zh);
     const last = runs[runs.length - 1];
-    const particle = !before && PARTICLES[core] === word.pinyin.toLowerCase();
-    if (particle && last && !splitMarks(last[last.length - 1].zh)[2] && room([...last, word])) last.push(word);
+    const follows = word.joined || (PARTICLES[core] === word.pinyin.toLowerCase() && last && room([...last, word]));
+    if (follows && last && !before && !splitMarks(last[last.length - 1].zh)[2]) last.push(word);
     else runs.push([word]);
   }
   return runs;

@@ -1,6 +1,7 @@
-"""例句和词条拼音的统一写法（scripts/pinyin_style.py）"""
+"""例句和词条拼音的统一写法（scripts/pinyin_style.py），和用它给辨析的句子配拼音的脚本"""
 import os
 import sys
+from pathlib import Path
 
 import pytest
 
@@ -83,3 +84,51 @@ def test_tidy_word(word, pinyin, expected):
 def test_fill_punctuation(sentence, line, expected):
     assert fill_punctuation(sentence, line) == expected
     assert fill_punctuation(sentence, expected) == expected, '再跑一遍不变'
+
+
+class TestContrastPinyin:
+    """一、二级辨析的例句、题干配拼音（工具/一二级/辨析/辨析拼音.py）。素材不在仓库里：脚本复制到临时目录，配一小份素材"""
+
+    @pytest.fixture
+    def tool(self, tmp_path, monkeypatch):
+        import importlib
+        import json
+        import shutil
+        root, home = Path(__file__).resolve().parent.parent, tmp_path / '学习资料制作'
+        code, data = home / '工具/一二级/辨析', home / '2_加工结果/一二级'
+        for folder in (code, data / '成品', data / '辨析', tmp_path / 'scripts'):
+            folder.mkdir(parents=True)
+        shutil.copy(root / '学习资料制作/工具/一二级/辨析/辨析拼音.py', code)
+        shutil.copy(root / 'scripts/pinyin_style.py', tmp_path / 'scripts')
+        words = {'我': 'wǒ', '你': 'nǐ', '有': 'yǒu', '时间': 'shíjiān', '有时': 'yǒushí', '哪': 'nǎ', '那': 'nà', '哪个': 'nǎge', '个': 'gè', '要': 'yào', '不': 'bù', '去': 'qù',
+                 '今天': 'jīntiān', '十': 'shí', '二': 'èr', '两': 'liǎng', '岁': 'suì', '过': 'guò / guo', '中国': 'Zhōngguó', '点儿': 'diǎnr', '女儿': "nǚ'ér", '吃': 'chī', '得': 'de'}
+        examples = [{'sentence': '你去过中国。', 'pinyin': '你/nǐ 去/qù 过/guo 中国/Zhōngguó 。'}]
+        (data / '成品/素材.json').write_text(json.dumps({'words': [{'hanzi': w, 'pinyin': p, 'examples': examples if w == '过' else []} for w, p in words.items()]}, ensure_ascii=False), encoding='utf-8')
+        (data / '辨析/拼音改正.json').write_text(json.dumps({'词': {'有时': None}, '拆': {'哪/那': ['哪个'], '两/二': ['十二']}, '句': {'我得去。': '我/wǒ 得/děi 去/qù 。'}}, ensure_ascii=False), encoding='utf-8')
+        monkeypatch.syspath_prepend(str(code))
+        monkeypatch.delitem(sys.modules, '辨析拼音', raising=False)
+        yield importlib.import_module('辨析拼音')
+        sys.modules.pop('辨析拼音', None)
+
+    def test_reads_and_splits(self, tool):
+        line = lambda text, *words, blank=None: tool.line_of(text, list(words), blank)[0]
+        assert line('你去过中国。', '过', '了') == '你/nǐ 去/qù 过/guo 中国/Zhōngguó 。', '例句库里有的用校对过的'
+        assert line('我不去。', '不', '没') == '我/wǒ 不/bú 去/qù 。', '变调'
+        assert line('你要哪个？', '哪', '那') == '你/nǐ 要/yào 哪/nǎ 个/ge ？', '这一对的词单独一段，「个」照 nǎge 读轻声'
+        assert line('你要哪个？', '你', '我') == '你/nǐ 要/yào 哪个/nǎge ？', '别的对里不拆'
+        assert line('我十二岁。', '两', '二') == '我/wǒ 十/shí 二/èr 岁/suì 。'
+        assert line('我十二岁。', '我', '你') == "我/wǒ 十二/shí'èr 岁/suì 。", '数目连写，要隔音符号'
+        assert line('今天你有时间。', '你', '我') == '今天/jīntiān 你/nǐ 有/yǒu 时间/shíjiān 。', '不切成「有时｜间」'
+        assert line('我得去。', '得', '的') == '我/wǒ 得/děi 去/qù 。', '登记过的句子照登记的'
+        assert line('你要哪个中国？', '哪', '那', blank=(2, 3)) == '你/nǐ 要/yào 哪/nǎ 个/ge 中国/Zhōngguó ？', '题干在空位两边切开'
+
+    def test_readings_of_a_pair_and_its_problems(self, tool):
+        pair = {'word1': '哪', 'word2': '那', 'examples': '✓ 你要哪个？ (Which one?)\n✗ 你要那个？ → 你要哪个？ (Which one?) 哪 asks.',
+                'reason': 'Why.\nCommon mistakes:\n· For “x”, don’t say 我去那 ✗. Say 我去哪 ✓.',
+                'questions': [{'stem': '你要 ( ) 个中国？', 'correct_answer': '哪'}]}
+        lines, stems, _, bad = tool.readings(pair)
+        assert set(lines) == {'你要哪个？', '你要那个？', '我去那', '我去哪'} and stems == ['你/nǐ 要/yào 哪/nǎ 个/ge 中国/Zhōngguó ？'] and bad == []
+        wrong = lambda text, line, blank=None: tool.problems(text, line, ['哪', '那'], blank)
+        assert wrong('我女儿吃点儿。', "我/wǒ 女儿/nǚ'ér 吃/chī 点儿/diǎnr 。") == [], '儿化两个字一个音节，「女儿」两个'
+        assert wrong('我去。', '我/wǒ 不/bú 去/qù 。') and wrong('我去。', '我/wǒ 去 。') and wrong('中国。', '中国/Zhōng 。')
+        assert wrong('你要哪个？', '你/nǐ 要/yào 哪个/nǎge ？', (2, 3)) == ['空位不是单独一段']
