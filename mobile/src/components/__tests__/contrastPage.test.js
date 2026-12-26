@@ -212,11 +212,11 @@ describe.each([['编译前', () => Page], ['编译后', Compiled]])('%s', (_name
     expect(page.all('Option').map(node => node.props.tight)).toEqual([true, true]);
   });
 
-  test('系统字号调到最大：一、二级选项里的词小一点，不碰勾叉；平常的字号、三、四级不变', async () => {
+  test('系统字号调到最大：选项里的词小一点，不碰勾叉，三、四级也一样；平常的字号不变', async () => {
     const size = async pair => (await open(pair)).all('Option')[0].props.textStyle?.fontSize;
     const three = pair => ({ ...pair, questions: [{ ...pair.questions[0], options: ['有时候', '在'] }] });
-    expect(await size(three(NEW))).toBeUndefined();
+    expect([await size(three(NEW)), await size(three(OLD))]).toEqual([undefined, undefined]);
     mockWindow.fontScale = 2;
-    expect([(await size(three(NEW))) < 26, await size(three(OLD)), await size(NEW)]).toEqual([true, undefined, undefined]);
+    expect([(await size(three(NEW))) < 26, (await size(three(OLD))) < 26, await size(NEW)]).toEqual([true, true, undefined]);
   });
 });

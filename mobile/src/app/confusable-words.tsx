@@ -23,6 +23,7 @@ import NavBar, { NavButton, NavIconButton, NavNote } from '@/components/NavBar';
 import OptionTile from '@/components/OptionTile';
 import PageButton from '@/components/PageButton';
 import PageTitle from '@/components/PageTitle';
+import { withZh } from '@/components/Zh';
 import Panel, { Section } from '@/components/Panel';
 import { RIGHT } from '@/components/PhraseTiles';
 import PrimaryButton from '@/components/PrimaryButton';
@@ -344,11 +345,11 @@ function ContrastQuiz({ ref, pair, content, hasSheet, shown, onShow, onResult, o
   const correct = questions.filter((_, i) => isRight(i)).length;
   const letters = Math.max(...questions.flatMap(q => q.options).map(option => Array.from(option).length), 2);
 
-  /** 一、二级：系统字号调大时选项里的词小一点，不碰勾叉。平常的字号不变（字号同 OptionTile） */
+  /** 系统字号调大时选项里的词小一点，不碰勾叉。平常的字号不变（字号同 OptionTile） */
   const fitted = (q: ContrastQuestion) => {
     const base = letters > 2 ? (width >= 390 ? 26 : width >= 360 ? 23 : 20) : short ? 26 : 30;
     const chars = Math.max(...q.options.map(option => Array.from(option).length));
-    const size = q.reading ? optionSize(base, chars, (width - GUTTER * 2 - 12) / 2, fontScale) : base;
+    const size = optionSize(base, chars, (width - GUTTER * 2 - 12) / 2, fontScale);
     return size < base ? { fontSize: size, lineHeight: size * 1.3 } : undefined;
   };
 
@@ -851,7 +852,7 @@ export default function ConfusableWordsPage() {
         ) : actions && <BottomBar tucked={quizLeft && atQuiz}>{actions}</BottomBar>}
       >
         <View ref={contentRef} collapsable={false}>
-          <PageTitle>{`${names[0]} or ${names[1]}?`}</PageTitle>
+          <PageTitle>{withZh(`${names[0]} or ${names[1]}?`)}</PageTitle>
           {currentPair.tips ? (currentPair.readings ? <Rule text={currentPair.tips} style={styles.tips} /> : <Explained text={currentPair.tips} style={[textStyle.body, styles.tips]} />) : null}
 
           <WordPanels key={currentPair.id} words={words} target={target} firstWord={firstWordRef} />

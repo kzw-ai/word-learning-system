@@ -69,6 +69,8 @@ test('系统字号调大：选项里的词放大到不碰勾叉为止；平常�
   for (const [width, plain, tight] of [[320, 26, 20], [360, 26, 23], [375, 26, 23], [390, 30, 26], [402, 30, 26]]) {
     const tile = (width - 52) / 2;
     expect([optionSize(plain, 1, tile, 1), optionSize(plain, 2, tile, 1), optionSize(tight, 3, tile, 1)]).toEqual([plain, plain, tight]);
+    // 三、四级有四个字的选项
+    expect(optionSize(tight, 4, tile, 1)).toBe(tight);
     for (const fontScale of [1.35, 2, 3.5]) for (const [base, chars, tick] of [[plain, 2, 24 * 1.3 + 10], [tight, 3, 20 * 1.3 + 6]]) {
       const size = optionSize(base, chars, tile, fontScale);
       const shown = size * Math.min(fontScale, textLimit(size));
