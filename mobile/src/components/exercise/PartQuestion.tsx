@@ -53,7 +53,10 @@ export default function PartQuestion({ turn, question, parts: { data, failed }, 
   const { short } = useScreenClass();
   const puzzle = question.part;
   useEffect(() => {
-    if (failed) onUnavailable();
+    if (!failed) return;
+    // 重考同一道、一出来就知道取不到时，外面换题的清理还没跑完：排在它后面，不然刚改成手写又被清掉
+    const timer = setTimeout(onUnavailable);
+    return () => clearTimeout(timer);
     // 只在取不到的那一下报一次
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [failed]);

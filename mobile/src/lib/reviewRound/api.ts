@@ -2,6 +2,7 @@
 import { fetchJson, httpStatus } from '@/lib/apiClient';
 import { authenticatedFetch } from '@/lib/authClient';
 import { getAuthEpoch } from '@/lib/authHeaders';
+import { isAnswerable } from '@/lib/exercise/answerable';
 import { DRAWABLE } from '@/lib/exercise/drawable';
 import { prefetchPart } from '@/lib/exercise/kinds';
 import type { Post } from './outbox';
@@ -41,6 +42,8 @@ export const reviewApi: ReviewApi = {
     const can = DRAWABLE.filter(type => type !== 'listen');
     const payload = await checked(fetchJson<RoundPayload & { success: boolean }>(
       `/api/review/user/${userId}/round?words=${words.join(',')}&extras=${extras ? 1 : 0}${can.length ? `&can=${can.join(',')}` : ''}${quiet ? '&quiet=1' : ''}`, FRESH));
+    // 不认识的题型（服务器以后加的）答不了：去掉，一道都不剩的词由总控退回逐词
+    payload.data = payload.data.map(item => ({ ...item, questions: item.questions.filter(isAnswerable) }));
     payload.data.forEach(({ questions, extra }) => [...questions, extra?.part].forEach(question => question?.part && prefetchPart(question.part)));
     return payload;
   },

@@ -8,7 +8,7 @@ jest.mock('react-native-gesture-handler', () => {
 });
 jest.mock('react-native-svg', () => ({ __esModule: true, default: 'Svg', Circle: 'Circle', ClipPath: 'ClipPath', Defs: 'Defs', G: 'G', Line: 'Line', Path: 'Path', Rect: 'Rect' }));
 jest.mock('@react-native-async-storage/async-storage', () => ({ __esModule: true, default: { getItem: async () => null, setItem: async () => undefined } }));
-jest.mock('@/lib/storage', () => ({ withStorageRetry: run => run(), getLocal: async () => null, setLocal: async () => undefined }));
+jest.mock('@/lib/storage', () => ({ withStorageRetry: run => run(), getLocal: async () => null, setLocal: async () => undefined, getLocalWithRetry: async () => null, setLocalWithRetry: async () => undefined }));
 jest.mock('@/lib/exercise/fillMode', () => ({ preferredFillMode: () => 'write', rememberFillMode: () => undefined }));
 jest.mock('@/lib/haptics', () => ({ hapticLight: jest.fn(), hapticSelection: jest.fn(), hapticSuccess: jest.fn(), hapticError: jest.fn(), hapticWarning: jest.fn() }));
 jest.mock('@/lib/announce', () => ({ announce: () => () => undefined }));
