@@ -238,7 +238,7 @@ class AdaptiveRecommendationEngine:
 
         cursor.execute(f"""
             SELECT w.id, w.pinyin FROM word w
-            WHERE w.freq_tier IS NULL AND {unstudied}
+            WHERE w.freq_tier IS NULL AND COALESCE(w.hsk_level, 0) NOT IN (1, 2) AND {unstudied}
             ORDER BY EXISTS (SELECT 1 FROM confusable_pairs p WHERE p.word2_id = w.id AND p.word2_level < 4), w.id
             LIMIT 1
         """, (user_id,))
@@ -605,6 +605,7 @@ class AdaptiveRecommendationEngine:
                         SELECT w.id FROM word w
                         WHERE EXISTS (SELECT 1 FROM example e WHERE e.word_id = w.id)
                         AND EXISTS (SELECT 1 FROM character c WHERE c.word_id = w.id)
+                        AND COALESCE(w.hsk_level, 0) NOT IN (1, 2)
                         AND NOT EXISTS (SELECT 1 FROM user_progress up WHERE up.word_id = w.id AND up.user_id = ?)
                         ORDER BY w.id LIMIT 1
                     """, (user_id,)).fetchone()

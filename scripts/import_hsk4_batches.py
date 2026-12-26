@@ -33,6 +33,9 @@ BATCH_DIR = Path(os.environ.get('HSK4_BATCH_DIR') or PROJECT_ROOT / 'data' / 'le
 HSK3_BATCH_DIR = Path(os.environ.get('HSK3_BATCH_DIR') or PROJECT_ROOT / 'data' / 'learning_materials' / 'hsk3')
 DB_PATH = PROJECT_ROOT / 'words_extended.db'
 APPROVED = '作者已审核'
+# 一、二级词归属的批次名都以它开头（scripts/import_hsk12.py 导入，不在三、四级的批次目录里）。
+# 一、二级的词总是自己的一行：和三、四级的同一个词（要、得、可以……）汉字一样，内容和级别不同，见 hanzi_map
+HSK12_OWNER = 'HSK12 '
 
 
 def load_batches(include_unreviewed=False, level=4):
@@ -61,6 +64,8 @@ def ensure_schema(conn):
 
 
 def owners(conn, kind):
+    if not conn.execute("SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'hsk4_batch_owner'").fetchone():
+        return {}
     return dict(conn.execute('SELECT ref_id, batch FROM hsk4_batch_owner WHERE kind = ?', (kind,)))
 
 
@@ -76,9 +81,16 @@ def word_hanzi(conn):
     return {word_id: ''.join(cs) for word_id, cs in chars.items()}
 
 
-def hanzi_map(conn):
-    """汉字 -> word_id"""
-    return {hanzi: word_id for word_id, hanzi in word_hanzi(conn).items()}
+def beginner_ids(conn):
+    """一、二级词的 word_id"""
+    return {word_id for word_id, batch in owners(conn, 'word').items() if batch.startswith(HSK12_OWNER)}
+
+
+def hanzi_map(conn, beginner=False):
+    """汉字 -> word_id。按汉字找词都用它：一、二级的词和三、四级的同一个词各是一行，平时只找三、四级的
+    （和一、二级词导入以前完全一样），beginner 为真只找一、二级的，两边的内容不会写串"""
+    beginners = beginner_ids(conn)
+    return {hanzi: word_id for word_id, hanzi in word_hanzi(conn).items() if (word_id in beginners) == beginner}
 
 
 # 发音地址（audio）由学习资料制作第 8 步写进素材；没跑第 8 步的素材为空，前端改用浏览器朗读
@@ -283,7 +295,7 @@ def import_pairs_into(db_path=DB_PATH, level=4):
 
 
 def unsourced_words(db_path=DB_PATH):
-    """归属批次的词里，在审核通过的批次素材中找不到的：[(word_id, 汉字, 归属批次)]。
+    """归属批次的词里，在审核通过的批次素材中找不到的：[(word_id, 汉字, 归属批次)]（一、二级的另有脚本导入，不看）。
     素材没传到服务器、批次撤回审核或改了名、词从批次里删掉，都会这样。批次导入不再同步它们，
     勘误也不动（clean_materials 跳过批次词），要人工处理，所以启动时报出来。"""
     sourced = {(owner_name(level, b['batch']), w['hanzi'])
@@ -294,7 +306,7 @@ def unsourced_words(db_path=DB_PATH):
             return []
         hanzi = word_hanzi(conn)
         return [(word_id, hanzi.get(word_id, ''), batch) for word_id, batch in sorted(owners(conn, 'word').items())
-                if (batch, hanzi.get(word_id)) not in sourced]
+                if (batch, hanzi.get(word_id)) not in sourced and not batch.startswith(HSK12_OWNER)]
     finally:
         conn.close()
 
@@ -317,7 +329,8 @@ def read_tiers(path, level):
 def apply_frequency_tiers(db_path=DB_PATH, tiers_path=FREQUENCY_TIERS, hsk3_tiers_path=HSK3_FREQUENCY_TIERS):
     """按汉字给词库里的新 HSK 四级、三级词写上加权词频排名、档位和等级（学习资料制作第 1 步的产出，论文 5.3.1），
     推荐新词时只看学习者所选的等级，按档位轮流。批次的词和论文词库里的旧词一样处理：排名、档位、等级是词表信息，
-    不是学习内容。不在两张词表里的词清空。返回改动的词数，重复运行是幂等的。"""
+    不是学习内容。不在两张词表里的词清空；一、二级词的顺序和等级由 import_hsk12.py 写，不归这两张表管（hanzi_map 里没有它们）。
+    返回改动的词数，重复运行是幂等的。"""
     hsk3_tiers, hsk4_tiers = read_tiers(hsk3_tiers_path, 3), read_tiers(tiers_path, 4)
     # 哪张表没了或是空的（部署漏了文件）：不同步。照常往下走会把那一级所有词的排名、档位、等级都清空，
     # 首页的总词数、推荐顺序跟着变；表补回来以后重启就会同步
