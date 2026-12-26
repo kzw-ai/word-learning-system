@@ -7,7 +7,7 @@ DEFAULT = {
     '今': 'n. this; now (in 今天, 今年)', '做': 'v. to do; to make', '汉': 'n. Chinese (in 汉语, 汉字)', '可': 'modal verb can; may (in 可以, 可能)',
     '怎': 'pron. how (in 怎么)', '朋': 'n. friend (in 朋友)', '学': 'v. to learn; to study', '期': 'n. a period of time', '事': 'n. matter; thing to do',
     '影': 'n. shadow; film', '话': 'n. words; speech', '商': 'n. trade; business', '公': 'adj. public; shared', '出': 'v. to go out; to come out',
-    '些': 'measure word for a small number or amount: some',
+    '些': 'measure word: some; a few',
     '错': 'adj. wrong; bad', '门': 'n. door; gate', '进': 'v. to go in; to enter',
 }
 ONLY = {  # 字 → {词: 说法}；一个词单独成条的保留它自己的意思

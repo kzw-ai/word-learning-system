@@ -131,8 +131,8 @@ def build(d, bad, warn):
     for s in senses:
         if not s.startswith(POS):
             say('no part of speech', s)
-        if s.startswith('measure word') and not s.startswith('measure word for '):
-            say('measure word needs "for …": the whole line is the question', s)
+        if s.startswith('measure word') and not s.startswith(('measure word for ', 'measure word: ')):
+            say('measure word needs "for …" (what it counts) or ": …" (what it means)', s)
     if not any(same_reading(d['py'], r) for r in READINGS[w]):
         say('pinyin not in syllabus', d['py'], READINGS[w])
     if ''.join(c[0] for c in d['ch']) != w:

@@ -88,12 +88,17 @@ for w in words:
                 py = reading(o) if o in mine else pinyin(o, style=Style.TONE)[0][0] if len(o) == 1 else None
                 options[o] = one(o, py)
                 if o not in mine and len(o) == 1: bad.append(('option not in the word list', o, py))
+# 开头说明里的声调入门：同一个音四个声调，一律指定读音
+tones = {}
+for ch, py in (('妈', 'mā'), ('麻', 'má'), ('马', 'mǎ'), ('骂', 'mà')):
+    doc = forced(ch, py) if tts.is_polyphonic(ch) else tts.ssml([(ch, py)]); name = tts.file_name(doc); g.jobs[name] = doc
+    tones[py] = '/api/audio/' + name
 out = HERE / '成品'; out.mkdir(exist_ok=True)
 dump = lambda name, x: (out / name).write_text(json.dumps(x, ensure_ascii=False, indent=1))
 pairs = [p for f in sorted(glob.glob(str(HERE / '辨析/第?份-素材.json'))) for p in json.loads(Path(f).read_text())]
 bad += [('pair with a word we do not have', p['word1'], p['word2']) for p in pairs if not {p['word1'], p['word2']} <= set(mine)]
 dump('素材.json', dict(batch='一二级', status='待审', words=words, confusable_pairs=pairs))
-dump('题型素材.json', extras); dump('部件.json', parts); dump('选项录音.json', options); dump('搭配拼音.json', PHRASE)
+dump('题型素材.json', extras); dump('部件.json', parts); dump('选项录音.json', options); dump('搭配拼音.json', PHRASE); dump('声调录音.json', tones)
 old = json.loads((ROOT / 'data/learning_materials/audio/选项.json').read_text())['options']
 for o, a in options.items():
     if o in old and old[o] != a and len(o) == 1: bad.append(('option read differently from levels 3-4', o, reading(o) if o in mine else ''))

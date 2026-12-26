@@ -12,6 +12,9 @@ from pathlib import Path
 import jieba
 CODE = Path(__file__).resolve().parent; HERE = CODE.parents[1] / '2_加工结果/一二级'; ROOT = HERE.parents[2]
 sys.path.insert(0, str(ROOT / '学习资料制作' / '工具')); import common
+# 排完以后再动的：口（家里几口人）等学过「个」再学，量词先学最常用的；二级开头先学看得见的动作，语法词隔开
+AFTER = {'口': '个'}
+START2 = '一起 打 快 得 画 次 就 每 过 跟 啊 着 但 但是'.split()
 START = '一 二 三 人 我 你 女 好 你好 口 吗 日 是 不 也 他 她 叫 什么 名字 的 这 那 们 我们 有 个 大 小 很 谢谢 再见'.split()
 WINDOW, REPEAT, KIN, LOAD, CROWDED = 30, .6, .5, .1, 1
 ALIKE = ['买卖', '那哪', '日目', '大太天', '人八', '几九', '千十', '我找', '在再', '问间', '左右', '白百', '午牛', '住往', '小少', '明朋', '第弟', '快块', '请情晴', '喝渴', '个介', '休体', '跑跟', '手毛', '早昨', '末本', '力刀', '拿找', '听吃', '话语说', '晚晴', '楼样', '票要', '黑点', '借错', '读卖', '睡睛', '难准', '远近']
@@ -71,6 +74,11 @@ def ordered(score):
                 v -= CROWDED * any(c in g and any(d != c and d in x for x in out[-ALIKE_GAP:] for d in g) for g in ALIKE for c in fresh)
                 return v
             add(max(left, key=value))
+    for w, x in AFTER.items():
+        out.remove(w); out.insert(out.index(x) + 1, w)
+    n = next(i for i, w in enumerate(out) if level[w] == 2)
+    assert set(out[n:n + len(START2)]) == set(START2), out[n:n + len(START2)]   # 只在这几个里换先后，后面的不动
+    out[n:n + len(START2)] = START2
     return out, first_at, met
 
 if __name__ == '__main__':
