@@ -553,6 +553,50 @@ def t_start_level(browser):
     ctx.close()
 
 
+def t_looked_first(browser):
+    """网慢，还没认出是新来的就先点开「How it works」：不算问过会多少，认出来以后照样问，不停在四级。看着的时候认出来的，看完再问；从设置页点开的也不算"""
+    intro = lambda page: page.get_by_role('dialog').filter(has_text='Start with a quick')
+    for name, early in (('closed first', True), ('still reading', False)):
+        ctx, page = first_visit(browser)
+        held = []
+        page.route(re.compile('/dashboard|/due'), lambda route: held.append(route))
+        page.goto(BASE + '/')
+        page.get_by_role('button', name='How it works').click()
+        intro(page).wait_for()
+        page.wait_for_timeout(600)
+        if early:
+            page.get_by_role('button', name='Skip').click()
+            page.wait_for_timeout(700)
+        else:
+            page.get_by_role('button', name='Next').click()
+        page.unroute(re.compile('/dashboard|/due'))   # 扣住的请求随着放行
+        if not early:
+            page.wait_for_timeout(1500)
+            ok('looked first, still reading: the page being read stays', asked(page).count() == 0 and 'Learn it step by step' in page.get_by_role('dialog').get_by_role('heading').inner_text())
+            page.get_by_role('button', name='Skip').click()
+        ok(f'looked first, {name}: then asks how much they know', wait_until(page, lambda: asked(page).count() == 1, 8000))
+        guest = current_identity(page)
+        ok(f'looked first, {name}: HSK 1, not HSK 4', wait_until(page, lambda: saved_level(guest) == 1, 8000) and 'HSK 1' in shown_level(page))
+        page.wait_for_timeout(700)
+        page.get_by_role('button', name='Skip').click()
+        page.wait_for_timeout(900)
+        ok(f'looked first, {name}: asked only once', page.get_by_role('dialog').count() == 0)
+        page.reload()
+        page.wait_for_timeout(2000)
+        ok(f'looked first, {name}: not asked again next time', page.get_by_role('dialog').count() == 0)
+        ctx.close()
+    ctx, page = first_visit(browser)
+    page.goto(BASE + '/settings')
+    page.get_by_role('button', name='How it works').click()
+    intro(page).wait_for()
+    page.wait_for_timeout(600)
+    page.get_by_role('button', name='Skip').click()
+    page.wait_for_timeout(700)
+    page.goto(BASE + '/')
+    ok('looked first, from settings: still asked on the home page', wait_until(page, lambda: asked(page).count() == 1, 8000))
+    ctx.close()
+
+
 def t_start_level_accounts(browser):
     """登录、注册：访客选的跟着并进新账号；别的设备上的老账号不被这台设备的默认值改掉"""
     ctx, page = first_visit(browser)
@@ -953,7 +997,7 @@ def t_finished_home(browser):
 
 
 TESTS = {'walk': t_walk, 'back and resume': t_back_and_resume, 'parts': t_parts, 'levels': t_levels, 'ask': t_ask, 'start level': t_start_level,
-         'accounts': t_start_level_accounts, 'sign in slow': t_sign_in_slow, 'how it works': t_how_it_works, 'notes': t_word_notes, 'stays put': t_stays_put, 'known': t_known, 'other person': t_known_other_person,
+         'accounts': t_start_level_accounts, 'sign in slow': t_sign_in_slow, 'looked first': t_looked_first, 'how it works': t_how_it_works, 'notes': t_word_notes, 'stays put': t_stays_put, 'known': t_known, 'other person': t_known_other_person,
          'repeated': t_repeated, 'finished': t_finished_home}
 
 if __name__ == '__main__':

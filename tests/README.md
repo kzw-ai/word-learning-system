@@ -86,7 +86,7 @@ python3 tests/web/learning_flow.py T2b T5b          # 只跑这几项（编号�
 python3 tests/web/identity.py                       # 登录与身份，最后一行应为 33/33 passed
 python3 tests/web/pages.py                          # 各页面，最后一行应为 137/137 passed（--list 列出场景，可只跑名字里含某个词的）
 python3 tests/web/desktop.py                        # 电脑和各种尺寸，最后一行应为 148/148 passed（同样可只跑一部分）
-python3 tests/web/beginner.py                       # 一、二级词，最后一行应为 304/304 passed（先导入素材；--list 列出场景，可只跑一部分）
+python3 tests/web/beginner.py                       # 一、二级词，最后一行应为 314/314 passed（先导入素材；--list 列出场景，可只跑一部分）
 python3 tests/web/beginner_practice.py              # 一、二级的练习和复习，最后一行应为 166/166 passed（先导入素材；同样可只跑一部分，SHOTS=<目录> 时每一步截图）
 python3 tests/web/practice_edges.py                 # 练习和复习里的意外情况，最后一行应为 62/62 passed（先导入素材；同样可只跑一部分）
 python3 tests/web/beginner_writing.py               # 写字题、连词成句给初学者的帮助，最后一行应为 96/96 passed（同上）
