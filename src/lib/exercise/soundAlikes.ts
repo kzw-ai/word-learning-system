@@ -1,12 +1,12 @@
 // 一、二级的写字题写错了：是不是写成了读音相同的另一个字（他、她，在、再）。是的话说出写的是哪个，不说「笔画不对」
-import { gradeHandwriting, loadCharacterData, type Stroke } from '@/src/lib/handwriting';
+import { gradeHandwriting, loadCharacterData, type HandwritingResult, type Stroke } from '@/src/lib/handwriting';
 import homophones from './homophones.json';
 
-/** 一个字、它的拼音、很短的意思。虚字没有对应的英文，写的是说明，放在括号里 */
+/** 一个字、它的拼音、很短的意思（形近字里没写的就没有）。虚字没有对应的英文，写的是说明，放在括号里 */
 export interface KnownCharacter {
   char: string;
-  pinyin: string;
-  meaning: string;
+  pinyin?: string;
+  meaning?: string;
 }
 /** 写成了哪个字，要写的是哪个字 */
 export interface WroteInstead {
@@ -14,8 +14,19 @@ export interface WroteInstead {
   answer: KnownCharacter;
 }
 
-/** 等笔画数据最多等这么久：题目出来时已经预先取着了，没到就不说，不耽误看结果 */
+/** 等笔画数据最多等这么久：题目出来时已经预先取着了，没到就不比，不耽误看结果 */
 const WAIT_MS = 800;
+
+/** 笔迹最像这几个字里的哪个（fits：和它比的结果要合什么条件）。都不合、笔画没取到、来得太慢时为 null */
+export const closestTo = async (strokes: Stroke[], chars: string[], fits: (result: HandwritingResult) => boolean): Promise<string | null> => {
+  if (chars.length === 0) return null;
+  const late = new Promise<null>(resolve => setTimeout(() => resolve(null), WAIT_MS));
+  const graded = await Promise.all(chars.map(async char => {
+    const data = await Promise.race([loadCharacterData(char).catch(() => null), late]);
+    return { char, result: data && gradeHandwriting(strokes, data) };
+  }));
+  return graded.filter(({ result }) => result && fits(result)).sort((a, b) => a.result!.meanCost - b.result!.meanCost)[0]?.char ?? null;
+};
 
 /** 去掉声调（ü 留着两点） */
 const toneless = (pinyin: string): string =>
@@ -39,12 +50,7 @@ export const prefetchSoundAlikes = (answer: string, pinyin: string): void =>
 export const wroteInstead = async (strokes: Stroke[], answer: string, pinyin: string): Promise<WroteInstead | null> => {
   const own = sameSound(pinyin).find(item => item.char === answer);
   const others = soundAlikes(answer, pinyin);
-  if (!own || others.length === 0) return null;
-  const late = new Promise<null>(resolve => setTimeout(() => resolve(null), WAIT_MS));
-  const graded = await Promise.all(others.map(async item => {
-    const data = await Promise.race([loadCharacterData(item.char).catch(() => null), late]);
-    return { item, result: data && gradeHandwriting(strokes, data) };
-  }));
-  const alike = graded.filter(({ result }) => result?.correct).sort((a, b) => a.result!.meanCost - b.result!.meanCost)[0];
-  return alike ? { wrote: alike.item, answer: own } : null;
+  if (!own) return null;
+  const alike = await closestTo(strokes, others.map(({ char }) => char), result => result.correct);
+  return alike ? { wrote: others.find(({ char }) => char === alike)!, answer: own } : null;
 };

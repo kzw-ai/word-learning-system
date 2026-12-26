@@ -1,5 +1,8 @@
-import { wroteInstead, type WroteInstead } from '@/src/lib/exercise/soundAlikes';
+import { fillPinyin } from '@/src/lib/exercise/kinds';
+import { prefetchLookAlikes, wroteLookAlike } from '@/src/lib/exercise/lookAlikes';
+import { prefetchSoundAlikes, wroteInstead, type WroteInstead } from '@/src/lib/exercise/soundAlikes';
 import { gradeHandwriting, loadCharacterData, type HandwritingResult, type Stroke } from '@/src/lib/handwriting';
+import type { PracticeQuestion } from '@/src/lib/types';
 
 /** 一次作答的编号：重传沿用同一个，服务器据此认出重复，不多记一条 */
 export const newAttemptId = (): string =>
@@ -37,6 +40,17 @@ export const gradeTyped = (typed: string, correctAnswer: string, alsoCorrect: st
 /** 「Show me」：没写出来，按答错记，作答里写这个 */
 export const SHOWN_ANSWER = '[show me]';
 
+/**
+ * 填字题一出来就预先取笔画，点 Check 时不用等：答案字的，形近字的（见 lookAlikes.ts），和一、二级里同音的几个字的（写错时要比，见 soundAlikes.ts）。
+ * 不放在 kinds.ts：那个文件每个页面都要加载，两份字表不小
+ */
+export const prefetchWriting = (question: PracticeQuestion): void => {
+  loadCharacterData(question.correctAnswer).catch(() => undefined);
+  prefetchLookAlikes(question.correctAnswer);
+  const pinyin = fillPinyin(question);
+  if (pinyin) prefetchSoundAlikes(question.correctAnswer, pinyin);
+};
+
 /** stale：等笔画数据的时候题目换了、离开了页面，结果作废；unavailable：笔画数据取不到，判不了 */
 export type WrittenGrade =
   | { status: 'graded'; result: HandwritingResult; writtenAs: string; instead: WroteInstead | null }
@@ -46,7 +60,9 @@ export type WrittenGrade =
 /**
  * 手写判分：按笔画和答案字的标准笔画配对（不限笔顺）；没对上时再和也算对的字比。
  * 没对上答案字、另一种也对的写法的笔画又取不到时，判不了是不是写的它，不能按错记，算 unavailable。
- * pinyin（一、二级的题才给）：写错了再看是不是写成了同音的另一个字（instead），只用来说明，不改对错
+ * 对上了再看是不是写成了形近的另一个字，是的话判错；照着描、照着写的也一样看：字就在眼前，写得只会更准，
+ * 还像另一个字就是漏了、多了一笔。形近字的笔画取不到就不看，按写对算。
+ * pinyin（一、二级的题才给）：写错了再看是不是写成了同音的另一个字，只用来说明，不改对错。写成了哪个字都在 instead 里
  */
 export const gradeWritten = async (strokes: Stroke[], correctAnswer: string, alsoCorrect: string[], stillHere: () => boolean, pinyin?: string): Promise<WrittenGrade> => {
   const data = await loadCharacterData(correctAnswer).catch(() => null);
@@ -67,13 +83,17 @@ export const gradeWritten = async (strokes: Stroke[], correctAnswer: string, als
     }
   }
   if (!result.correct && altMissing) return { status: 'unavailable' };
-  const instead = result.correct || !pinyin ? null : await wroteInstead(strokes, correctAnswer, pinyin);
+  let instead: WroteInstead | null = null;
+  if (result.correct) {
+    instead = await wroteLookAlike(strokes, writtenAs, result, [correctAnswer, ...alsoCorrect]);
+    if (instead) result = { ...result, correct: false };
+  } else if (pinyin) instead = await wroteInstead(strokes, correctAnswer, pinyin);
   return stillHere() ? { status: 'graded', result, writtenAs, instead } : { status: 'stale' };
 };
 
-/** 手写没有识别成具体的字：对了记答案字，错了记笔画配对情况 */
-export const writtenAnswerText = ({ result, writtenAs }: { result: HandwritingResult; writtenAs: string }): string =>
-  result.correct ? writtenAs : `[handwriting ${result.matched}/${result.expected} strokes, ${result.extra} extra]`;
+/** 手写没有识别成具体的字：对了记答案字，错了记笔画配对情况，和写成了哪个字（认得出来时） */
+export const writtenAnswerText = ({ result, writtenAs, instead }: { result: HandwritingResult; writtenAs: string; instead?: WroteInstead | null }): string =>
+  result.correct ? writtenAs : `[handwriting ${result.matched}/${result.expected} strokes, ${result.extra} extra${instead ? `, like ${instead.wrote.char}` : ''}]`;
 
 /** 手写判错时说清楚差在哪（同 App）：笔画没写全、多写了，还是形状不对 */
 export const describeHandwriting = ({ matched, expected, extra }: { matched: number; expected: number; extra: number }): string | null => {

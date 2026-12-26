@@ -1,5 +1,5 @@
 """一、二级练习和复习里给初学者的帮助（2026-12-26 初学者审查以后加的）：写字题答题前有整句英文、第一次练习照着描、默写时的「Show me」、
-写成同音字说得出是哪个、打了拼音可以改手写；连词成句的词块标拼音、中间留空位、只标红位置不对的；专名大写。三、四级都没有这些。
+写成同音字、形近字说得出是哪个、打了拼音可以改手写；连词成句的词块标拼音、中间留空位、只标红位置不对的；专名大写。三、四级都没有这些。
 用法、前置准备同 beginner_practice.py（数据库副本里要先导入一、二级的素材）。
 
   python3 tests/web/beginner_writing.py             # 全部
@@ -188,13 +188,89 @@ def t_same_sound(browser):
     # 同音字的笔画取不到（答案字的取得到）：照常判分，不等它
     ctx, page, guest = fresh(browser)
     questions = watch_questions(page)
-    held = []
-    page.route(re.compile('hanzi-data/(' + '|'.join('%' + '%'.join(f'{b:02X}' for b in c.encode()) for c in '她它') + ')'), lambda route: held.append(route))
+    held = hold(page, '她它')
     open_practice(page, guest, '他')
     practice_until(page, questions, 'write')
     draw(page, '她')
     page.get_by_role('button', name='Check', exact=True).click()
     ok('same sound: does not wait for the others', len(held) >= 2 and wait_until(page, lambda: page.locator('[data-feedback="wrong"]').count() == 1, 2500) and page.locator('[data-wrote-instead]').count() == 0)
+    ctx.close()
+
+
+def hold(page, chars):
+    """这几个字的笔画一直不回应"""
+    held = []
+    page.route(re.compile('hanzi-data/(' + '|'.join('%' + '%'.join(f'{b:02X}' for b in c.encode()) for c in chars) + ')'), lambda route: held.append(route))
+    return held
+
+
+def t_look_alike(browser):
+    """写成形近的另一个字，只看笔画会判对：判错，说写的是哪个字。照着描、默写、照着写、复习、三、四级都一样；写对的不受影响"""
+    said = '[data-wrote-instead]'
+    ctx, page, guest = fresh(browser)
+    questions = watch_questions(page)
+    open_practice(page, guest, '百')
+    practice_until(page, questions, 'write')
+    draw(page, '白')
+    check(page)
+    ok('look alike: tracing 百 without the top is 白', title(page) == 'Trace the character' and feedback(page) == 'wrong' and text_of(page, said) == 'You wrote 白 bái “white”. This one is 百 “hundred”.')
+    ok('look alike: nothing else said about the strokes', page.get_by_text(re.compile('Matched|stroke count|extra strokes')).count() == 0)
+    shot(page, 'look-alike', 1200)
+    page.wait_for_timeout(700)
+    page.get_by_role('button', name='Write it again').click()
+    draw(page, '百')
+    check(page)
+    ok('look alike: 百 itself is right', feedback(page) == 'correct' and page.locator(said).count() == 0)
+    go_on(page)
+    solve(page, {'correctAnswer': '百'})
+    go_on(page)
+    page.locator('[data-summary]').wait_for(timeout=15000)
+    ok(f'look alike: what was written is recorded {answers(guest)}', [row for row in answers(guest)][-3:] == [('[handwriting 5/6 strokes, 0 extra, like 白]', 0), ('百', 1), ('百', 1)])
+    # 以前练过的默写；点了「Show me」照着写时也看
+    open_practice(page, guest, '百')
+    practice_until(page, questions, 'write')
+    show_me(page).click()
+    page.wait_for_timeout(300)
+    draw(page, '白')
+    check(page)
+    ok('look alike: copying it as 白 is wrong too', feedback(page) == 'wrong' and page.locator(said).count() == 1)
+    ctx.close()
+
+    ctx, page, guest = to_review(browser, ['午饭'])
+    question = review_until(page, writing)
+    draw(page, '牛')
+    check(page)
+    ok('look alike in a review: 牛 for 午', feedback(page) == 'wrong' and text_of(page, said) == 'You wrote 牛 niú “cow”. This one is 午 “noon”.')
+    shot(page, 'look-alike-review', 1200)
+    go_on(page)
+    again = review_until(page, writing)
+    solve(page, again)
+    ok('look alike in a review: 午 at the end is right', question['id'] == again['id'] and feedback(page) == 'correct')
+    ctx.close()
+
+    # 形近字的笔画一直没到：不等它，按写对算
+    ctx, page, guest = fresh(browser)
+    questions = watch_questions(page)
+    held = hold(page, '白')
+    open_practice(page, guest, '百')
+    practice_until(page, questions, 'write')
+    draw(page, '白')
+    page.get_by_role('button', name='Check', exact=True).click()
+    ok('look alike: does not wait for the other character', len(held) == 1 and wait_until(page, lambda: page.locator('[data-feedback="correct"]').count() == 1, 2500))
+    ctx.close()
+
+    ctx, page, guest = fresh(browser, level=4)
+    questions = watch_questions(page)
+    word_id = rows("SELECT c.word_id FROM character c JOIN word w ON w.id = c.word_id WHERE w.hsk_level = 4 GROUP BY c.word_id HAVING group_concat(c.character, '') = '穷'")[0][0]
+    seed(page, guest, word_id, '穷', 'exercise', when='2031-01-01T00:00:00.000Z', extra={'entryModule': 'exercise', 'vksLevel': 'B'})
+    page.goto(BASE + '/exercise')
+    page.wait_for_selector('[data-round-progress]', timeout=15000)
+    page.wait_for_timeout(700)
+    practice_until(page, questions, 'write')
+    draw(page, '秀')
+    check(page)
+    ok('look alike in level 4: 秀 for 穷', feedback(page) == 'wrong' and text_of(page, said) == 'You wrote 秀 xiù “elegant”. This one is 穷 “poor (no money)”.')
+    shot(page, 'look-alike-level-4', 1200)
     ctx.close()
 
 
@@ -416,7 +492,7 @@ def t_sizes(browser):
         ctx.close()
 
 
-TESTS = {'trace': t_trace, 'show me': t_show_me, 'same sound': t_same_sound, 'typed pinyin': t_typed_pinyin, 'order tiles': t_order_tiles, 'order review': t_order_review,
+TESTS = {'trace': t_trace, 'show me': t_show_me, 'same sound': t_same_sound, 'look alike': t_look_alike, 'typed pinyin': t_typed_pinyin, 'order tiles': t_order_tiles, 'order review': t_order_review,
          'names': t_names, 'level four': t_level_four, 'sizes': t_sizes}
 
 if __name__ == '__main__':
