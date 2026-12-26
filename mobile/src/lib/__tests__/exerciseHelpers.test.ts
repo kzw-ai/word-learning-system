@@ -29,9 +29,10 @@ test('几个词性：先去各词性后面的，每个词性的头一个意思�
   expect(shownMeanings('', 0)).toEqual({ shown: [''], canCut: false, extra: true });
 });
 
-test('滚到露全：放得下不滚，放不下滚到刚好露出来', () => {
+test('滚到露全：放得下不滚，差一点滚到刚好露出来，差得远（大字号）从头看', () => {
   expect(scrollToShow(200, 196, 420)).toBe(0);
   expect(scrollToShow(260, 196, 420)).toBe(44);
+  expect(scrollToShow(420, 196, 420)).toBe(0);
 });
 
 test('选项多高：三、四级的照旧，补部件的矮一点；用手点的不小于 56', () => {

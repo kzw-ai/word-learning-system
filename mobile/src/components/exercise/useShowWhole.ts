@@ -4,8 +4,14 @@ import type { ScrollView, View } from 'react-native';
 /** 露全以后和底栏之间留多少 */
 const CLEAR = 8;
 
-/** 从头看时，页面里的一块露不全要滚下去多少；放得下是 0。top：它在内容里的位置；room：看得见的有多高 */
-export const scrollToShow = (top: number, height: number, room: number): number => Math.max(0, Math.round(top + height + CLEAR - room));
+/**
+ * 从头看时，页面里的一块露不全要滚下去多少；放得下是 0。top：它在内容里的位置；room：看得见的有多高。
+ * 差得远（系统字号调大）时也是 0：滚下去题目就看不见了，从头看，自己往下滚
+ */
+export const scrollToShow = (top: number, height: number, room: number): number => {
+  const by = Math.round(top + height + CLEAR - room);
+  return by > 0 && by <= room / 4 ? by : 0;
+};
 
 /**
  * 写字题出来时，句子和英文都折两行的话，矮屏上格子下边和「Show me」在底栏后面（同网页 FillAnswer）：滚到刚好露全。

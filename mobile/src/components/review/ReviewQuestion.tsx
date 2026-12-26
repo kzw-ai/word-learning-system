@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState, type ComponentRef } from 'react';
 import { Keyboard, ScrollView, StyleSheet, TextInput, View } from 'react-native';
+import AgainOrContinue from '@/components/exercise/AgainOrContinue';
 import AnswerSheet from '@/components/exercise/AnswerSheet';
 import FillAnswer from '@/components/exercise/FillAnswer';
 import OptionGrid from '@/components/exercise/OptionGrid';
@@ -16,7 +17,6 @@ import PrimaryButton from '@/components/PrimaryButton';
 import { ListenStem, MeaningStem } from '@/components/review/ExtraStem';
 import { noteText } from '@/components/review/RoundNoteLine';
 import Screen from '@/components/Screen';
-import SecondaryButton from '@/components/SecondaryButton';
 import { useTapSettle } from '@/hooks/useTapSettle';
 import { useLatestState } from '@/hooks/useLatestState';
 import { penSettled } from '@/components/HandwritingPad';
@@ -375,12 +375,7 @@ export default function ReviewQuestion({ view, actions, word, fillMode, onFillMo
           clearOf={isFill ? undefined : optionsRef}
           onCovered={by => scrollRef.current?.scrollTo({ y: scrollYRef.current + by, animated: true })}
           onPlay={played}
-          action={copyFirst ? (
-            <View style={{ gap: short ? 8 : 10 }}>
-              <PrimaryButton title={writing ? 'Write it again' : 'Type it again'} onPress={settle(again)} />
-              <SecondaryButton title="Continue" onCard onPress={settle(goOn)} />
-            </View>
-          ) : <PrimaryButton title="Continue" onPress={settle(goOn)} />}
+          action={copyFirst ? <AgainOrContinue typing={!writing} onAgain={settle(again)} onContinue={settle(goOn)} /> : <PrimaryButton title="Continue" onPress={settle(goOn)} />}
         />
       )}
     >

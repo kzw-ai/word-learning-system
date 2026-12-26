@@ -84,7 +84,7 @@ export default function PhraseTiles({ text, target, slot, beside = [], size = 'n
               : <Tile size={font} look={[slot.state === 'right' ? RIGHT : TARGET, ringed, { minWidth: font * 2.9 }]}>{slot.word}</Tile>;
         return pinyin ? (
           <View key={i} style={styles.column}>
-            <Text style={[styles.pinyin, { fontSize: small, lineHeight: Math.round(small * 1.25) }]} allowFontScaling={false} numberOfLines={1}>{pinyin[i] || ' '}</Text>
+            <Text style={[styles.pinyin, { fontSize: small, lineHeight: Math.round(small * 1.25), height: Math.round(small * 1.25) }]} allowFontScaling={false} numberOfLines={1}>{pinyin[i]}</Text>
             {block}
           </View>
         ) : <Fragment key={i}>{block}</Fragment>;

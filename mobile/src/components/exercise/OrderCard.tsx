@@ -43,7 +43,7 @@ function Face({ tile, pinyin, sizes: { font, small } }: { tile: string; pinyin: 
   const zh = [styles.zh, { fontSize: font, lineHeight: Math.round(font * 1.25) }];
   return (
     <>
-      {pinyin === undefined ? null : <Text style={[styles.pinyin, { fontSize: small, lineHeight: Math.round(small * 1.25) }]} allowFontScaling={false} numberOfLines={1}>{pinyin || ' '}</Text>}
+      {pinyin === undefined ? null : <Text style={[styles.pinyin, { fontSize: small, lineHeight: Math.round(small * 1.25), height: Math.round(small * 1.25) }]} allowFontScaling={false} numberOfLines={1}>{pinyin}</Text>}
       <View style={styles.words}>
         <Text style={zh} allowFontScaling={false} numberOfLines={1}>{words}</Text>
         {mark ? <Text style={[zh, { marginRight: -MARK_PULL * font }]} allowFontScaling={false}>{mark}</Text> : null}

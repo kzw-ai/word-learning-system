@@ -18,6 +18,7 @@ import { goQuiet, isQuiet } from '@/lib/exercise/quiet';
 import type { WroteInstead } from '@/lib/exercise/soundAlikes';
 import { reviewedInRounds, stillToReview, unfinishedRound } from '@/lib/reviewRound';
 import type { ExerciseData } from '@/lib/timeTracker';
+import AgainOrContinue from '@/components/exercise/AgainOrContinue';
 import AnswerSheet from '@/components/exercise/AnswerSheet';
 import FillAnswer from '@/components/exercise/FillAnswer';
 import OptionGrid from '@/components/exercise/OptionGrid';
@@ -34,7 +35,6 @@ import NavBar, { NavIconButton } from '@/components/NavBar';
 import type { QuestionState } from '@/components/PracticeBar';
 import PrimaryButton from '@/components/PrimaryButton';
 import Screen from '@/components/Screen';
-import SecondaryButton from '@/components/SecondaryButton';
 import { LoadError, Loading } from '@/components/LoadState';
 import { ListenStem } from '@/components/review/ExtraStem';
 import NoticeLine, { InfoLine } from '@/components/NoticeLine';
@@ -1109,12 +1109,7 @@ export default function Exercise() {
           action={(
             <>
               {notSaved}
-              {copyFirst ? (
-                <View style={{ gap: short ? 8 : 10 }}>
-                  <PrimaryButton title={isWriting ? 'Write it again' : 'Type it again'} onPress={settle(handleCopyAgain)} disabled={finishing} />
-                  <SecondaryButton title="Continue" onCard onPress={settle(handleContinue)} loading={finishing} />
-                </View>
-              ) : (
+              {copyFirst ? <AgainOrContinue typing={!isWriting} onAgain={settle(handleCopyAgain)} onContinue={settle(handleContinue)} busy={finishing} /> : (
                 <PrimaryButton title={saveError ? 'Try again' : 'Continue'} onPress={settle(handleContinue)} loading={finishing} />
               )}
             </>
