@@ -210,7 +210,7 @@ export default function OrderCard({ puzzle, tiles, placed, onPlace, wrongAnswer,
             <div ref={noticeRef} tabIndex={-1} className="mt-5 short:mt-3 outline-none scroll-mb-5 flex items-center gap-3">
               <NoticeLine role="status" className="flex-1 min-w-0 px-1">
                 Not quite. {wrongNow.length > 0 ? 'Move the red words.' : 'Try again.'}
-                {right > 0 && wrongNow.length > 0 && <span className="block mt-0.5 font-normal text-ios-secondary">The other {right === 1 ? 'word is' : 'words are'} in the right place.</span>}
+                {right > 0 && wrongNow.length > 0 && <span className="block narrow:hidden mt-0.5 font-normal text-ios-secondary">The other {right === 1 ? 'word is' : 'words are'} in the right place.</span>}
               </NoticeLine>
               {!isQuiet() && <AudioPlayer text={puzzle.sentence} audioUrl={puzzle.audio} language="zh-CN" variant="soft" label="Play the sentence" onPlay={onPlay} autoPlay={autoPlayOn()} />}
             </div>

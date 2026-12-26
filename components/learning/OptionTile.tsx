@@ -28,7 +28,7 @@ const HANZI = '[&>[lang]]:font-zh [&>[lang]]:font-medium';
 export const OptionTile = React.forwardRef<HTMLButtonElement, React.ButtonHTMLAttributes<HTMLButtonElement> & {
   state?: OptionState;
   long?: boolean;
-  /** 三个字的词：窄屏上字小一号，勾叉小一点、贴着角，不挨着字 */
+  /** 三个字的词：字小一号，勾叉小一点、贴着角，答完不压在字上 */
   tight?: boolean;
   /** 电脑上按数字键选：显示 1 到 4 */
   hotkey?: number;
@@ -41,14 +41,14 @@ export const OptionTile = React.forwardRef<HTMLButtonElement, React.ButtonHTMLAt
       {...props}
       className={`relative w-full rounded-tile flex items-center transition-[transform,box-shadow] duration-75 focus:outline-none focus-visible:ring-2 focus-visible:ring-ios-tint ${long
         ? 'min-h-[60px] short:min-h-[52px] pl-5 mouse:pl-9 pr-12 py-2.5 text-left text-lead font-medium [&>[lang]]:text-[26px] [&>[lang]]:leading-tight'
-        : 'min-h-[var(--opt,100px)] short:min-h-[var(--opt,72px)] px-3 py-1 justify-center text-center text-[30px] short:text-[26px] leading-tight'} ${tight ? 'narrow:!text-[20px]' : ''} ${HANZI} ${LOOK[state]} ${className}`}
+        : 'min-h-[var(--opt,100px)] short:min-h-[var(--opt,72px)] px-3 py-1 justify-center text-center text-[30px] short:text-[26px] leading-tight'} ${tight ? '!text-[26px] [@media(min-width:360px)_and_(max-width:389px)]:!text-[23px] narrow:!text-[20px] flat:!text-[22px]' : ''} ${HANZI} ${LOOK[state]} ${className}`}
     >
       {children}
       {hotkey !== undefined && !marked && (
         <span aria-hidden="true" className={`hidden mouse:block absolute left-3 font-sans text-cap font-semibold text-ios-secondary ${long ? 'top-1/2 -translate-y-1/2' : 'top-2'}`}>{hotkey}</span>
       )}
       {marked && (
-        <span className={`pop-in absolute ${long ? 'right-3.5 top-1/2 -mt-3' : tight ? 'top-2.5 right-2.5 narrow:top-1 narrow:right-1 narrow:w-5 narrow:h-5' : 'top-2.5 right-2.5'} w-6 h-6 rounded-full text-white inline-flex items-center justify-center ${state === 'right' ? 'bg-ios-green' : 'bg-ios-red'}`}>
+        <span className={`pop-in absolute ${long ? 'right-3.5 top-1/2 -mt-3' : tight ? 'top-1 right-1' : 'top-2.5 right-2.5'} ${tight ? 'w-5 h-5' : 'w-6 h-6'} rounded-full text-white inline-flex items-center justify-center ${state === 'right' ? 'bg-ios-green' : 'bg-ios-red'}`}>
           {state === 'right' ? <Check size={15} strokeWidth={3.2} aria-hidden="true" /> : <X size={15} strokeWidth={3.2} aria-hidden="true" />}
         </span>
       )}

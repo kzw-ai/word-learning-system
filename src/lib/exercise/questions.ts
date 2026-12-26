@@ -87,5 +87,9 @@ export const answerPhrase = (question: ExerciseQuestionPayload, word: WordData |
  */
 export const briefMeaning = (definition: string, narrow = false): string => {
   const text = definitionSenses(definition)[0]?.text ?? '';
-  return narrow ? text.split('; ').map(meaning => (meaning.length > 12 ? meaning.replace(/\u00a0/g, ' ') : meaning)).join('; ') : text;
+  return narrow ? loosen(text) : text;
 };
+const loosen = (text: string) => text.split('; ').map(meaning => (meaning.length > 12 ? meaning.replace(/\u00a0/g, ' ') : meaning)).join('; ');
+
+/** 每个词性的意思各一条，放在窄栏里（同 briefMeaning 的 narrow） */
+export const everyMeaning = (definition: string): string[] => definitionSenses(definition).map(({ text }) => loosen(text));

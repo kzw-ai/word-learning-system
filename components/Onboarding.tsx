@@ -37,7 +37,7 @@ const ANSWERS: { level: Level; text: string }[] = [
 const TONES: Page = {
   shows: 'tones',
   title: 'The tone changes the word',
-  body: 'These letters are pinyin. The mark on top shows how your voice moves. Tap each one to hear\u00a0it.',
+  body: 'This is pinyin: Chinese sounds in letters. The mark is the tone, how your voice moves. Tap each one to hear\u00a0it.',
 };
 
 const STEPS: Page[] = [
@@ -239,7 +239,7 @@ export function Onboarding({ open, ask, onClose }: {
             })}
           </div>
 
-          <div className="my-5 short:my-4 flex items-center justify-center gap-2" role="img" aria-label={`${index + 1} of ${pages.length}`}>
+          <div className="my-5 short:my-3 flat:my-2.5 flex items-center justify-center gap-2" role="img" aria-label={`${index + 1} of ${pages.length}`}>
             {pages.map((s, i) => (
               <span
                 key={s.title}

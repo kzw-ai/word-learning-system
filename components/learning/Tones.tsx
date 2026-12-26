@@ -32,7 +32,7 @@ export default function Tones() {
           ))}
         </ul>
       </Panel>
-      <p className="mt-3 short:mt-2 text-note text-tidy text-ios-secondary">No mark, as in <span className="font-semibold tracking-normal text-ios-label">ma</span>? Short and light.</p>
+      <p className="mt-3 short:mt-2 flat:mt-1 text-note text-tidy text-ios-secondary">No mark (<span className="font-semibold tracking-normal text-ios-label">ma</span>)? Say it short and light.</p>
     </>
   );
 }

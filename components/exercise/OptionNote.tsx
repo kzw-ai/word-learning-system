@@ -1,5 +1,6 @@
 import React from 'react';
 import { ResultIcon } from '@/components/app/icons';
+import { Zh } from '@/components/app/PageTitle';
 import { Gloss } from '@/components/exercise/Gloss';
 import { curly } from '@/src/lib/definition';
 import type { ExerciseQuestionPayload } from '@/src/lib/types';
@@ -26,7 +27,7 @@ export const wrongOption = (question: ExerciseQuestionPayload, option: string | 
   return meaning ? { word: option, meaning, byMeaning: false, pinyin: question.optionPinyin?.[option] } : null;
 };
 
-const Hanzi = ({ children }: { children: string }) => <span className="font-zh font-medium text-ios-label" lang="zh-CN">{children}</span>;
+const Hanzi = ({ children }: { children: string }) => <Zh className="font-medium text-ios-label">{children}</Zh>;
 
 /** 「重要: important」，听音题「买 mǎi: to buy」；选的是意思时「重要 means “important”.」 */
 export const OptionNote = ({ option: { word, meaning, byMeaning, pinyin, drawn, sound } }: { option: WrongOption }) => (byMeaning

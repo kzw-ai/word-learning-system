@@ -381,7 +381,7 @@ const WordPanels = ({ words, target }: { words: ConfusableWord[]; target: number
   // 意思里最长的一个单词（recommendation）：比一栏还宽时整段小一点，不从单词中间断开
   const longest = Math.max(...words.flatMap(({ definition }) => definition.split(/[\s/]+/)).map(piece => piece.length));
   return (
-    <div className="mt-5 short:mt-4 grid grid-cols-2 gap-x-3 [--pad:16px] narrow:[--pad:12px] [--sense:17px] narrow:[--sense:15px] [--inner:calc(min(50vw,215px)-26px-2*var(--pad))]">
+    <div className="mt-5 short:mt-4 grid grid-cols-2 gap-x-3 [--pad:16px] narrow:[--pad:12px] [--sense:17px] narrow:[--sense:15px] [--inner:calc(min(50vw/var(--zoom,1),215px)-26px-2*var(--pad))]">
       {words.map((word, i) => {
         const [first, ...rest] = definitionSenses(word.definition);
         const pinyinSize = { fontSize: `min(19px, calc(var(--inner) / ${(letters * 0.62).toFixed(2)}))` };
@@ -389,7 +389,7 @@ const WordPanels = ({ words, target }: { words: ConfusableWord[]; target: number
           <div key={i} className={`row-span-4 grid grid-rows-subgrid grid-cols-[minmax(0,1fr)] p-[var(--pad)] rounded-panel ${i === target ? TARGET : 'bg-ios-bg'}`}>
             <div className="-mr-1.5 flex items-center justify-between">
               {word.hanzi ? (
-                <h2 lang="zh-CN" className="font-zh font-medium whitespace-nowrap leading-[1.25]" style={{ fontSize: `clamp(20px, calc((var(--inner) - 46px) / ${chars}), 36px)` }}>{word.hanzi}</h2>
+                <h2 lang="zh-CN" className="font-zh font-medium whitespace-nowrap leading-[1.25]" style={{ fontSize: `min(36px, calc((var(--inner) - 46px) / ${chars}))` }}>{word.hanzi}</h2>
               ) : <h2 className="font-semibold whitespace-nowrap" style={pinyinSize}>{word.pinyin}</h2>}
               <PlayWord word={word} />
             </div>
@@ -645,6 +645,7 @@ function ContrastQuiz({ pair, locked, sheetFor, sheetSlot, actions, onResult, on
                   return (
                     <OptionTile
                       key={option}
+                      tight={q.options.some(word => Array.from(word).length > 2)}
                       // 题目改过的那道答不了了，也变浅
                       state={state === 'other' || (state === 'idle' && choice) ? 'dimmed' : state}
                       disabled={Boolean(choice) || locked}

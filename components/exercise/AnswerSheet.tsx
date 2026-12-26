@@ -1,6 +1,7 @@
 import React, { useImperativeHandle, useRef } from 'react';
 import AudioPlayer from '@/components/AudioPlayer';
 import { FlameIcon } from '@/components/app/icons';
+import { Zh } from '@/components/app/PageTitle';
 import { fitGloss, Gloss, useGlossFit } from '@/components/exercise/Gloss';
 import { MarkedLine, OptionNote, wrongOption, type WrongOption } from '@/components/exercise/OptionNote';
 import ZhText, { Phrases, Spoken, Unbroken } from '@/components/ZhText';
@@ -13,7 +14,7 @@ import { autoPlayOn } from '@/src/lib/autoPlay';
 import { curly, definitionPlain, definitionSenses, keepReading } from '@/src/lib/definition';
 import { normaliseAnswer } from '@/src/lib/exercise/answers';
 import type { WroteInstead } from '@/src/lib/exercise/soundAlikes';
-import { answerPhrase, answerSentence, briefMeaning, isHanzi, type AnswerText, type FillMode } from '@/src/lib/exercise/questions';
+import { answerPhrase, answerSentence, briefMeaning, everyMeaning, isHanzi, type AnswerText, type FillMode } from '@/src/lib/exercise/questions';
 import { isQuiet } from '@/src/lib/exercise/quiet';
 import type { Stroke } from '@/src/lib/handwriting';
 import type { ExerciseQuestionPayload } from '@/src/lib/types';
@@ -128,9 +129,10 @@ const AnswerSheet = React.forwardRef<HTMLDivElement, {
   // 搭配、整句上面已经带着拼音和英文。不再重复；搭配答错了多给一行这个词本身的意思（整句的英文已经有两三行，不再加；几个词性的也不加）
   const complete = phrase?.pinyin || sentence?.pinyin;
   const typed = fill?.mode === 'type' ? fill.text.trim() : '';
-  // 填字题：短的写在两个方格右边；长的（吗：used at the end of a sentence…）在那一栏里会挤成五行，放到方格下面
-  const fillMeaning = several ? meaning : briefMeaning(definition, true);
-  const below = fillMeaning.length > BESIDE;
+  // 填字题：短的写在两个方格右边；长的（吗：used at the end of a sentence…）在那一栏里会挤成五行，放到方格下面。
+  // 横过来的手机上面板矮，右边那栏也宽：一律写在右边
+  const fillMeanings = everyMeaning(definition);
+  const below = fillMeanings.join('; ').length > BESIDE;
   const own = fill && (
     fill.mode === 'write' && fill.strokes.length > 0 ? <HandwritingThumb strokes={fill.strokes} size={PAIR} result={correct ? 'right' : 'wrong'} />
       // 打的就是答案字时不放：和右边的标准写法一模一样。用系统字体：楷体只收了词库里的字
@@ -148,7 +150,7 @@ const AnswerSheet = React.forwardRef<HTMLDivElement, {
   const sense = (phrase || sentence) && (!complete || (phrase && !correct && !several)) && brief && (
     <Gloss
       className={complete ? '[--lines:1]' : '[--lines:2]'}
-      before={<><span className="font-zh font-medium text-ios-label" lang="zh-CN">{wordLabel}</span>{!complete && word?.pinyin ? ` ${word.pinyin}` : ''}: </>}
+      before={<><Zh className="font-medium text-ios-label">{wordLabel}</Zh>{!complete && word?.pinyin ? ` ${word.pinyin}` : ''}: </>}
       text={brief}
     />
   );
@@ -225,17 +227,17 @@ const AnswerSheet = React.forwardRef<HTMLDivElement, {
               <div className="flex-1 basis-[88px] min-w-0 pt-0.5">
                 <p className="text-[24px] leading-tight font-semibold" lang="zh-CN">{wordLabel}</p>
                 {word?.pinyin && <p className="mt-0.5 text-body leading-snug font-medium tracking-normal text-ios-pinyin">{word.pinyin}</p>}
-                {!below && <p className="text-note leading-snug text-tidy text-ios-label"><Gloss className="[--lines:3] narrow:[--lines:2] flat:[--lines:1]" text={fillMeaning} /></p>}
+                <p className={`text-note leading-snug text-tidy text-ios-label ${below ? 'hidden flat:block' : ''}`}><Gloss className="[--lines:3] narrow:[--lines:2] flat:[--lines:3]" text={fillMeanings} /></p>
               </div>
             </div>
-            {below && <p className="text-note leading-snug text-tidy text-ios-label"><Gloss className="[--lines:2] flat:[--lines:1]" text={fillMeaning} /></p>}
+            {below && <p className="flat:hidden text-note leading-snug text-tidy text-ios-label"><Gloss className="[--lines:2]" text={fillMeanings} /></p>}
           </>
         )}
         {/* 这个词本身的意思，和选错的那个词上下两行：行首一个勾、一个叉。答对了、没选错过时只有上面这一行，不用标 */}
         {sense && (correct && !wrong ? <p className="text-note leading-snug text-ios-secondary">{sense}</p>
           : <MarkedLine correct className={complete ? 'short:hidden' : ''}>{sense}</MarkedLine>)}
         {wrong && <MarkedLine correct={false} data-option-note=""><OptionNote option={wrong} /></MarkedLine>}
-        {comesBack && <p className="text-note text-ios-secondary" data-comes-back="">You’ll see this one again at the end.</p>}
+        {comesBack && <p className={`text-note text-ios-secondary ${fill ? 'flat:hidden' : ''}`} data-comes-back="">You’ll see this one again at the end.</p>}
       </div>
     </ResultSheet>
   );

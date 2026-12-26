@@ -131,7 +131,7 @@ export function CharacterCards({ word, audio, foldKnown = false }: { word: WordD
               <>
                 <div className="shrink-0 self-start">{drawing}</div>
                 <div className="flex-1 min-w-0 ml-4 narrow:ml-3">
-                  <div className="flex items-center justify-between gap-2">{pinyin}<CharacterAudio item={item} index={i} audio={audio} /></div>
+                  <div className="flex items-center justify-between gap-2">{pinyin}<span className="inline-flex short:-my-1.5"><CharacterAudio item={item} index={i} audio={audio} /></span></div>
                   {meaning}
                 </div>
               </>

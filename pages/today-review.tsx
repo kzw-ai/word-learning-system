@@ -409,7 +409,7 @@ const TodayReview = () => {
               {reviews.map(review => (
                 <ListRow
                   key={review.id}
-                  label={<span lang="zh-CN" className="block py-1 font-zh font-medium text-[28px] narrow:text-[24px] leading-tight whitespace-nowrap">{review.word}</span>}
+                  label={<span lang="zh-CN" className="block py-1 font-zh font-medium text-[28px] narrow:text-[24px] leading-tight whitespace-nowrap"><Zh className="text-[1em]">{review.word}</Zh></span>}
                   detail={review.note && <span className="text-note">{review.note}</span>}
                   onClick={() => startRound(review.id)}
                   data-review-word={review.word}

@@ -4,7 +4,7 @@ import { ResultIcon } from '@/components/app/icons';
 /**
  * 答完一题从底部升起的结果面板：代替 Screen 的 footer（传给 sheet）。绿底答对、红底答错，
  * 大勾或大叉和一句话，中间放正确的词或整条搭配，最下面是 Continue（和底栏的主按钮在同一处，不用挪手）。
- * 内容多时面板最高占屏幕的六成，自己滚，Continue 一直看得见。横过来的手机上按钮放右边，不占高度
+ * 内容多时面板最高占屏幕的六成，自己滚，Continue 一直看得见。横过来的手机上按钮放右边，不占高度（小一点的手机上窄一些，地方留给左边的字）
  */
 const ResultSheet = React.forwardRef<HTMLDivElement, Omit<React.HTMLAttributes<HTMLDivElement>, 'title'> & {
   correct: boolean;
@@ -24,7 +24,7 @@ const ResultSheet = React.forwardRef<HTMLDivElement, Omit<React.HTMLAttributes<H
       </h2>
       {children && <div className="mt-3 short:mt-2">{children}</div>}
     </div>
-    <div className="shrink-0 flat:w-[300px] px-5 pt-1 pb-[calc(var(--safe-b)+0.5rem)]">{action}</div>
+    <div className="shrink-0 flat:w-[clamp(220px,34vw,300px)] px-5 pt-1 pb-[calc(var(--safe-b)+0.5rem)]">{action}</div>
   </div>
 ));
 ResultSheet.displayName = 'ResultSheet';

@@ -130,22 +130,24 @@
     --app-w: 410px;
   }
 }
-/* 手机浏览器放大到 200%（可用宽度不到 260px）：各页最窄按 320px 排，再窄就互相压。整体缩回去一点，字仍比平时大三成 */
+/* 手机浏览器放大到 200%（可用宽度不到 260px）：各页最窄按 320px 排，再窄就互相压。整体缩回去一点，字仍比平时大三成。缩了多少记在 --zoom：里面按 vw 算宽度的地方要除以它 */
 @media (max-width: 259px) {
   :root {
-    --app-h: calc(100dvh / 0.65);
+    --zoom: 0.65;
+    --app-h: calc(100dvh / var(--zoom));
   }
   .app-shell {
-    zoom: 0.65;
+    zoom: var(--zoom);
   }
 }
 /* 放大到 150%（390 宽的手机剩 260px）：单词从中间断开、按钮伸出画板。缩回去一点，字仍比平时大两成 */
 @media (min-width: 260px) and (max-width: 299px) {
   :root {
-    --app-h: calc(100dvh / 0.8);
+    --zoom: 0.8;
+    --app-h: calc(100dvh / var(--zoom));
   }
   .app-shell {
-    zoom: 0.8;
+    zoom: var(--zoom);
   }
 }
 
