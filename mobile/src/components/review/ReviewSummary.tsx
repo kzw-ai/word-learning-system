@@ -15,7 +15,7 @@ import RoundNoteLine from '@/components/review/RoundNoteLine';
 import Screen from '@/components/Screen';
 import SecondaryButton from '@/components/SecondaryButton';
 import Text from '@/components/Text';
-import Zh from '@/components/Zh';
+import { withZh } from '@/components/Zh';
 import { useReaderFocus } from '@/hooks/useReaderFocus';
 import { useTapSettle } from '@/hooks/useTapSettle';
 import { firstSense } from '@/lib/exercise/questions';
@@ -152,7 +152,7 @@ export default function ReviewSummary({ view, reviewed, kept, exitLabel, onExit,
     .map(({ question }) => ({ word, question })));
   const comesBack = next && (
     <Lead>
-      {next.words.length === 1 ? <><Zh>{next.words[0].word}</Zh> comes back then</>
+      {next.words.length === 1 ? withZh(`${next.words[0].word} comes back then`)
         : `${next.words.length === words.length ? (words.length === 2 ? 'Both' : `All ${words.length}`) : next.words.length} words come back then`}
     </Lead>
   );

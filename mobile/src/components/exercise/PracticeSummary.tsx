@@ -12,7 +12,7 @@ import Screen from '@/components/Screen';
 import SecondaryButton from '@/components/SecondaryButton';
 import Text from '@/components/Text';
 import WordTiles from '@/components/WordTiles';
-import Zh from '@/components/Zh';
+import { withZh } from '@/components/Zh';
 import { Gloss } from '@/components/exercise/Gloss';
 import MissedRows from '@/components/exercise/MissedRows';
 import type { WordData } from '@/hooks/useWordData';
@@ -99,8 +99,7 @@ export default function PracticeSummary({ result, wordLabel, word, definition, r
 
   // 标题折行时不拆开「comes back」
   const says = !next ? ' is done for today' : soon ? ' needs another look today' : ` comes\u00a0back ${next.when}`;
-  // 「一」单独夹着像破折号，垫一小块淡底（见 Zh）；别的词照旧整句一段，折行时排得匀
-  const title = unsaved ? 'Practice finished' : wordLabel === '一' ? <><Zh>{wordLabel}</Zh>{says}</> : `${wordLabel}${says}`;
+  const title = unsaved ? 'Practice finished' : withZh(`${wordLabel}${says}`);
   // 连词成句下次复习不一定考（句子里的词要大多学过，几种新题还轮着来），不说会再看到
   const back = missed.filter(({ type }) => type !== 'order').length;
   const which = back < missed.length ? plural(back, 'one of them', `${back} of them`) : plural(back, 'it', 'them');

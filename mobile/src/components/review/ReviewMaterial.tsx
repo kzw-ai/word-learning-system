@@ -52,12 +52,12 @@ export default function ReviewMaterial({ view, data, exitLabel, onExit, onContin
           <Text ref={heading} style={[styles.title, short && styles.titleShort]} accessibilityRole="header">You missed this last time</Text>
           {view.note && <RoundNoteLine note={view.note} style={styles.note} />}
           <View style={[styles.body, { gap: page === 'word' ? (short ? 16 : 20) : short ? 12 : 16 }]}>
-            {page === 'character' && <CharacterCards characters={word.characters} />}
+            {page === 'character' && <CharacterCards characters={word.characters} pinyin={word.pinyin} />}
             {page === 'word' && (
               <>
                 <WordHero word={word} />
-                <DefinitionBlock definition={word.definition} />
-                {!isSingleCharacter(word) && <CharacterBreakdown characters={word.characters} />}
+                <DefinitionBlock definition={word.definition} characters={word.characters} photo={word.photo} />
+                {!isSingleCharacter(word) && <CharacterBreakdown characters={word.characters} pinyin={word.pinyin} />}
               </>
             )}
             {page === 'collocation' && <CollocationList word={word} />}
