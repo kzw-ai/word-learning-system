@@ -1,28 +1,37 @@
 import React, { useImperativeHandle, useRef } from 'react';
 import AudioPlayer from '@/components/AudioPlayer';
 import { FlameIcon } from '@/components/app/icons';
+import { Zh } from '@/components/app/PageTitle';
 import { fitGloss, Gloss, useGlossFit } from '@/components/exercise/Gloss';
-import { MarkedLine, OptionNote, wrongOption } from '@/components/exercise/OptionNote';
-import ZhText from '@/components/ZhText';
+import { MarkedLine, OptionNote, wrongOption, type WrongOption } from '@/components/exercise/OptionNote';
+import ZhText, { Phrases, Spoken, Unbroken } from '@/components/ZhText';
+import { halfPart } from '@/components/learning/CharacterParts';
 import { HandwritingThumb } from '@/components/learning/HandwritingPad';
 import ResultSheet from '@/components/learning/ResultSheet';
 import StrokeOrderAnimation from '@/components/learning/StrokeOrderAnimation';
 import type { WordData } from '@/hooks/useWordData';
-import { curly, definitionPlain } from '@/src/lib/definition';
+import { autoPlayOn } from '@/src/lib/autoPlay';
+import { curly, definitionPlain, definitionSenses, keepReading, splitMeanings } from '@/src/lib/definition';
 import { normaliseAnswer } from '@/src/lib/exercise/answers';
-import { answerPhrase, answerSentence, briefMeaning, isHanzi, type AnswerText, type FillMode } from '@/src/lib/exercise/questions';
+import type { WroteInstead } from '@/src/lib/exercise/soundAlikes';
+import { answerPhrase, answerSentence, briefMeaning, everyMeaning, isHanzi, type AnswerText, type FillMode } from '@/src/lib/exercise/questions';
+import { isQuiet } from '@/src/lib/exercise/quiet';
 import type { Stroke } from '@/src/lib/handwriting';
 import type { ExerciseQuestionPayload } from '@/src/lib/types';
 
 /** 自己写的字和标准写法并排对照，两个方格一样大（--pair 在下面按屏幕定，横过来的手机上小一号） */
 const PAIR = 'var(--pair)';
+/** 填字题：每个词性头一条意思加起来不超过这么多个字母，就写在两个方格右边（那一栏三行放得下） */
+const BESIDE = 40;
 
 /** 正确的那一条：中文、拼音、英文，右边是发音。lines 是英文最多几行（见 Gloss），整句的翻译不限 */
-const AnswerLine = ({ answer, lines, label, onPlay }: { answer: AnswerText; lines?: string; label: string; onPlay: () => void }) => (
+const AnswerLine = ({ answer, lines, label, onPlay, autoPlay = false }: { answer: AnswerText; lines?: string; label: string; onPlay: () => void; autoPlay?: boolean }) => (
   <div className="flex items-center gap-3">
     <div className="flex-1 min-w-0">
       {/* 整句比一条搭配长得多，字小一号 */}
-      <p className={`font-semibold text-balance ${Array.from(answer.text).length > 10 ? 'text-[20px] leading-snug' : 'text-[26px] short:text-[24px] leading-tight'}`} lang="zh-CN"><ZhText text={answer.text} /></p>
+      <p className={`font-semibold text-balance ${Array.from(answer.text).length > 10 ? 'text-[20px] leading-snug' : 'text-[26px] short:text-[24px] leading-tight'}`} lang="zh-CN">
+        {answer.pieces ? <Spoken text={answer.text}>{answer.pieces.map((piece, i) => <Unbroken key={i}>{piece}</Unbroken>)}</Spoken> : <ZhText text={answer.text} />}
+      </p>
       {answer.pinyin && <p className="mt-0.5 text-lead leading-snug font-medium tracking-normal text-ios-pinyin">{answer.pinyin}</p>}
       {answer.translation && (
         <p className="text-body leading-snug text-tidy text-ios-label">
@@ -31,10 +40,21 @@ const AnswerLine = ({ answer, lines, label, onPlay }: { answer: AnswerText; line
       )}
     </div>
     <span className="inline-flex rounded-full bg-ios-surface">
-      <AudioPlayer text={answer.text} audioUrl={answer.audio} language="zh-CN" label={label} onPlay={onPlay} />
+      <AudioPlayer text={answer.text} audioUrl={answer.audio} language="zh-CN" label={label} onPlay={onPlay} autoPlay={autoPlay} />
     </span>
   </div>
 );
+
+/** 「You wrote 她 tā “she”. This one is 他 “he”.」：写成了同音的另一个字。虚字的意思是一句说明，本来就在括号里，不加引号 */
+const WroteAnother = ({ wrote, answer }: WroteInstead) => {
+  const meaning = (text: string) => (text.startsWith('(') ? text : `“${text}”`).replace(/ /g, '\u00a0');
+  const hanzi = (char: string) => <span className="font-zh font-medium" lang="zh-CN">{char}</span>;
+  return (
+    <p className="text-body text-tidy text-ios-label" data-wrote-instead="">
+      You wrote {hanzi(wrote.char)}{'\u00a0'}<span className="font-medium text-ios-pinyin">{wrote.pinyin}</span> {meaning(wrote.meaning)}. This one is {hanzi(answer.char)}{'\u00a0'}{meaning(answer.meaning)}.
+    </p>
+  );
+};
 
 /**
  * 面板高了，上面的选项可能放不下：先收起「一轮末尾还会考」（data-comes-back），几处英文意思再写短一点，
@@ -87,16 +107,26 @@ const AnswerSheet = React.forwardRef<HTMLDivElement, {
   /** 选择题里选错的那一项（第二次才选对的，是第一次选的）：说一句它是什么意思 */
   wrongPick?: string;
   /** 填字题交上去的那份答案：手写的笔迹，或者打的字 */
-  fill?: { mode: FillMode; strokes: Stroke[]; text: string; hint: string | null };
+  fill?: { mode: FillMode; strokes: Stroke[]; text: string; hint: string | null; instead?: WroteInstead | null };
   onPlay: (id: string) => void;
+  /** 补部件：缺的部件是什么意思、读音（字页上的那句讲解） */
+  about?: string;
+  /** 补部件：选错的那一项（照笔画画的，见 wrongPart） */
+  wrongOne?: WrongOption | null;
+  /** 连词成句：答案是整句，不是这个词 */
+  whole?: AnswerText;
+  /** 补部件、连词成句答对了就念出来 */
+  speak?: boolean;
   action: React.ReactNode;
-}>(({ question, wordLabel, word, definition, correct, retried, streak, comesBack, wrongPick, fill, onPlay, action }, ref) => {
+}>(({ question, wordLabel, word, definition, correct, retried, streak, comesBack, wrongPick, fill, onPlay, about, wrongOne, whole, speak = false, action }, ref) => {
   const meaning = definitionPlain(definition);
+  // 几个词性的词（花：flower；to spend）题里用的不一定是第一条，只写第一条会对不上（「花钱」下面写 flower）
+  const several = definitionSenses(definition).length > 1;
   // 顺带提一句这个词的意思时只写第一条：面板每高一行，上面的选项就可能被顶走
-  const brief = briefMeaning(definition);
+  const brief = several ? meaning : briefMeaning(definition);
   const phrase = answerPhrase(question, word);
   const sentence = question.type === 'choose_word' ? answerSentence(question, word) : null;
-  // 搭配、整句上面已经带着拼音和英文。不再重复；搭配答错了多给一行这个词本身的意思（整句的英文已经有两三行，不再加）
+  // 搭配、整句上面已经带着拼音和英文。不再重复；搭配答错了多给一行这个词本身的意思（整句的英文已经有两三行，不再加；几个词性的也不加）
   const complete = phrase?.pinyin || sentence?.pinyin;
   const typed = fill?.mode === 'type' ? fill.text.trim() : '';
   const own = fill && (
@@ -113,14 +143,21 @@ const AnswerSheet = React.forwardRef<HTMLDivElement, {
       ) : null
   );
 
-  const sense = (phrase || sentence) && (!complete || (phrase && !correct)) && brief && (
+  // 填字题：意思写在方格右边，不加高面板；头一条就长的（吗：used at the end of a sentence…）在那一栏里会挤成五行，才放到方格下面。
+  // 横过来的手机上面板矮、只有一个方格时右边宽：一律写在右边
+  const fillMeanings = everyMeaning(definition);
+  const below = Boolean(own) && fillMeanings.map(text => splitMeanings(text)[0]).join('; ').length > BESIDE;
+
+  const sense = (phrase || sentence) && (!complete || (phrase && !correct && !several)) && brief && (
     <Gloss
       className={complete ? '[--lines:1]' : '[--lines:2]'}
-      before={<><span className="font-zh font-medium text-ios-label" lang="zh-CN">{wordLabel}</span>{!complete && word?.pinyin ? ` ${word.pinyin}` : ''}: </>}
+      before={<><Zh className="font-medium text-ios-label">{wordLabel}</Zh>{!complete && word?.pinyin ? ` ${word.pinyin}` : ''}: </>}
       text={brief}
     />
   );
-  const wrong = wrongOption(question, wrongPick);
+  // 答对了就念出来：关了自动播放、说了听不了的不出声
+  const says = speak && correct && autoPlayOn() && !isQuiet();
+  const wrong = wrongOne ?? wrongOption(question, wrongPick);
   const sheetRef = useRef<HTMLDivElement>(null);
   useImperativeHandle(ref, () => sheetRef.current as HTMLDivElement);
   useGlossFit(sheetRef, fitSheet);
@@ -144,7 +181,7 @@ const AnswerSheet = React.forwardRef<HTMLDivElement, {
       action={action}
     >
       {/* 正确的那项在上面标成了绿色：读屏器念一遍是哪一项 */}
-      {!correct && (
+      {!correct && !whole && (
         <p className="sr-only">
           {fill ? 'The answer is ' : `Correct answer: ${String.fromCharCode(65 + question.options.indexOf(question.correctAnswer))}. `}
           <span lang={isHanzi(question.correctAnswer) ? 'zh-CN' : 'en'}>{question.correctAnswer}</span>
@@ -154,17 +191,29 @@ const AnswerSheet = React.forwardRef<HTMLDivElement, {
         {/* 搭配的英文题目里就有：矮屏上只写一行，这个词本身的意思也不写，少把选项顶上去 */}
         {phrase && <AnswerLine answer={phrase} lines={question.gloss ? '[--lines:3] short:[--lines:1]' : undefined} label="Play the phrase" onPlay={() => onPlay('answer-phrase')} />}
         {sentence && <AnswerLine answer={sentence} label="Play the sentence" onPlay={() => onPlay('answer-sentence')} />}
-        {question.type === 'definition' && (
+        {/* 补部件：词、拼音、意思都在上面的画板里，这里只说缺的那块管什么，和整个词的发音 */}
+        {about && (
+          <div className="flex items-center gap-3">
+            <p className="flex-1 min-w-0 text-body leading-snug text-tidy text-ios-label" data-about=""><Phrases text={keepReading(curly(about))} special={halfPart} /></p>
+            <span className="inline-flex rounded-full bg-ios-surface">
+              <AudioPlayer text={wordLabel} audioUrl={word?.audio || undefined} language="zh-CN" label="Play the word" onPlay={() => onPlay('answer-word')} autoPlay={says} />
+            </span>
+          </div>
+        )}
+        {question.type === 'definition' && !about && (
           <AnswerLine
-            answer={{ text: wordLabel, pinyin: word?.pinyin ?? '', translation: meaning, audio: word?.audio || undefined }}
-            lines="[--lines:3] short:[--lines:2] flat:[--lines:1]"
-            label="Play the word"
-            onPlay={() => onPlay('answer-word')}
+            // 连词成句的英文就在上面的画板里，不再写一遍：地方留给排好的那几行
+            answer={whole ? { ...whole, translation: '' } : { text: wordLabel, pinyin: word?.pinyin ?? '', translation: meaning, audio: word?.audio || undefined }}
+            lines={whole ? undefined : '[--lines:3] short:[--lines:2] flat:[--lines:1]'}
+            label={whole ? 'Play the sentence' : 'Play the word'}
+            onPlay={() => onPlay(whole ? 'answer-sentence' : 'answer-word')}
+            autoPlay={says}
           />
         )}
+        {whole?.another && <p className="text-note text-ios-secondary" data-another="">Your order is right too.</p>}
         {fill && (
           <>
-            {!correct && fill.hint && <p className="text-body text-ios-secondary">{fill.hint}</p>}
+            {!correct && (fill.instead ? <WroteAnother {...fill.instead} /> : fill.hint && <p className="text-body text-ios-secondary">{fill.hint}</p>)}
             {/* 另一种也对的写法（options），对错都告诉学习者 */}
             {question.options.length > 0 && <p className="text-body text-ios-secondary">Also accepted: <span lang="zh-CN">{question.options.join('、')}</span></p>}
             <div className="[--pair:88px] narrow:[--pair:72px] flat:[--pair:68px] flex flex-wrap items-start gap-x-4 gap-y-1">
@@ -179,16 +228,17 @@ const AnswerSheet = React.forwardRef<HTMLDivElement, {
               <div className="flex-1 basis-[88px] min-w-0 pt-0.5">
                 <p className="text-[24px] leading-tight font-semibold" lang="zh-CN">{wordLabel}</p>
                 {word?.pinyin && <p className="mt-0.5 text-body leading-snug font-medium tracking-normal text-ios-pinyin">{word.pinyin}</p>}
-                <p className="text-note leading-snug text-tidy text-ios-label"><Gloss className="[--lines:3] narrow:[--lines:2] flat:[--lines:1]" text={briefMeaning(definition, true)} /></p>
+                <p className={`text-note leading-snug text-tidy text-ios-label ${below ? 'hidden flat:block' : ''}`}><Gloss className="[--lines:3] narrow:[--lines:2] flat:[--lines:3]" text={fillMeanings} /></p>
               </div>
             </div>
+            {below && <p className="flat:hidden text-note leading-snug text-tidy text-ios-label"><Gloss className="[--lines:2]" text={fillMeanings} /></p>}
           </>
         )}
         {/* 这个词本身的意思，和选错的那个词上下两行：行首一个勾、一个叉。答对了、没选错过时只有上面这一行，不用标 */}
         {sense && (correct && !wrong ? <p className="text-note leading-snug text-ios-secondary">{sense}</p>
           : <MarkedLine correct className={complete ? 'short:hidden' : ''}>{sense}</MarkedLine>)}
         {wrong && <MarkedLine correct={false} data-option-note=""><OptionNote option={wrong} /></MarkedLine>}
-        {comesBack && <p className="text-note text-ios-secondary" data-comes-back="">You’ll see this one again at the end.</p>}
+        {comesBack && <p className={`text-note text-ios-secondary ${fill ? 'flat:hidden' : ''}`} data-comes-back="">You’ll see this one again at the end.</p>}
       </div>
     </ResultSheet>
   );

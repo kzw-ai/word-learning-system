@@ -170,17 +170,19 @@ const Review = () => {
     case 'empty': {
       const done = reviewed.length > 0;
       const later = laterToday(view.nextReviewAt);
-      const next = view.nextReviewAt ? formatReviewTime(view.nextReviewAt) : null;
+      const at = view.nextReviewAt ? formatReviewTime(view.nextReviewAt) : null;
+      // 时间刚到、还没重取的那一下是 now：和没有一样写
+      const next = at === 'now' ? null : at;
       if (view.note?.kind === 'elsewhere') {
         return (
           <Message icon={<DoneIcon />} title="You already finished these on another device" action="Back to home" hint="go home" onAction={goHome} onExit={exit}>
-            {next && next !== 'now' ? `Your next review is ${next}.` : 'Come back tomorrow, or learn a new word now.'}
+            {next ? `Your next review is ${next}.` : 'Come back tomorrow, or learn a new word now.'}
           </Message>
         );
       }
       return (
-        <Message icon={done && !later && <DoneIcon />} title={!done ? 'Nothing to review yet' : later ? 'Done for now' : 'Reviews done for today'} action="Back to home" hint="go home" onAction={goHome} onExit={exit}>
-          {next && next !== 'now' ? `Your next review is ${next}.` : done ? 'Come back tomorrow, or learn a new word now.' : 'Words you learn come back here for review.'}
+        <Message icon={done && !later && <DoneIcon />} title={!done ? (next && !later ? 'No reviews due today' : 'Nothing to review yet') : later ? 'Done for now' : 'Reviews done for today'} action="Back to home" hint="go home" onAction={goHome} onExit={exit}>
+          {next ? `Your next review is ${next}.` : done ? 'Come back tomorrow, or learn a new word now.' : 'Words you learn come back here for review.'}
         </Message>
       );
     }

@@ -30,14 +30,14 @@ class LevelWalk(Walk):
         d.eval("() => { localStorage.clear(); sessionStorage.clear(); document.cookie = 'guest_id=; Max-Age=0; path=/'; }")
         d.goto('/')
         time.sleep(3)
-        for _ in range(4):
+        for _ in range(6):
             if not d.eval(ONBOARDING_JS):
                 break
             time.sleep(1)
-        self.check('new visitor sees HSK 4 by default', d.eval(H1_JS) == 'Learn HSK 4 words', d.eval(H1_JS))
+        self.check('new visitor who answered HSK 4 sees it on the home page', d.eval(H1_JS) == 'Learn HSK 4 words', d.eval(H1_JS))
         self.shot('l1-new-hsk4')
 
-        self.tap('text', r'^HSK 3 ?300 words$', 1.5)
+        self.tap('text', r'^HSK 3$', 1.5)
         self.check('choosing HSK 3 changes the title', d.eval(H1_JS) == 'Learn HSK 3 words', d.eval(H1_JS))
         self.shot('l2-new-hsk3')
 
@@ -57,7 +57,7 @@ class LevelWalk(Walk):
         self.tap('css', TAB % '/settings', 2)
         self.check('settings still has HSK 3', self.path() == '/settings' and d.eval(LEVEL_JS) == 'HSK 3',
                    f'{self.path()} {d.eval(LEVEL_JS)}')
-        self.tap('text', r'^HSK 4 ?600 words$', 2)
+        self.tap('text', r'^HSK 4$', 2)
         self.check('switching in settings selects HSK 4', d.eval(LEVEL_JS) == 'HSK 4', d.eval(LEVEL_JS))
         self.shot('l5-settings-hsk4')
         self.tap('css', TAB % '/', 2)

@@ -2,6 +2,7 @@
 import json
 import os
 import random
+import re
 import sys
 from pathlib import Path
 
@@ -33,6 +34,16 @@ import review_round as rr  # noqa: E402
 ])
 def test_first_syllable(spelling, expected):
     assert rr.first_syllable(spelling) == expected
+
+
+def test_parts_of_speech_written_in_full():
+    """一、二级的释义里写全称的词性，和三、四级的缩写算同一种"""
+    assert rr.parts_of_speech('modal verb can; may') == rr.parts_of_speech('aux. can') == ['aux']
+    assert rr.parts_of_speech('measure word for people') == ['m']
+    assert rr.parts_of_speech('measure word: yuan (Chinese money) | measure word for a piece') == ['m', 'm']
+    assert rr.parts_of_speech('n. door | measure word: years old') == ['n', 'm'] and rr.parts_of_speech('n. word: what you say') == ['n']
+    assert rr.parts_of_speech('v. to want | modal verb to be going to') == ['v', 'aux']
+    assert rr.parts_of_speech('n. a phrase you say') == ['n'], '只认每一段开头的'
 
 
 def test_readings():
@@ -168,6 +179,13 @@ def test_listen_options_have_the_same_length_and_different_sounds():
             assert '的' not in options, '虚词不当选项'
 
 
+@pytest.mark.parametrize('one, other, same', [
+    ('hǎo', 'hào', False), ('miàn', 'mian4', True), ('zi', 'zi5', True), ('zǐ', 'zi', False), ('zhǐ / zhī', 'zhī', False),
+    ('Zhōng', 'zhōng', True), ('lǜ', 'lù', False), ('nǚ', 'nü3', True), ('jué', 'jiào', False), ('', 'a', False)])
+def test_same_reading_of_a_character(one, other, same):
+    assert (rr.character_readings(one) == rr.character_readings(other)) is same
+
+
 def test_listen_prefers_similar_first_syllable():
     near = {'顺便', '水平', '睡觉'}  # 声母 sh；生活不能同题，其余三个听开头就能排除
     for options in _many(1, 'listen'):
@@ -233,7 +251,7 @@ def test_own_distractors_come_before_the_word_list():
     questions = _questions(fillerPinyin={'好看': 'hǎokàn'})
     filler = questions.entry('好看', audio='f1')
     listen = questions.for_word(1, [filler, *own[1:]])['listen']
-    assert {'text': '好看', 'audio': 'f1', 'meaning': 'good-looking'} in listen['options'], '素材给了拼音就能用'
+    assert {'text': '好看', 'audio': 'f1', 'meaning': 'good-looking', 'pinyin': 'hǎokàn'} in listen['options'], '素材给了拼音就能用'
 
 
 def test_preferred_type():
@@ -278,3 +296,193 @@ def test_materials_in_the_repository():
         assert {word for pair in data[key] for word in pair} <= known, key
         assert all(a != b for a, b in data[key]), key
     assert set(data['pinyinHint']) <= known
+
+
+# ---- 一、二级 ----
+
+# 词号、汉字、拼音、释义、录音、等级、第几个学
+BEGINNER_ROWS = [
+    (1, '我', 'wǒ', 'pron. I; me', 'b1', 1, 1), (2, '你', 'nǐ', 'pron. you', 'b2', 1, 2), (3, '好', 'hǎo', 'adj. good; fine', 'b3', 1, 3),
+    (4, '吃', 'chī', 'v. to eat', 'b4', 1, 4), (5, '茶', 'chá', 'n. tea', 'b5', 1, 5), (6, '水', 'shuǐ', 'n. water', 'b6', 1, 6),
+    (7, '车', 'chē', 'n. car', 'b7', 1, 7), (8, '书', 'shū', 'n. book', 'b8', 1, 8), (9, '学生', 'xuésheng', 'n. student', 'b9', 1, 9),
+    (10, '老师', 'lǎoshī', 'n. teacher', 'b10', 1, 10), (11, '朋友', 'péngyou', 'n. friend', 'b11', 1, 11), (12, '吗', 'ma', 'part. used at the end of a question', 'b12', 1, 12),
+    (13, '商店', 'shāngdiàn', 'n. store', 'b13', 1, 13), (14, '饭店', 'fàndiàn', 'n. restaurant | n. hotel', 'b14', 1, 14),
+    (21, '请', 'qǐng', 'v. please (to ask someone politely to do something for you) | v. to invite', 'b21', 2, 21), (22, '书店', 'shūdiàn', 'n. bookstore', 'b22', 2, 22),
+    (23, '旅馆', 'lǚguǎn', 'n. hotel', 'b23', 2, 23), (24, '超市', 'chāoshì', 'n. supermarket', 'b24', 2, 24),
+    (25, '常', 'cháng', 'adv. often', 'b25', 2, 25), (26, '春', 'chūn', 'n. spring', 'b26', 2, 26), (27, '错', 'cuò', 'adj. wrong', 'b27', 2, 27),
+]
+BEGINNER_EXCEPTIONS = {'version': 'b1', 'noMeaning': ['吗'], 'meaningConflicts': [['商店', '超市']], 'listenConflicts': []}
+
+
+def _beginner(learned=(), round_words=(), seed=0, rows=BEGINNER_ROWS, pairs=(), **changes):
+    lexicon = rr.Lexicon(rows, pairs)
+    materials = rr.BeginnerMaterials({**BEGINNER_EXCEPTIONS, **changes}, [(row[1], row[2], row[3]) for row in rows])
+    return rr.BeginnerQuestions(materials, lexicon, [lexicon.by_word[w] for w in learned], round_words, random.Random(seed))
+
+
+def test_beginner_glosses_come_from_the_word_list():
+    materials = _beginner().materials
+    assert materials.gloss['好'] == 'good; fine' and materials.gloss['饭店'] == 'restaurant', '第一条意思，不带词性'
+    assert materials.gloss['请'] == 'please', '太长的不写括号里的'
+    assert '吗' not in materials.gloss and materials.meanings['吗'] == 'used at the end of a question', '语法词不考意思，选错了照样告诉它的意思'
+    assert rr.first_meaning('modal verb can; may (it is allowed)') == 'can; may (it is allowed)'
+    assert rr.first_meaning('phrase hello; hi') == 'hello; hi'
+
+
+def test_measure_words_written_either_way_go_together():
+    """自己有意思的量词写成「measure word: years old」：照样只和量词同题，选项照原样写"""
+    texts = {'岁': 'measure word: years old', '次': 'measure word: times (as in “three times”)', '本': 'measure word for books', '间': 'measure word for rooms',
+             '水': 'n. water', '茶': 'n. tea', '人': 'n. person', '去': 'v. to go'}
+    rows = [(i, word, f'{"bpmfdtnl"[i - 1]}ā', text, f'/a/{i}.mp3', 1, i) for i, (word, text) in enumerate(texts.items(), 1)]
+    for seed in range(20):
+        questions = _beginner(learned='水茶人', seed=seed, rows=rows)
+        assert {o['text'] for o in questions._meaning(1, questions.lexicon.by_id[1], ())['options']} == {texts[word] for word in '岁次本间'}
+
+
+def test_beginner_meanings_that_are_too_close_never_share_a_question():
+    materials = _beginner().materials
+    assert materials.same_meaning('商店', '超市') and materials.same_meaning('超市', '商店'), '手写的'
+    assert materials.same_meaning('商店', '书店'), 'store 和 bookstore'
+    assert materials.same_meaning('旅馆', '饭店') and materials.same_meaning('饭店', '旅馆'), '第二条意思也算'
+    assert not materials.same_meaning('茶', '水')
+    for seed in range(60):
+        texts = {o['word'] for o in _beginner(seed=seed)._meaning(24, _beginner().lexicon.by_id[24], ())['options']}
+        assert '商店' not in texts, texts
+
+
+@pytest.mark.parametrize('learned', [(), ('你', '好'), ('书店', '超市', '春', '错', '常')])
+def test_beginner_distractors_never_come_from_a_higher_level(learned):
+    """一级词的干扰项都是一级的，哪怕学习者已经学过二级词"""
+    lexicon = _beginner().lexicon
+    for seed in range(60):
+        questions = _beginner(learned=learned, seed=seed)
+        for word_id in (4, 5):
+            for question in (questions._listen(word_id, lexicon.by_id[word_id], ()), questions._meaning(word_id, lexicon.by_id[word_id], ())):
+                words = {o.get('word') or o['text'] for o in question['options']}
+                assert all(lexicon.by_word[w].level == 1 for w in words), words
+
+
+def test_beginner_listening_uses_earlier_words_and_one_that_starts_alike():
+    """听音的干扰项：学过的，再是同一级里排在前面的；读音不同，至少一个开头听着像"""
+    lexicon = _beginner().lexicon
+    for seed in range(80):
+        question = _beginner(seed=seed).listen(7)  # 车 chē 第 7 个学
+        others = [o['text'] for o in question['options'] if o['text'] != '车']
+        assert len(others) == 3 and all(lexicon.by_word[w].order < 7 for w in others), others
+        assert {'吃', '茶'} & set(others), 'ch 开头的至少一个'
+        assert question['answer'] == '车' and question['audio'] == 'b7'
+    # 第一个学的词前面什么都没有：用后面紧接着的，照样出得来
+    assert len(_beginner().listen(3)['options']) == 4
+    # 选错了要告诉的意思：语法词的也有
+    options = [o for seed in range(40) for o in _beginner(learned=('吗',), seed=seed).listen(1)['options']]
+    assert {o['meaning'] for o in options if o['text'] == '吗'} <= {'used at the end of a question'}
+
+
+def test_later_words_come_in_only_when_there_are_not_enough_earlier_ones(monkeypatch):
+    syllables = ['bā', 'pō', 'mī', 'fū', 'dē', 'tà', 'nì', 'lú', 'gé', 'kě']
+    rows = [(i, f'词{i}', syllables[i % 10] + 'ng' * (i // 10), 'n. x', f'c{i}', 1, i) for i in range(1, 90)]
+    monkeypatch.setattr(rr, 'NEARBY', 10)
+    for seed in range(30):
+        words = _texts(_beginner(rows=rows, seed=seed).listen(2))
+        assert all(int(w[1:]) <= 12 for w in words), f'先用紧接着要学的：{words}'
+
+
+def test_beginner_question_types_take_turns():
+    every = ['listen', 'meaning', 'part', 'order']
+    pick = rr.next_beginner_type
+    assert pick([], every) == 'listen', '没考过的按先后'
+    assert pick([('listen', True)], every) == 'meaning'
+    assert pick([('listen', True), ('meaning', True), ('part', True)], every) == 'order'
+    assert pick([('listen', False), ('meaning', True)], every) == 'listen', '上次答错的先再考'
+    assert pick([('listen', False), ('listen', True)], every) == 'meaning', '后来答对了就换下一种'
+    assert pick([('listen', False), ('meaning', False)], every) == 'meaning', '几种都错过：最近错的'
+    assert pick([(kind, True) for kind in ('order', 'listen', 'part', 'meaning')], every) == 'order', '都考过了：隔得最久的'
+    assert pick([('part', False)], ['listen', 'meaning']) == 'listen', '这次出不了的不等它'
+    assert pick([], []) is None
+
+
+def test_beginner_pick_gives_the_chosen_one_and_a_spare():
+    part, order = {'id': 'part-5'}, {'id': 'order-5'}
+    ready = {'part': part, 'order': order}
+    questions = _beginner()
+    first = questions.pick(5, [], ready)
+    assert first['preferred'] == 'listen' and first['listen'] and first['meaning'] and not first['part'] and not first['order'], '不方便听时换看词选意思'
+    third = questions.pick(5, [('listen', True), ('meaning', True)], ready)
+    assert third['preferred'] == 'part' and third['part'] is part and third['meaning'] and not third['listen'] and not third['order'], '画不出部件时也换看词选意思'
+    last = questions.pick(5, [('listen', True), ('meaning', True), ('part', True)], ready)
+    assert (last['preferred'], last['order'], last['listen'], last['meaning'], last['part']) == ('order', order, None, None, None)
+    assert questions.pick(5, [('listen', True)], {})['preferred'] == 'meaning'
+    assert questions.pick(999, [], ready) is None
+    assert questions.pick(12, [('listen', True)], {})['preferred'] == 'listen', '语法词不考意思，又没有别的：再听一次'
+
+
+def test_listening_options_say_how_they_are_read():
+    """只差声调的选错了，光说意思看不出错在哪。词库里写了两个读音的，照素材标的那个（录音读的也是它）；没标的拿不准，不带"""
+    rows = [*ROWS, (90, '只', 'zhǐ / zhī', 'adv. only', 'w90', 3), (91, '差', 'chà / chā', 'adj. poor', 'w91', 3)]
+    shown = {}
+    for word_id in (90, 91):
+        for seed in range(30):
+            question = _questions(rows=rows, seed=seed, pinyinHint={'只': 'zhǐ'}).for_word(word_id)['listen']
+            shown.update({o['text']: o.get('pinyin') for o in question['options']} if question else {})
+    assert shown['只'] == 'zhǐ' and shown['差'] is None
+    spelled = {row[1]: row[2] for row in rows}
+    assert len(shown) > 5 and all(pinyin == spelled[word] for word, pinyin in shown.items() if '/' not in spelled[word])
+    for option in _beginner().listen(7)['options']:
+        assert option['pinyin'] == next(row[2] for row in BEGINNER_ROWS if row[1] == option['text'])
+
+
+def test_no_listening_when_it_is_not_convenient():
+    both = _questions().for_word(1)
+    quiet = _questions().for_word(1, quiet=True)
+    assert both['listen'] and both['meaning'] and quiet['listen'] is None and quiet['preferred'] == 'meaning' and quiet['meaning']
+    assert _questions().for_word(1, last=('listen', False), quiet=True)['preferred'] == 'meaning', '上次听音错了也不再考'
+    assert _questions(noMeaning=['顺利']).for_word(1, quiet=True) is None, '只出得了听音的词，这次没有新题'
+    # 一、二级：听音从没考过，也不等它，在其余几种里轮
+    ready, history = {'part': {'id': 'part-5'}, 'order': {'id': 'order-5'}}, [('listen', False)]
+    for expected in ('meaning', 'part', 'order', 'meaning'):
+        question = _beginner().pick(5, history, ready, quiet=True)
+        assert (question['preferred'], question['listen']) == (expected, None)
+        history.append((expected, True))
+    assert _beginner().pick(12, [], {}, quiet=True) is None and _beginner().pick(12, [], {'order': ready['order']}, quiet=True)['preferred'] == 'order'
+
+
+def test_beginner_words_that_sound_too_close_never_share_a_question():
+    """读音不同、刚学的人却听不出的（吧、八）写在 listenConflicts，两个方向都不同题"""
+    words = lambda word_id, **changes: {w for seed in range(60) for w in _texts(_beginner(seed=seed, **changes).listen(word_id))}
+    assert '吃' in words(5) and '茶' in words(4)
+    for pair in (['吃', '茶'], ['茶', '吃']):
+        assert '吃' not in words(5, listenConflicts=[pair]) and '茶' not in words(4, listenConflicts=[pair])
+
+
+def test_beginner_materials_in_the_repository():
+    data = json.loads((PROJECT_ROOT / 'data' / 'beginner_questions.json').read_text(encoding='utf-8'))
+    materials = rr.BeginnerMaterials(data, [('好', 'hǎo', 'adj. good')])
+    assert materials.version == data['version']
+    assert len({frozenset(pair) for pair in data['meaningConflicts']}) == len(data['meaningConflicts']), '没有写重的'
+    for bad in ({**data, 'version': ''}, {**data, 'noMeaning': 'x'}, {**data, 'meaningConflicts': [['好']]}, {**data, 'listenConflicts': None}, []):
+        with pytest.raises(ValueError):
+            rr.BeginnerMaterials(bad, [])
+
+
+QUESTION_LIST = PROJECT_ROOT / 'data' / 'learning_materials' / 'hsk12' / '词的题目.json'
+
+
+@pytest.mark.skipif(not QUESTION_LIST.exists(), reason='含教材原句，不在仓库里，由 scripts/import_hsk12.py 生成')
+def test_beginner_question_list():
+    questions = json.loads(QUESTION_LIST.read_text(encoding='utf-8'))['words']
+    for word, entry in questions.items():
+        assert entry['glyph']['char'] in word and entry['glyph']['mode'] in ('write', 'part'), word
+        if 'part' in entry:
+            part = entry['part']
+            assert part['char'] in word and part['answer'] in [o['part'] for o in part['options']] and len({o['part'] for o in part['options']}) == 4, word
+            right = next(o for o in part['options'] if o['part'] == part['answer'])
+            assert (right['char'], right['strokes'], right['box']) == (part['char'], part['strokes'], part['box']), word
+            assert {key: right[key] for key in ('meaning', 'pinyin') if key in right}.items() <= part['about'].items(), f'{word}：正确的那个照这个字的讲解说'
+            assert not any(o['part'] == '木' and o['char'] == '条' for o in part['options'] if o is not right), word
+        if 'order' in entry:
+            order = entry['order']
+            assert ''.join(order['tiles']) == order['sentence'].replace(' ', '') and 3 <= len(order['tiles']) <= 10, word
+            assert all(sorted(other) == sorted(order['tiles']) and other != order['tiles'] for other in order['accept']), word
+            assert len(order['tilePinyin']) == len(order['tiles']) and word in order['tiles'][order['target']], word
+            assert all(re.fullmatch(r"[^\W\d_]+(?:['’ ][^\W\d_]+)*", reading) for reading in order['tilePinyin']), f'{word}：词块拼音只有音节，{order["tilePinyin"]}'
+        assert entry['glyph']['mode'] == 'write' or entry['part']['char'] == entry['glyph']['char'], word

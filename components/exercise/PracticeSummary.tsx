@@ -8,22 +8,22 @@ import { PageTitle, Zh } from '@/components/app/PageTitle';
 import { PrimaryButton, SecondaryButton } from '@/components/app/PillButton';
 import Screen from '@/components/app/Screen';
 import { Panel, Section } from '@/components/app/Section';
-import MissedRow from '@/components/exercise/MissedRow';
+import MissedRows from '@/components/exercise/MissedRows';
 import PracticeBar from '@/components/learning/PracticeBar';
 import WordTiles from '@/components/learning/WordTiles';
 import type { WordData } from '@/hooks/useWordData';
 import { useClickSettle } from '@/src/hooks/useClickSettle';
-import { definitionPlain } from '@/src/lib/definition';
+import { definitionPlain, definitionSenses } from '@/src/lib/definition';
 import { briefMeaning } from '@/src/lib/exercise/questions';
 import { formatHiddenReviewTime, formatReviewTime, reviewMillis, nextStudyDay } from '@/src/lib/reviewTime';
-import type { ExerciseQuestionPayload } from '@/src/lib/types';
+import type { PracticeQuestion } from '@/src/lib/types';
 
 /** 做完一个词的小结要显示的数据 */
 export interface PracticeResult {
   /** 每道题第一次作答对不对，按出题的顺序 */
   firstTries: boolean[];
   /** 第一次就答错的题 */
-  missed: ExerciseQuestionPayload[];
+  missed: PracticeQuestion[];
   /** 这个词刚排好的下次复习时间；没查到时为 null */
   nextReviewAt: string | null;
   /** 本级学过几个词、一共几个（算上这个词）；没查到时不显示 */
@@ -55,7 +55,7 @@ const nextReview = (at: string | null, hiddenToday: boolean, today: Date) => {
  * 做完一个词的小结：标题写这个词什么时候再来，下面是这个词、日历上的那一天、几道一次答对、哪些题错了，然后往下学（复习时接着复习）。
  * 错过的题不给徽章也不打分：说清楚下次复习还会再考
  */
-export default function PracticeSummary({ result, wordLabel, word, definition, audioRef, primaryRef, onPlay, reviewing, hiddenToday, exitLabel, onExit, onNextWord, onProgress, onContinueReview, onHome }: {
+export default function PracticeSummary({ result, wordLabel, word, definition, audioRef, primaryRef, onPlay, reviewing, hiddenToday, fullMeaning = false, exitLabel, onExit, onNextWord, onProgress, onContinueReview, onHome }: {
   result: PracticeResult;
   wordLabel: string;
   word: WordData | null;
@@ -66,6 +66,8 @@ export default function PracticeSummary({ result, wordLabel, word, definition, a
   reviewing: boolean;
   /** 记成今天复习过了：今天的复习列表里不再有它 */
   hiddenToday: boolean;
+  /** 意思有几行写几行。一、二级的语法词，意思是一整句用法，截断了看不懂 */
+  fullMeaning?: boolean;
   exitLabel: string;
   onExit: () => void;
   onNextWord: () => void;
@@ -96,13 +98,19 @@ export default function PracticeSummary({ result, wordLabel, word, definition, a
   const title = !next ? <>{zh} is done for today</>
     : soon ? <>{zh} needs another look today</>
       : <>{zh} comes{NBSP}back {next.when}</>;
+  // 连词成句下次复习不一定考（句子里的词要大多学过，几种新题还轮着来），不说会再看到
+  const back = missed.filter(({ type }) => type !== 'order').length;
+  const which = back < missed.length ? plural(back, 'one of them', `${back} of them`) : plural(back, 'it', 'them');
+  const again = soon ? ' It’s already in today’s reviews.' : back > 0 ? ` You’ll see ${which} again ${next ? 'then' : 'when you review it'}.` : '';
   const sub = [
     missed.length > 0
-      ? `You missed ${missed.length} of ${total} ${plural(total, 'question')}. ${soon ? 'It’s already in today’s reviews.' : `You’ll see ${plural(missed.length, 'it', 'them')} again ${next ? 'then' : 'when you review it'}.`}`
+      ? `You missed ${missed.length} of ${total} ${plural(total, 'question')}.${again}`
       : next ? (soon ? 'It’s already in today’s reviews.' : 'Just before you’d forget it.') : 'It’ll come back in your reviews.',
     ...(lastReview ? ['That was your last review for today.'] : [])
   ].join(' ');
   const letters = Array.from(wordLabel).length;
+  // 画板里意思写全了：三、四级的最多两行，几个词性的只写第一个，都不算
+  const writtenInFull = fullMeaning && definitionSenses(definition).length === 1;
 
   return (
     <Screen
@@ -131,7 +139,7 @@ export default function PracticeSummary({ result, wordLabel, word, definition, a
           <div className="flex-1 basis-[150px] min-w-0 flex items-center gap-3">
             <div className="flex-1 min-w-0">
               {word?.pinyin && <p className="text-[22px] leading-tight font-semibold tracking-normal">{word.pinyin}</p>}
-              {brief && <p className="mt-1 text-body leading-snug text-tidy line-clamp-2">{brief}</p>}
+              {brief && <p className={`mt-1 text-body leading-snug text-tidy ${fullMeaning ? '' : 'line-clamp-2'}`}>{brief}</p>}
             </div>
             <span ref={audioRef as React.RefObject<HTMLSpanElement>} className="inline-flex rounded-full bg-ios-surface">
               <AudioPlayer text={wordLabel} audioUrl={word?.audio || undefined} language="zh-CN" label={word?.pinyin ? `Play ${word.pinyin}` : undefined} onPlay={onPlay} />
@@ -155,7 +163,7 @@ export default function PracticeSummary({ result, wordLabel, word, definition, a
         </div>
         {missed.length > 0 && (
           <Section title="Missed the first time" className="mt-7 short:mt-5">
-            <Panel><ul>{missed.map(question => <MissedRow key={question.id} question={question} word={word} wordLabel={wordLabel} definition={definitionPlain(definition)} />)}</ul></Panel>
+            <Panel><MissedRows items={missed.map(question => ({ question, word, wordLabel, definition: definitionPlain(definition) }))} full={fullMeaning} shown={writtenInFull ? wordLabel : undefined} /></Panel>
           </Section>
         )}
       </main>

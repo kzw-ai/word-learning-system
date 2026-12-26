@@ -7,6 +7,9 @@ import WordTiles from '@/components/learning/WordTiles';
  * 只是配图，读屏器不念（外面 aria-hidden）。尺寸都写像素：浏览器默认字号调大时框的高宽不变，里面的跟着放大会被切掉。
  * App 的 HowItWorks 是同一套，改动两边一起改
  */
+// 例子用一级的词，几级的人都看得懂：零基础的人先看到满屏生字，会以为走错了
+const WORD = '学生';
+
 const FRAME = 'h-[196px] short:h-[140px] rounded-panel bg-ios-bg flex items-center justify-center overflow-hidden px-[16px] mb-5 short:mb-3.5';
 
 // 选项同 OptionTile：白底、描边、厚底边，选中的浅蓝底蓝圈，字都是黑的
@@ -19,7 +22,7 @@ const Option = ({ selected = false, children }: { selected?: boolean; children: 
 /** 自评：左边深蓝画板上的词，右边选熟悉程度 */
 export const SelfCheckArt = () => (
   <div className={`${FRAME} gap-[12px] narrow:gap-[8px]`}>
-    <span className="shrink-0 w-[132px] narrow:w-[104px] short:w-[104px] h-[142px] short:h-[105px] px-[10px] rounded-tile bg-ios-tint flex items-center"><WordTiles word="发生" max={56} /></span>
+    <span className="shrink-0 w-[132px] narrow:w-[104px] short:w-[104px] h-[142px] short:h-[105px] px-[10px] rounded-tile bg-ios-tint flex items-center"><WordTiles word={WORD} max={56} /></span>
     <span className="flex flex-col gap-[8px] short:gap-[6px]">
       <Option>Never seen it</Option>
       <Option selected>I’ve seen it before</Option>
@@ -34,11 +37,11 @@ const Tile = ({ target = false, children }: { target?: boolean; children: string
 /** 学一个词：字（田字格）→ 词 → 搭配 → 句子，一行比一行长；正在学的词一直是蓝圈 */
 export const StepsArt = () => (
   <div className={`${FRAME} flex-col gap-[6px] short:gap-[4px] text-[21px] short:text-[15px]`} lang="zh-CN">
-    <span className="w-[95px] short:w-[65px]"><WordTiles word="发生" max={45} /></span>
-    <Tile target>发生</Tile>
-    <span className="flex gap-[6px]"><Tile target>发生</Tile><Tile>变化</Tile></span>
+    <span className="w-[95px] short:w-[65px]"><WordTiles word={WORD} max={45} /></span>
+    <Tile target>{WORD}</Tile>
+    <span className="flex gap-[6px]"><Tile>好</Tile><Tile target>{WORD}</Tile></span>
     <span className={`${TILE} bg-ios-surface text-ios-label text-[17px] short:text-[14px]`}>
-      这里<span className={`mx-[2px] px-[6px] py-[2px] rounded-lg font-zh ${TARGET}`}>发生</span>了很大的变化。
+      他是<span className={`ml-[4px] mr-[2px] px-[6px] py-[2px] rounded-lg font-zh ${TARGET}`}>{WORD}</span>。
     </span>
   </div>
 );

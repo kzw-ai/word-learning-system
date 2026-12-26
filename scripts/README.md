@@ -20,10 +20,12 @@
 |--------|------|------|
 | `import_learning_materials.py` | 导入学习材料 | 批量导入词汇和学习资料 |
 | `parse_learning_materials.py` | 解析学习材料 | 解析PPT和其他格式的学习资料 |
+| `import_hsk12.py` | 导入 HSK 一、二级词 | 词、题、易混淆词进库，部件、带出的词写成 `data/` 下的两份清单，两种新题写到 `data/learning_materials/hsk12/词的题目.json`（含教材原句，不提交）；可以重复运行，只同步改过的，最后列出库里有、素材里没有的词，用法见文件开头。导入以后不能再跑分不清一、二级的旧版后端（见 `docs/core/开发文档.md`「一、二级和三、四级」） |
 
 ### 工具脚本
 | 脚本名 | 功能 | 说明 |
 |--------|------|------|
+| `check_review_round.py` | 核对混合复习的新题 | 换了复习题素材、一、二级的释义或词库以后跑：逐词经真实接口取题，查选项规则、连词成句的词块拼音；三、四级和一、二级各查一份，一两分钟，不改原库 |
 | `pdf_to_md.py` | PDF转Markdown | 将PDF文件转换为Markdown |
 | `pdf_to_md_advanced.py` | PDF转Markdown（高级版） | 带更多选项的PDF转换 |
 

@@ -84,6 +84,8 @@ test('「的、了、吗」跟着前一个词，不掉到行首', () => {
   assert.equal(runs('他的病好了吗？', '他/tā 的/de 病/bìng 好/hǎo 了/le 吗/ma ？'), '他+的 | 病 | 好+了+吗？');
   assert.equal(runs('看过，过了年。', '看/kàn 过/guo ， 过/guò 了/le 年/nián 。'), '看+过， | 过+了 | 年。', '动词「过」照常换行');
   assert.equal(runs('他得走了。', '他/tā 得/děi 走/zǒu 了/le 。'), '他 | 得 | 走+了。');
+  assert.equal(runs('在桌子上，在房间里。', '在/zài 桌子/zhuōzi 上/shang ， 在/zài 房间/fángjiān 里/li 。'), '在 | 桌子+上， | 在 | 房间+里。');
+  assert.equal(runs('我上去。', '我/wǒ 上/shàng 去/qù 。'), '我 | 上 | 去。', '动词「上」照常换行');
   assert.equal(runs('“是”的意思。', '“ 是/shì ” 的/de 意思/yìsi 。'), '“是” | 的 | 意思。', '中间隔着标点');
   assert.equal(runs('好的。', '好/hǎo 的/de 。', '的'), '好+的。', '正在学的就是这个字');
   assert.equal(runs('好的。', '好/hǎo 的/de 。', '', () => false), '好 | 的。', '连着放不下');

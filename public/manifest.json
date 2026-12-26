@@ -1,7 +1,7 @@
 {
   "name": "Word Learning",
   "short_name": "Word Learning",
-  "description": "Adaptive Chinese vocabulary learning for intermediate learners",
+  "description": "Adaptive Chinese vocabulary learning for beginner and intermediate learners",
   "start_url": "/",
   "display": "standalone",
   "background_color": "#ffffff",

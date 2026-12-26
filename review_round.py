@@ -1,6 +1,7 @@
 #!/usr/bin/env python3
 """
-混合复习里两种新题的选项怎么配：听音选词（listen）、看词选意思（meaning）。
+混合复习里不计排期的几种题怎么配：听音选词（listen）、看词选意思（meaning）；一、二级的词还有补部件（part）、
+连词成句（order），这两种的内容是现成的（data/learning_materials/hsk12/词的题目.json），这里只管轮到哪一种。
 
 只有纯逻辑：读素材文件、给词库建索引、选干扰项。查数据、判对错、入库在 app_phase.py。
 素材文件 data/review_questions.json 的键是汉字词，不是词号：本机库和线上库的词号不同。
@@ -13,6 +14,9 @@
   候选依次是学过的词、现成的干扰项、词库里同等级同词性的词、其余的词，但先保证有一个开头听着像答案的：
   三个都不像，听第一个音就选出来了。只保证一个：保证两个的话，学过的词用得太少。
 - 凑不够 3 个就不出，不放宽规则；上面「尽量」「先保证」的找不到就算了，照样出。
+
+一、二级的词是另一套（BeginnerMaterials、BeginnerQuestions）：词库、释义都用它们自己的，和三、四级互不掺和；
+干扰项只用不比答案级别高的词，先用学过的，再用同一级里排在它前面的，刚开始学的那几个词才用后面紧接着的。
 """
 
 import json
@@ -24,6 +28,8 @@ import unicodedata
 from typing import NamedTuple
 
 EXTRA_QUESTION_TYPES = ('listen', 'meaning')
+# 一、二级的词。轮着来的先后也照它
+BEGINNER_QUESTION_TYPES = ('listen', 'meaning', 'part', 'order')
 DISTRACTORS = 3
 # 一道题里最多放几个同一轮的词。只学过几个词的人，学过的就是这一轮的几个：每题都放全的话，四道题的选项一模一样，
 # 做到最后一道用排除法就能选对
@@ -56,6 +62,17 @@ def without_tones(spelling):
     return unicodedata.normalize('NFC', unicodedata.normalize('NFD', spelling).translate(_TONES))
 
 
+def character_readings(pinyin):
+    """一个字的读音 {(不带声调的拼音, 声调)}，比两个词里的同一个字读音是不是相同用；轻声的声调是 0。
+    四级批次有一些写成 mian4、zi5，和 miàn、zi 算同一个写法"""
+    found = set()
+    for spelling in spellings_of(pinyin):
+        letters, number = re.fullmatch(r'(.*?)([1-5]?)', sound_key(spelling)).groups()
+        marks = [n for n, mark in enumerate('\u0304\u0301\u030c\u0300', 1) if mark in unicodedata.normalize('NFD', letters)]
+        found.add((without_tones(letters), marks[0] if marks else int(number or 0) % 5))
+    return frozenset(found)
+
+
 def first_syllable(spelling):
     """第一个音节的 (声母, 韵母)，平翘舌、前后鼻音按一样算：学习者最容易听混的就是这几组。
     韵母按读音，不按写法：shì 的 i 和 qǐ 的 i 不是一个音，记成 -i；jù 的 u 其实是 ü。认不出的为空"""
@@ -73,11 +90,16 @@ def first_syllable(spelling):
 # ---- 词 ----
 
 _POS = re.compile(r'(?:^|\|)\s*((?:[a-z]+\.\s*/?\s*)+)')
+# 一、二级的释义里写全称的词性，换成和别的一样的缩写。量词有两种写法：数什么的「measure word for books」，
+# 自己有意思的「measure word: years old」
+_FULL_POS = {'measure word': 'm.', 'modal verb': 'aux.', 'phrase': 'phr.', 'suffix': 'suf.', 'prefix': 'pref.'}
+_FULL = re.compile(rf'((?:^|\|)\s*)({"|".join(_FULL_POS)})(?=[\s:])')
 
 
 def parts_of_speech(definition):
     """词库释义里标的词性，按出现的先后：「n. science | adj. scientific」是 ['n', 'adj']。没标的为空"""
-    return [tag for group in _POS.findall(definition or '') for tag in re.findall(r'[a-z]+', group)]
+    text = _FULL.sub(lambda match: match[1] + _FULL_POS[match[2]], definition or '')
+    return [tag for group in _POS.findall(text) for tag in re.findall(r'[a-z]+', group)]
 
 
 class Entry(NamedTuple):
@@ -90,25 +112,28 @@ class Entry(NamedTuple):
     readings: frozenset  # 不知道读音的为空，不进听音题
     toneless: frozenset
     sounds: frozenset    # 各个读音第一个音节的声母、韵母
+    order: int = 0       # 一、二级：第几个学
+    pinyin: str = ''     # 词库里原来的写法，可能有两个读音
 
 
-def make_entry(word, pinyin='', audio='', level=None, pos=(), measure=False):
+def make_entry(word, pinyin='', audio='', level=None, pos=(), measure=False, order=0):
     spellings = spellings_of(pinyin)
     readings = frozenset(map(sound_key, spellings))
     syllables = [first_syllable(spelling) for spelling in spellings]
     return Entry(word, audio or '', level, frozenset(pos), measure, readings,
                  frozenset(map(without_tones, readings)),
-                 frozenset([('initial', i) for i, _ in syllables if i] + [('final', f) for _, f in syllables if f]))
+                 frozenset([('initial', i) for i, _ in syllables if i] + [('final', f) for _, f in syllables if f]), order or 0, pinyin or '')
 
 
 class Lexicon:
-    """词库的索引。rows：(词号, 汉字, 拼音, 释义, 录音地址, 等级)；pairs：易混淆词对的 (词号, 词号)"""
+    """词库的索引。rows：(词号, 汉字, 拼音, 释义, 录音地址, 等级, 第几个学)；pairs：易混淆词对的 (词号, 词号)。
+    一、二级和三、四级各建一份：有的词两边都有，内容不同，by_word 只认自己这边的"""
 
     def __init__(self, rows, pairs):
         self.by_id, self.by_word, self._by_kind = {}, {}, {}
-        for word_id, word, pinyin, definition, audio, level in rows:
+        for word_id, word, pinyin, definition, audio, level, *order in rows:
             pos = parts_of_speech(definition)
-            entry = make_entry(word, pinyin, audio, level, pos, measure=pos[:1] == ['m'])
+            entry = make_entry(word, pinyin, audio, level, pos, pos[:1] == ['m'], *order)
             self.by_id[word_id] = self.by_word[word] = entry
             for tag in entry.pos:
                 self._by_kind.setdefault((level, tag), []).append(entry)
@@ -184,6 +209,73 @@ class Materials:
             self.same_gloss.setdefault(gloss, []).append(word)
 
 
+def first_meaning(definition):
+    """词库释义的第一条意思，不带词性：「v. please (to ask politely) | v. to invite」是「please (to ask politely)」"""
+    first = re.split(r'\s*\|\s*', definition or '')[0]
+    return re.sub(r'^(?:(?:[a-z]{1,6}\.|modal verb|phrase|suffix|prefix)\s+)+', '', first).strip()
+
+
+# 选项里的意思超过这么长，括号里的补充就不写了
+LONG_GLOSS = 42
+# 比两条意思有没有相同的词时不算的：到处都有，相同了也不说明意思近
+_COMMON_WORDS = frozenset('a an the to be of or used for word words someone something somebody measure'.split())
+
+
+def meaning_words(text):
+    """一条意思里的实词"""
+    return frozenset(re.findall(r'[a-z]+', text.lower().replace('’', ''))) - _COMMON_WORDS
+
+
+def shares_a_word(a, b):
+    """两组实词有没有相同的：sick 和 sickness、store 和 bookstore、child 和 children 都算"""
+    return bool(a & b) or any(len(x) >= 4 and len(y) >= 4 and (x in y or y in x) for x in a for y in b)
+
+
+class BeginnerMaterials:
+    """一、二级的素材：短释义就是词库里的第一条意思。data：手写的几条例外（data/beginner_questions.json）。
+    别的地方和 Materials 一样用"""
+
+    def __init__(self, data, words):
+        """words：(汉字, 拼音, 释义)"""
+        def ok(value, item):
+            return isinstance(value, list) and all(map(item, value))
+
+        def pairs(key):
+            table = {}
+            for pair in data[key]:
+                for a, b in (pair, pair[::-1]):
+                    table.setdefault(a, set()).add(b)
+            return table
+
+        if not (isinstance(data, dict) and isinstance(data.get('version'), str) and data['version']
+                and ok(data.get('noMeaning'), lambda v: isinstance(v, str))
+                and all(ok(data.get(key), lambda v: ok(v, lambda w: isinstance(w, str)) and len(v) == 2)
+                        for key in ('meaningConflicts', 'listenConflicts'))):
+            raise ValueError('beginner_questions.json 的格式不对')
+        self.version = data['version']
+        self.no_extra, self.no_meaning = frozenset(), frozenset(data['noMeaning'])
+        self.meaning_conflicts, self.listen_conflicts = pairs('meaningConflicts'), pairs('listenConflicts')
+        self.fillers, self.filler_pinyin, self.pinyin_hint = {}, {}, {}
+        self.meanings, self.gloss, self._words = {}, {}, {}
+        for word, pinyin, definition in words:
+            # 选错了告诉学习者的意思：语法词也有
+            self.meanings[word] = first_meaning(definition)
+            if word in self.no_meaning or not self.meanings[word]:
+                continue
+            gloss = self.meanings[word]
+            if len(gloss) > LONG_GLOSS:
+                gloss = re.sub(r'\s*\([^()]*\)', '', gloss).strip() or gloss
+            self.gloss[word] = gloss
+            # 几条意思都算：「饭店」是餐馆，也是旅馆，不能拿「旅馆」当它的干扰项
+            self._words[word] = meaning_words(gloss), meaning_words(definition)
+
+    def same_meaning(self, answer, other):
+        """不能同题：两条意思分不开"""
+        return (other in self.meaning_conflicts.get(answer, ())
+                or shares_a_word(self._words[answer][1], self._words[other][0])
+                or shares_a_word(self._words[answer][0], self._words[other][1]))
+
+
 _materials_cache = {'key': None, 'materials': None}
 
 
@@ -207,6 +299,18 @@ def load_materials(path):
 
 
 # ---- 出题 ----
+
+def next_beginner_type(history, available):
+    """一、二级的词这次考哪种。history：这个词以前考过的 [(题型, 对错)]，先后按时间，只看第一次作答。
+    最近一次答错了的先再考；没有的话先考没考过的，都考过了考隔得最久的"""
+    latest = {}
+    for i, (kind, correct) in enumerate(history):
+        latest[kind] = (i, correct)
+    wrong = [kind for kind in available if kind in latest and not latest[kind][1]]
+    if wrong:
+        return max(wrong, key=lambda kind: latest[kind][0])
+    return min(available, key=lambda kind: latest[kind][0] if kind in latest else -1, default=None)
+
 
 def preferred_type(word_id, last, available):
     """这次考哪种：上次答错的那种再考一次，答对了换另一种，没考过的按词号奇偶。last 是上次的 (题型, 对错)"""
@@ -233,13 +337,13 @@ class ExtraQuestions:
         return known or make_entry(word, self.materials.filler_pinyin.get(word, ''), audio,
                                    measure='measure word' in self.materials.fillers.get(word, ''))
 
-    def for_word(self, word_id, own_distractors=(), last=None):
-        """own_distractors：这个词释义题里现成的干扰项（Entry）；last：上次考新题的 (题型, 对错)。
+    def for_word(self, word_id, own_distractors=(), last=None, quiet=False):
+        """own_distractors：这个词释义题里现成的干扰项（Entry）；last：上次考新题的 (题型, 对错)；quiet：不出听音。
         两种都配，由前端按「方不方便听」挑；都配不出来时返回 None"""
         answer = self.lexicon.by_id.get(word_id)
         if answer is None or answer.word in self.materials.no_extra:
             return None
-        built = {'listen': self._listen(word_id, answer, own_distractors),
+        built = {'listen': None if quiet else self._listen(word_id, answer, own_distractors),
                  'meaning': self._meaning(word_id, answer, own_distractors)}
         available = [kind for kind in EXTRA_QUESTION_TYPES if built[kind]]
         return {'preferred': preferred_type(word_id, last, available), **built} if available else None
@@ -263,27 +367,29 @@ class ExtraQuestions:
             return bool(entry.sounds & answer.sounds)
 
         # 除了保证的那一个，每一档里也先挑开头听着像的
-        picked = self._pick(answer, (lambda: self.learned, *self._other_tiers(answer, own_distractors)), usable, compatible,
+        picked = self._pick(answer, (lambda: self._learned_for(answer), *self._other_tiers(answer, own_distractors)), usable, compatible,
                             rank=lambda entry: (not alike(entry), not entry.pos & answer.pos), wanted=alike)
         return picked and {
             'id': f'listen-{word_id}', 'type': 'listen', 'audio': answer.audio,
-            # meaning：选错了告诉学习者选的那个词是什么意思（素材里没有的是 None）
-            'options': [{'text': entry.word, 'audio': entry.audio, 'meaning': self.materials.gloss.get(entry.word)}
+            # meaning、pinyin：选错了告诉学习者选的那个词是什么意思、怎么读（素材里没有意思的是 None，拿不准读音的不带）
+            'options': [{'text': entry.word, 'audio': entry.audio, 'meaning': self._meaning_of(entry.word), **self._pinyin_of(entry)}
                         for entry in self._shuffled([answer, *picked])],
             'answer': answer.word,
         }
 
     def _meaning(self, word_id, answer, own_distractors):
-        gloss, fragments = self.materials.gloss, self.materials.fragments
+        gloss, fragments = self.materials.gloss, getattr(self.materials, 'fragments', None)
         if answer.word not in gloss:
             return None
         conflicts, confusable = self.materials.meaning_conflicts, self.lexicon.confusable
-        same_gloss = self.materials.same_gloss
+        same_gloss = getattr(self.materials, 'same_gloss', None)
 
         def usable(entry):
             return entry.word in gloss and (entry.measure or not answer.measure)
 
         def compatible(chosen, entry):
+            if isinstance(self.materials, BeginnerMaterials):
+                return not any(self.materials.same_meaning(c.word, entry.word) or entry.word in confusable.get(c.word, ()) for c in chosen)
             return not any(
                 fragments[entry.word] & fragments[c.word]
                 or any(b in conflicts.get(a, ()) or b in confusable.get(a, ())
@@ -291,7 +397,7 @@ class ExtraQuestions:
                 for c in chosen)
 
         def same_pos():
-            return [entry for entry in self.learned if entry.pos & answer.pos]
+            return [entry for entry in self._learned_for(answer) if entry.pos & answer.pos]
 
         bracketed = '(' in gloss[answer.word]
         picked = self._pick(answer, (same_pos, *self._other_tiers(answer, own_distractors)), usable, compatible,
@@ -305,6 +411,20 @@ class ExtraQuestions:
             'options': [{'text': gloss[entry.word], 'word': entry.word} for entry in self._shuffled([answer, *picked])],
             'answer': gloss[answer.word],
         }
+
+    def _meaning_of(self, word):
+        return self.materials.gloss.get(word)
+
+    def _pinyin_of(self, entry):
+        """录音读的那个音。词库里写了两个读音的（只 zhǐ / zhī）照素材的 pinyinHint：整词录音读的也是它（2026-12-26 比过音高）；
+        那里没有的拿不准，不带"""
+        pinyin = entry.pinyin.strip()
+        if len(entry.readings) > 1:
+            pinyin = self.materials.pinyin_hint.get(entry.word, '')
+        return {'pinyin': pinyin} if pinyin else {}
+
+    def _learned_for(self, answer):
+        return self.learned
 
     def _other_tiers(self, answer, own_distractors):
         """学过的词后面的几档候选（取用时才算）。最后一档是整个词库：没标词性的（发生、以为）、同类很少的（得、必须、
@@ -337,3 +457,46 @@ class ExtraQuestions:
     def _shuffled(self, entries):
         self.rng.shuffle(entries)
         return entries
+
+
+class BeginnerQuestions(ExtraQuestions):
+    """一、二级的词。词库和素材都只有一、二级的（Lexicon、BeginnerMaterials）"""
+
+    def listen(self, word_id):
+        """第一次练习的第一道：听音选词。配不出来时为 None"""
+        answer = self.lexicon.by_id.get(word_id)
+        return self._listen(word_id, answer, ()) if answer else None
+
+    def pick(self, word_id, history, ready, quiet=False):
+        """混合复习里这个词另加的那道题 {preferred, listen, meaning, part, order}，一道也出不了时为 None。
+        ready：现成的题 {part: 题, order: 题}，出不了的不带；quiet：不出听音，在其余几种里轮。只给轮到的那种；
+        轮到听音、补部件时看词选意思也给：当场不方便听、画不出笔画时换上"""
+        answer = self.lexicon.by_id.get(word_id)
+        if answer is None:
+            return None
+        built = {'listen': None if quiet else self._listen(word_id, answer, ()), 'meaning': self._meaning(word_id, answer, ()),
+                 'part': ready.get('part'), 'order': ready.get('order')}
+        kind = next_beginner_type(history, [kind for kind in BEGINNER_QUESTION_TYPES if built[kind]])
+        if kind is None:
+            return None
+        given = {kind, 'meaning'} if kind in ('listen', 'part') else {kind}
+        return {'preferred': kind, **{key: value if key in given else None for key, value in built.items()}}
+
+    def _meaning_of(self, word):
+        return self.materials.meanings.get(word)
+
+    def _learned_for(self, answer):
+        # 学过的二级词也不当一级词的干扰项
+        return [entry for entry in self.learned if entry.level <= answer.level]
+
+    def _other_tiers(self, answer, own_distractors):
+        """学过的后面：同一级里排在它前面的，更低一级的，最后是同一级里紧接着它学的（刚开始的几个词前面没有几个）"""
+        same = sorted((entry for entry in self.lexicon.by_word.values() if entry.level == answer.level), key=lambda entry: entry.order)
+        before = [entry for entry in same if entry.order < answer.order]
+        after = [entry for entry in same if entry.order > answer.order]
+        lower = [entry for entry in self.lexicon.by_word.values() if entry.level < answer.level]
+        return lambda: before, lambda: lower, lambda: after[:NEARBY], lambda: after[NEARBY:]
+
+
+# 前面学过的词不够时，先用后面紧接着的这么多个
+NEARBY = 40

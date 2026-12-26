@@ -13,16 +13,17 @@ import { MessageCard, Panel, Section } from '@/components/app/Section';
 import { DoneIcon, ResultIcon } from '@/components/app/icons';
 import { OptionTile } from '@/components/learning/OptionTile';
 import ResultSheet from '@/components/learning/ResultSheet';
-import Stem from '@/components/learning/Stem';
+import Stem, { FILLED } from '@/components/learning/Stem';
+import { RubyText } from '@/components/learning/WordBlocks';
 import { TARGET } from '@/components/learning/WordChip';
 import ZhText, { Phrases, Spoken, Unbroken, Words } from '@/components/ZhText';
 import { authenticatedFetch, authenticatedPost } from '@/src/lib/authClient';
 import { useLearningSession } from '@/src/context/LearningSessionContext';
 import { isIdentityCurrent, useLearningContext } from '@/src/context/LearningContext';
 import useTimeTracking from '@/hooks/useTimeTracking';
-import { alignPhrases, ellipsis, findWords, parseMistake, splitPoint, splitReason, type Example, type Mistake } from '@/src/lib/contrastLayout';
+import { alignPhrases, ellipsis, findWords, pairRuby, parseMistake, splitPoint, splitReason, stemRuby, type Example, type Mistake } from '@/src/lib/contrastLayout';
 import { parseExamples, splitDifference, type MarkedLine } from '@/src/lib/contrastText';
-import { definitionSenses } from '@/src/lib/definition';
+import { curly, definitionSenses } from '@/src/lib/definition';
 import { canGoBackInApp } from '@/src/lib/inAppHistory';
 import { splitWords } from '@/src/lib/zhText';
 import { activeNow } from '@/src/lib/activeClock';
@@ -55,6 +56,8 @@ interface ConfusablePair {
   tips: string;
   // 辨析题（论文 3.2.4）：句子来自学习材料里的例句，两个选项是这两个词
   questions?: ContrastQuestion[];
+  /** 一、二级：例句、常见错误里各句的拼音行 */
+  readings?: Record<string, string>;
 }
 
 interface ContrastQuestion {
@@ -63,6 +66,10 @@ interface ContrastQuestion {
   correct_answer: string;
   // 英文讲解：为什么这句用这个词（学习资料制作第 6 步写、作者审核），答完显示
   explanation?: string;
+  /** 一、二级：题干填好以后的拼音行 */
+  reading?: string;
+  /** 一、二级：整句的英文，答完才显示（先给的话，多半看英文就知道选哪个） */
+  translation?: string;
   // 后端按题干、选项、答案算出的版本号；作答时带回去，题目改过时后端返回 409
   version: string;
 }
@@ -85,8 +92,8 @@ const withLang = (text: string) => text.split(/([\u3400-\u9fff…]*[\u3400-\u9ff
   i % 2 ? <span key={i} lang="zh-CN">{piece}</span> : piece
 ));
 
-/** 正在讲的两个词，和其中正在学的是第几个：讲解、搭配、例句里都标出来，正在学的那个在画板、表头、例句里有蓝圈 */
-const PairWords = createContext<{ words: string[]; target: number }>({ words: [], target: 0 });
+/** 正在讲的两个词，和其中正在学的是第几个：讲解、搭配、例句里都标出来，正在学的那个在画板、表头、例句里有蓝圈。readings 是各句的拼音行（一、二级） */
+const PairWords = createContext<{ words: string[]; target: number; readings?: Record<string, string> }>({ words: [], target: 0 });
 
 /** 这道题没存上（或题目改过）的说明，右边一个按钮就能处理：添加到主屏幕打开时没有浏览器的刷新按钮 */
 const QuizNotice = ({ text, action, onAction, disabled, onCard = false }: {
@@ -133,6 +140,11 @@ const Explained = ({ text: raw }: { text: string }) => {
   );
 };
 
+/** 标题下面的一句话规则（一、二级）：「着 = still going on. 了 = done, or changed.」一句放得下就整句换行，不断在「了 =」后面。问句和它的答案（「Yes or no? Use 吗.」）算一句 */
+const Rule = ({ text }: { text: string }) => (
+  <>{(text.match(/.+?(?:\.”?(?=\s+[^a-z\s])|$)\s*/g) ?? [text]).map((sentence, i) => <React.Fragment key={i}><span className="inline-block"><Explained text={sentence.trim()} /></span>{' '}</React.Fragment>)}</>
+);
+
 /**
  * 一句中文或一条搭配，放在浅灰画板里：两个词垫白底，一眼看出这一对换的是哪个词（只加粗看不出来，字色又不能变）。
  * ring：正在学的那个用蓝圈（例句里用；搭配、对错对照一行挨一行，都圈就太花）
@@ -144,12 +156,44 @@ const Chinese = ({ text: raw, ring = false }: { text: string; ring?: boolean }) 
   return <span lang="zh-CN" className="font-medium"><ZhText text={text} marks={marks} /></span>;
 };
 
+/** 例句、常见错误里的一句：一、二级每个词上面标拼音，两个词的标法同 Chinese；没有拼音的（三、四级）是 plain */
+const Sentence = ({ text, ring, className, icon, plain }: { text: string; ring?: boolean; className: string; icon?: React.ReactNode; plain: React.ReactNode }) => {
+  const { words, target, readings } = useContext(PairWords);
+  const ruby = pairRuby(text, readings?.[text], words);
+  if (!ruby) return <>{plain}</>;
+  // 每个词下面都留了行距，最后一行的收回来
+  const line = (
+    <div className="-mb-2 min-w-0">
+      <RubyText
+        words={ruby}
+        sentence={text}
+        className={className}
+        gap="mb-2"
+        targetEms={ring ? 0.36 : 0}
+        // 白底两边各探出一点，不占地方；蓝圈占着：后面跟着标点时别压在圈上
+        target={word => <span className={`inline-block px-1 rounded-lg font-semibold ${ring && word === words[target] ? TARGET : '-mx-1 bg-ios-surface'}`}>{word}</span>}
+      />
+    </div>
+  );
+  return icon ? <div className="flex items-start gap-2">{icon}{line}</div> : line;
+};
+
 /** 前面带对错图标的一条中文 */
 const MarkedChinese = ({ text, right, className = 'text-lead' }: { text: string; right?: boolean; className?: string }) => (
   <p className={`flex items-start gap-2 ${className}`}>
     {right !== undefined && <ResultIcon correct={right} className="w-[18px] h-[18px] mt-[0.24em]" label={right ? 'Right' : 'Wrong'} />}
     <span className="min-w-0 text-balance"><Chinese text={text} /></span>
   </p>
+);
+
+/** 常见错误里的一句，前面带对错图标。标了拼音的，图标对着汉字，不对着拼音 */
+const MarkedSentence = ({ text, right }: { text: string; right: boolean }) => (
+  <Sentence
+    text={text}
+    className="[--pinyin:15px] text-[20px]"
+    plain={<MarkedChinese text={text} right={right} />}
+    icon={<ResultIcon correct={right} className="w-[18px] h-[18px] mt-[22px]" label={right ? 'Right' : 'Wrong'} />}
+  />
 );
 
 /** 说明后面的几个例子，中文在左、意思在右。有错的才放对错图标，都是对的就不放了 */
@@ -222,18 +266,22 @@ const PhraseTable = ({ rows }: { rows: MarkedLine[][] }) => {
 };
 
 /** 一条常见错误：什么时候会错，红叉、绿勾上下对照，下面是意思和为什么 */
-const MistakeRow = ({ when, wrong, right, note }: Mistake) => (
-  <div className="py-4 first:pt-0 last:pb-0 border-t border-ios-separator first:border-t-0 flex flex-col gap-1.5">
-    {when && <p className="text-note text-tidy text-ios-secondary"><Explained text={when} /></p>}
-    {[...wrong, ...right].map((item, i) => (
-      <div key={i}>
-        <MarkedChinese text={item.chinese} right={i >= wrong.length} />
-        {item.english && <p className="pl-[26px] text-note text-tidy text-ios-secondary"><Explained text={item.english} /></p>}
-      </div>
-    ))}
-    {note && <p className="pl-[26px] text-note text-tidy"><Explained text={note} /></p>}
-  </div>
-);
+const MistakeRow = ({ when, wrong, right, note }: Mistake) => {
+  // 标了拼音的一句有两层，折行时更高：两句之间比一句里的两行隔得开
+  const apart = useContext(PairWords).readings ? 'mt-2.5' : '';
+  return (
+    <div className="py-4 first:pt-0 last:pb-0 border-t border-ios-separator first:border-t-0 flex flex-col gap-1.5">
+      {when && <p className="text-note text-tidy text-ios-secondary"><Explained text={when} /></p>}
+      {[...wrong, ...right].map((item, i) => (
+        <div key={i} className={i > 0 ? apart : undefined}>
+          <MarkedSentence text={item.chinese} right={i >= wrong.length} />
+          {item.english && <p className="pl-[26px] text-note text-tidy text-ios-secondary"><Explained text={item.english} /></p>}
+        </div>
+      ))}
+      {note && <p className="pl-[26px] text-note text-tidy"><Explained text={note} /></p>}
+    </div>
+  );
+};
 
 /**
  * 一个词性下的几条意思：一行放得下几条就放几条，放不下的整条换到下一行，比一栏还长的那条才在里面折。
@@ -281,6 +329,41 @@ const QuizStem = ({ text, answer }: { text: string; answer: string | null }) => 
   );
 };
 
+/**
+ * 一、二级的题干：每个词上面标着拼音（同练习页的题干），空位的答完才标。空位按两个词里宽的那个定：答完句子不重新折行，
+ * 也不会从空位的宽窄看出是哪个词。没有拼音的（三、四级）照旧是 children
+ */
+const RubyStem = ({ question, words, answer, children }: { question: ContrastQuestion; words: ConfusableWord[]; answer: string | null; children: React.ReactNode }) => {
+  const stem = stemRuby(question.stem, question.correct_answer, question.reading, Boolean(answer));
+  if (!stem) return <>{children}</>;
+  const box = 'col-start-1 row-start-1 w-full rounded-[8px]';
+  return (
+    <div className="-mb-2.5 short:-mb-1.5">
+      <RubyText
+        words={stem.words}
+        // 读屏器念整句，空位念 blank
+        sentence={answer ? stem.before + answer + stem.after : <>{stem.before}<span lang="en"> (blank) </span>{stem.after}</>}
+        // 矮屏上比练习页再小一点：题目、选项和结果面板要在一屏里
+        className="[--pinyin:16px] text-[25px] narrow:text-[23px] short:text-[21px] narrow:[--pinyin:15px] short:[--pinyin:15px]"
+        gap="mb-2.5 short:mb-1.5"
+        // 空位已经按宽的那个词定宽：标点一律贴着空位，不往回收，答完句子不动
+        targetEms={9}
+        target={() => (
+          <span className="mx-[0.12em] min-w-[2.4em] inline-grid justify-items-center align-top">
+            {answer ? <span className={`${box} leading-[1.3] text-center ${FILLED.right}`}>{answer}</span> : <span className={`${box} h-[1.3em] border-2 border-dashed border-[#b3bac9]`} />}
+            {words.map(word => (
+              <React.Fragment key={word.id}>
+                <span className="col-start-1 row-start-1 h-0 px-[0.3em] invisible">{word.hanzi}</span>
+                <span className="col-start-1 row-start-1 h-0 font-sans text-[length:var(--pinyin)] tracking-normal invisible">{word.pinyin}</span>
+              </React.Fragment>
+            ))}
+          </span>
+        )}
+      />
+    </div>
+  );
+};
+
 /** 白底的圆喇叭：浅灰、浅蓝、浅绿、浅红的底上都看得清 */
 const PlayWord = ({ word }: { word: ConfusableWord }) => (
   <span className="shrink-0 inline-flex rounded-full bg-ios-surface">
@@ -298,7 +381,7 @@ const WordPanels = ({ words, target }: { words: ConfusableWord[]; target: number
   // 意思里最长的一个单词（recommendation）：比一栏还宽时整段小一点，不从单词中间断开
   const longest = Math.max(...words.flatMap(({ definition }) => definition.split(/[\s/]+/)).map(piece => piece.length));
   return (
-    <div className="mt-5 short:mt-4 grid grid-cols-2 gap-x-3 [--pad:16px] narrow:[--pad:12px] [--sense:17px] narrow:[--sense:15px] [--inner:calc(min(50vw,215px)-26px-2*var(--pad))]">
+    <div className="mt-5 short:mt-4 grid grid-cols-2 gap-x-3 [--pad:16px] narrow:[--pad:12px] [--sense:17px] narrow:[--sense:15px] [--inner:calc(min(50vw/var(--zoom,1),215px)-26px-2*var(--pad))]">
       {words.map((word, i) => {
         const [first, ...rest] = definitionSenses(word.definition);
         const pinyinSize = { fontSize: `min(19px, calc(var(--inner) / ${(letters * 0.62).toFixed(2)}))` };
@@ -412,9 +495,16 @@ function ContrastQuiz({ pair, locked, sheetFor, sheetSlot, actions, onResult, on
   useEffect(() => onAnswered(answeredCount), [answeredCount, onAnswered]);
   // 结果升起来、又长高（没存上的说明、最后的总数）以后内容区矮了一截：刚答的那道别被挡住
   const sheetState = sheetFor === null ? undefined : saved[sheetFor];
+  const reading = sheetFor === null ? undefined : questions[sheetFor]?.reading;
   useEffect(() => {
     if (sheetFor === null || !sheetSlot) return;
-    document.querySelector(`[data-quiz-question="${sheetFor}"]`)?.scrollIntoView({ block: 'nearest', behavior: scrollBehavior() });
+    const question = document.querySelector<HTMLElement>(`[data-quiz-question="${sheetFor}"]`);
+    const area = document.querySelector('[data-screen-scroll]');
+    if (!question || !area) return;
+    // 矮屏上题干连同选项露不全时让出题干：选项上的勾叉要看得见
+    const { scrollPaddingTop, scrollPaddingBottom } = getComputedStyle(area);
+    const tall = question.offsetHeight > area.clientHeight - parseFloat(scrollPaddingTop) - parseFloat(scrollPaddingBottom);
+    (tall ? question.querySelector('[data-quiz-options]') : question)?.scrollIntoView({ block: 'nearest', behavior: scrollBehavior() });
   }, [sheetFor, sheetSlot, sheetState]);
 
   if (questions.length === 0) return null;
@@ -480,12 +570,13 @@ function ContrastQuiz({ pair, locked, sheetFor, sheetSlot, actions, onResult, on
   const anyLocked = questions.some((_, i) => saved[i] === 'locked');
   const correct = questions.filter((_, i) => isRight(i)).length;
 
-  /** 正确的词：大字、拼音、发音，和练习页的结果面板一样。矮屏上拼音跟在字后面，少占一行；
-   *  横过来的手机上不放：题目里填好了，再占一行面板就盖住题目 */
+  const wordOf = (i: number) => [pair.word1, pair.word2].find(({ hanzi }) => hanzi === answerOf(i));
+  /** 正确的词：大字、拼音、发音，和练习页的结果面板一样。矮屏上拼音跟在字后面，少占一行；题干里已经标着拼音的（一、二级）
+   *  只留喇叭，放到「Correct」右边。横过来的手机上不放：题目里填好了，再占一行面板就盖住题目 */
   const answerWord = (i: number) => {
-    const word = [pair.word1, pair.word2].find(({ hanzi }) => hanzi === answerOf(i));
+    const word = wordOf(i);
     return word && (
-      <div className="flex flat:hidden items-center gap-3">
+      <div className={`flex flat:hidden items-center gap-3 ${questions[i].reading ? 'short:hidden' : ''}`}>
         <p className="flex-1 min-w-0 short:flex short:flex-wrap short:items-baseline short:gap-x-2.5">
           <span lang="zh-CN" className="block font-zh text-[26px] short:text-[24px] leading-tight font-semibold">{word.hanzi}</span>{' '}
           <span className="block mt-0.5 text-lead font-medium tracking-normal text-ios-pinyin">{word.pinyin}</span>
@@ -497,6 +588,7 @@ function ContrastQuiz({ pair, locked, sheetFor, sheetSlot, actions, onResult, on
   /** 答完一道题以后的说明：为什么用这个词、没存上时怎么办 */
   const outcome = (i: number) => (
     <>
+      {questions[i].translation && <p className="text-note text-tidy text-ios-secondary" data-quiz-translation="">{curly(questions[i].translation ?? '')}</p>}
       {questions[i].explanation && <p className="whitespace-pre-line text-body text-tidy"><Explained text={questions[i].explanation ?? ''} /></p>}
       {saved[i] === 'switched' && (
         <QuizNotice
@@ -542,8 +634,10 @@ function ContrastQuiz({ pair, locked, sheetFor, sheetSlot, actions, onResult, on
           return (
             // 横过来的手机上题目在左、选项在右：结果面板升起来以后也都看得见
             <div key={i} data-quiz-question={i} tabIndex={-1} className="outline-none flex flex-col gap-3 flat:grid flat:grid-cols-2 flat:items-start">
-              <Panel className="px-5 py-5">
-                <p className="text-[24px] short:text-[22px] leading-[1.6] font-medium text-balance" lang="zh-CN"><QuizStem text={q.stem} answer={answered ? answerOf(i) : null} /></p>
+              <Panel className={`px-5 py-5 ${q.reading ? 'short:py-3.5' : ''}`}>
+                <RubyStem question={q} words={[pair.word1, pair.word2]} answer={answered ? answerOf(i) : null}>
+                  <p className="text-[24px] short:text-[22px] leading-[1.6] font-medium text-balance" lang="zh-CN"><QuizStem text={q.stem} answer={answered ? answerOf(i) : null} /></p>
+                </RubyStem>
               </Panel>
               <div data-quiz-options="" className="grid grid-cols-2 gap-3">
                 {q.options.map(option => {
@@ -551,6 +645,7 @@ function ContrastQuiz({ pair, locked, sheetFor, sheetSlot, actions, onResult, on
                   return (
                     <OptionTile
                       key={option}
+                      tight={q.options.some(word => Array.from(word).length > 2)}
                       // 题目改过的那道答不了了，也变浅
                       state={state === 'other' || (state === 'idle' && choice) ? 'dimmed' : state}
                       disabled={Boolean(choice) || locked}
@@ -586,7 +681,18 @@ function ContrastQuiz({ pair, locked, sheetFor, sheetSlot, actions, onResult, on
         {allJudged && ` ${correct} of ${questions.length} correct.`}
       </p>
       {sheetFor !== null && sheetSlot && createPortal(
-        <ResultSheet key={sheetFor} correct={isRight(sheetFor)} title={isRight(sheetFor) ? 'Correct' : 'Not quite'} action={actions} data-quiz-result={isRight(sheetFor) ? 'correct' : 'wrong'}>
+        <ResultSheet
+          key={sheetFor}
+          correct={isRight(sheetFor)}
+          title={(
+            <>
+              {isRight(sheetFor) ? 'Correct' : 'Not quite'}
+              {reading && wordOf(sheetFor) && <span className="hidden short:inline-flex flat:hidden ml-auto -my-1"><PlayWord word={wordOf(sheetFor)!} /></span>}
+            </>
+          )}
+          action={actions}
+          data-quiz-result={isRight(sheetFor) ? 'correct' : 'wrong'}
+        >
           <div className="flex flex-col gap-2">
             {answerWord(sheetFor)}
             {outcome(sheetFor)}
@@ -957,7 +1063,7 @@ export default function ConfusableWordsPage() {
   const sheetFor = showAnswer && actions ? resultFor : null;
 
   return (
-    <PairWords.Provider value={{ words: names, target }}>
+    <PairWords.Provider value={{ words: names, target, readings: currentPair.readings }}>
       <Screen
         wide
         nav={nav}
@@ -965,7 +1071,7 @@ export default function ConfusableWordsPage() {
       >
         {/* 底栏收起时内容一直排到屏幕最下边：最后一题别压在底部的横条上 */}
         <main ref={contentRef} tabIndex={-1} className={`flex-1 flex flex-col outline-none ${quizLeft ? 'pb-[var(--safe-b)]' : ''}`}>
-          <PageTitle sub={currentPair.tips && <span className="text-ios-label"><Explained text={currentPair.tips} /></span>}>
+          <PageTitle sub={currentPair.tips && <span className="text-ios-label">{currentPair.readings ? <Rule text={currentPair.tips} /> : <Explained text={currentPair.tips} />}</span>}>
             {pairWords.map((word, i) => (
               <React.Fragment key={i}>{i > 0 && ' or '}{word.hanzi ? <Zh>{word.hanzi}</Zh> : word.pinyin}</React.Fragment>
             ))}?
@@ -990,7 +1096,12 @@ export default function ConfusableWordsPage() {
                   <Panel className="px-5 py-1">
                     {rightExamples.map(({ line, example }, i) => (
                       <div key={i} className="py-4 border-t border-ios-separator first:border-t-0">
-                        <p className="text-[20px] leading-[1.75] text-balance"><Chinese ring text={example?.chinese ?? line} /></p>
+                        <Sentence
+                          ring
+                          text={example?.chinese ?? line}
+                          className="[--pinyin:15px] text-[22px]"
+                          plain={<p className="text-[20px] leading-[1.75] text-balance"><Chinese ring text={example?.chinese ?? line} /></p>}
+                        />
                         {example?.english && <p className="mt-0.5 text-note text-tidy text-ios-secondary">{example.english}</p>}
                         {example?.note && <p className="mt-1 text-note text-tidy"><Explained text={example.note} /></p>}
                       </div>

@@ -4,7 +4,7 @@ import { Zh } from '@/components/app/PageTitle';
 import { ExampleList } from '@/components/learning/WordBlocks';
 import { useWordData } from '@/hooks/useWordData';
 import { useLearningSession, useStudyingMark } from '@/src/context/LearningSessionContext';
-import { hasNoPhrases, isSingleCharacter, useLearningNavigation } from '@/src/hooks/useLearningNavigation';
+import { hasNoPhrases, skipsCharacterPage, useLearningNavigation } from '@/src/hooks/useLearningNavigation';
 import { useSwipeNavigation } from '@/src/hooks/useSwipeNavigation';
 import NoWordNotice from '@/components/learning/NoWordNotice';
 import { useLearningContext } from '@/src/context/LearningContext';
@@ -17,10 +17,10 @@ export default function Component() {
   // 词显示出来了、就是学习位置里的那个：登记「正在学」（服务器位置重试才到、又是另一个词时不打断）
   useStudyingMark(word && word.id === learningSession.wordId ? word.id : null);
   // 单字词跳过字页（字页和词页内容一样）
-  const singleChar = isSingleCharacter(word);
+  const noCharacterPage = skipsCharacterPage(word);
   // 没有搭配的词跳过搭配页
   const noPhrases = hasNoPhrases(word);
-  const { previous, next, exit, leave, goTo } = useLearningNavigation('sentence', { skipCharacter: singleChar, skipCollocation: noPhrases });
+  const { previous, next, exit, leave, goTo } = useLearningNavigation('sentence', { skipCharacter: noCharacterPage, skipCollocation: noPhrases });
   const { userId } = useLearningContext();
 
   const tracking = useComprehensiveTracking({
@@ -103,7 +103,7 @@ export default function Component() {
       audio={firstAudio}
       module="sentence"
       entry={learningSession.entryModule}
-      skipCharacter={singleChar}
+      skipCharacter={noCharacterPage}
       skipCollocation={noPhrases}
       exitLabel={exit.label}
       onExit={handleExit}

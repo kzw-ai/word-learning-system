@@ -5,7 +5,7 @@ import { Zh } from '@/components/app/PageTitle';
 import { CollocationList } from '@/components/learning/WordBlocks';
 import { useWordData } from '@/hooks/useWordData';
 import { useFollowingAway, useLearningSession, useStudyingMark } from '@/src/context/LearningSessionContext';
-import { hasNoPhrases, isSingleCharacter, useLearningNavigation } from '@/src/hooks/useLearningNavigation';
+import { hasNoPhrases, skipsCharacterPage, useLearningNavigation } from '@/src/hooks/useLearningNavigation';
 import { useSwipeNavigation } from '@/src/hooks/useSwipeNavigation';
 import NoWordNotice from '@/components/learning/NoWordNotice';
 import { useLearningContext } from '@/src/context/LearningContext';
@@ -20,8 +20,8 @@ export default function Component() {
   // 词显示出来了、就是学习位置里的那个（没有搭配的要转去例句页，不算在这里学）：登记「正在学」
   useStudyingMark(word && word.id === learningSession.wordId && !noPhrases ? word.id : null);
   // 单字词跳过字页（字页和词页内容一样）
-  const singleChar = isSingleCharacter(word);
-  const { previous, next, exit, leave, goTo } = useLearningNavigation('collocation', { skipCharacter: singleChar, skipCollocation: noPhrases });
+  const noCharacterPage = skipsCharacterPage(word);
+  const { previous, next, exit, leave, goTo } = useLearningNavigation('collocation', { skipCharacter: noCharacterPage, skipCollocation: noPhrases });
   const router = useRouter();
   const { userId } = useLearningContext();
 
@@ -113,7 +113,7 @@ export default function Component() {
       audio={firstAudio}
       module="collocation"
       entry={learningSession.entryModule}
-      skipCharacter={singleChar}
+      skipCharacter={noCharacterPage}
       skipCollocation={noPhrases}
       exitLabel={exit.label}
       onExit={handleExit}

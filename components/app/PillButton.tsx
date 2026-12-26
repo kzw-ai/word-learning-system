@@ -1,6 +1,6 @@
 import React from 'react';
 import { ChevronLeft, ChevronRight, Loader2 } from 'lucide-react';
-import { useCarriedClickGuard } from '@/src/hooks/useClickSettle';
+import { noteClick, useCarriedClickGuard } from '@/src/hooks/useClickSettle';
 
 type Props = React.ButtonHTMLAttributes<HTMLButtonElement> & {
   /** 提交中：按钮保持原来的颜色，文字换成转圈，不能再点 */
@@ -62,6 +62,16 @@ export const SecondaryButton = React.forwardRef<HTMLButtonElement, Props & {
   </button>
 ));
 SecondaryButton.displayName = 'SecondaryButton';
+
+/** 题目下面的蓝字小按钮（I can’t listen right now、Write it instead）：没有底色，不和主按钮抢 */
+export const TextButton = ({ className = 'mt-3', onClick, ...props }: React.ButtonHTMLAttributes<HTMLButtonElement>) => (
+  <button
+    type="button"
+    {...props}
+    onClick={event => { noteClick(event); onClick?.(event); }}
+    className={`${className} mx-auto min-h-11 px-4 flex items-center rounded-full text-note font-semibold text-ios-tint enabled:hover:text-ios-tint-pressed enabled:active:opacity-60 disabled:text-ios-tertiary focus:outline-none focus-visible:ring-2 focus-visible:ring-ios-tint`}
+  />
+);
 
 /** 主按钮旁边的圆形箭头按钮：上一个、下一个。和主按钮同高，浅灰底黑箭头（同次要按钮） */
 export const PageButton = ({ direction, label, onClick, disabled }: { direction: 'back' | 'forward'; label: string; onClick: () => void; disabled?: boolean }) => {

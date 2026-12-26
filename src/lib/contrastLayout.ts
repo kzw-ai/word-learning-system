@@ -1,4 +1,5 @@
 import type { MarkedLine } from '@/src/lib/contrastText';
+import { rubyPinyin, splitMarks, type RubyWord } from '@/src/lib/rubyPinyin';
 
 /**
  * 辨析页把整段讲解排得好读：说明文字和例子分开，错的和对的上下对照，两个词的搭配左右对照。
@@ -86,4 +87,52 @@ export const alignPhrases = (row: MarkedLine[], words: string[]): [MarkedLine, M
   const [a, b] = row.map(phrase => findWords(phrase.chinese, words)[0]?.[2]);
   if (a === 0 && b === 1) return [row[0], row[1]];
   return a === 1 && b === 0 ? [row[1], row[0]] : null;
+};
+
+/**
+ * 一、二级的例句、常见错误：每个词和它的拼音，正在讲的两个词标上 target。没有拼音（三、四级）、对不上时为 null，照原来的样子只显示中文。
+ * 「现在」里的「在」不是在讲的词：素材里要标的词单独一段，所以只认整段一样的。常见错误里没有句号的是半句，开头不大写
+ */
+export const pairRuby = (text: string, line: string | undefined, words: string[]): RubyWord[] | null => {
+  const found = line ? rubyPinyin(text, line) : null;
+  if (!line || !found) return null;
+  const [, first = ''] = /^\s*(?:[^\s/]*\/)?(\S)/.exec(line) ?? [];
+  return found.map((word, i) => ({
+    ...word,
+    ...(i === 0 && !/[。？！]/.test(text) ? { pinyin: first + word.pinyin.slice(1) } : {}),
+    ...(words.includes(splitMarks(word.zh)[1]) ? { target: true } : {}),
+  }));
+};
+
+// 最窄的手机（320px）上小测题干一行放得下多宽，和一个词大约多宽（汉字 23px、拼音 15px、词后面空 6px）。空位比字宽，最少 55px，两边再各空一点
+const STEM_WIDTH = 236;
+const roughWidth = ({ zh, pinyin, target }: RubyWord) => Math.max(Array.from(zh).length * 23 + (target ? 14 : 0), target ? 55 : 0, pinyin.length * 8.6) + (target ? 12 : 6);
+
+/**
+ * 小测的题干：空位前后的句子和每个词，空位那个标上 target，答完以前不带拼音。没有拼音、对不上时为 null。
+ * 选哪个词要看空位前后是什么，所以空位和前后的词排在同一行；加起来太宽的只连前面那个。放不放得下按填好以后的算：答题前后折行一样
+ */
+export const stemRuby = (stem: string, answer: string, line: string | undefined, revealed: boolean): { before: string; after: string; words: RubyWord[] } | null => {
+  const [before, after] = stem.replace(/\s/g, '').split('()');
+  if (!line || after === undefined) return null;
+  const words = rubyPinyin(before + answer + after, line);
+  let at = 0;
+  const blank = words?.findIndex(({ zh }) => {
+    const [opening, core] = splitMarks(zh);
+    const here = at + opening.length === before.length && core === answer;
+    at += zh.length;
+    return here;
+  }) ?? -1;
+  if (!words || blank < 0) return null;
+  const whole = { ...words[blank], target: true };
+  const beside = roughWidth(whole) + (blank > 0 ? roughWidth(words[blank - 1]) : 0);
+  const next = words[blank + 1];
+  return {
+    before,
+    after,
+    words: words.map((word, i) => {
+      if (i === blank) return { ...whole, joined: beside <= STEM_WIDTH, pinyin: revealed ? word.pinyin : '' };
+      return i === blank + 1 && beside + roughWidth(next) <= STEM_WIDTH ? { ...word, joined: true } : word;
+    }),
+  };
 };

@@ -405,9 +405,10 @@ NOTE_SEEN = """() => {
 
 
 def wrong_note(question, picked):
-    """选错的那一项应该写的那句话；素材里没有意思的为 None"""
+    """选错的那一项应该写的那句话；素材里没有意思的为 None。听音题写上拼音：「买 mǎi: to buy」"""
     meaning, word = (question.get('optionMeaning') or {}).get(picked), (question.get('optionWord') or {}).get(picked)
-    return (word and f'{word} means “{picked}”.') if question['type'] == 'meaning' else meaning and f'{picked}: {meaning}'
+    pinyin = (question.get('optionPinyin') or {}).get(picked) if question['type'] == 'listen' else None
+    return (word and f'{word} means “{picked}”.') if question['type'] == 'meaning' else meaning and f"{picked}{' ' + pinyin if pinyin else ''}: {meaning}"
 
 
 def same_note(got, wanted):

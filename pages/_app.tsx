@@ -38,14 +38,15 @@ const PAGE_TITLES: Record<string, string> = {
   '/404': 'Page not found',
 };
 const APP_TITLE = 'Word Learning';
-/** 这几页的标题前面带上正在学的词：几个标签页、历史记录里分得清是哪个词，「Word · Word Learning」也读着重复 */
-const STUDY_PAGES = ['/character-learning', '/word-learning', '/collocation-learning', '/sentence-learning', '/exercise'];
+/** 这几页的标题前面带上正在学的词：几个标签页、历史记录里分得清是哪个词，「Word · Word Learning」也读着重复。
+ * 练习页不带：听音选词、看英文选词、选搭配的答案就是它 */
+const STUDY_PAGES = ['/character-learning', '/word-learning', '/collocation-learning', '/sentence-learning'];
 
 const PageTitle = ({ pathname }: { pathname: string }) => {
   const { session } = useLearningSession();
   const word = STUDY_PAGES.includes(pathname) ? session.word : null;
   const parts = [word, PAGE_TITLES[pathname], APP_TITLE].filter(Boolean);
-  return <Head><title>{parts.length > 1 ? parts.join(' · ') : `${APP_TITLE}: HSK 3 and HSK 4 vocabulary`}</title></Head>;
+  return <Head><title>{parts.length > 1 ? parts.join(' · ') : `${APP_TITLE}: HSK 1 to 4 vocabulary`}</title></Head>;
 };
 
 /** 混合复习里没交上的作答（断网时答的、答完马上关了页面的）：知道是谁了就补交，不用等再进复习页 */

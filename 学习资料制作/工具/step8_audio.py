@@ -169,11 +169,11 @@ def batch_main(batches):
 
 
 def thesis_words(db=THESIS_DB):
-    """论文词库里有字的词（没有字的是早期种子留下的空壳，不配音），字段同批次素材"""
+    """论文词库里有字的词（没有字的是早期种子留下的空壳，不配音；一、二级的不在这里），字段同批次素材"""
     conn = sqlite3.connect(db)
     conn.row_factory = sqlite3.Row
     words = []
-    for w in conn.execute('SELECT id, pinyin FROM word ORDER BY id'):
+    for w in conn.execute(f'SELECT id, pinyin FROM word WHERE {common.NOT_BEGINNER} ORDER BY id'):
         chars = [dict(r) for r in conn.execute('SELECT character, pinyin FROM character WHERE word_id = ? ORDER BY id', (w['id'],))]
         if not chars:
             continue

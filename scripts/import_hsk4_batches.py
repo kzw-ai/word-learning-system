@@ -153,9 +153,23 @@ def owner_name(level, name):
     return name if level == 4 else f'HSK{level} {name}'
 
 
+# 一、二级的词对比三、四级多出来的、跟着整对走的几样：这一对里读法和词条不同的词（拼音、录音、释义），例句和常见错误的拼音行
+PAIR_NOTES = ('word1_reading', 'word2_reading', 'readings')
+
+
+def stored_questions(p):
+    """素材里的辨析题 → 存进 questions 列的 JSON。PAIR_NOTES 几样放在第一道题的 pair 里：词对表里只有这一列是 JSON，
+    读的时候由 confusable_api.pair_notes 取出来。旧版后端不认识它，照常出题；题目的版本号只看题干、选项、答案，不受影响"""
+    questions = p.get('questions', [])
+    notes = {key: p[key] for key in PAIR_NOTES if p.get(key)}
+    if notes and not questions:
+        raise ValueError(f'{p["word1"]}/{p["word2"]} 有拼音、没有辨析题，拼音没有地方存')
+    return json.dumps([{**questions[0], 'pair': notes}, *questions[1:]] if notes else questions, ensure_ascii=False)
+
+
 def sync_pair(conn, p, id1, id2, batch, pair_owners, question_owners, level=4):
     """返回 'inserted' / 'updated' / None"""
-    questions = json.dumps(p.get('questions', []), ensure_ascii=False)
+    questions = stored_questions(p)
     fields = (p['reason'], p['difference'], p['examples'], p['tips'], p['difficulty_level'], questions, p.get('word2_level'))
     row = conn.execute('''SELECT id, reason, difference, examples, tips, difficulty_level, questions, word2_level
         FROM confusable_pairs
@@ -170,9 +184,11 @@ def sync_pair(conn, p, id1, id2, batch, pair_owners, question_owners, level=4):
     pair_id, old_questions = row[0], row[6]
     owner = pair_owners.get(pair_id)
     if owner == batch:
-        if tuple(row[1:]) != fields:
+        # 素材里两个词换了先后：词号跟着换，不然讲解、读音、等级都对到另一个词上
+        ids = conn.execute('SELECT word1_id, word2_id FROM confusable_pairs WHERE id = ?', (pair_id,)).fetchone()
+        if tuple(row[1:]) != fields or ids != (id1, id2):
             conn.execute('''UPDATE confusable_pairs SET reason = ?, difference = ?, examples = ?, tips = ?,
-                difficulty_level = ?, questions = ?, word2_level = ? WHERE id = ?''', (*fields, pair_id))
+                difficulty_level = ?, questions = ?, word2_level = ?, word1_id = ?, word2_id = ? WHERE id = ?''', (*fields, id1, id2, pair_id))
             return 'updated'
         return None
     if owner is not None:

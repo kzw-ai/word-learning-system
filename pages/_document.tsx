@@ -3,7 +3,7 @@ import { Html, Head, Main, NextScript } from 'next/document';
 import { UI_FONT_URL } from '@/src/lib/uiFont';
 
 const SITE = 'https://learnchinese.kzwbelieve.top';
-const DESCRIPTION = 'Learn the HSK 3 and HSK 4 words in five short steps each: characters, meaning, phrases, sentences, practice. Reviews come back just before you forget.';
+const DESCRIPTION = 'Learn the words for HSK 1 to 4 in five short steps each: characters, meaning, phrases, sentences, practice. Reviews come back just before you forget.';
 
 export default function Document() {
   return (
@@ -32,7 +32,7 @@ export default function Document() {
         {/* 分享网址时的标题卡（微信、WhatsApp、Slack 等）。图是绝对地址，1200×630，由 scripts/make_share_image.py 生成 */}
         <meta property="og:type" content="website" />
         <meta property="og:site_name" content="Word Learning" />
-        <meta property="og:title" content="Word Learning: HSK 3 and HSK 4 vocabulary" />
+        <meta property="og:title" content="Word Learning: HSK 1 to 4 vocabulary" />
         <meta property="og:description" content={DESCRIPTION} />
         <meta property="og:url" content={`${SITE}/`} />
         <meta property="og:image" content={`${SITE}/share.png`} />

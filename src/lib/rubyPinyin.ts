@@ -2,8 +2,12 @@
 export interface RubyWord {
   zh: string;
   pinyin: string;
+  /** 和前一个词排在同一行（辨析小测的空位和它前后的词）；中间隔着标点时不算 */
+  joined?: boolean;
   /** 正在学的词（markTarget 标上的） */
   target?: boolean;
+  /** 先不显示、只占住宽度的拼音（写字题答题前）：揭晓时句子不会变宽、换行 */
+  reserved?: string;
 }
 
 const HAN = /[㐀-鿿]/;
@@ -116,20 +120,20 @@ export const splitMarks = (zh: string): [before: string, core: string, after: st
   return [chars.slice(0, from).join(''), chars.slice(from, to).join(''), chars.slice(to).join('')];
 };
 
-/** 读轻声、不能放在一行开头的字。「过 guò」「得 děi」「着 zháo」是动词，照常可以换行 */
-const PARTICLES: Record<string, string> = { 的: 'de', 地: 'de', 得: 'de', 了: 'le', 着: 'zhe', 过: 'guo', 吗: 'ma', 呢: 'ne', 吧: 'ba', 啊: 'a', 呀: 'ya', 嘛: 'ma' };
+/** 读轻声、不能放在一行开头的字。「过 guò」「得 děi」「着 zháo」「上 shàng」是动词，照常可以换行。上、里：「在桌子上」「在房间里」 */
+const PARTICLES: Record<string, string> = { 的: 'de', 地: 'de', 得: 'de', 了: 'le', 着: 'zhe', 过: 'guo', 吗: 'ma', 呢: 'ne', 吧: 'ba', 啊: 'a', 呀: 'ya', 嘛: 'ma', 上: 'shang', 里: 'li' };
 
 /**
  * 哪几个词要排在同一行：「的、了、吗」跟着前一个词，不单独掉到下一行开头。
- * 中间隔着标点的不算；room 说这几个词连着放不放得下，放不下就照常换行
+ * 中间隔着标点的不算；room 说这几个词连着放不放得下，放不下就照常换行。写明 joined 的也跟着前一个词，放不放得下由写的人算好
  */
 export const keepParticles = (words: RubyWord[], room: (run: RubyWord[]) => boolean = () => true): RubyWord[][] => {
   const runs: RubyWord[][] = [];
   for (const word of words) {
     const [before, core] = splitMarks(word.zh);
     const last = runs[runs.length - 1];
-    const particle = !before && PARTICLES[core] === word.pinyin.toLowerCase();
-    if (particle && last && !splitMarks(last[last.length - 1].zh)[2] && room([...last, word])) last.push(word);
+    const follows = word.joined || (PARTICLES[core] === word.pinyin.toLowerCase() && last && room([...last, word]));
+    if (follows && last && !before && !splitMarks(last[last.length - 1].zh)[2]) last.push(word);
     else runs.push([word]);
   }
   return runs;

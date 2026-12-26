@@ -112,23 +112,26 @@ export const fetchWords = () => fetchJson<WordSummary[]>('/words');
 
 export const fetchWordExercises = async (
   wordId: number | string,
-  params?: { limit?: number; options?: number }
+  params?: { limit?: number; options?: number; quiet?: boolean }
 ) => {
-  const searchParams = new URLSearchParams();
+  // can：这个前端认得的新题。没说的（旧版 App）后端只给论文的三种
+  const searchParams = new URLSearchParams({ can: 'listen,part,order' });
   if (params?.limit) {
     searchParams.set('limit', String(params.limit));
   }
   if (params?.options) {
     searchParams.set('options', String(params.options));
   }
+  // 现在不方便听：不出听音题（见 src/lib/exercise/quiet.ts）
+  if (params?.quiet) {
+    searchParams.set('quiet', '1');
+  }
 
-  const query = searchParams.toString();
-  const suffix = query ? `?${query}` : '';
   // 带上身份：学习期的复习只出还需复习的题型，后端要认得出是谁。
   // fetchJson 已统一附带 getAuthHeaders()（登录用户 X-Session-Token、访客 X-Guest-Id），
   // 无需在此手写；此前因 authClient↔apiClient 循环依赖才手写，现已抽到 authHeaders。
   const result = await fetchJson<{ success: boolean; data: ExerciseSetResponse; error?: string }>(
-    `/api/learning/word/${wordId}/exercises${suffix}`,
+    `/api/learning/word/${wordId}/exercises?${searchParams}`,
     { credentials: 'include' }
   );
 
@@ -274,8 +277,8 @@ export const saveLearningState = async (
   };
 };
 
-/** 学习者选等级：3（三级词）或 4（四级词）。之后推荐的新词、首页进度只看这一级 */
-export const saveHskLevel = async (userId: string, level: 3 | 4): Promise<void> => {
+/** 学习者选等级：一到四级。之后推荐的新词、首页进度只看这一级 */
+export const saveHskLevel = async (userId: string, level: 1 | 2 | 3 | 4): Promise<void> => {
   const result = await fetchJson<{ success: boolean; error?: string }>(
     `/api/users/${userId}/hsk-level`,
     {

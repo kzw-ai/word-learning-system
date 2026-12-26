@@ -1,4 +1,6 @@
 import React, { useCallback, useEffect, useRef, useState } from 'react';
+import { Loader2 } from 'lucide-react';
+import { useCarriedPress } from '@/src/hooks/useClickSettle';
 import type { Stroke } from '@/src/lib/handwriting';
 
 interface HandwritingPadProps {
@@ -6,6 +8,10 @@ interface HandwritingPadProps {
   strokes: Stroke[];
   onChange: (strokes: Stroke[]) => void;
   disabled?: boolean;
+  /** 照着描：垫在格子里的浅灰的字（hanzi-writer 的笔画轮廓）。空的：还没取到，转圈 */
+  trace?: string[] | null;
+  /** 矮屏上小按钮排在格子右边：给它们留出宽度 */
+  toolsBeside?: boolean;
 }
 
 const SIZE = 240;
@@ -13,12 +19,14 @@ const SIZE = 240;
 const GRID = '#d3daef';
 const INK = '#0e1433';
 const EDGE = 22;
+// 垫着描的字：同字页上别的部件的浅灰
+const TRACE = '#d5dbec';
 
 /**
  * 填字题的手写格（论文 3.2 节）：田字格里用手指或鼠标写，不限笔顺。只记录笔画坐标，
- * 判分见 src/lib/handwriting.ts。格子里不显示答案字的轮廓。
+ * 判分见 src/lib/handwriting.ts。格子里不显示答案字的轮廓，第一次练习照着描（trace）时才垫着。
  */
-export default function HandwritingPad({ strokes, onChange, disabled = false }: HandwritingPadProps) {
+export default function HandwritingPad({ strokes, onChange, disabled = false, trace, toolsBeside = false }: HandwritingPadProps) {
   const canvasRef = useRef<HTMLCanvasElement>(null);
   const current = useRef<Stroke | null>(null);
   const strokesRef = useRef(strokes);
@@ -73,11 +81,13 @@ export default function HandwritingPad({ strokes, onChange, disabled = false }: 
   const activePointer = useRef<number | null>(null);
   // 一落笔就收起「Write here」，不等第一笔写完，免得字和笔迹叠在一起
   const [inking, setInking] = useState(false);
+  const isCarried = useCarriedPress();
 
   const onPointerDown = (event: React.PointerEvent<HTMLCanvasElement>) => {
     // 鼠标只认左键：右键点出来的点会算多写一笔
     if (disabled || (event.pointerType === 'mouse' && event.button !== 0)) return;
     if (current.current && activePointer.current !== null && activePointer.current !== event.pointerId) return;
+    if (isCarried(event)) return;
     event.currentTarget.setPointerCapture(event.pointerId);
     activePointer.current = event.pointerId;
     current.current = [point(event)];
@@ -109,25 +119,28 @@ export default function HandwritingPad({ strokes, onChange, disabled = false }: 
   return (
     // 显示尺寸：高屏上大一号；矮屏上题干和按钮占掉以后有多高就多高，写得下一个字为止；不宽过外面那层（cqw，用的地方要给 container-type；不认它的旧浏览器上矮屏按 240px）；
     // 横过来的手机上不超过顶栏和底栏之间的高度（166px 是它们加上留白）。笔画坐标始终按 SIZE 记录（point() 按实际显示大小换算）
-    <div className="relative flex-1 w-full min-h-[196px] narrow:min-h-[180px] max-h-[240px] roomy:max-h-[306px] supports-[width:1cqw]:max-h-[min(272px,100cqw)] roomy:supports-[width:1cqw]:max-h-[min(306px,100cqw)] flat:contents">
+    <div className={`relative flex-1 w-full min-h-[196px] narrow:min-h-[180px] max-h-[240px] roomy:max-h-[306px] supports-[width:1cqw]:max-h-[min(272px,100cqw)] roomy:supports-[width:1cqw]:max-h-[min(306px,100cqw)] ${toolsBeside ? 'short:flex-none short:w-[196px] short:h-[196px] short:narrow:w-[180px] short:narrow:h-[180px] ' : ''}flat:contents`}>
       <div className="absolute inset-y-0 left-1/2 -translate-x-1/2 aspect-square rounded-tile overflow-hidden bg-ios-surface forced-color-adjust-none flat:relative flat:left-0 flat:translate-x-0 flat:h-[min(212px,calc(var(--app-h)-166px-var(--safe-b)))]">
         {/* 田字格 */}
         <svg className="absolute inset-0 pointer-events-none w-full h-full" viewBox={`0 0 ${SIZE} ${SIZE}`} aria-hidden="true">
           <line x1={EDGE} y1={SIZE / 2} x2={SIZE - EDGE} y2={SIZE / 2} stroke={GRID} strokeWidth="1.8" strokeDasharray="7 7" />
           <line x1={SIZE / 2} y1={EDGE} x2={SIZE / 2} y2={SIZE - EDGE} stroke={GRID} strokeWidth="1.8" strokeDasharray="7 7" />
+          {/* 笔画数据 1024 见方、纵轴朝上，四边留一点 */}
+          {trace && <g data-trace="" fill={TRACE} transform={`scale(${SIZE / 1024}) translate(512 512) scale(0.86) translate(-512 -512) translate(0 900) scale(1 -1)`}>{trace.map((path, i) => <path key={i} d={path} />)}</g>}
         </svg>
-        {strokes.length === 0 && !inking && !disabled && (
+        {strokes.length === 0 && !inking && !disabled && !trace && (
           <span className="absolute inset-0 flex items-center justify-center pointer-events-none select-none text-body text-ios-secondary" aria-hidden="true">
             <span className="bg-ios-surface px-2.5 py-1">Write here</span>
           </span>
         )}
+        {trace?.length === 0 && <Loader2 size={26} className="loading-late animate-spin absolute inset-0 m-auto text-ios-secondary" aria-hidden="true" />}
         <canvas
           ref={canvasRef}
           width={SIZE}
           height={SIZE}
           style={{ width: '100%', height: '100%', touchAction: 'none' }}
           className="relative"
-          aria-label="Handwriting area: write the missing character here"
+          aria-label={`Handwriting area: ${trace ? 'trace the character' : 'write the missing character here'}`}
           role="img"
           onPointerDown={onPointerDown}
           onPointerMove={onPointerMove}

@@ -87,15 +87,29 @@ const dueAt = (base, days) => {
   return new Date(date.getFullYear(), date.getMonth(), date.getDate() + days, 4).getTime();
 };
 
-/** words：{ 12: { phase, remaining: {definition, collocation, fill_word}, wrong, noMeaning, pending } }，一开始都到期 */
+/** 一、二级的两种新题的内容：补部件缺「氵」，连词成句两种顺序都对 */
+exports.PART = {
+  char: '没', strokes: [0, 1, 2], box: [0, 0, 300, 900], answer: '氵', about: { role: 'meaning', meaning: 'water' }, note: '氵 means “water”.',
+  options: ['讠', '氵', '亻', '口'].map(part => ({ part, char: '没', strokes: [0], box: [0, 0, 300, 900] })),
+};
+exports.ORDER = {
+  tiles: ['我', '明天', '去', '学校。'], accept: [['明天', '我', '去', '学校。']], sentence: '我明天去学校。',
+  pinyin: '我/wǒ 明天/míngtiān 去/qù 学校/xuéxiào 。', translation: 'I’m going to school tomorrow.', audio: 'a.mp3',
+};
+
+/**
+ * words：{ 12: { phase, remaining: {definition, collocation, fill_word}, wrong, noMeaning, pending, beginner } }，一开始都到期。
+ * beginner：一、二级的词，字形题先补部件，新题出哪种（'part'、'order'，还有别的词那几种）
+ */
 exports.fakeServer = (time, words) => {
   const server = {
-    words, sessions: {}, records: [], ends: {}, events: [], log: [], online: true, enabled: true, override: null, extrasAsked: [],
+    words, sessions: {}, records: [], ends: {}, events: [], log: [], online: true, enabled: true, override: null, extrasAsked: [], quietAsked: [],
   };
   const questionsOf = id => {
     const list = type => Array.from({ length: NEED[type] }, (_, i) => ({
       id: `${type}-${id}-${i}`, type, question: `${type} ${id}`,
       options: type === 'fill_word' ? [] : [`词${id}`, 'x', 'y', 'z'], correctAnswer: `词${id}`,
+      ...(words[id].beginner ? { reading: '词/cí', ...(type === 'fill_word' ? { part: exports.PART } : {}) } : {}),
     }));
     const { remaining } = server.state(id);
     const learning = Object.values(remaining).some(n => n > 0);
@@ -184,8 +198,9 @@ exports.fakeServer = (time, words) => {
       words: Object.keys(words).map(Number).filter(id => server.state(id).due <= time.real),
       nextReviewAt: '2026-12-28 20:00:00',
     })),
-    round: get((userId, ids, extras) => {
+    round: get((userId, ids, extras, quiet) => {
       server.extrasAsked.push(extras);
+      server.quietAsked.push(quiet);
       server.log.push(`round ${ids}`);
       return {
         enabled: server.enabled, version: 'v1', startedAt: new Date(time.real).toISOString(),
@@ -194,9 +209,11 @@ exports.fakeServer = (time, words) => {
           recommendedModule: server.state(id).lastWrong ? { definition: 'word', collocation: 'collocation', fill_word: 'sentence' }[server.state(id).lastWrong] : 'exercise',
           missedTypes: [], reviewsRemaining: 2, questions: questionsOf(id),
           extra: extras ? {
-            preferred: id % 2 ? 'listen' : 'meaning',
-            listen: { id: `listen-${id}`, type: 'listen', audio: `a${id}`, options: [`词${id}`, 'x', 'y', 'z'].map(text => ({ text, audio: `${text}.mp3` })), answer: `词${id}` },
+            preferred: words[id].beginner ?? (id % 2 ? 'listen' : 'meaning'),
+            listen: { id: `listen-${id}`, type: 'listen', audio: `a${id}`, options: [`词${id}`, 'x', 'y', 'z'].map(text => ({ text, audio: `${text}.mp3`, ...(text === 'z' ? {} : { pinyin: `pīn ${text}` }) })), answer: `词${id}` },
             meaning: words[id].noMeaning ? null : { id: `meaning-${id}`, type: 'meaning', stem: `词${id}`, pinyin: null, options: ['word', 'b', 'c', 'd'].map(text => ({ text })), answer: 'word' },
+            ...(words[id].beginner === 'part' ? { part: { id: `part-${id}`, type: 'part', stem: `词${id}`, options: exports.PART.options.map(({ part }) => ({ text: part })), answer: '氵', part: exports.PART } } : {}),
+            ...(words[id].beginner === 'order' ? { order: { id: `order-${id}`, type: 'order', stem: exports.ORDER.translation, options: exports.ORDER.tiles.map(text => ({ text })), answer: exports.ORDER.tiles.join(' '), order: exports.ORDER } } : {}),
           } : null,
         })) : [],
       };
@@ -226,7 +243,8 @@ exports.fakeDevice = (load, { time, server, storage = exports.fakeStorage(), use
   const { AnswerOutbox } = load('src/lib/reviewRound/outbox');
   const { LocalStore } = load('src/lib/reviewRound/storage');
   let ids = 0;
-  const device = { storage, userId, current: userId, round: null };
+  // quiet：说过现在不方便听，这次打开网页期间练习页和复习共用（src/lib/exercise/quiet.ts）
+  const device = { storage, userId, current: userId, round: null, quiet: false };
   const shuffle = items => {
     const out = [...items];
     for (let i = out.length - 1; i > 0; i -= 1) {
@@ -263,6 +281,7 @@ exports.fakeDevice = (load, { time, server, storage = exports.fakeStorage(), use
         return page.unwatch;
       },
       deviceType: () => 'web', pageUrl: () => '/review', delay: time.delay,
+      isQuiet: () => device.quiet, goQuiet: () => { device.quiet = true; },
     });
     // 自己写的不通知自己（storage 事件只发给别的页面）
     ['set', 'remove'].forEach(name => {
@@ -292,7 +311,14 @@ exports.act = async (page, time, { right = () => true, spend = 3000 } = {}) => {
   if (view.phase === 'question' && view.stage !== 'result') {
     const { question, eliminated } = view;
     const ok = right(question, view);
+    if (question.part) {
+      const { answer: rightPart, options } = question.part;
+      page.round.answer({ answer: ok ? rightPart : options.find(({ part }) => part !== rightPart && !eliminated.includes(part)).part, byPart: true });
+      await settle();
+      return true;
+    }
     const answer = ok ? question.correctAnswer
+      : question.order ? [[2, 0, 1, 3], [3, 0, 1, 2]].map(order => order.map(i => question.order.tiles[i]).join(' ')).find(text => !eliminated.includes(text))
       : question.type === 'fill_word' ? '错' : question.options.find(option => option !== question.correctAnswer && !eliminated.includes(option));
     page.round.answer({ answer, correct: question.type === 'fill_word' ? ok : undefined });
     await settle();

@@ -286,7 +286,7 @@ def t_home_level_unknown_no_last_word(browser):
     answers['now'] = stats_body(0)
     page.reload()
     ok('home: an example from the list when the server names no next word',
-       wait_until(page, lambda: text(page, 'A word from the HSK\u00a02.0 list') and face(page) == '师傅'))
+       wait_until(page, lambda: text(page, 'A word from HSK\u00a04') and face(page) == '师傅'))
     ctx.close()
 
 
@@ -300,14 +300,15 @@ def t_home_intro_large_text(browser):
         page.goto(BASE + '/')
         page.get_by_role('button', name='Skip').wait_for()
         page.evaluate('size => { document.documentElement.style.fontSize = size; }', size)
+        page.get_by_role('dialog').get_by_role('radio', name='HSK 1').click()   # 零基础的多一页声调
         inside = []
-        for step in range(3):
+        for step in range(5):
             page.wait_for_timeout(200)
             box = page.locator('#onboarding-body').bounding_box()
             inside.append(box['x'] >= 0 and box['x'] + box['width'] <= width)
-            if step < 2:
+            if step < 4:
                 page.get_by_role('button', name='Next').click()
-        ok(f'home: the intro stays on a {width}px screen with {size} text', inside == [True] * 3)
+        ok(f'home: the intro stays on a {width}px screen with {size} text', inside == [True] * 5)
         ctx.close()
 
 
@@ -365,6 +366,8 @@ def t_review_left_open_until_due(browser):
         # 服务器的钟慢，取回来还是没到：同一个时间不再反复取
         page.clock.fast_forward(100 * 1000)
         ok(f'{path}: asked once after it is due', wait_until(page, lambda: answers['count'] == asked + 1))
+        if path == '/today-review':
+            ok(f'{path}: does not say none are due today and the next one is now', not text(page, 'No reviews due today') and not text(page, 'Your next review is now'))
         # 清早 4 点换天时取一次，过了宽限再为到期的词取一次；之后不再取
         page.clock.fast_forward(3 * 60 * 1000)
         page.wait_for_timeout(300)

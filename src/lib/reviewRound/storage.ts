@@ -1,6 +1,6 @@
 // 本机存储：一轮的进度、没交上的作答、当天的安排。按身份分键
 import { today, unique } from './plan';
-import { ROUND_FORMAT, type ReviewDay, type StoredRound } from './types';
+import { ROUND_FORMAT, ROUND_FORMAT_WITH_PUZZLES, type ReviewDay, type StoredRound } from './types';
 import { wordsLeft } from './round';
 
 /** 放了这么久的不再用：服务器认的作答时间最多往前推 31 天（ANSWER_MAX_DELAY） */
@@ -93,10 +93,12 @@ const isTexts = (value: unknown): value is string[] => Array.isArray(value) && v
 const isRecord = (value: unknown): value is Record<string, Record<string, unknown>> =>
   typeof value === 'object' && value !== null && !Array.isArray(value) && isList(Object.keys(value).map(key => (value as Record<string, unknown>)[key]));
 
+const isKnownFormat = (format: unknown): boolean => format === ROUND_FORMAT || format === ROUND_FORMAT_WITH_PUZZLES;
+
 /** 界面和续做要用到的都在、互相对得上，才接着用；差一样就整轮不要（作答另外存着，不受影响） */
 const isUsable = (value: Record<string, unknown>): boolean => {
   const { words, questions, steps, marks, missed, current } = value;
-  if (value.format !== ROUND_FORMAT || !isText(value.id) || !isText(value.startedAt) || Number.isNaN(Date.parse(value.startedAt))) return false;
+  if (!isKnownFormat(value.format) || !isText(value.id) || !isText(value.startedAt) || Number.isNaN(Date.parse(value.startedAt))) return false;
   if (!isCount(value.createdAt) || !isCount(value.savedAt) || !isCount(value.at) || !isCount(value.streak)) return false;
   if (!isList(words) || !isRecord(questions) || !isList(steps) || !isRecord(marks) || !isTexts(missed)) return false;
   if (!isList([current]) || !isTexts((current as Record<string, unknown>).eliminated)) return false;
@@ -105,7 +107,8 @@ const isUsable = (value: Record<string, unknown>): boolean => {
     && Object.keys(questions).every(id => {
       const question = questions[id];
       return question.id === id && isText(question.type) && isText(question.correctAnswer) && typeof question.question === 'string'
-        && isTexts(question.options) && ids.indexOf(question.wordId) >= 0;
+        && isTexts(question.options) && ids.indexOf(question.wordId) >= 0
+        && (question.type !== 'part' || Boolean(question.part)) && (question.type !== 'order' || Boolean(question.order));
     })
     && steps.every(step => ids.indexOf(step.wordId) >= 0
       && (step.options === undefined || isTexts(step.options))
@@ -120,7 +123,7 @@ export const readRounds = (store: LocalStore, userId: string): StoredRound[] => 
   const rounds: StoredRound[] = [];
   store.keys(`${ROUND}${userId}:`).forEach(key => {
     const value = parseObject(store.get(key));
-    if (value && value.format !== ROUND_FORMAT && isCount(value.savedAt)) return;
+    if (value && !isKnownFormat(value.format) && isCount(value.savedAt)) return;
     if (value && isUsable(value)) rounds.push(value as unknown as StoredRound);
     else store.remove(key);
   });

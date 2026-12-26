@@ -1,6 +1,7 @@
 // 混合复习一轮的总控：取题或接着做、收答案、计时、存进度、交作答、小结。界面只看 getView()，只调下面几个动作
 import { pickNow, studyDay, today, unique, wantsExtras } from './plan';
 import { RoundClock } from './clock';
+import { isRightChoice, partAnswerText } from '@/src/lib/exercise/kinds';
 import { isMissingOrBroken, isOffline, type ReviewApi } from './api';
 import { EventLog } from './events';
 import type { AnswerOutbox, SessionStart } from './outbox';
@@ -44,6 +45,9 @@ export interface ControllerDeps {
   /** 现在的页面地址，行为事件里带上 */
   pageUrl: () => string;
   delay: (ms: number) => Promise<void>;
+  /** 学习者说过现在不方便听（练习页里说的也算，见 src/lib/exercise/quiet.ts）：不出听音题 */
+  isQuiet: () => boolean;
+  goQuiet: () => void;
 }
 
 export interface RoundOptions {
@@ -69,6 +73,8 @@ export interface AnswerInput {
   answer: string;
   /** 填字题界面判好的对错（gradeTyped、gradeWritten）。选择题不用给，按答案判 */
   correct?: boolean;
+  /** 补部件：answer 是选的部件 */
+  byPart?: boolean;
   /** 选好以后又改了几次 */
   hesitations?: number;
   mark?: CheckMark;
@@ -98,8 +104,6 @@ export class ReviewRoundController {
   private readonly tab: string;
   private words: number[];
   private showSummary: boolean;
-  /** 不方便听：之后各轮的新题也先用看词选意思 */
-  private quiet = false;
   private oneByOne: number[] = [];
   /** 刚去掉了几个词，跟着下一屏说一声为什么 */
   private note: RoundNote | null = null;
@@ -202,13 +206,13 @@ export class ReviewRoundController {
   };
 
   /** 交答案。again：第一次选错，划掉再选；ignored：没收（连点、题已经换了） */
-  answer = ({ answer, correct, hesitations = 0, mark = this.check() }: AnswerInput): AnswerOutcome | 'ignored' => {
+  answer = ({ answer, correct, byPart = false, hesitations = 0, mark = this.check() }: AnswerInput): AnswerOutcome | 'ignored' => {
     const { round, view } = this;
     if (!round || view.phase !== 'question' || mark.key !== view.key || !this.owns()) return 'ignored';
     const { question } = view;
-    const accepted = question.type === 'fill_word' ? [question.correctAnswer, ...question.options] : [question.correctAnswer];
-    const isCorrect = question.type === 'fill_word' && correct !== undefined ? correct : accepted.indexOf(answer) >= 0;
-    const taken = takeAnswer(round, answer, isCorrect, mark.endedAt);
+    const isCorrect = question.type === 'fill_word' && !byPart
+      ? correct ?? [question.correctAnswer, ...question.options].indexOf(answer) >= 0 : isRightChoice(question, answer, byPart);
+    const taken = takeAnswer(round, answer, isCorrect, mark.endedAt, byPart);
     if (!taken) return 'ignored';
     const word = this.wordOf(question.wordId);
     const { tries } = taken;
@@ -218,7 +222,7 @@ export class ReviewRoundController {
       questionId: question.id,
       questionType: question.type,
       questionContent: question.question,
-      userAnswer: answer,
+      userAnswer: byPart ? partAnswerText(question, answer) : answer,
       correctAnswer: question.correctAnswer,
       isCorrect,
       startTime: new Date(this.timer.startedAt).toISOString(),
@@ -241,16 +245,16 @@ export class ReviewRoundController {
     if (this.round && this.owns()) this.move(writeAgain(this.round));
   };
 
-  /** 「现在不方便听」：这一轮剩下的听音题都换成看词选意思，没有的去掉；同一次打开里之后的轮也这样 */
+  /** 「现在不方便听」：这一轮剩下的听音题都换成看词选意思，没有的去掉；同一次打开里之后的轮、练习页也不再出 */
   cannotListen = (): void => {
-    this.quiet = true;
+    this.deps.goQuiet();
     this.dropListening(false);
   };
 
-  /** 这一道的录音放不出来：只换这一道。已经在看结果的、已经不在这道题上的不换，返回换了没有 */
-  audioFailed = (): boolean => {
+  /** 这一道出不了（听音的录音放不出来、补部件的笔画取不到）：只换这一道。已经在看结果的、已经不在这道题上的不换，返回换了没有 */
+  cannotAsk = (): boolean => {
     const { view } = this;
-    if (view.phase !== 'question' || view.question.type !== 'listen' || view.stage === 'result') return false;
+    if (view.phase !== 'question' || ['listen', 'part'].indexOf(view.question.type) < 0 || view.stage === 'result') return false;
     this.dropListening(true);
     return true;
   };
@@ -297,6 +301,8 @@ export class ReviewRoundController {
       }
       if (!alive()) return true;
       round = this.drop(round, outdated);
+      // 存着的一轮里有听音题，学习者在练习页说过现在不方便听
+      if (this.deps.isQuiet()) round = withoutListening(round, now(), shuffle);
       if (wordsLeft(round).length > 0) {
         this.words = this.words.filter(id => !round.words.some(word => word.wordId === id));
         this.move(round);
@@ -441,7 +447,7 @@ export class ReviewRoundController {
       queue = queue.slice(ids.length);
       let payload: RoundPayload;
       try {
-        payload = await api.round(userId, ids, wantsExtras(day));
+        payload = await api.round(userId, ids, wantsExtras(day), this.deps.isQuiet());
       } catch (error) {
         if (!isMissingOrBroken(error)) throw error;
         // 只回滚了后端、没有这个接口，或者它一直出错：已经取到几个就用几个，一个都没有就退回逐词，不能让复习整个停下
@@ -474,7 +480,7 @@ export class ReviewRoundController {
       version: first.version,
       now: at,
       sessionIdFor: wordId => `${userId}_${wordId}_${at}_${newId().replace(/[^a-z0-9]/gi, '').slice(0, 9)}`,
-      quiet: this.quiet
+      quiet: this.deps.isQuiet()
     }));
   }
 

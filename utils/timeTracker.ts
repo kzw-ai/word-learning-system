@@ -76,6 +76,8 @@ export interface ExerciseData {
   attemptCount?: number;
   /** 这次作答的编号，重传沿用同一个：服务器存好了、响应却丢了时，重传不会多记一条 */
   attemptId?: string;
+  /** 听音选词、连词成句（不排复习，后端另存一张表）：当时的几个选项和选的那个 */
+  extra?: { selectedAnswer: string; options: string[] };
 }
 
 /** 建好追踪器以后还能改的配置：会话归属的几项（身份、词、模块、会话类型、推荐）和档位（走 setInitialLevel）不在里面，
@@ -490,6 +492,7 @@ export class TimeTracker {
           attemptCount: exerciseData.attemptCount ?? 1,
           isFirstAttempt: (exerciseData.attemptCount ?? 1) === 1,
           attemptId: exerciseData.attemptId,
+          ...exerciseData.extra,
           // 服务器据此把下次复习排到学习者当地那一天的清早
           tzOffset: exerciseData.tzOffset,
           // 发出这次请求时的设备时间（重传每次都是新的）：服务器用它校正设备时钟，算出真正答完的时间

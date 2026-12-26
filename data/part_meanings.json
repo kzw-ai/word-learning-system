@@ -1,0 +1,14 @@
+{
+  "about": "补部件选错以后告诉学习者的那句「X means …」「X sounds like …」：一个部件单独出现时该怎么说。手写的，优先于从部件清单里数出来的（清单里的意思是照某一个字讲的：「多」里的夕是一块肉，「有」里的又是一只手）。inside：照这几个字画的时候用这个意思（右边的阝是城，左边的是山坡）。没有合适说法的不写，选错了就只说不对",
+  "meaning": {
+    "夕": "evening", "大": "big", "又": "again (first a hand)", "匕": "spoon", "自": "self (first a nose)",
+    "寸": "inch", "也": "also", "十": "ten", "里": "inside", "舌": "tongue", "车": "car, vehicle", "皿": "dish", "米": "rice", "尸": "body", "文": "writing",
+    "寺": "temple", "正": "straight, right", "古": "old, ancient", "台": "platform", "我": "I, me", "冬": "winter", "今": "now", "执": "to hold", "巾": "cloth",
+    "吾": "I, me (an old word)", "果": "fruit", "衣": "clothes", "京": "capital city", "失": "to lose", "取": "to take", "干": "to do; dry", "生": "to be born",
+    "早": "early", "兑": "to exchange", "不": "not", "乞": "to beg", "他": "he", "是": "to be", "山": "mountain", "要": "to want", "头": "head", "少": "few",
+    "免": "to avoid", "昔": "the past", "厂": "factory", "水": "water", "玉": "jade", "介": "between", "昭": "bright", "及": "to reach", "皮": "skin", "九": "nine",
+    "儿": "child, son", "先": "first", "对": "right, correct", "都": "all", "吉": "lucky", "完": "to finish"
+  },
+  "inside": { "阝": { "都": "town", "那": "town" } },
+  "pinyin": { "句": "jù", "乍": "zhà", "尼": "ní" }
+}

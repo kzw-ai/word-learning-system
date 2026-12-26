@@ -337,7 +337,7 @@ test('不方便听：换成看词选意思，下一轮也不出听音题；放�
   const page = await device.open();
   while (page.view().question?.type !== 'listen') await act(page, time);
   const { key, question } = page.view();
-  page.round.audioFailed();
+  page.round.cannotAsk();
   assert.notEqual(page.view().key, key);
   assert.ok(page.view().question.type === 'meaning' || question.id === 'listen-3');
   page.round.cannotListen();
@@ -346,6 +346,7 @@ test('不方便听：换成看词选意思，下一轮也不出听音题；放�
   await settle();
   asked.push(...await play(page, time));
   assert.ok(asked.every(id => !id.startsWith('listen')), `${asked}`);
+  assert.ok(!server.quietAsked[0] && server.quietAsked.at(-1), '说过以后取的轮告诉后端');
   assert.ok(server.records.every(r => !r.questionId.startsWith('listen')));
   assert.equal(new Set(server.records.filter(r => r.questionId.startsWith('meaning')).map(r => r.questionId)).size, 5, '没有看词选意思的那个词就不考');
 });
@@ -826,16 +827,16 @@ test('停在小结时别的标签页打开复习：小结不盖掉', async () =>
   assert.equal(one.view().phase, 'question');
 });
 
-test('已经看到结果的听音题不换：audioFailed 说一声换了没有', async () => {
+test('已经看到结果的听音题不换：cannotAsk 说一声换了没有', async () => {
   const { time, device } = setup([1, 3]);
   const page = await device.open();
   while (page.view().question?.type !== 'listen') await act(page, time);
   await act(page, time);
   assert.equal(page.view().stage, 'result');
-  assert.equal(page.round.audioFailed(), false);
+  assert.equal(page.round.cannotAsk(), false);
   page.round.next(page.view().key);
   while (page.view().question?.type !== 'listen') await act(page, time);
-  assert.equal(page.round.audioFailed(), true);
+  assert.equal(page.round.cannotAsk(), true);
 });
 
 test('从辨析页回来还看得到刚才的小结；平常再进来是新的一轮', async () => {

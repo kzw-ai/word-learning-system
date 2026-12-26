@@ -1,13 +1,15 @@
 // 混合复习用到的几个接口
 import { fetchJson, httpStatus } from '@/src/lib/apiClient';
 import { authenticatedFetch } from '@/src/lib/authClient';
+import { prefetchPart } from '@/src/lib/exercise/kinds';
 import type { Post } from './outbox';
 import type { ContrastLink, RoundPayload } from './types';
 
 export interface ReviewApi {
   /** 到期的词（已按最该复习的排好）和还没到期的里最早什么时候到 */
   due: (userId: string) => Promise<{ words: number[]; nextReviewAt: string | null }>;
-  round: (userId: string, words: number[], extras: boolean) => Promise<RoundPayload>;
+  /** quiet：现在不方便听，不出听音题 */
+  round: (userId: string, words: number[], extras: boolean, quiet: boolean) => Promise<RoundPayload>;
   /** 这些词从 since 起有没有在别的会话里答过，返回答过的 */
   superseded: (userId: string, sessions: { wordId: number; sessionId: string }[], since: string) => Promise<number[]>;
   /** 各词下次什么时候复习 */
@@ -32,8 +34,13 @@ export const reviewApi: ReviewApi = {
       `/api/review/user/${userId}/due?limit=200`, FRESH));
     return { words: result.data.map(item => item.word_id), nextReviewAt: result.nextReviewAt ?? null };
   },
-  round: (userId, words, extras) => checked(fetchJson<RoundPayload & { success: boolean }>(
-    `/api/review/user/${userId}/round?words=${words.join(',')}&extras=${extras ? 1 : 0}`, FRESH)),
+  // can：除了听音、看词选意思，这个前端还认得哪些新题
+  round: async (userId, words, extras, quiet) => {
+    const payload = await checked(fetchJson<RoundPayload & { success: boolean }>(
+      `/api/review/user/${userId}/round?words=${words.join(',')}&extras=${extras ? 1 : 0}&can=part,order${quiet ? '&quiet=1' : ''}`, FRESH));
+    payload.data.forEach(({ questions, extra }) => [...questions, extra?.part].forEach(question => question?.part && prefetchPart(question.part)));
+    return payload;
+  },
   superseded: async (userId, sessions, since) => {
     const query = sessions.map(({ wordId, sessionId }) => `${wordId}:${encodeURIComponent(sessionId)}`).join(',');
     const { data } = await checked(fetchJson<{ success: boolean; data: Record<string, { superseded: boolean }> }>(

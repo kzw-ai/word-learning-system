@@ -30,7 +30,8 @@ def db_words():
     """论文词库里的词（按 character.id 的顺序拼字，同导入脚本）"""
     chars = {}
     with sqlite3.connect(DB) as conn:
-        for word_id, ch in conn.execute('SELECT word_id, character FROM character ORDER BY word_id, id'):
+        for word_id, ch in conn.execute(f'''SELECT word_id, character FROM character JOIN word ON word.id = word_id
+                                            WHERE {common.NOT_BEGINNER} ORDER BY word_id, character.id'''):
             chars.setdefault(word_id, []).append(ch)
     return {''.join(cs) for cs in chars.values()}
 

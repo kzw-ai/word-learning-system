@@ -24,6 +24,8 @@ import { fetchWord } from '@/src/lib/apiClient';
 import type { WordResponse } from '@/src/lib/types';
 import { isRealWordForm } from '@/src/lib/wordForm';
 import { useAnswerKeys } from '@/src/hooks/useAnswerKeys';
+import { finishedTitle, LEVEL_NOT_SAVED, startLevel, useLevelUp, type FinishedLevel } from '@/src/hooks/useHskLevel';
+import { skipsCharacterPage } from '@/src/hooks/useLearningNavigation';
 
 const DEFAULT_WORD_ID = 1;
 // 有到期复习时选了「学新词」：当天不再问（记日期，和今日复习用同一个日期口径）
@@ -173,7 +175,8 @@ function EntranceBody() {
   const [startOver, setStartOver] = useState(false);
   const resuming = resume !== null && !startOver;
   // 推荐引擎说暂时没有任务（新词学完、复习未到期）：不再拿默认词来问，显示下次复习时间（UTC 字符串，可能为空）
-  const [caughtUp, setCaughtUp] = useState<{ nextReviewAt: string | null } | null>(null);
+  const [caughtUp, setCaughtUp] = useState<{ nextReviewAt: string | null; finished: FinishedLevel | null } | null>(null);
+  const { levelUp, saving: levelSaving, failed: levelFailed } = useLevelUp(userId);
   // 推荐请求结束（拿到词、暂无任务或失败）以后才建学习会话：之前不知道问的是哪个词，会话会记到默认词上
   const [recommendationSettled, setRecommendationSettled] = useState(false);
   // 取不到推荐（断网、超时、服务出错）：不再拿默认词「发生」顶上让人自评，给出重试
@@ -264,14 +267,14 @@ function EntranceBody() {
     setSelectedOption(askedWordId !== null && learningSession.wordId === askedWordId ? learningSession.vksLevel ?? '' : '');
   }, [askedWordId, learningSession.wordId, learningSession.vksLevel]);
 
-  // 要问的词的拼音（只给有两个常用读音的单字词看）和有没有搭配（告诉学习者会从哪一步开始）。取不到就不显示
-  const [askedWord, setAskedWord] = useState<{ id: number; reading: string | null; hasPhrases: boolean } | null>(null);
+  // 要问的词的拼音（只给有两个常用读音的单字词看）、有没有搭配、有没有字页（告诉学习者会从哪一步开始）。取不到就不显示
+  const [askedWord, setAskedWord] = useState<{ id: number; reading: string | null; hasPhrases: boolean; hasCharacterPage?: boolean } | null>(null);
   useEffect(() => {
     if (askedWordId === null) return;
     let cancelled = false;
     const waited = setTimeout(() => setAskedWord(known => (known?.id === askedWordId ? known : { id: askedWordId, reading: null, hasPhrases: true })), READING_WAIT_MS);
     fetchWord(askedWordId)
-      .then((raw: WordResponse) => ({ id: askedWordId, reading: raw.ambiguousReading ? raw.pinyin : null, hasPhrases: (raw.collocations ?? []).length > 0 }))
+      .then((raw: WordResponse) => ({ id: askedWordId, reading: raw.ambiguousReading ? raw.pinyin : null, hasPhrases: (raw.collocations ?? []).length > 0, hasCharacterPage: !skipsCharacterPage(raw) }))
       .catch(() => ({ id: askedWordId, reading: null, hasPhrases: true }))
       .then(info => {
         if (!cancelled) setAskedWord(info);
@@ -338,13 +341,13 @@ function EntranceBody() {
           setRecommendationFailed(true);
           return;
         }
-        const { word_id: wordId, word, recommendationId, type, next_review_at: nextReviewAt, unfinished } = result.data;
+        const { word_id: wordId, word, recommendationId, type, next_review_at: nextReviewAt, unfinished, finishedLevel } = result.data;
         // 词形要有汉字：推荐引擎不可用时的简化推荐以前会拿拼音当词形
         if (wordId && isRealWordForm(word)) {
           setTargetWord({ id: wordId, word, recommendationId });
           if (unfinished?.wordId === wordId && STUDY_STEPS.includes(unfinished.module)) setResume(unfinished);
         } else if (type === 'all_caught_up') {
-          setCaughtUp({ nextReviewAt: nextReviewAt ?? null });
+          setCaughtUp({ nextReviewAt: nextReviewAt ?? null, finished: finishedLevel ?? null });
         } else {
           setRecommendationFailed(true);
         }
@@ -665,9 +668,12 @@ function EntranceBody() {
     // 第二次请求会让引擎另挑一个词，自评档位就记到了没问过的词上，还多一条对不上的推荐日志
     const resolvedWordId = targetWord?.id ?? DEFAULT_WORD_ID;
     const resolvedWord = targetWord?.word ?? DEFAULT_WORD_NAME;
-    // 单字词（如「得」）拆不出字，字页和词页内容一样：选 A 的也从词页开始（档位仍记 A，复习次数不变）
-    const singleChar = Array.from(resolvedWord).length === 1;
-    const resolvedModule = singleChar && selectedLearning.module === 'character'
+    // 单字词（如「得」）拆不出字，字页和词页内容一样：选 A 的也从词页开始（档位仍记 A，复习次数不变）。
+    // 一、二级的单字词有字页，字全学过的词没有；词的数据没取到时不知道有没有，按几个字猜（猜错了字页自己会转到词页）
+    const skipCharacters = askedInfo?.id === resolvedWordId && askedInfo.hasCharacterPage !== undefined
+      ? !askedInfo.hasCharacterPage
+      : Array.from(resolvedWord).length === 1;
+    const resolvedModule = skipCharacters && selectedLearning.module === 'character'
       ? resolveModuleRoute('word', '/word-learning', 'Word')
       : resolveModuleRoute(selectedLearning.module, selectedLearning.path, selectedLearning.label);
     const recommendationId = targetWord?.recommendationId ?? null;
@@ -785,7 +791,9 @@ function EntranceBody() {
   // 选了以后从哪一步开始。没选时先说清为什么要问：不说的话，像是在考他。
   // 每一句在 320 宽的手机上都只占一行：选了以后变成两行的话，下面的选项会跳一下
   const startNote = {
-    A: singleCharacter ? 'You’ll start with the word itself.' : 'You’ll start with the characters.',
+    // 几个字的词：字是不是都学过了要等词的数据，没到以前先不说，免得说了又改
+    A: singleCharacter ? (askedInfo?.hasCharacterPage ? 'You’ll start with the character.' : 'You’ll start with the word itself.')
+      : askedInfo === null ? undefined : askedInfo.hasCharacterPage === false ? 'You’ll start with the word itself.' : 'You’ll start with the characters.',
     B: 'You’ll start with the word itself.',
     C: askedInfo?.hasPhrases === false ? 'You’ll skip to example sentences.' : 'You’ll skip to phrases.',
     D: 'You’ll skip to example sentences.',
@@ -808,12 +816,32 @@ function EntranceBody() {
       .filter((at): at is number => at !== null).map(at => new Date(Math.max(at, tomorrow.getTime())));
     // 只有一两句话、没有词和日历可放的：居中
     const plain = !checking && count === 0 && (dueFailed || !caughtUp.nextReviewAt);
+    // 一、二级学完了：接着去下一级，存好等级就在这一页问那一级的第一个词
+    const { finished } = caughtUp;
+    const startNextLevel = async () => {
+      if (finished && !levelSaving && await levelUp(finished)) setRecommendationRetry(n => n + 1);
+    };
     return (
       <Screen
         nav={nav}
         center={plain}
         footer={checking ? undefined : count > 0 || dueFailed ? (
-          <PrimaryButton ref={continueButton} onClick={() => void leaveTo(count > 0 ? '/review' : '/today-review')}>{openRound ? 'Continue your review' : count > 0 ? `Review ${dueText}` : 'Go to today’s review'}</PrimaryButton>
+          <>
+            {levelFailed && <NoticeLine role="alert" className="mb-3">{LEVEL_NOT_SAVED}</NoticeLine>}
+            <div className="flex flex-col flat:flex-row-reverse gap-2.5">
+              <PrimaryButton ref={continueButton} onClick={() => void leaveTo(count > 0 ? '/review' : '/today-review')}>{openRound ? 'Continue your review' : count > 0 ? `Review ${dueText}` : 'Go to today’s review'}</PrimaryButton>
+              {finished && <SecondaryButton loading={levelSaving} onClick={() => void startNextLevel()}>{startLevel(finished)}</SecondaryButton>}
+            </div>
+          </>
+        ) : finished ? (
+          <>
+            {levelFailed && <NoticeLine role="alert" className="mb-3">{LEVEL_NOT_SAVED}</NoticeLine>}
+            <div className="flex flex-col flat:flex-row-reverse gap-2.5">
+              <PrimaryButton ref={continueButton} loading={levelSaving} onClick={() => void startNextLevel()}>{startLevel(finished)}</PrimaryButton>
+              <SecondaryButton onClick={() => void leaveTo('/learning-dashboard')}>See my progress</SecondaryButton>
+            </div>
+            <KeyHint><Key>Enter</Key> to start</KeyHint>
+          </>
         ) : (
           // 不能停在这里没路走：去看板看进度
           <PrimaryButton ref={continueButton} onClick={() => void leaveTo('/learning-dashboard')}>See my progress</PrimaryButton>
@@ -829,7 +857,7 @@ function EntranceBody() {
                 ? `${dueText} ${dueCount === 1 ? 'is' : 'are'} due for review today.`
                 : 'You’ve learned all the new words at this level. Check today’s review for words that are due.'}
             >
-              No new words left
+              {finished ? finishedTitle(finished) : 'No new words left'}
             </PageTitle>
             {count > 0 && <DueWords words={dueForms} />}
           </main>
@@ -838,9 +866,9 @@ function EntranceBody() {
             <DoneIcon />
             <PageTitle
               className="mt-3"
-              sub={caughtUp.nextReviewAt ? `Your next review is ${nextReview}.` : 'There are no new words to learn right now.'}
+              sub={caughtUp.nextReviewAt ? `Your next review is ${nextReview}.` : finished ? `HSK\u00a0${finished.next} is next.` : 'There are no new words to learn right now.'}
             >
-              You’re all caught up
+              {finished ? finishedTitle(finished) : 'You’re all caught up'}
             </PageTitle>
             {!plain && (
               <Panel className="mt-5 short:mt-3 px-3 py-5 short:py-3">

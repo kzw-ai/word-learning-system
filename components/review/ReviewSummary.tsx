@@ -8,7 +8,7 @@ import Screen from '@/components/app/Screen';
 import { ListRow, Panel, Section } from '@/components/app/Section';
 import { DoneIcon, NoticeLine, ResultIcon } from '@/components/app/icons';
 import { Gloss, useGlossFit } from '@/components/exercise/Gloss';
-import MissedRow from '@/components/exercise/MissedRow';
+import MissedRows from '@/components/exercise/MissedRows';
 import PracticeBar from '@/components/learning/PracticeBar';
 import RoundNoteLine from '@/components/review/RoundNoteLine';
 import { useAnswerKeys } from '@/src/hooks/useAnswerKeys';
@@ -200,7 +200,7 @@ export default function ReviewSummary({ view, reviewed, kept, exitLabel, onExit,
         <Panel className="mt-3"><ul ref={listRef}>{ranked.map(word => <WordRow key={word.wordId} word={word} reviewed={reviewed} dated={dated} />)}</ul></Panel>
         {phrases.length > 0 && (
           <Section title="Missed the first time" className="mt-7 short:mt-5">
-            <Panel><ul data-missed-phrases="">{phrases.map(({ word, question }) => <MissedRow key={question.id} question={question} word={null} wordLabel={word.word} definition={word.definition} />)}</ul></Panel>
+            <Panel data-missed-phrases=""><MissedRows items={phrases.map(({ word, question }) => ({ question, word: null, wordLabel: word.word, definition: word.definition }))} /></Panel>
           </Section>
         )}
         {contrasts.length > 0 && (

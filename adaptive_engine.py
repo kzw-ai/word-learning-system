@@ -13,6 +13,7 @@ import random
 from datetime import datetime, timedelta
 from typing import Dict, List, Optional, Tuple
 import numpy as np
+import same_words
 
 # 到期的词最多看多少个再排先后（同今日复习一次取的条数）
 DUE_POOL = 200
@@ -183,36 +184,74 @@ class AdaptiveRecommendationEngine:
 
     # 推荐新词时三档轮流的先后：学过的词数相同时先高频
     FREQ_TIERS = ('高频', '中频', '低频')
-    LEVELS = (3, 4)
+    LEVELS = (1, 2, 3, 4)
 
     @classmethod
     def user_level(cls, cursor, user_id: str) -> int:
-        """学习者选的等级（三级或四级）；没选过、没有档案时按四级"""
+        """学习者选的等级（一到四级）；没选过、没有档案时按四级"""
         cursor.execute("SELECT hsk_level FROM user_profile WHERE user_id = ?", (user_id,))
         row = cursor.fetchone()
         return row[0] if row and row[0] in cls.LEVELS else 4
 
+    @staticmethod
+    def not_learned_elsewhere(cursor, user_id: str) -> str:
+        """SQL 条件：去掉学过另一边同一个词的（一、二级和三、四级各一行，见 same_words.py）"""
+        words = same_words.learned_elsewhere(cursor, user_id)
+        return f" AND w.id NOT IN ({', '.join(str(int(word_id)) for word_id in sorted(words))})" if words else ''
+
+    def next_beginner_word(self, cursor, user_id: str, level: int) -> Optional[Tuple[int, str]]:
+        """一、二级的下一个新词：这一级里还没学过、出得了题的，按学习顺序"""
+        cursor.execute(f"""
+            SELECT w.id, w.pinyin FROM word w
+            WHERE w.hsk_level = ?
+            AND NOT EXISTS (SELECT 1 FROM user_progress up WHERE up.word_id = w.id AND up.user_id = ?)
+            AND EXISTS (SELECT 1 FROM example e WHERE e.word_id = w.id)
+            AND EXISTS (SELECT 1 FROM character c WHERE c.word_id = w.id){self.not_learned_elsewhere(cursor, user_id)}
+            ORDER BY w.freq_rank, w.id
+            LIMIT 1
+        """, (level, user_id))
+        return cursor.fetchone()
+
     def next_new_word(self, cursor, user_id: str) -> Optional[Tuple[int, str]]:
         """下一个要学的新词 (word_id, pinyin)，没有时返回 None。只选这个用户还没学过（没有进度）、
-        出得了题（有单字和例句）的词；学过的词由复习日程安排，不再当新词推荐。顺序固定，刷新不会换词：
+        出得了题（有单字和例句）的词；学过的词由复习日程安排，不再当新词推荐。一、二级和三、四级里的同一个词
+        （same_words.py：汉字、读音都相同的两行）学过哪一行都算学过。
+
+        一、二级：只推所选等级的词，按学习顺序（导入时写进 freq_rank：先常用的，把一个字带出的词排在一起）。
+        易混淆词不提前带：直接从二级开始的人多半会「了、的、我」这些一级搭档，第二天一开始就问它们没有意思，二级的进度也不动。
+        学完就是学完了，不接着推别的：没有等级的旧词，例句是给三、四级写的，太难。
+
+        三、四级（没选过等级的按四级），顺序固定，刷新不会换词：
         1. 易混淆词：它的目标词已经学过、且不是今天才学的（论文 2.2.4：先分开学，排在目标词之后）；
-           只带比目标词低级的（四级词对里的一至三级词、三级词对里的一二级词），同级的按下一条轮到；
-        2. 学习者所选等级（user_profile.hsk_level，三级或四级，没选过按四级）的词按高、中、低频轮流
-           （论文 5.3.1：每次学习安排相当比例的三档词）：从学过的词最少的一档里取词频排名最靠前的；
-        3. 不在三级、四级词表里的其他词（论文词库里的低等级词），按 id；等目标词的易混淆词排在最后。"""
+           只带比目标词低级的（四级词对里的一至三级词、三级词对里的一二级词），同级的按下一条轮到。
+           只看三、四级自己的词对：换到三级以后，不再回头带以前学的二级词的搭档；
+        2. 学习者所选等级（user_profile.hsk_level，没选过按四级）的词按高、中、低频轮流
+           （论文 5.3.1：每次学习安排相当比例的三档词）：从学过的词最少的一档里取词频排名最靠前的。
+           数各档学过几个时只数这一级自己的行：在一、二级学过的多是高频词，也算进来的话，刚换到三级要先连学几十个中低频的；
+        3. 不在各级词表里的其他词（论文词库里的低等级词），按 id；等目标词的易混淆词排在最后。"""
         level = self.user_level(cursor, user_id)
+        if level <= 2:
+            return self.next_beginner_word(cursor, user_id, level)
         unstudied = """NOT EXISTS (SELECT 1 FROM user_progress up WHERE up.word_id = w.id AND up.user_id = ?)
             AND EXISTS (SELECT 1 FROM example e WHERE e.word_id = w.id)
-            AND EXISTS (SELECT 1 FROM character c WHERE c.word_id = w.id)"""
+            AND EXISTS (SELECT 1 FROM character c WHERE c.word_id = w.id)""" + self.not_learned_elsewhere(cursor, user_id)
+        # 目标词在一、二级学过同一个的也算学过，时间按那一行：不算的话，搭档词要等到按词频轮到才出来，辨析一直不解锁
+        same = json.dumps([[word_id, other] for word_id, others in same_words.twins(cursor).items() for other in others])
         cursor.execute(f"""
             SELECT w.id, w.pinyin FROM confusable_pairs p
             JOIN word w ON w.id = p.word2_id
             JOIN word target ON target.id = p.word1_id
-            JOIN user_progress t ON t.word_id = p.word1_id AND t.user_id = ?
+            JOIN (SELECT word_id, MIN(first_studied) AS first_studied FROM (
+                    SELECT word_id, first_studied FROM user_progress WHERE user_id = ?
+                    UNION ALL
+                    SELECT json_extract(same.value, '$[0]'), up.first_studied FROM json_each(?) same
+                    JOIN user_progress up ON up.word_id = json_extract(same.value, '$[1]') AND up.user_id = ?
+                  ) GROUP BY word_id) t ON t.word_id = p.word1_id
             WHERE p.word2_level < COALESCE(target.hsk_level, 4) AND date(t.first_studied) < date('now') AND {unstudied}
+                AND COALESCE(target.hsk_level, 4) NOT IN (1, 2)
             ORDER BY t.first_studied, p.id
             LIMIT 1
-        """, (user_id, user_id))
+        """, (user_id, same, user_id, user_id))
         row = cursor.fetchone()
         if row:
             return row
@@ -594,21 +633,24 @@ class AdaptiveRecommendationEngine:
         }
     
     def get_fallback_recommendation(self, user_id: Optional[str] = None) -> Dict:
-        """推荐出错时的退路：这个用户还没学过、出得了题的词（按 id）；都学过了或查不出来时 word_id 为空（暂无任务）。
+        """推荐出错时的退路：这个用户还没学过、出得了题的词；都学过了或查不出来时 word_id 为空（暂无任务）。
+        一、二级按学习顺序只给所选的这一级；三、四级先给所选的这一级，再给别的（不给一、二级的），都按 id。
         以前固定返回 1 号词，出错就一直推荐同一个词，故障也被掩盖了"""
         word_id = None
         if user_id:
             try:
                 conn = self.get_connection()
                 try:
-                    row = conn.execute("""
+                    level = self.user_level(conn.cursor(), user_id)
+                    row = self.next_beginner_word(conn.cursor(), user_id, level) if level <= 2 else conn.execute(f"""
                         SELECT w.id FROM word w
                         WHERE EXISTS (SELECT 1 FROM example e WHERE e.word_id = w.id)
                         AND EXISTS (SELECT 1 FROM character c WHERE c.word_id = w.id)
                         AND COALESCE(w.hsk_level, 0) NOT IN (1, 2)
                         AND NOT EXISTS (SELECT 1 FROM user_progress up WHERE up.word_id = w.id AND up.user_id = ?)
-                        ORDER BY w.id LIMIT 1
-                    """, (user_id,)).fetchone()
+                        {self.not_learned_elsewhere(conn.cursor(), user_id)}
+                        ORDER BY COALESCE(w.hsk_level, 0) = ? DESC, w.id LIMIT 1
+                    """, (user_id, level)).fetchone()
                 finally:
                     conn.close()
                 if row:

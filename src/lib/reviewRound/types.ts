@@ -1,9 +1,8 @@
 // 混合复习一轮用到的类型：接口给的、存在本机的、交给界面的。总的说明见 index.ts
-import type { ExerciseQuestionPayload, ExerciseQuestionType } from '@/src/lib/types';
+import type { ExerciseQuestionPayload, ExtraQuestionType, OrderPuzzle, PartPuzzle, PracticeQuestion } from '@/src/lib/types';
 
-/** 只在复习里出的两种新题：听音选词、看词选意思。不算进复习次数、掌握度和排期 */
-export type ExtraQuestionType = 'listen' | 'meaning';
-export type ReviewQuestionType = ExerciseQuestionType | ExtraQuestionType;
+export type { ExtraQuestionType };
+export type ReviewQuestionType = PracticeQuestion['type'];
 
 /** 上次答错的词，复习前先看的那一步学习材料 */
 export type MaterialModule = 'character' | 'word' | 'collocation' | 'sentence';
@@ -12,13 +11,8 @@ export type MaterialModule = 'character' | 'word' | 'collocation' | 'sentence';
 export type ReviewPhase = 'learning' | 'consolidation' | 'relearning';
 
 /** 一道题。论文三种题和练习页的题目同样的形状；新题也整理成这个形状 */
-export interface ReviewQuestion extends Omit<ExerciseQuestionPayload, 'type'> {
-  type: ReviewQuestionType;
+export interface ReviewQuestion extends PracticeQuestion {
   wordId: number;
-  /** 听音题放的录音 */
-  audio?: string;
-  /** 看词选意思：多音字要带上的拼音，别的词为空 */
-  pinyin?: string | null;
 }
 
 // ---- GET /api/review/user/<id>/round ----
@@ -29,9 +23,12 @@ export interface ExtraPayload {
   stem?: string;
   pinyin?: string | null;
   audio?: string;
-  /** meaning：听音选词，这个词的短释义（素材里没有的是 null）；word：看词选意思，这个意思是哪个词的 */
-  options: { text: string; audio?: string; meaning?: string | null; word?: string }[];
+  /** meaning：听音选词，这个词的短释义（素材里没有的是 null）；pinyin：它怎么读（拿不准的没有）；word：看词选意思，这个意思是哪个词的 */
+  options: { text: string; audio?: string; meaning?: string | null; pinyin?: string; word?: string }[];
   answer: string;
+  /** 补部件、连词成句的内容 */
+  part?: PartPuzzle;
+  order?: OrderPuzzle;
 }
 
 export interface RoundItemPayload {
@@ -45,7 +42,8 @@ export interface RoundItemPayload {
   missedTypes: string[];
   reviewsRemaining: number;
   questions: ExerciseQuestionPayload[];
-  extra: { preferred: ExtraQuestionType; listen: ExtraPayload | null; meaning: ExtraPayload | null } | null;
+  /** 每种题各一道，出不了、这次用不着的为空。补部件、连词成句只有一、二级的词有 */
+  extra: ({ preferred: ExtraQuestionType } & Partial<Record<ExtraQuestionType, ExtraPayload | null>>) | null;
 }
 
 export interface RoundPayload {
@@ -59,6 +57,9 @@ export interface RoundPayload {
 
 /** 存储格式的版本：字段有不兼容的改动时加一，认不得的版本不用（见 storage.ts） */
 export const ROUND_FORMAT = 1;
+/** 里面有补部件、连词成句的：以前的网页画不出来，退回旧版时不能拿去接着做 */
+export const ROUND_FORMAT_WITH_PUZZLES = 2;
+export type RoundFormat = typeof ROUND_FORMAT | typeof ROUND_FORMAT_WITH_PUZZLES;
 
 export interface RoundWord {
   wordId: number;
@@ -78,7 +79,7 @@ export interface RoundWord {
   totalMs: number;
   /** 最近一次「论文题的第一次作答」是什么时候（设备时间，毫秒） */
   lastFirstAnswerAt: number | null;
-  /** 不方便听时换上的那道看词选意思；没有为 null */
+  /** 听音、补部件出不了时换上的那道看词选意思；没有为 null */
   meaningId: string | null;
 }
 
@@ -98,7 +99,7 @@ export interface QuestionMark {
 }
 
 export interface StoredRound {
-  format: typeof ROUND_FORMAT;
+  format: RoundFormat;
   id: string;
   /** 取这一轮时的服务器时间：续做检查时原样当 since 传回去 */
   startedAt: string;
@@ -112,7 +113,7 @@ export interface StoredRound {
   steps: RoundStep[];
   /** 现在到第几步 */
   at: number;
-  /** 现在这一步：划掉了哪些选项；答完了（正在看结果）时的作答；正在照着再写 */
+  /** 现在这一步：划掉了哪些选项（连词成句是排错的那个顺序）；答完了（正在看结果）时的作答，补部件是选的部件；正在照着再写 */
   current: { eliminated: string[]; done: { answer: string; correct: boolean } | null; copying: boolean };
   marks: Record<string, QuestionMark>;
   /** 第一次答错、还没排进重考的题 */

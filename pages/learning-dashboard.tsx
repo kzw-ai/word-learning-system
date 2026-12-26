@@ -10,13 +10,14 @@ import { Key, KeyHint } from '@/components/app/KeyHint';
 import { LoadError } from '@/components/app/LoadState';
 import Screen from '@/components/app/Screen';
 import { ListRow, MessageCard, Panel, Section } from '@/components/app/Section';
-import { DoneIcon } from '@/components/app/icons';
+import { DoneIcon, NoticeLine } from '@/components/app/icons';
 import WordTiles from '@/components/learning/WordTiles';
 import { authenticatedFetch, sendRecommendationFeedback } from '@/src/lib/authClient';
 import { useLearningContext } from '@/src/context/LearningContext';
 import { todayReviewKey, useLearningSession, useNotStudyingPage } from '@/src/context/LearningSessionContext';
 import { shownDay, useForegroundRefresh, type FetchState } from '@/src/hooks/useForegroundRefresh';
 import { useAnswerKeys } from '@/src/hooks/useAnswerKeys';
+import { finishedTitle, LEVEL_NOT_SAVED, startLevel, useLevelUp, type FinishedLevel } from '@/src/hooks/useHskLevel';
 import { moduleRouteMap } from '@/src/hooks/useLearningNavigation';
 import { useRoundProgress } from '@/src/hooks/useRoundProgress';
 import { atPosition, atStudyStep, partwayWord, resumePosition, type UnfinishedWord } from '@/src/lib/resume';
@@ -37,11 +38,11 @@ const PLAN: Record<string, string> = {
 };
 const planLine = (module: string | null) => PLAN[module ?? ''] ?? '';
 
-/** 练习题的三种题型，叫法同学习页的步骤 */
-const QUESTIONS = [
+/** 练习题的三种题型，叫法同学习页的步骤。一、二级的字形题多半是选部件，不用动手写，叫 Characters（同小结） */
+const questionsAt = (level?: number) => [
   { type: 'definition', label: 'Meaning' },
   { type: 'collocation', label: 'Phrases' },
-  { type: 'fill_word', label: 'Writing' }
+  { type: 'fill_word', label: level !== undefined && level <= 2 ? 'Characters' : 'Writing' }
 ];
 
 const percent = (ratio: number) => `${(ratio * 100).toFixed(0)}%`;
@@ -66,7 +67,9 @@ interface DashboardData {
   overallProgress: {
     totalWords: number;
     /** 学习者选的等级，三级、四级词各一共几个、学过几个；和首页的进度条同一口径（一二级的易混淆词不算） */
-    hskLevel?: 3 | 4;
+    hskLevel?: 1 | 2 | 3 | 4;
+    /** 一、二级学完、没有新词了才有 */
+    finishedLevel?: FinishedLevel;
     levels?: Record<string, { words: number; studied: number }>;
     studiedWords: number;
     masteredWords: number;
@@ -308,6 +311,17 @@ const LearningDashboardBody = () => {
   const levelWords = levelProgress?.words ?? overall?.totalWords ?? 0;
   const levelStudied = levelProgress?.studied ?? overall?.studiedWords ?? 0;
 
+  // 一、二级学完了：下面不放「Learn a new word」，直接带到下一级
+  const finished = overall?.finishedLevel ?? null;
+  const { levelUp, saving: levelSaving, failed: levelFailed } = useLevelUp(userId);
+  const startNextLevel = async () => {
+    if (finished && !levelSaving && await levelUp(finished)) router.push('/word-learning-entrance').catch(() => false);
+  };
+
+  // 上面推荐的就是「Start HSK 2」；没存上的提示写在按下的那个按钮旁边
+  const offersNextLevel = Boolean(finished && recommendation && !recommendation.word_id && !openRound);
+  const notSaved = levelFailed && <NoticeLine role="alert" className="px-1">{LEVEL_NOT_SAVED}</NoticeLine>;
+
   const mastery = overall?.averageMastery ?? 0;
   // 旧接口只给总数
   const dueWordIds = dashboardData?.dueWordIds;
@@ -337,7 +351,7 @@ const LearningDashboardBody = () => {
   // 掌握和正确率按学过的所有词算，学过的词数只算所选等级：别的等级学过的说一声，两边的数才对得上
   const studied = overall?.studiedWords ?? 0;
   const outsideLevel = Math.max(0, studied - levelStudied);
-  const questionTypes = QUESTIONS.flatMap(({ type, label }) => {
+  const questionTypes = questionsAt(overall?.hskLevel).flatMap(({ type, label }) => {
     const answers = dashboardData?.accuracyByType?.find(row => row.questionType === type);
     return answers && answers.totalAttempts > 0 ? [{ label, accuracy: answers.accuracy }] : [];
   });
@@ -410,7 +424,16 @@ const LearningDashboardBody = () => {
           {error && !recommendation && !statsFailed && <LoadError title="Couldn’t load your next word" onRetry={reloadAll} />}
 
           {/* 暂时没有任务：不显示开始按钮。学完是成就，暖橙色图标 */}
-          {recommendation && !recommendation.word_id && !openRound && (nextReview === 'now' ? (
+          {offersNextLevel && finished && (
+            <>
+              <MessageCard icon={<DoneIcon />} title={finishedTitle(finished)}>
+                {nextReview === 'now' ? 'Some words are due for review today.' : nextReview ? `Your next review is ${nextReview}.` : 'They’ll come back in your reviews.'}
+              </MessageCard>
+              <PrimaryButton ref={startButton} loading={levelSaving} onClick={startNextLevel}>{startLevel(finished)}</PrimaryButton>
+              {notSaved}
+            </>
+          )}
+          {recommendation && !recommendation.word_id && !openRound && !finished && (nextReview === 'now' ? (
             // 新词学完了，但有词已经到期：不能说「全部完成」（同自评页）
             <MessageCard title="No new words left">Check today’s review for words that are due.</MessageCard>
           ) : (
@@ -475,18 +498,21 @@ const LearningDashboardBody = () => {
             />
             {/* 上面推荐的就是新词、就是学到一半的词时不再放一个「学新词」：两个按钮去的是同一个地方。
                 上面推荐的是复习、又有学到一半的词：这里是接着学它，不另开一个新词 */}
-            {!isNewWord && (!partway || openRound) && !(loading && !recommendation) && (
+            {!isNewWord && (!partway || openRound) && !(loading && !recommendation) && !offersNextLevel && (
               <ListRow
                 icon={BookOpen}
-                label={<span className="block narrow:text-note">{unfinishedWord ? <>Continue <Zh>{unfinishedWord.word}</Zh></> : 'Learn a new word'}</span>}
+                label={<span className="block narrow:text-note">{unfinishedWord ? <>Continue <Zh>{unfinishedWord.word}</Zh></> : finished ? startLevel(finished) : 'Learn a new word'}</span>}
+                aria-busy={levelSaving}
                 onClick={() => {
                   sendRecommendationFeedback(userId, recommendation?.recommendationId, false, unfinishedWord ? unfinishedWord.module : 'word-learning-entrance');
                   if (unfinishedWord) continueWord(unfinishedWord);
+                  else if (finished) void startNextLevel();
                   else router.push('/word-learning-entrance');
                 }}
               />
             )}
           </Panel>
+          {!offersNextLevel && notSaved}
         </Section>
 
         {questionTypes.length > 0 && (

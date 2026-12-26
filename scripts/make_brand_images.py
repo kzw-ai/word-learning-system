@@ -52,7 +52,7 @@ p { margin-top: 24px; font-size: 31px; line-height: 1.35; color: %(secondary)s; 
 .pinyin { margin-top: 26px; font-size: 46px; font-weight: 600; }
 .meaning { margin-top: 8px; font-size: 30px; font-weight: 500; }
 </style><body><div class="wrap">
-  <div><div class="brand">Word Learning</div><h1>HSK 3 and 4 words<br>in five short steps</h1>
+  <div><div class="brand">Word Learning</div><h1>HSK 1 to 4 words<br>in five short steps</h1>
     <p>Characters, meaning, phrases,<br>sentences, practice.</p></div>
   <div class="card"><div class="tiles" lang="zh-CN"><span class="tile"><i></i><i></i><b>发</b></span><span class="tile"><i></i><i></i><b>现</b></span></div>
     <div class="pinyin">fāxiàn</div><div class="meaning">to discover, to find</div></div>

@@ -4,14 +4,16 @@ import { curly, splitAsides, splitMeanings } from '@/src/lib/definition';
 /**
  * 英文意思，放不下时从最后一条起整条去掉，写出来的都是完整的，不出现「…」。最少留第一条，它自己放不下就多占一行，
  * 还不够（「classifier for things with mouths (people, domestic animals, …)」）才去掉括号里的补充：短的补充往往要紧（以为：think (mistakenly)）。
+ * 几个词性的词 text 给一组，每个词性一条：去掉时先去各词性后面的，每个词性的头一个意思最后才去（面：side；noodles）。
  * 最多几行写在 className 里（[--lines:2]，各断点可以不同）；外面那一层要用 useGlossFit 量。
  * before、after 是同一行里前后跟着的（词、拼音，「Missed 2」），一直都在
  */
-export const Gloss = ({ text, before, after, className = '' }: { text: string; before?: React.ReactNode; after?: React.ReactNode; className?: string }) => {
-  const [first, ...more] = splitMeanings(text);
+export const Gloss = ({ text, before, after, className = '' }: { text: string | string[]; before?: React.ReactNode; after?: React.ReactNode; className?: string }) => {
+  const senses = (Array.isArray(text) ? text : [text]).map(splitMeanings);
+  const [first, ...more] = senses.flatMap((meanings, i) => meanings.map((meaning, n) => ({ meaning, lead: i > 0 && n === 0 })));
   return (
     <span className={`block ${className}`} data-gloss="">
-      {before}{splitAsides(curly(first ?? '')).map((part, i) => (i % 2 ? <span key={i} data-aside="">{part}</span> : part))}{more.map((meaning, i) => <span key={i} data-more="">; {curly(meaning)}</span>)}{after}
+      {before}{splitAsides(curly(first?.meaning ?? '')).map((part, i) => (i % 2 ? <span key={i} data-aside="">{part}</span> : part))}{more.map(({ meaning, lead }, i) => <span key={i} data-more={lead ? 'lead' : ''}>; {curly(meaning)}</span>)}{after}
     </span>
   );
 };
@@ -20,7 +22,8 @@ export const Gloss = ({ text, before, after, className = '' }: { text: string; b
 export const fitGloss = (gloss: HTMLElement, atMost = Infinity) => {
   const style = getComputedStyle(gloss);
   const lines = Math.min(atMost, Number(style.getPropertyValue('--lines')) || Infinity);
-  const more = Array.from(gloss.querySelectorAll<HTMLElement>('[data-more]'));
+  // 从后往前去：每个词性头一个意思排在最前面，最后才轮到
+  const more = Array.from(gloss.querySelectorAll<HTMLElement>('[data-more]')).sort((a, b) => Number(b.dataset.more === 'lead') - Number(a.dataset.more === 'lead'));
   const asides = Array.from(gloss.querySelectorAll<HTMLElement>('[data-aside]'));
   const show = (part: HTMLElement, shown: boolean) => {
     part.style.display = shown ? '' : 'none';

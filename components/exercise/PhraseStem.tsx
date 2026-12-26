@@ -21,18 +21,21 @@ export const fitsTiles = (stem: string, options: string[], answer: string, word:
  * 搭配题的题干：一块一块的词，空位是虚线框，选中的词直接填进去，揭晓以后填正确的词（同学习页的搭配卡）。
  * 字号按最长的选项算，选哪一项都不变；空位的宽窄也不变，看不出缺的是几个字
  */
-export default function PhraseStem({ stem, options, filled, tone = 'picked' }: {
+export default function PhraseStem({ stem, options, filled, tone = 'picked', pinyin }: {
   stem: string;
   options: string[];
   /** 填进空位的词；没有就是虚线框 */
   filled?: string | null;
   tone?: FilledTone;
+  /** 一、二级：每一块上面的拼音（tilePinyin） */
+  pinyin?: string[];
 }) {
   const hold = HOLD.repeat(slotChars(options));
   return (
     <PhraseTiles
       text={stem.replace(BLANK, ` ${hold} `)}
       target={hold}
+      pinyin={pinyin}
       slot={filled ? (
         <span className={`min-w-[2.9em] h-[1.9em] px-5 rounded-tile inline-flex items-center justify-center font-zh font-medium whitespace-nowrap ${FILLED[tone]}`}>{filled}</span>
       ) : (
