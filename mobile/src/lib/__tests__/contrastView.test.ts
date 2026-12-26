@@ -53,10 +53,16 @@ test('「过 guo」填上以后本来就跟着前一个词：没填时分得一�
     const { shown, asked } = joined(TEA, sized(scale, room));
     expect(asked).toEqual(shown);
   }
+  // 刚好放得下的时候（留的那一点余量不够）也一样：和 RubySentence 判断得一样
+  const words = stemRuby(...TEA, true)!.words.map(word => ({ ...word, joined: false }));
+  const tight = sized(1, 0);
+  const room = runWidth(words.slice(2, 4), '过', tight) + 1;
+  const list = joinStem(words, '过', { ...tight, room });
+  expect(runsOf(list.map(word => (word.target ? { ...word, pinyin: '' } : word)), '过', { ...tight, room })).toEqual(runsOf(list, '过', { ...tight, room }));
   // stemRuby 没让它连着（前面的词宽）的时候也一样
   const size = sized(1, 310);
-  const words = joinStem([{ zh: '办公室', pinyin: 'bàngōngshì' }, { zh: '过', pinyin: 'guo', target: true, joined: false }], '过', size);
-  expect(words[1].joined).toBe(true);
+  const office = joinStem([{ zh: '办公室', pinyin: 'bàngōngshì' }, { zh: '过', pinyin: 'guo', target: true, joined: false }], '过', size);
+  expect(office[1].joined).toBe(true);
 });
 
 test('系统字号调大：选项里的词放大到不碰勾叉为止；平常的字号不变', () => {
