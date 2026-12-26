@@ -37,9 +37,9 @@ import { announce, resultText } from '@/lib/announce';
 import { splitReason, stemRuby } from '@/lib/contrastLayout';
 import { screenReaderOn } from '@/lib/screenReader';
 import { parseExamples, splitDifference } from '@/lib/contrastText';
-import { answeredScroll, BLANK as SLOT, blankEms, joinStem, type Span } from '@/lib/contrastView';
+import { answeredScroll, BLANK as SLOT, blankEms, joinStem, optionSize, type Span } from '@/lib/contrastView';
 import { curly } from '@/lib/definition';
-import { GUTTER, ios, pinyinStyle, proseText, spacing, textStyle, useScreenClass, useTextScale, warm, zhFont } from '@/theme';
+import { GUTTER, ios, pinyinStyle, proseText, spacing, textStyle, useScale, useScreenClass, useTextScale, warm, zhFont } from '@/theme';
 import { addBackListener } from '@/lib/expiredPrompt';
 
 // 辨析页的英文讲解比学习页长，两次操作之间最多算 180 秒有效时长
@@ -211,7 +211,8 @@ function ContrastQuiz({ ref, pair, content, hasSheet, shown, onShow, onResult, o
   // 各题保存状态的同步副本：改状态时当场告诉外层有没有没存上的（等渲染后再告诉的话，刚选完马上离开会漏掉确认）
   const savedRef = useRef<Record<number, SaveState>>({});
   const mountedRef = useRef(true);
-  const { short } = useScreenClass();
+  const { short, width } = useScreenClass();
+  const fontScale = useScale();
 
   const setSaveState = (index: number, state: SaveState) => {
     // 这组题已经卸载（换了一对、离开了）：迟到的保存结果不再报给外层，免得外层以为现在这对有没存上的
@@ -343,6 +344,13 @@ function ContrastQuiz({ ref, pair, content, hasSheet, shown, onShow, onResult, o
   const correct = questions.filter((_, i) => isRight(i)).length;
   const letters = Math.max(...questions.flatMap(q => q.options).map(option => Array.from(option).length), 2);
 
+  /** 一、二级：系统字号调大时选项里的词小一点，不碰勾叉。平常的字号不变（字号同 OptionTile） */
+  const fitted = (q: ContrastQuestion) => {
+    const base = letters > 2 ? (width >= 390 ? 26 : width >= 360 ? 23 : 20) : short ? 26 : 30;
+    const size = q.reading ? optionSize(base, letters, (width - GUTTER * 2 - 12) / 2, fontScale) : base;
+    return size < base ? { fontSize: size, lineHeight: size * 1.3 } : undefined;
+  };
+
   /** 答完一道题以后的说明：整句的英文、为什么用这个词、没存上时怎么办 */
   const outcome = (i: number, onSheet = false) => (
     <>
@@ -418,6 +426,7 @@ function ContrastQuiz({ ref, pair, content, hasSheet, shown, onShow, onResult, o
                       <OptionTile
                         key={option}
                         tight={letters > 2}
+                        textStyle={fitted(q)}
                         // 题目改过的那道答不了了，也变浅
                         state={state === 'idle' && choice ? 'dimmed' : state}
                         selected={option === choice}
@@ -617,17 +626,18 @@ export default function ConfusableWordsPage() {
   // 等原生的滚动视图也变矮了再滚（安卓上马上滚的话，跟着来的排版会把它停下）
   const keepTimer = useRef<ReturnType<typeof setTimeout>>(undefined);
   useEffect(() => () => clearTimeout(keepTimer.current), []);
-  const keepInView = () => {
+  const keepInView = useCallback(() => {
     if (resultFor === null) return;
     clearTimeout(keepTimer.current);
-    keepTimer.current = setTimeout(() => showAnswered(resultFor), 120);
-  };
-  const showAnswered = (index: number) => {
-    const at = quizRef.current?.question(index);
-    const { y, height } = view.current;
-    const to = at && height > 0 ? answeredScroll({ ...at, y, height, margin: spacing.lg }) : null;
-    if (to !== null) scrollRef.current?.scrollTo({ y: to, animated: true });
-  };
+    keepTimer.current = setTimeout(() => {
+      const at = quizRef.current?.question(resultFor);
+      const { y, height } = view.current;
+      const to = at && height > 0 ? answeredScroll({ ...at, y, height, margin: spacing.lg }) : null;
+      if (to !== null) scrollRef.current?.scrollTo({ y: to, animated: true });
+    }, 120);
+  }, [resultFor]);
+  // 上一题的结果还升着就接着答下一题：两题的面板一样高时（系统字号调大，都到了最高）内容区没变，不会再报尺寸
+  useEffect(keepInView, [keepInView]);
 
   // 停留时长：每对按目标词（word1）记一个学习会话，模块记作 contrast；不计入论文表 4.2 的复习。
   // 换到另一对时结束上一个会话，目标词相同的两对也分开记（sessionKey）。

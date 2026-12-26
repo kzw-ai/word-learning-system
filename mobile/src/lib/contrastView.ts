@@ -1,6 +1,7 @@
 // 辨析页（一、二级标拼音的）只有 App 才要自己算的几样：网页由浏览器排，RN 要先算好。素材怎么拆在 contrastLayout.ts
 import { keepParticles, type RubyWord } from './rubyPinyin';
 import { latinWidth } from './textWidth';
+import { textLimit } from '@/theme';
 
 /** 标题下面的规则按句子分开，一句放得下就整句换行，不断在「了 =」后面。问句和它的答案（「Yes or no? Use 吗.」）算一句 */
 export const ruleSentences = (text: string): string[] =>
@@ -49,6 +50,21 @@ export const joinStem = (words: RubyWord[], answer: string, size: StemSize): Rub
   const from = run.findIndex(word => word.target);
   // 「过、了、的」填上以后带着轻声的拼音，本来就跟着前一个词：没填时也要跟着
   return best.map((word, i) => (i === at ? { ...word, joined: from > 0 } : i === at + 1 ? { ...word, joined: from < run.length - 1 } : word));
+};
+
+/** 选项右上角的勾叉（同 OptionTile）：多大、最多放大几倍、离边多远。tight 是有三个字的词 */
+const TICK = { plain: { size: 24, inset: 8 }, tight: { size: 20, inset: 4 }, scale: 1.3 };
+
+/**
+ * 系统字号调大以后，选项里的词放大到不碰勾叉为止，也不从中间断成两行：两边都让出勾叉的位置，词还在正中间。
+ * tile：方块多宽。返回放大以前的字号，照常放大也碰不到的就是 base
+ */
+export const optionSize = (base: number, chars: number, tile: number, fontScale: number): number => {
+  const { size: tick, inset } = chars > 2 ? TICK.tight : TICK.plain;
+  const room = tile - 2 * (tick * Math.min(fontScale, TICK.scale) + inset);
+  let size = base;
+  while (size > 12 && size * chars * Math.min(fontScale, textLimit(size)) > room) size -= 0.5;
+  return size;
 };
 
 /** 离内容顶端多远 */

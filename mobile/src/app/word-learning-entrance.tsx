@@ -101,8 +101,6 @@ export default function WordLearningEntrance() {
   const [panelHeight, setPanelHeight] = useState(176);
   const mountedRef = useRef(true);
   const leavingRef = useRef(false);
-  // 正在存下一级：连点的第二下不收
-  const startingNextRef = useRef(false);
   const submitSeqRef = useRef(0);
   const userIdRef = useRef(userId);
   userIdRef.current = userId;
@@ -434,11 +432,7 @@ export default function WordLearningEntrance() {
     // 一、二级学完了：接着去下一级，存好等级就在这一页问那一级的第一个词。存着的时候离开了、换了账号就不管了
     const { finished } = caughtUp;
     const startNextLevel = async () => {
-      if (!finished || startingNextRef.current) return;
-      startingNextRef.current = true;
-      const saved = await levelUp(finished);
-      startingNextRef.current = false;
-      if (saved && mountedRef.current && !leavingRef.current && userIdRef.current === userId) setReloadKey(k => k + 1);
+      if (finished && await levelUp(finished) && mountedRef.current && !leavingRef.current && userIdRef.current === userId) setReloadKey(k => k + 1);
     };
     const notSaved = finished && levelFailed ? <NoticeLine>{LEVEL_NOT_SAVED}</NoticeLine> : null;
     return (

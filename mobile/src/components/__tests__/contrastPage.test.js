@@ -179,4 +179,12 @@ describe.each([['编译前', () => Page], ['编译后', Compiled]])('%s', (_name
     const page = await open({ ...OLD, word1: word(10, '有时候', 'yǒu shíhou', 'adv. sometimes'), questions: [{ ...OLD.questions[0], options: ['有时候', '在'] }] });
     expect(page.all('Option').map(node => node.props.tight)).toEqual([true, true]);
   });
+
+  test('系统字号调到最大：一、二级选项里的词小一点，不碰勾叉；平常的字号、三、四级不变', async () => {
+    const size = async pair => (await open(pair)).all('Option')[0].props.textStyle?.fontSize;
+    const three = pair => ({ ...pair, questions: [{ ...pair.questions[0], options: ['有时候', '在'] }] });
+    expect(await size(three(NEW))).toBeUndefined();
+    mockWindow.fontScale = 2;
+    expect([(await size(three(NEW))) < 26, await size(three(OLD))]).toEqual([true, undefined]);
+  });
 });

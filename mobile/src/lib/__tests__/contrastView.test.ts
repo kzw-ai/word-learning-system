@@ -1,7 +1,8 @@
 // 辨析页一、二级的排版里 App 自己算的几样：规则怎么分句、空位多宽、哪几个词和空位排一行、答完滚到哪里。句子是测试里编的
 import { stemRuby } from '../contrastLayout';
-import { answeredScroll, blankEms, joinStem, ruleSentences, runWidth, type StemSize } from '../contrastView';
+import { answeredScroll, blankEms, joinStem, optionSize, ruleSentences, runWidth, type StemSize } from '../contrastView';
 import { keepParticles, type RubyWord } from '../rubyPinyin';
+import { textLimit } from '@/theme';
 
 test('规则按句子分：不断在等号后面，问句和答案算一句，引号跟着前一句', () => {
   expect(ruleSentences('着 = still going on. 了 = done, or changed.')).toEqual(['着 = still going on.', '了 = done, or changed.']);
@@ -56,6 +57,19 @@ test('「过 guo」填上以后本来就跟着前一个词：没填时分得一�
   const size = sized(1, 310);
   const words = joinStem([{ zh: '办公室', pinyin: 'bàngōngshì' }, { zh: '过', pinyin: 'guo', target: true, joined: false }], '过', size);
   expect(words[1].joined).toBe(true);
+});
+
+test('系统字号调大：选项里的词放大到不碰勾叉为止，比平常大；平常的字号不变', () => {
+  for (const [width, plain, tight] of [[320, 26, 20], [360, 26, 23], [375, 26, 23], [390, 30, 26], [402, 30, 26]]) {
+    const tile = (width - 52) / 2;
+    expect([optionSize(plain, 1, tile, 1), optionSize(plain, 2, tile, 1), optionSize(tight, 3, tile, 1)]).toEqual([plain, plain, tight]);
+    for (const fontScale of [1.35, 2, 3.5]) for (const [base, chars, tick] of [[plain, 2, 24 * 1.3 + 8], [tight, 3, 20 * 1.3 + 4]]) {
+      const size = optionSize(base, chars, tile, fontScale);
+      const shown = size * Math.min(fontScale, textLimit(size));
+      expect((tile - shown * chars) / 2).toBeGreaterThanOrEqual(tick);
+      expect(shown).toBeGreaterThan(base);
+    }
+  }
 });
 
 test('答完滚到哪里：都看得见的不动，被面板挡住的滚上来', () => {
