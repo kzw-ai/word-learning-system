@@ -51,6 +51,21 @@ export const resolveModuleLabel = (module?: string | null) => {
 export const isSingleCharacter = (word?: { characters?: unknown[] } | null) =>
   (word?.characters?.length ?? 0) === 1;
 
+/** 这个字有部件或一句讲解可看（一、二级的字） */
+export const hasCharacterNotes = (character: { parts?: unknown[]; note?: string }) =>
+  Boolean(character.parts?.length || character.note);
+
+/** 单字词的字页和词页内容一样，跳过，从词页开始；字上有部件或讲解的（一、二级）有东西可看，照样有字页 */
+export const hasNoCharacterPage = (word?: { characters?: { parts?: unknown[]; note?: string }[] } | null) =>
+  isSingleCharacter(word) && !word?.characters?.some(hasCharacterNotes);
+
+/**
+ * 学习时跳过字页的：上面那些，和每个字都在以前的词里学过的（一、二级，学了「你」「好」再学「你好」）。
+ * 复习时答错了要看讲解的（ReviewMaterial）不按这个，照旧整页给他看
+ */
+export const skipsCharacterPage = (word?: { characters?: { parts?: unknown[]; note?: string; known?: boolean }[] } | null) =>
+  hasNoCharacterPage(word) || Boolean(word?.characters?.length && word.characters.every(character => character.known));
+
 /** 没有搭配的词（一百多个，多是连词、副词）：搭配页是空的，跳过，从词页直接到例句页。词还没取到时不算（同网页） */
 export const hasNoPhrases = (word?: { collocations?: unknown[] } | null) =>
   Boolean(word) && (word?.collocations?.length ?? 0) === 0;

@@ -2,12 +2,17 @@
 jest.mock('../apiClient', () => ({
   saveHskLevel: jest.fn(),
 }));
+jest.mock('../storage', () => ({
+  getLocalWithRetry: () => Promise.resolve(null),
+  setLocalWithRetry: () => Promise.resolve(true),
+}));
 let mockActiveUserId: string | null = 'guest_a';
 jest.mock('../authHeaders', () => ({
   getActiveAuthUserId: () => mockActiveUserId,
   isAuthTransitioning: () => false,
 }));
 
+import { chosenLevel } from '../chosenLevel';
 import {
   acknowledgeLevelFailure,
   beginLevelRead,
@@ -120,6 +125,27 @@ describe('levelStore', () => {
     await expect(levelSaved('guest_a')).resolves.toBe(true);
     acknowledgeLevelFailure('guest_a');
     expect(getLevelState('guest_a').failed).toBe(false);
+  });
+
+  it('这台设备上记着最后选的和存上没有：存完以前关了 App、没存上，下次照它补存', async () => {
+    const { calls, save } = makeSaver();
+    void chooseLevel('guest_a', 1, save);
+    expect(chosenLevel()).toEqual({ userId: 'guest_a', level: 1, saved: false });
+    await tick(); // 第一次已经发出
+    void chooseLevel('guest_a', 2, save);
+    await tick();
+    calls[0].resolve();
+    await tick();
+    // 先发的那次存上了，不能把后选的记成存上了
+    expect(chosenLevel()).toEqual({ userId: 'guest_a', level: 2, saved: false });
+    calls[1].reject();
+    await tick();
+    expect(chosenLevel()).toEqual({ userId: 'guest_a', level: 2, saved: false });
+    void chooseLevel('guest_a', 2, save);
+    await tick();
+    calls[2].resolve();
+    await tick();
+    expect(chosenLevel()).toEqual({ userId: 'guest_a', level: 2, saved: true });
   });
 
   it('前一次没存上、后一次存上了：按后一次算，不报没存上', async () => {

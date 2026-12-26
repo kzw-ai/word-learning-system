@@ -3,8 +3,10 @@
 // 保存按先后排队，被后来的选择取代的不再发：服务器上留下的总是最后选的。
 import { saveHskLevel } from '@/lib/apiClient';
 import { getActiveAuthUserId, isAuthTransitioning } from '@/lib/authHeaders';
+import { rememberChosen } from '@/lib/chosenLevel';
+import type { Level } from '@/lib/types';
 
-export type Level = 3 | 4;
+export type { Level };
 
 export interface LevelState {
   /** 选了、还没存完的等级（存完、没存上都清掉） */
@@ -86,6 +88,8 @@ export const chooseLevel = (
   latestChoice.set(owner, seq);
   pendingCount.set(owner, (pendingCount.get(owner) ?? 0) + 1);
   update(owner, { chosen: next, failed: false, failedChoice: null, pending: true });
+  // 存完以前关了 App、断了网，下次打开照它补存（见 startLevel.ts 的 unsavedLevel）
+  rememberChosen({ userId: owner, level: next, saved: false });
   const isLatest = () => latestChoice.get(owner) === seq;
   const prev = tails.get(owner) ?? Promise.resolve(true);
   const run: Promise<boolean> = prev
@@ -113,6 +117,7 @@ export const chooseLevel = (
         patch.confirmed = next;
         patch.serverKnown = true;
       }
+      if (outcome === 'saved' && isLatest()) rememberChosen({ userId: owner, level: next, saved: true });
       if (outcome === 'failed') patch.serverKnown = false;
       if (isLatest()) {
         if (outcome !== 'superseded') patch.chosen = null;

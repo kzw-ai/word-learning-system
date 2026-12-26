@@ -19,7 +19,7 @@ import WordTiles from '@/components/WordTiles';
 import { fetchWord } from '@/lib/apiClient';
 import { acknowledgeLevelFailure, levelSaved, type Level } from '@/lib/levelStore';
 import { useForegroundRefresh } from '@/hooks/useForegroundRefresh';
-import { LEVEL_NOT_SAVED, LEVEL_OPTIONS, useHskLevel } from '@/hooks/useHskLevel';
+import { LEVEL_NOT_SAVED, TWO_LEVEL_OPTIONS, useHskLevel } from '@/hooks/useHskLevel';
 import { moduleRouteMap } from '@/hooks/useLearningNavigation';
 import { useRoundProgress } from '@/hooks/useRoundProgress';
 import { useCarriedTapGuard } from '@/hooks/useTapSettle';
@@ -37,6 +37,8 @@ import { GUTTER, ios, MAX_SCALE, radius, textStyle, tidyText, useBigText, useScr
 
 /** 示例词（学习页上的真实内容）：下一个新词取不到时顶上 */
 const EXAMPLES: Record<Level, { word: string; pinyin: string; meaning: string }> = {
+  1: { word: '学生', pinyin: 'xuésheng', meaning: 'student' },
+  2: { word: '一起', pinyin: 'yìqǐ', meaning: 'together' },
   3: { word: '礼物', pinyin: 'lǐwù', meaning: 'gift; present' },
   4: { word: '师傅', pinyin: 'shīfu', meaning: 'master; qualified worker' },
 };
@@ -319,7 +321,7 @@ function Home() {
   const progress = overview?.overallProgress?.levels?.[String(level)];
   // 这一级的词都学过了：不再说「该学个新词了」
   const levelDone = levelKnown && progress !== undefined && progress.words > 0 && progress.studied >= progress.words;
-  const otherLevel: Level = level === 3 ? 4 : 3;
+  const otherLevel = (level === 4 ? 3 : level + 1) as Level;
   const other = overview?.overallProgress?.levels?.[String(otherLevel)];
 
   const levelFailed = error || levelState.failed;
@@ -485,7 +487,7 @@ function Home() {
             ) : (
               // 第一次来的人先选等级，下面的示例词跟着变
               <View style={{ marginTop: gap }}>
-                <Segmented label="Your level" options={LEVEL_OPTIONS} value={level} disabled={saving} onChange={next => { setError(false); pickLevel(next); }} />
+                <Segmented label="Your level" options={TWO_LEVEL_OPTIONS} value={level} disabled={saving} onChange={next => { setError(false); pickLevel(next); }} />
               </View>
             )}
 

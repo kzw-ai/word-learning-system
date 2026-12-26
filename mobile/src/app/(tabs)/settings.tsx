@@ -13,7 +13,7 @@ import Segmented from '@/components/Segmented';
 import TabPage from '@/components/TabPage';
 import Text from '@/components/Text';
 import { useForegroundRefresh } from '@/hooks/useForegroundRefresh';
-import { LEVEL_NOT_SAVED, LEVEL_NOTE, LEVEL_OPTIONS, useHskLevel } from '@/hooks/useHskLevel';
+import { LEVEL_NOT_SAVED, TWO_LEVEL_NOTE, TWO_LEVEL_OPTIONS, useHskLevel } from '@/hooks/useHskLevel';
 import { autoPlaySetting, setAutoPlay, subscribeAutoPlay } from '@/lib/autoPlay';
 import { isGuestId } from '@/lib/guestIdentity';
 import { useLearningContext } from '@/context/LearningContext';
@@ -40,10 +40,10 @@ function Settings() {
 
         <Section title="Learning">
           {/* 还不知道是哪一级时两个都不选中 */}
-          <Segmented label="Your level" options={LEVEL_OPTIONS} value={levelKnown ? level : null} onChange={pickLevel} />
+          <Segmented label="Your level" options={TWO_LEVEL_OPTIONS} value={levelKnown ? level : null} onChange={pickLevel} />
           {levelState.failed ? <NoticeLine>{LEVEL_NOT_SAVED}</NoticeLine>
             : overviewFailed && !levelKnown ? <NoticeLine onRetry={() => setReloadKey(k => k + 1)}>Couldn’t load your level.</NoticeLine>
-              : <Text style={styles.note} {...tidyText}>{LEVEL_NOTE}</Text>}
+              : <Text style={styles.note} {...tidyText}>{TWO_LEVEL_NOTE}</Text>}
           <FormSwitch panel label="Play words automatically" value={autoPlay} onValueChange={setAutoPlay} />
         </Section>
 
