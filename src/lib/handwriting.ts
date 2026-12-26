@@ -171,11 +171,12 @@ export const gradeHandwriting = (drawn: Stroke[], data: CharacterData): Handwrit
 
 const cache = new Map<string, Promise<CharacterData>>();
 
-/** 取回来的是不是完整的笔画数据：不完整的（{}、没有 medians）画不出来也判不了，当成没取到 */
+/** 取回来的是不是完整的笔画数据：不完整的（{}、没有 medians、一笔只有一个点）画不出来也判不了，当成没取到 */
 const isCharacterData = (data: unknown): data is CharacterData => {
   const { strokes, medians } = (data ?? {}) as Partial<CharacterData>;
   return Array.isArray(strokes) && Array.isArray(medians) && medians.length > 0 && strokes.length === medians.length
-    && medians.every(stroke => Array.isArray(stroke) && stroke.length > 0 && stroke.every(p => Array.isArray(p) && Number.isFinite(p[0]) && Number.isFinite(p[1])));
+    && strokes.every(outline => typeof outline === 'string' && outline.length > 0)
+    && medians.every(stroke => Array.isArray(stroke) && stroke.length > 1 && stroke.every(p => Array.isArray(p) && Number.isFinite(p[0]) && Number.isFinite(p[1])));
 };
 
 /** 按字取笔画数据（构建时复制到 public/hanzi-data/，见 scripts/copy_hanzi_data.js） */

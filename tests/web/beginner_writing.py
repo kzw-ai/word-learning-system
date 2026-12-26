@@ -295,7 +295,7 @@ def t_look_alike(browser):
     practice_until(page, questions, 'write')
     draw(page, '秀')
     check(page)
-    ok('look alike in level 4: 秀 for 穷', feedback(page) == 'wrong' and text_of(page, said) == 'You wrote 秀 xiù “elegant”. This one is 穷 “poor (no money)”.')
+    ok('look alike in level 4: 秀 for 穷', feedback(page) == 'wrong' and text_of(page, said) == 'You wrote 秀 xiù “elegant”. This one is 穷.')
     shot(page, 'look-alike-level-4', 1200)
     ctx.close()
 

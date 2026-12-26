@@ -45,7 +45,7 @@ const grade = async (strokes, answer, { alsoCorrect = [], pinyin, missing = '', 
 };
 
 test('写成形近的另一个字：判错，说出写的是哪个。只看笔画会判对', async () => {
-  for (const [wrote, answer] of ['白百', '牛午', '体休', '休体', '问间', '间问', '右有', '夫天', '几儿', '儿几', '旱早', '往住', '头买', '她地']) {
+  for (const [wrote, answer] of ['白百', '牛午', '体休', '休体', '右有', '几儿', '儿几', '往住', '头买', '孝考', '杂条', '她地']) {
     assert.equal(gradeHandwriting(written(wrote), strokeData(answer)).correct, true, `${wrote} → ${answer} 只看笔画`);
     const graded = await grade(written(wrote), answer);
     assert.deepEqual([graded.correct, graded.wrote, graded.instead?.answer.char], [false, wrote, answer], `${wrote} → ${answer}`);
@@ -66,10 +66,9 @@ test('名单里的每一对：标准写法认得出来，记的那一笔和现�
 
 test('照答案的样子写，真的多写一笔、少写一笔，也认得出来', async () => {
   assert.equal((await grade([...written('休'), written('体')[6]], '休')).wrote, '体');
-  assert.equal((await grade([...written('问'), written('间')[5]], '问')).wrote, '间');
   assert.equal((await grade(written('体', 6), '体')).wrote, '休');
-  // 间漏了里面中间那一横，才是问；漏的是别的笔画，不说写成了问
-  assert.deepEqual([0, 1, 2, 3, 4, 5, 6].map(i => called(written('间', i), '间')), [undefined, undefined, undefined, undefined, undefined, '问', undefined]);
+  // 体漏了最后那一横，才是休；漏的是别的笔画，不说写成了休
+  assert.deepEqual([0, 1, 2, 3, 4, 5, 6].map(i => called(written('体', i), '体')), [undefined, undefined, undefined, undefined, undefined, undefined, '休']);
 });
 
 test('误碰一个点：早、思、看不会变成旱、息、着；名单里的每个字，碰在哪里都不会', () => {
@@ -121,6 +120,18 @@ test('相邻两笔连着写：不会当成漏了一笔', () => {
   for (let i = 0; i < 200; i += 1) assert.equal(called(vary(written('间'), LEVELS.sloppy, rand), '间'), undefined, `间，潦草第 ${i + 1} 遍`);
 });
 
+test('写法怪一点、字没有变：不会说成别的字', () => {
+  const change = (char, edit) => { const strokes = written(char); edit(strokes); return called(strokes, char); };
+  const moved = (stroke, dx, dy) => stroke.map(([x, y]) => [x + dx, y + dy]);
+  // 答的横折写到转角抬了笔，写完底横再补完
+  assert.equal(change('答', s => { const t = s[10]; s.splice(10, 1, t.slice(0, 3)); s.push(t.slice(2)); }), undefined);
+  // 一横先描偏了，再在该在的地方补一遍
+  for (const [char, at, dx, dy] of [['使', 5, 0, -48], ['许', 4, 0, 85], ['责', 2, -85, 0], ['问', 5, 0, -85]]) assert.equal(change(char, s => s.splice(at, 1, moved(s[at], dx, dy), s[at])), undefined, char);
+  // 便：横折倒着写，接着写中横；傲：第三、五笔连着写，第四笔另写
+  assert.equal(change('便', s => s.splice(4, 2, [...[...s[4]].reverse(), [438, 447], ...s[5]])), undefined);
+  assert.equal(change('傲', s => s.splice(2, 3, [...s[2], ...s[4]], s[3])), undefined);
+});
+
 test('整个字写歪、拉宽、压扁：不会变成别的字', () => {
   // 成横着拉宽、转一点，原来说成戏
   const wide = written('成').map(stroke => stroke.map(([x, y]) => [x * 1.25 * Math.cos(0.2) - y * Math.sin(0.2), x * 1.25 * Math.sin(0.2) + y * Math.cos(0.2)]));
@@ -163,14 +174,14 @@ test('形近字的笔画取不到、来得太慢：按写对算，不多等，�
   const slow = await grade(written('白'), '百', { late: '白' });
   assert.deepEqual([slow.status, slow.correct, slow.wrote], ['graded', true, null]);
   assert.ok(performance.now() - from < 2000, '最多等一秒');
-  // 天：写的是夫，夫到了、无没到
-  assert.deepEqual(lookAlikes('天').map(({ char }) => char).sort(), ['夫', '无', '文'].sort());
-  assert.equal((await grade(written('夫'), '天')).wrote, '夫');
-  assert.equal((await grade(written('夫'), '天', { missing: '无' })).wrote, null);
+  // 份：写的是扮，扮到了、价没到
+  assert.deepEqual(lookAlikes('份').map(({ char }) => char), ['扮', '价']);
+  assert.equal((await grade(written('扮'), '份')).wrote, '扮');
+  assert.equal((await grade(written('扮'), '份', { missing: '价' })).wrote, null);
 });
 
 test('笔画数据不完整：当没取到，下次重新取，不出错', async () => {
-  for (const broken of [{}, null, { strokes: [], medians: [] }, { strokes: ['M'], medians: null }, { strokes: ['M'], medians: [[]] }, { strokes: ['M'], medians: [[['x', 1]]] }]) {
+  for (const broken of [{}, null, { strokes: [], medians: [] }, { strokes: ['M'], medians: null }, { strokes: ['M'], medians: [[]] }, { strokes: ['M'], medians: [[['x', 1]]] }, { strokes: ['M'], medians: [[[1, 1]]] }, { strokes: [null], medians: [[[1, 1], [2, 2]]] }]) {
     const asked = [];
     const graded = await grade(written('百'), '百', { broken: { 白: broken }, asked, times: 2 });
     assert.deepEqual([graded.status, graded.correct, graded.wrote], ['graded', true, null], JSON.stringify(broken));
@@ -186,9 +197,11 @@ test('另一种也对的写法不算写错，更像它的也不算', async () =>
   assert.equal((await grade(written('牛'), '一', { alsoCorrect: ['午'] })).wrote, '牛', '没对上答案、对上了另一种写法的：和那种写法的形近字比');
 });
 
-test('多音字只写字；题目给了读音、对得上的才写意思', async () => {
+test('要写的字：三、四级的只写字，意思写错了就是教错（「其次」的次不是「几次」）；题目给了读音的才写意思', async () => {
   const wrote = async (char, answer, pinyin) => (await grade(written(char), answer, { pinyin })).instead;
-  assert.deepEqual((await wrote('她', '地')).answer, { char: '地', pinyin: undefined, meaning: undefined }, '不说 ground');
+  assert.deepEqual((await wrote('她', '地')).answer, { char: '地' }, '不说 ground');
+  assert.deepEqual((await wrote('白', '百')).answer, { char: '百' });
+  assert.deepEqual((await wrote('白', '百')).wrote, { char: '白', pinyin: 'bái', meaning: 'white' });
   assert.deepEqual((await wrote('她', '地', 'de')).answer, { char: '地', pinyin: 'de', meaning: '(like -ly)' });
   assert.deepEqual((await wrote('她', '地', 'dì')).answer.meaning, 'ground');
   assert.equal((await wrote('她', '地', 'de')).wrote.meaning, 'she');
@@ -203,11 +216,13 @@ test('题目一出来就先取形近字的笔画，三、四级也取', async ()
     return new Response(JSON.stringify(strokeData('一')));
   };
   try {
-    loader()('src/lib/exercise/answers').prefetchWriting({ id: 'sentence-1-1', type: 'fill_word', question: '时 (  )', options: [], correctAnswer: '间' });
+    loader()('src/lib/exercise/answers').prefetchWriting({ id: 'sentence-1-1', type: 'fill_word', question: '(  ) 息', options: [], correctAnswer: '休' });
+    loader()('src/lib/exercise/answers').prefetchWriting({ id: 'sentence-1-2', type: 'fill_word', question: '师 (  )', options: ['父'], correctAnswer: '傅' });
   } finally {
     globalThis.fetch = real;
   }
-  assert.deepEqual(asked, ['间', '问']);
+  assert.deepEqual(asked.slice(0, 2), ['休', '体']);
+  assert.ok(asked.includes('父'), '另一种也对的写法也先取');
 });
 
 test('名单：都有笔画数据，拼音和意思写得对得上同音字表', () => {

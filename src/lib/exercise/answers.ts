@@ -47,6 +47,8 @@ export const SHOWN_ANSWER = '[show me]';
 export const prefetchWriting = (question: PracticeQuestion): void => {
   loadCharacterData(question.correctAnswer).catch(() => undefined);
   prefetchLookAlikes(question.correctAnswer);
+  // 填字题的 options 是另一种也算对的写法（师傅、师父）
+  if (question.type === 'fill_word') question.options.forEach(char => void loadCharacterData(char).catch(() => undefined));
   const pinyin = fillPinyin(question);
   if (pinyin) prefetchSoundAlikes(question.correctAnswer, pinyin);
 };

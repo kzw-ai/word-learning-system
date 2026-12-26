@@ -19,7 +19,7 @@ export interface Limits {
   loose: number;
   /** 缺的一笔：两笔连着写，要比只写了一笔差这么多才算没有连写 */
   join: number;
-  /** 多一笔、少一笔的：当成多了、少了别的一笔，最多贴合这么多还算数 */
+  /** 多一笔的：当成多了别的一笔，最多贴合这么多还算数 */
   tie: number;
   /** 笔画一样多：不一样的几笔，离另一个字至少近这么多，并且不到离答案的几成 */
   closer: number;
@@ -36,6 +36,9 @@ const SAME = 0.12;
 const FITS = 0.07;
 /** 离标准的笔画这么近，算是它的笔迹 */
 const NEAR = 0.08;
+
+/** 和别的一笔平行、离得这么近，算同一笔描了两遍（描偏了再补一遍的也是） */
+const RETRACED = 0.11;
 
 /** 两笔方向差在 30 度以内算同一个方向 */
 const PARALLEL = Math.cos(Math.PI / 6);
@@ -100,6 +103,12 @@ const pairUp = (strokes: Stroke[], standard: Stroke[]): number[] => {
   return found;
 };
 
+/** 把两截接成一笔的几种接法（哪一头接哪一头，倒着写的也算），断开得太远的不算 */
+const joinings = (a: Stroke, b: Stroke): Stroke[] => {
+  const [ra, rb] = [[...a].reverse(), [...b].reverse()];
+  return [[a, b], [a, rb], [ra, b], [ra, rb]].filter(([x, y]) => dist(x[x.length - 1], y[0]) <= TOUCHING).map(([x, y]) => [...x, ...y]);
+};
+
 /** 每一笔都配上了，也没有多的 */
 const complete = (matches: StrokeMatch[], drawn: number, standard: number) => {
   const { correct, matched, extra } = judgeMatches(matches, standard, drawn);
@@ -117,7 +126,7 @@ const realStroke = (drawn: Stroke[], u: number, standard: Stroke, limits: Limits
   const { model, ink } = pairOf(standard, stroke);
   if (gapOf(model, ink) > limits.place || !parallel(ink[0], ink[POINTS - 1], model[0], model[POINTS - 1])) return false;
   const others = without(drawn, u).map(other => resample(other, 48));
-  const again = ink.slice(1).filter((p, i) => others.some(other => other.slice(1).some((q, j) => dist(p, q) <= 0.05 && parallel(ink[i], p, other[j], q))));
+  const again = ink.slice(1).filter((p, i) => others.some(other => other.slice(1).some((q, j) => dist(p, q) <= RETRACED && parallel(ink[i], p, other[j], q))));
   return again.length < 0.6 * (POINTS - 1);
 };
 
@@ -162,31 +171,39 @@ export const wroteOther = (strokes: Stroke[], answer: CharacterData, other: Char
     const u = single[extra];
     const cost = asAnswer(without(drawn, u));
     if (cost === Infinity || !realStroke(drawn, u, theirs[extra].map(onTheirs.place), limits)) return false;
-    // 多的得正好是这一笔：当成多了别的一笔更贴合（误碰的、描了两遍的），或者接着写的两截并成一笔就是答案，都不算
-    return !drawn.some((stroke, i) => i !== u && (
-      asAnswer(without(drawn, i)) < cost - limits.tie
-      || (i > 0 && dist(drawn[i - 1][drawn[i - 1].length - 1], stroke[0]) <= TOUCHING && asAnswer([...drawn.slice(0, i - 1), [...drawn[i - 1], ...stroke], ...drawn.slice(i + 1)]) < Infinity)
-    ));
+    // 多的得正好是这一笔：当成多了别的一笔更贴合（误碰的、描了两遍的），或者哪两截接成一笔就是答案（中途抬了笔，隔了一笔再补完的也是），都不算
+    return !drawn.some((stroke, i) => (i !== u && asAnswer(without(drawn, i)) < cost - limits.tie)
+      || drawn.slice(i + 1).some((next, k) => joinings(stroke, next).some(whole => asAnswer([...without(without(drawn, i + 1 + k), i), whole]) < Infinity)));
   }
   if (missing >= 0) {
+    // 和答案配：一笔不缺、一笔不多，或者那一笔配上了、整个也比另一个字更贴合，都是没有漏
+    const own = matchStrokes(drawn, mine);
+    const cost = (found: StrokeMatch[], standard: Stroke[]) => judgeMatches(found, standard.length, drawn.length).meanCost;
+    if (complete(own, drawn.length, mine.length) || (own.some(({ ids }) => ids.includes(missing)) && cost(own, mine) <= cost(matches, theirs))) return false;
     // 有一段笔迹没有着落：缺的那一笔可能和别的连着写了
     const loose = mean(asMine.map(({ model, ink }, i) => mean(ink.map(p => (
       [model.map(onMine.place), asTheirs[i].model.map(onTheirs.place)].every(laid => laid.every(q => dist(p, q) > NEAR)) ? 1 : 0))) * lengthOf(ink))) * asMine.length;
     // 哪一笔当成「它和缺的那一笔连着写」也说得通：没有缺
     const joined = matches.some(({ u, ids }) => {
-      const alone = ids.map(i => counterpart[i]).map(m => (m >= missing ? m + 1 : m)).sort((a, b) => a - b);
-      const both = [...alone, missing].sort((a, b) => a - b);
-      if (both.some((m, i) => i > 0 && m !== both[i - 1] + 1)) return false;
-      const fit = (order: number[]) => strokeFit(resample(drawn[u], POINTS * 3), resample(order.flatMap(m => mine[m].map(onMine.place)), POINTS * 3)).mean;
-      return fit(both) <= fit(alone) + limits.join;
+      const order = ids.map(i => counterpart[i]).map(m => (m >= missing ? m + 1 : m)).sort((a, b) => a - b);
+      const laid = (list: number[]) => list.flatMap(m => mine[m].map(onMine.place));
+      const ink = resample(drawn[u], POINTS * 3);
+      const fit = (whole: Stroke) => strokeFit(ink, resample(whole, POINTS * 3)).mean;
+      const alone = laid(order);
+      const only = fit(alone);
+      const both = [...order, missing].sort((a, b) => a - b);
+      if (both.every((m, i) => i === 0 || m === both[i - 1] + 1) && fit(laid(both)) <= only + limits.join) return true;
+      // 连写不一定按笔顺：先写哪个、正着写还是倒着写都试。试得多，碰巧像的也多，要比只写了一笔明显更贴合才算
+      const lost = laid([missing]);
+      return [alone, [...alone].reverse()].some(a => [lost, [...lost].reverse()].some(b => [[...a, ...b], [...b, ...a]].some(whole => fit(whole) < only * 0.6)));
     });
     if (joined) return false;
     if (loose >= limits.loose * lengthOf(mine[missing].map(onMine.place))) return false;
-    // 缺的得正好是这一笔：当成缺别的笔画，都不如当成缺它贴合
+    // 缺的得正好是这一笔：当成缺别的笔画，都没有当成缺它贴合
     return mine.every((_, i) => {
       if (i === missing) return true;
       const rest = without(mine, i);
-      return layOver(pairUp(inks, rest).map((m, t) => pairOf(rest[m], inks[t]))).gap > onMine.gap - limits.tie;
+      return layOver(pairUp(inks, rest).map((m, t) => pairOf(rest[m], inks[t]))).gap > onMine.gap;
     });
   }
   // 笔画一样多：两个字的标准写法各自尽量贴到笔迹上，不一样的那几笔还是明显更像另一个字

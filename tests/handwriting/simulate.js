@@ -62,7 +62,7 @@ const turn = (strokes, degrees, wide, tall) => {
  * 字写对了，只是写的时候出了点状况：误碰一个点、滑了短短一下、一笔中途抬了一下（接得上的、错开一点的）、描了两遍、
  * 两三笔连着写、整个字转一点或者拉宽压扁，和这几样叠在工整、一般的笔迹上。加上三种模拟笔迹。返回 [{ kind, strokes }]
  */
-const KINDS = ['误碰一个点', '滑了一小下', '一笔中途抬了一下', '抬了一下又没接准', '描了两遍', '相邻两笔连着写', '相邻三笔连着写', '整个字转、拉宽、压扁', '又转又连着写', '一般', '潦草', '一般，整个字也歪'];
+const KINDS = ['误碰一个点', '滑了一小下', '一笔中途抬了一下', '抬了一下又没接准', '描了两遍', '相邻两笔连着写', '相邻三笔连着写', '整个字转、拉宽、压扁', '又转又连着写', '抬了笔、隔了再补完', '描偏了再补一遍', '倒着写', '倒着连、隔一笔连', '收笔带钩', '误碰两个点', '笔顺打乱', '写得很扁很窄', '一般', '潦草', '一般，整个字也歪'];
 const awkward = (standard, rand, { resample }) => {
   const out = [];
   const add = (kind, strokes) => out.push({ kind, strokes });
@@ -90,7 +90,30 @@ const awkward = (standard, rand, { resample }) => {
       add('描了两遍', [...base, again]);
       if (i > 0) add('相邻两笔连着写', put(i - 1, 2, [...base[i - 1], ...stroke]));
       if (i > 1) add('相邻三笔连着写', put(i - 2, 3, [...base[i - 2], ...base[i - 1], ...stroke]));
+      const back = [...stroke].reverse();
+      const half = Math.max(1, Math.round((points.length - 1) * (0.3 + rand() * 0.4)));
+      const [first, second] = [points.slice(0, half + 1), points.slice(half)];
+      for (const rest of [second, [...second].reverse()]) {
+        add('抬了笔、隔了再补完', [...put(i, 1, first), rest]);
+        if (i + 1 < base.length) add('抬了笔、隔了再补完', put(i, 2, first, base[i + 1], rest));
+      }
+      for (const [dx, dy] of [[0, 48], [0, -48], [48, 0], [-48, 0], [0, 85], [0, -85], [85, 0], [-85, 0]]) {
+        const astray = stroke.map(([x, y]) => [x + dx, y + dy]);
+        add('描偏了再补一遍', put(i, 1, astray, stroke));
+        add('描偏了再补一遍', [...base, astray]);
+      }
+      add('倒着写', put(i, 1, back));
+      if (i > 0) {
+        const before = base[i - 1], beforeBack = [...before].reverse();
+        for (const joined of [[...before, ...back], [...beforeBack, ...stroke], [...beforeBack, ...back], [...stroke, ...before], [...back, ...before]]) add('倒着连、隔一笔连', put(i - 1, 2, joined));
+      }
+      if (i > 1) for (const next of [stroke, back]) add('倒着连、隔一笔连', put(i - 2, 3, [...base[i - 2], ...next], base[i - 1]));
+      const [endX, endY] = stroke[stroke.length - 1], angle = rand() * 2 * Math.PI;
+      for (const far of [40, 80]) add('收笔带钩', put(i, 1, [...stroke, [endX + Math.cos(angle) * far, endY + Math.sin(angle) * far]]));
     });
+    for (let i = 0; i < 10; i += 1) add('误碰两个点', [...base, ...[0, 1].map(() => [[left + (right - left) * rand(), top + (bottom - top) * rand()]])]);
+    for (let i = 0; i < 4; i += 1) add('笔顺打乱', base.map(stroke => [rand(), stroke]).sort((a, b) => a[0] - b[0]).map(([, stroke]) => stroke));
+    for (const [wide, tall] of [[1, 0.55], [0.55, 1], [0.15, 0.15]]) for (const degrees of [-6, 0, 6]) add('写得很扁很窄', turn(base, degrees, wide, tall));
     for (const degrees of [-12, -8, -4, 0, 4, 8, 12]) {
       for (const [wide, tall] of [[1, 1], [1.25, 1], [1, 1.25], [0.8, 1], [1, 0.8]]) {
         const turned = turn(base, degrees, wide, tall);

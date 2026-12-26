@@ -1,6 +1,6 @@
 // 手写判分准不准：用模拟的笔迹（见 simulate.js）把词库里要写的字全写一遍，一、二级和三、四级分开量：
 //   一、写对的判对。每个数写成「只看笔画（src/lib/handwriting.ts） → 判对以后再看是不是形近字（src/lib/exercise/lookAlikes.ts）」。
-//   二、写对了、只是误碰一个点、中途抬笔、连着写、写歪写扁的（simulate.js 的 awkward），有几份被说成写了形近字。要求是 0。
+//   二、写对了、只是误碰、抬笔、描两遍、连着写、倒着写、写歪写扁的（simulate.js 的 awkward），有几份被说成写了形近字。要求是 0，不是 0 时退出码是 1。
 //   三、写成别的字也判对：名单里的全部字对；和四个等级教的字里、标准写法会被判成答案的全部字对（不收进名单的也算）。
 // 用法：node --no-warnings tests/handwriting/eval_grading.js <词库副本.db>     （只读，约五分钟）
 //   环境变量：SEED 换一批笔迹（默认 1；生成名单用的是 11 到 14，不要用这几个）；N 每个字每种写几遍（默认 40）；SHOW=1 列出是哪些字
@@ -78,6 +78,8 @@ if (!isMainThread) {
     }
     const awkwardRows = rows.filter(row => row.group === 'awkward');
     console.log(`  合计：${sum(awkwardRows, 'written')} 份，原来判对 ${sum(awkwardRows, 'before')} 份，被冤枉 ${sum(awkwardRows, 'before') - sum(awkwardRows, 'after')} 份`);
+    // 冤枉一份就算没过
+    if (rows.some(row => (row.group === 'own' || row.group === 'awkward') && row.after < row.before)) process.exitCode = 1;
     if (!process.env.SHOW) return;
     const harmed = rows.filter(row => (row.group === 'own' || row.group === 'awkward') && row.after < row.before);
     console.log(`\n被冤枉的：${harmed.map(row => `${row.answer} 说成 ${row.wrong}（${HANDS[row.kind] ?? row.kind} ${row.before - row.after}）`).join('、') || '没有'}`);

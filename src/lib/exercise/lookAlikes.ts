@@ -25,10 +25,15 @@ export const lookAlikes = (answer: string): LookAlike[] => (pairs[answer]?.split
 export const prefetchLookAlikes = (answer: string): void =>
   lookAlikes(answer).forEach(({ char }) => void loadCharacterData(char).catch(() => undefined));
 
-/** 拼音和意思。多音字的表里没有：题目给了读音（一、二级）、同音字表里又有这个读音的才写，不然只写字 */
-const describe = (char: string, pinyin?: string): KnownCharacter => {
-  const read = pinyin ? sameSound(pinyin).find(item => item.char === char && item.pinyin === pinyin) : undefined;
-  return read ?? { char, pinyin: known[char]?.[0], meaning: known[char]?.[1] };
+/** 写成的那个字：拼音和意思（多音字的表里没有，只写字） */
+const describe = (char: string): KnownCharacter => ({ char, pinyin: known[char]?.[0], meaning: known[char]?.[1] });
+/**
+ * 要写的字：题目给了读音的（一、二级）才写意思，多音字按这个读音写。三、四级的只写字：同一个字在不同的词里意思不同
+ * （「其次」的次不是「几次」，「交朋友」的交不是「公交」），这里不知道考的是哪个，写错了就是教错
+ */
+const describeAnswer = (char: string, pinyin?: string): KnownCharacter => {
+  if (!pinyin) return { char };
+  return sameSound(pinyin).find(item => item.char === char && item.pinyin === pinyin) ?? describe(char);
 };
 
 /** 写成了这个字吗。笔画数据怪得算不下去时当成不是 */
@@ -55,5 +60,5 @@ export const wroteLookAlike = async (strokes: Stroke[], answer: string, accepted
     .sort((a, b) => like(a.i) - like(b.i))[0];
   if (!wrote) return null;
   const better = right.some((_, i) => gradeHandwriting(strokes, data[others.length + i]!).correct && like(others.length + i) <= like(wrote.i));
-  return better ? null : { wrote: describe(wrote.char), answer: describe(answer, pinyin) };
+  return better ? null : { wrote: describe(wrote.char), answer: describeAnswer(answer, pinyin) };
 };
