@@ -1,30 +1,34 @@
-import type { Ref, ComponentRef } from 'react';
-import { StyleSheet, View } from 'react-native';
+import type { ComponentRef, ReactNode, Ref } from 'react';
+import { StyleSheet, View, type ColorValue } from 'react-native';
 import AudioPlayer from '@/components/AudioPlayer';
 import NoticeLine from '@/components/NoticeLine';
 import OptionTile, { type OptionState } from '@/components/OptionTile';
 import { OptionNote, spokenNote, type WrongOption } from '@/components/exercise/OptionNote';
 import { hasLongOptions, isHanzi, plainOption } from '@/lib/exercise/questions';
 import { spokenOption } from '@/lib/spokenOption';
-import { BIG_TEXT, useScale, useScreenClass } from '@/theme';
+import { BIG_TEXT, ios, useScale, useScreenClass } from '@/theme';
 
 /**
  * 答完以后底栏换成更高的结果面板，选项一格都不能挪、也不能被面板盖住。画板高度跟内容走，能让的是选项一格的高度（同网页 QuestionCard 的 --opt）：
- * 屏幕减掉状态栏、底部横条、顶栏、说明、画板、留白和结果面板，剩下的两行平分，最高 100，用手点的一格不小于 56
+ * 屏幕减掉状态栏、底部横条、顶栏、说明、画板、留白和结果面板，剩下的两行平分，最高 100，用手点的一格不小于 56。
+ * tall：题干比别的选择题高（补部件：田字格下面还有拼音和意思），选项让出来一点
  */
-const useOptionHeight = (): number => {
-  const { short, usable } = useScreenClass();
-  return Math.round(short ? Math.min(72, Math.max(56, (usable - 541) / 2)) : Math.min(100, Math.max(60, (usable - 653) / 2)));
+export const optionHeight = ({ short, usable }: { short: boolean; usable: number }, tall: boolean): number => {
+  const [taken, most] = short ? (tall ? [570, 68] : [541, 72]) : tall ? [660, 100] : [653, 100];
+  return Math.round(Math.min(most, Math.max(short ? 56 : 60, (usable - taken) / 2)));
 };
 
 /** 给读屏器念的对错（屏幕上靠颜色和图标） */
 const VERDICT: Partial<Record<OptionState, string>> = { right: 'The correct answer', wrong: 'Your answer, not correct', tried: 'Not this one' };
 
+/** 画出来的部件跟着选项的字变色 */
+const inkOf = (state: OptionState): ColorValue => (state === 'tried' ? ios.secondary : state === 'dimmed' ? ios.tertiary : ios.label);
+
 /**
  * 选择题的选项（同网页 OptionGrid）：两列大方块，有英文或四个字以上的排成一列。第一次选错先不揭晓，划掉那一项（eliminated）再选一次；
  * 揭晓（revealed）以后几个选项都留着，标出正确的和选错的
  */
-export default function OptionGrid({ options, answer, selected, eliminated, revealed, optionAudio, wrongOf, onChoose, onPlay, ref }: {
+export default function OptionGrid({ options, answer, selected, eliminated, revealed, optionAudio, wrongOf, onChoose, onPlay, draw, waiting = false, ref }: {
   options: string[];
   answer: string;
   selected: string;
@@ -36,21 +40,29 @@ export default function OptionGrid({ options, answer, selected, eliminated, reve
   onChoose: (option: string) => void;
   /** 放了第几个选项的发音（记行为事件用） */
   onPlay?: (index: number) => void;
+  /** 选项照笔画画，不写字（补部件）：没有发音。height 是选项多高，spoken 给读屏器念它是什么 */
+  draw?: { glyph: (option: string, height: number, color: ColorValue) => ReactNode; spoken: (option: string) => string };
+  /** 选项还没画出来：不能选，也不像能按的 */
+  waiting?: boolean;
   /** 几个选项外面那层：结果面板不盖住它（见 AnswerSheet 的 clearOf） */
   ref?: Ref<ComponentRef<typeof View>>;
 }) {
-  const { short, narrow } = useScreenClass();
-  const optionHeight = useOptionHeight();
+  const screen = useScreenClass();
+  const { short, narrow } = screen;
+  const height = optionHeight(screen, Boolean(draw));
   // 系统字号调大时，三个字的词和左边的喇叭在半宽的方块里放不下，也排成一列；再大，两个字的也会被喇叭和勾叉压住
   const scale = useScale();
   const fits = scale > BIG_TEXT ? 1 : scale > 1.15 ? 2 : Infinity;
-  const long = hasLongOptions(options) || options.some(option => Array.from(option).length > fits);
+  // 画出来的部件不跟系统字号变，总是两列
+  const long = !draw && (hasLongOptions(options) || options.some(option => Array.from(option).length > fits));
+  // 三个字的词：字小一号，答完以后喇叭、勾叉不压在字上
+  const tight = !long && !draw && options.some(option => Array.from(option).length > 2);
   const wrong = eliminated.length > 0 && !revealed ? wrongOf(eliminated[eliminated.length - 1]) : null;
   const stateOf = (option: string): OptionState => {
     if (revealed && option === answer) return 'right';
     if (revealed && option === selected) return 'wrong';
     if (eliminated.includes(option)) return 'tried';
-    if (revealed) return 'dimmed';
+    if (revealed || waiting) return 'dimmed';
     return option === selected ? 'picked' : 'idle';
   };
   const columns = long ? 1 : 2;
@@ -66,25 +78,27 @@ export default function OptionGrid({ options, answer, selected, eliminated, reve
               const verdict = state === 'right' && chosen ? 'Your answer, correct' : VERDICT[state];
               const language = isHanzi(option) ? 'zh-CN' : undefined;
               // 答完才给发音（正确答案和自己选的那项）：先凭字形作答，答完再把音和形连起来
-              const withAudio = language && (state === 'right' || state === 'wrong');
+              const withAudio = language && !draw && (state === 'right' || state === 'wrong');
               return (
                 <View key={i} style={styles.cell}>
                   <OptionTile
                     state={state}
                     long={long}
-                    minHeight={long ? (short ? 48 : 54) : optionHeight}
+                    tight={tight}
+                    drawn={draw?.glyph(option, height, inkOf(state))}
+                    minHeight={long ? (short ? 48 : 54) : height}
                     selected={chosen}
-                    disabled={revealed}
+                    disabled={revealed || waiting}
                     onPress={() => onChoose(option)}
                     style={styles.tile}
                     markRoom
-                    {...spokenOption(option, verdict, language)}
+                    {...spokenOption(draw ? draw.spoken(option) : option, verdict, language)}
                   >
                     {option}
                   </OptionTile>
                   {/* 和选项并列、叠在上面，不放进选项里：选项整个是一个读屏元素，里面的按钮点不到 */}
                   {withAudio && (
-                    <View style={[styles.audio, long ? styles.audioLong : narrow && styles.audioNarrow]}>
+                    <View style={[styles.audio, long ? styles.audioLong : (narrow || tight) && styles.audioNarrow]}>
                       <AudioPlayer
                         text={plainOption(option)}
                         audioUrl={optionAudio?.[option]}

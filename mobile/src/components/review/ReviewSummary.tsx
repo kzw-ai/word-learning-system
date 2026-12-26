@@ -2,7 +2,7 @@ import { useEffect, type ReactNode } from 'react';
 import { StyleSheet, View } from 'react-native';
 import Animated, { ZoomIn } from 'react-native-reanimated';
 import { Gloss } from '@/components/exercise/Gloss';
-import MissedRow from '@/components/exercise/MissedRow';
+import MissedRows from '@/components/exercise/MissedRows';
 import Icon from '@/components/Icon';
 import ListRow, { ListCard } from '@/components/ListRow';
 import NavBar, { NavIconButton } from '@/components/NavBar';
@@ -15,13 +15,13 @@ import RoundNoteLine from '@/components/review/RoundNoteLine';
 import Screen from '@/components/Screen';
 import SecondaryButton from '@/components/SecondaryButton';
 import Text from '@/components/Text';
+import { withZh } from '@/components/Zh';
 import { useReaderFocus } from '@/hooks/useReaderFocus';
 import { useTapSettle } from '@/hooks/useTapSettle';
 import { firstSense } from '@/lib/exercise/questions';
 import { hapticSuccess } from '@/lib/haptics';
 import type { ContrastLink, RoundView, WordSummary } from '@/lib/reviewRound';
 import { formatHiddenReviewTime, formatReviewTime, reviewMillis } from '@/lib/reviewTime';
-import type { ExerciseQuestionPayload } from '@/lib/types';
 import { ios, textStyle, useScale, useScreenClass, zhFont } from '@/theme';
 
 type SummaryView = Extract<RoundView, { phase: 'summary' }>;
@@ -149,10 +149,10 @@ export default function ReviewSummary({ view, reviewed, kept, exitLabel, onExit,
   const dated = next !== null && next.words.length < words.length;
   const phrases = ranked.flatMap(word => word.questions
     .filter(({ question, first }) => question.type === 'collocation' && !first)
-    .map(({ question }) => ({ word, question: question as ExerciseQuestionPayload })));
+    .map(({ question }) => ({ word, question })));
   const comesBack = next && (
     <Lead>
-      {next.words.length === 1 ? `${next.words[0].word} comes back then`
+      {next.words.length === 1 ? withZh(`${next.words[0].word} comes back then`)
         : `${next.words.length === words.length ? (words.length === 2 ? 'Both' : `All ${words.length}`) : next.words.length} words come back then`}
     </Lead>
   );
@@ -215,7 +215,7 @@ export default function ReviewSummary({ view, reviewed, kept, exitLabel, onExit,
       {phrases.length > 0 && (
         <Section title="Missed the first time" style={[styles.section, short && styles.sectionShort]}>
           <Panel>
-            {phrases.map(({ word, question }, i) => <MissedRow key={question.id} question={question} word={null} wordLabel={word.word} definition={word.definition} first={i === 0} />)}
+            <MissedRows items={phrases.map(({ word, question }) => ({ question, word: null, wordLabel: word.word, definition: word.definition }))} />
           </Panel>
         </Section>
       )}

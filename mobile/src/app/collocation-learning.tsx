@@ -2,10 +2,11 @@ import { router } from 'expo-router';
 import { useEffect } from 'react';
 import LearningScreen from '@/components/LearningScreen';
 import { CollocationList } from '@/components/WordBlocks';
+import { withZh } from '@/components/Zh';
 import { useWordData } from '@/hooks/useWordData';
 import { useLearningContext } from '@/context/LearningContext';
 import { useFollowingAway, useLearningSession, useStudyingMark } from '@/context/LearningSessionContext';
-import { hasNoPhrases, isSingleCharacter, useLearningNavigation } from '@/hooks/useLearningNavigation';
+import { hasNoPhrases, skipsCharacterPage, useLearningNavigation } from '@/hooks/useLearningNavigation';
 import { useComprehensiveTracking } from '@/hooks/useTimeTracking';
 import { isRealWordForm } from '@/lib/wordForm';
 
@@ -13,12 +14,13 @@ export default function CollocationLearning() {
   const { userId } = useLearningContext();
   const { session, hydrated, restored, serverStateLoaded, updateSession } = useLearningSession();
   const { word, loading, error, refresh } = useWordData({ initialWordId: session.wordId ?? undefined });
-  const singleChar = isSingleCharacter(word);
+  // 没有讲解的单字词、字全在以前的词里学过的词没有字页（同网页）
+  const noCharacterPage = skipsCharacterPage(word);
   // 没有搭配的词跳过这一页。只看学习位置里的那个词（同字页对单字词的判断）
   const noPhrases = Boolean(word && word.id === session.wordId && hasNoPhrases(word));
   // 词显示出来了、就是学习位置里的那个（没有搭配的要转去例句页，不算在这里学）：登记「正在学」
   useStudyingMark(word && word.id === session.wordId && !noPhrases ? word.id : null);
-  const { previous, next, goTo } = useLearningNavigation('collocation', { skipCharacter: singleChar, skipCollocation: noPhrases });
+  const { previous, next, goTo } = useLearningNavigation('collocation', { skipCharacter: noCharacterPage, skipCollocation: noPhrases });
 
   const tracking = useComprehensiveTracking({
     userId,
@@ -60,10 +62,10 @@ export default function CollocationLearning() {
 
   return (
     <LearningScreen
-      title={word && isRealWordForm(word.hanzi) ? `Phrases with ${word.hanzi}` : 'Phrases'}
+      title={word && isRealWordForm(word.hanzi) ? withZh(`Phrases with ${word.hanzi}`) : 'Phrases'}
       module="collocation"
       entry={session.entryModule}
-      skipCharacter={singleChar}
+      skipCharacter={noCharacterPage}
       skipCollocation={noPhrases}
       reviewMode={Boolean(session.reviewMode)}
       word={word}

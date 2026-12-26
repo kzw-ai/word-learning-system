@@ -19,9 +19,9 @@ import { preferredFillMode, rememberFillMode } from '@/lib/exercise/fillMode';
 import type { FillMode } from '@/lib/exercise/questions';
 import { addBackListener } from '@/lib/expiredPrompt';
 import { roundsOff, unfinishedRound, type ContrastLink } from '@/lib/reviewRound';
+import { emptyReview } from '@/lib/reviewRound/empty';
 import { noteReviewActivity } from '@/lib/reviewRound/page';
 import { useReviewRound } from '@/lib/reviewRound/useReviewRound';
-import { formatReviewTime, laterToday } from '@/lib/reviewTime';
 import type { ReviewItem } from '@/lib/types';
 import { warm } from '@/theme';
 
@@ -72,7 +72,7 @@ export default function Review() {
 
   // 填字题手写还是打字：自己换过的，以后都照旧
   const [fillMode, setFillMode] = useState<FillMode>(preferredFillMode);
-  // 换掉了一道题（录音放不出来）：说一声，看过这道题就收起
+  // 换掉了一道题（录音放不出来、部件画不出来）：说一声，看过这道题就收起
   const [notice, setNotice] = useState<string | null>(null);
   useEffect(() => {
     if (view.phase === 'summary') setNotice(null);
@@ -158,18 +158,10 @@ export default function Review() {
         );
 
       case 'empty': {
-        const done = reviewed.length > 0;
-        const later = laterToday(view.nextReviewAt);
-        const next = view.nextReviewAt ? formatReviewTime(view.nextReviewAt) : null;
-        const nextLine = next && next !== 'now' ? `Your next review is ${next}.` : null;
-        if (view.note?.kind === 'elsewhere') {
-          return <Message done title="You already finished these on another device" onHome={goHome} onExit={exit}>{nextLine ?? 'Come back tomorrow, or learn a new word now.'}</Message>;
-        }
-        return (
-          <Message done={done && !later} title={!done ? 'Nothing to review yet' : later ? 'Done for now' : 'Reviews done for today'} onHome={goHome} onExit={exit}>
-            {nextLine ?? (done ? 'Come back tomorrow, or learn a new word now.' : 'Words you learn come back here for review.')}
-          </Message>
-        );
+        const elsewhere = view.note?.kind === 'elsewhere';
+        // 都在别的设备上做完了的，也算今天复习过
+        const { title, line, badge } = emptyReview(view.nextReviewAt, elsewhere || reviewed.length > 0);
+        return <Message done={elsewhere || badge} title={elsewhere ? 'You already finished these on another device' : title} onHome={goHome} onExit={exit}>{line}</Message>;
       }
 
       case 'material':

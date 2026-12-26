@@ -6,9 +6,9 @@ jest.mock('react-native-gesture-handler', () => {
   const pan = new Proxy({}, { get: (_, key) => value => { mockPen[key] = value; return pan; } });
   return { Gesture: { Pan: () => pan }, GestureDetector: ({ children }) => children };
 });
-jest.mock('react-native-svg', () => ({ __esModule: true, default: 'Svg', Circle: 'Circle', Line: 'Line', Path: 'Path' }));
-jest.mock('@react-native-async-storage/async-storage', () => ({ __esModule: true, default: {} }));
-jest.mock('@/lib/storage', () => ({ withStorageRetry: run => run(), getLocal: async () => null, setLocal: async () => undefined }));
+jest.mock('react-native-svg', () => ({ __esModule: true, default: 'Svg', Circle: 'Circle', ClipPath: 'ClipPath', Defs: 'Defs', G: 'G', Line: 'Line', Path: 'Path', Rect: 'Rect' }));
+jest.mock('@react-native-async-storage/async-storage', () => ({ __esModule: true, default: { getItem: async () => null, setItem: async () => undefined } }));
+jest.mock('@/lib/storage', () => ({ withStorageRetry: run => run(), getLocal: async () => null, setLocal: async () => undefined, getLocalWithRetry: async () => null, setLocalWithRetry: async () => undefined }));
 jest.mock('@/lib/exercise/fillMode', () => ({ preferredFillMode: () => 'write', rememberFillMode: () => undefined }));
 jest.mock('@/lib/haptics', () => ({ hapticLight: jest.fn(), hapticSelection: jest.fn(), hapticSuccess: jest.fn(), hapticError: jest.fn(), hapticWarning: jest.fn() }));
 jest.mock('@/lib/announce', () => ({ announce: () => () => undefined }));
@@ -18,6 +18,7 @@ jest.mock('@/hooks/useTapSettle', () => ({ useCarriedTapGuard: () => run => run,
 // 判手写：记下判的是哪几笔，一律算对
 const mockGraded = [];
 jest.mock('@/lib/strokeData', () => ({ loadCharacterData: async () => ({}) }));
+jest.mock('@/lib/exercise/bundledStrokes', () => ({ bundledStrokes: () => null }));
 jest.mock('@/lib/handwriting', () => ({
   ...jest.requireActual('@/lib/handwriting'),
   gradeHandwriting: strokes => { mockGraded.push(strokes.map(stroke => stroke[0][1])); return { correct: true, matched: 1, expected: 1, extra: 0 }; },
@@ -41,7 +42,7 @@ jest.mock('@/components/NoticeLine', () => ({ __esModule: true, default: () => n
 jest.mock('@/components/Icon', () => ({ __esModule: true, default: () => null }));
 jest.mock('@/components/NavBar', () => ({ __esModule: true, default: () => null, NavIconButton: () => null }));
 jest.mock('@/components/LoadState', () => ({ LoadError: () => null, Loading: () => null }));
-jest.mock('react-native-reanimated', () => ({ __esModule: true, default: { View: 'View' }, ZoomIn: { springify: () => undefined } }));
+jest.mock('react-native-reanimated', () => ({ __esModule: true, default: { View: 'View' }, ZoomIn: { springify: () => undefined }, LinearTransition: { duration: () => undefined } }));
 
 // 练习页的外部：身份、学习位置、记时间、取题、存作答
 const mockSaved = [];

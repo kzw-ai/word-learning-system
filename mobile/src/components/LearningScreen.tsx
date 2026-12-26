@@ -17,9 +17,9 @@ import type { WordData } from '@/hooks/useWordData';
 
 interface LearningScreenProps {
   /** 内容开头的大标题，里面带着正在学的词（「Phrases with 顺利」）。词页的主角就是大字，不写 */
-  title?: string;
+  title?: React.ReactNode;
   /** 标题下面一句灰字 */
-  sub?: string;
+  sub?: React.ReactNode;
   /** 正在学的词。没取到时是空 */
   word: WordData | null | undefined;
   module: string;

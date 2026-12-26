@@ -12,13 +12,14 @@ import Screen from '@/components/Screen';
 import SecondaryButton from '@/components/SecondaryButton';
 import Text from '@/components/Text';
 import WordTiles from '@/components/WordTiles';
+import { withZh } from '@/components/Zh';
 import { Gloss } from '@/components/exercise/Gloss';
-import MissedRow from '@/components/exercise/MissedRow';
+import MissedRows from '@/components/exercise/MissedRows';
 import type { WordData } from '@/hooks/useWordData';
-import { definitionPlain } from '@/lib/definition';
+import { definitionPlain, definitionSenses } from '@/lib/definition';
 import { firstSense } from '@/lib/exercise/questions';
 import { formatHiddenReviewTime, formatReviewTime, reviewMillis, nextStudyDay } from '@/lib/reviewTime';
-import type { ExerciseQuestionPayload } from '@/lib/types';
+import type { PracticeQuestion } from '@/lib/types';
 import { useReaderFocus } from '@/hooks/useReaderFocus';
 import { useTapSettle } from '@/hooks/useTapSettle';
 import { GUTTER, ios, textStyle, useScale, useScreenClass } from '@/theme';
@@ -28,7 +29,7 @@ export interface PracticeResult {
   /** 每道题第一次作答对不对，按出题的顺序 */
   firstTries: boolean[];
   /** 第一次就答错的题 */
-  missed: ExerciseQuestionPayload[];
+  missed: PracticeQuestion[];
   /** 这个词刚排好的下次复习时间；没查到时为 null */
   nextReviewAt: string | null;
   /** 本级学过几个词、一共几个（算上这个词）；没查到时不显示 */
@@ -62,7 +63,7 @@ const nextReview = (at: string | null, hiddenToday: boolean, today: Date) => {
  * 做完一个词的小结（同网页 PracticeSummary）：标题写这个词什么时候再来，下面是这个词、日历上的那一天、几道一次答对、哪些题错了，
  * 然后往下学（复习时接着复习）。错过的题不给徽章也不打分：说清楚下次复习还会再考
  */
-export default function PracticeSummary({ result, wordLabel, word, definition, reviewing, hiddenToday, exitLabel, onExit, onNextWord, onProgress, onContinueReview, onHome }: {
+export default function PracticeSummary({ result, wordLabel, word, definition, reviewing, hiddenToday, fullMeaning = false, exitLabel, onExit, onNextWord, onProgress, onContinueReview, onHome }: {
   result: PracticeResult;
   wordLabel: string;
   word: WordData | null | undefined;
@@ -70,6 +71,8 @@ export default function PracticeSummary({ result, wordLabel, word, definition, r
   reviewing: boolean;
   /** 记成今天复习过了：今天的复习列表里不再有它 */
   hiddenToday: boolean;
+  /** 意思有几行写几行。一、二级的语法词，意思是一整句用法，截断了看不懂 */
+  fullMeaning?: boolean;
   exitLabel: string;
   onExit: () => void;
   onNextWord: () => void;
@@ -95,14 +98,16 @@ export default function PracticeSummary({ result, wordLabel, word, definition, r
   const fullDate = next?.day.toLocaleDateString('en-US', { weekday: 'long', month: 'long', day: 'numeric' });
 
   // 标题折行时不拆开「comes back」
-  const title = unsaved ? 'Practice finished'
-    : !next ? `${wordLabel} is done for today`
-      : soon ? `${wordLabel} needs another look today`
-        : `${wordLabel} comes\u00a0back ${next.when}`;
+  const says = !next ? ' is done for today' : soon ? ' needs another look today' : ` comes\u00a0back ${next.when}`;
+  const title = unsaved ? 'Practice finished' : withZh(`${wordLabel}${says}`);
+  // 连词成句下次复习不一定考（句子里的词要大多学过，几种新题还轮着来），不说会再看到
+  const back = missed.filter(({ type }) => type !== 'order').length;
+  const which = back < missed.length ? plural(back, 'one of them', `${back} of them`) : plural(back, 'it', 'them');
+  const again = soon ? '\nIt’s already in today’s reviews.' : back > 0 ? `\nYou’ll see ${which} again ${next ? 'then' : 'when you review it'}.` : '';
   // 一句话占一行：手机上两句放不进一行，自己折的话会把后一句拆开
   const sub = unsaved ? undefined : [
     missed.length > 0
-      ? `You missed ${missed.length} of ${total} ${plural(total, 'question')}.\n${soon ? 'It’s already in today’s reviews.' : `You’ll see ${plural(missed.length, 'it', 'them')} again ${next ? 'then' : 'when you review it'}.`}`
+      ? `You missed ${missed.length} of ${total} ${plural(total, 'question')}.${again}`
       : next ? (soon ? 'It’s already in today’s reviews.' : 'Just before you’d forget it.') : 'It’ll come back in your reviews.',
     ...(lastReview ? ['That was your last review for today.'] : []),
   ].join('\n');
@@ -114,6 +119,8 @@ export default function PracticeSummary({ result, wordLabel, word, definition, r
   const beside = inner - room - 16 >= 150 * scale;
   // 有几种词性的只写第一种：这里是回头看一眼，不是再学一遍
   const brief = firstSense(definition, true);
+  // 画板里意思写全了：三、四级的最多两行，几个词性的只写第一个，都不算
+  const writtenInFull = fullMeaning && definitionSenses(definition).length === 1;
 
   return (
     <Screen
@@ -139,7 +146,7 @@ export default function PracticeSummary({ result, wordLabel, word, definition, r
         <View style={beside ? [styles.wordText, styles.flex] : styles.wordText}>
           <View style={styles.flex}>
             {word?.pinyin ? <Text style={styles.wordPinyin}>{word.pinyin}</Text> : null}
-            {brief ? <Gloss style={styles.wordMeaning} lines={scale > 1.2 ? undefined : 2} text={brief} /> : null}
+            {brief ? <Gloss style={styles.wordMeaning} lines={fullMeaning || scale > 1.2 ? undefined : 2} text={brief} /> : null}
           </View>
           <AudioPlayer text={wordLabel} audioUrl={word?.audio || undefined} language="zh-CN" variant="onSheet" label="Play the word" />
         </View>
@@ -170,9 +177,11 @@ export default function PracticeSummary({ result, wordLabel, word, definition, r
         <View style={short ? styles.missedListShort : styles.missedList}>
           <Section title="Missed the first time">
             <Panel>
-              {missed.map((question, i) => (
-                <MissedRow key={question.id} question={question} word={word} wordLabel={wordLabel} definition={definitionPlain(definition)} first={i === 0} />
-              ))}
+              <MissedRows
+                items={missed.map(question => ({ question, word, wordLabel, definition: definitionPlain(definition) }))}
+                full={fullMeaning}
+                shown={writtenInFull ? wordLabel : undefined}
+              />
             </Panel>
           </Section>
         </View>

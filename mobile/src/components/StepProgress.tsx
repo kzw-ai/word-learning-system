@@ -23,17 +23,17 @@ interface StepProgressProps {
   current: string;
   /** 本轮从哪一步进入，之前的步骤显示为「跳过」 */
   entry?: string | null;
-  /** 单字词跳过字页 */
+  /** 没有字页的（没有讲解的单字词、字全学过的词，见 skipsCharacterPage） */
   skipCharacter?: boolean;
   /** 没有搭配的词跳过搭配页 */
   skipCollocation?: boolean;
   /** 点一格跳到那一步 */
   onSelect?: (key: string) => void;
-  /** 词的数据到了没有。没到时还不知道是不是单字词，会把「Characters」误算成跳过：提示要等数据到了再决定 */
+  /** 词的数据到了没有。没到时还不知道有没有字页，会把「Characters」误算成跳过：提示要等数据到了再决定 */
   ready?: boolean;
 }
 
-/** 本轮跳过了哪几步。单字词的「Characters」、没有搭配的词的「Phrases」不算：那是没有这一页，不是跳过，也点不开 */
+/** 本轮跳过了哪几步。没有字页的词的「Characters」、没有搭配的词的「Phrases」不算：那是没有这一页，不是跳过，也点不开 */
 const skippedSteps = ({ current, entry, skipCharacter = false, skipCollocation = false }: StepProgressProps) => {
   const absent = (key: string) => (skipCharacter && key === 'character') || (skipCollocation && key === 'collocation');
   const currentIndex = STEPS.findIndex(step => step.key === current);

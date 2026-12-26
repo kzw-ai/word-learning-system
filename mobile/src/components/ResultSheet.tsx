@@ -7,7 +7,7 @@ import Text from './Text';
 import { Gloss } from './exercise/Gloss';
 import { useReaderFocus } from '@/hooks/useReaderFocus';
 import { resultText } from '@/lib/announce';
-import { keepWords } from '@/lib/zhText';
+import { glue, keepWords } from '@/lib/zhText';
 import { GUTTER, ios, textStyle, tidyText, useBigText, useScreenClass, zhFont } from '@/theme';
 
 /**
@@ -57,15 +57,15 @@ export default function ResultSheet({ correct, title, answer, badge, children, a
 
 /**
  * 面板里的正确答案：整条搭配（词、句子）单独一行，再是拼音、意思，右边一个喇叭（AudioPlayer variant="onSheet"）。
- * 整句比一条搭配长得多，字小一号。segmented：例句的拼音素材（带分词），折行时不拆开词。
+ * 整句比一条搭配长得多，字小一号。segmented：例句的拼音素材（带分词），折行时不拆开词；pieces：折行时不拆开的几块（连词成句的词块）。
  * meaningLines：意思最多几行（见 Gloss），整句的翻译不限
  */
-export function ResultLine({ zh, segmented, pinyin, meaning, meaningLines, audio }: { zh: string; segmented?: string; pinyin?: string | null; meaning?: string | null; meaningLines?: number; audio?: ReactNode }) {
+export function ResultLine({ zh, segmented, pieces, pinyin, meaning, meaningLines, audio }: { zh: string; segmented?: string; pieces?: string[]; pinyin?: string | null; meaning?: string | null; meaningLines?: number; audio?: ReactNode }) {
   const { short } = useScreenClass();
   return (
     <View style={styles.line}>
       <View style={styles.lineText}>
-        <Text style={[styles.zh, Array.from(zh).length > 10 ? styles.zhLong : short && styles.zhShort]} accessibilityLanguage="zh-CN" accessibilityLabel={zh}>{keepWords(zh, segmented)}</Text>
+        <Text style={[styles.zh, Array.from(zh).length > 10 ? styles.zhLong : short && styles.zhShort]} accessibilityLanguage="zh-CN" accessibilityLabel={zh}>{pieces ? pieces.map(glue).join('') : keepWords(zh, segmented)}</Text>
         {pinyin ? <Text style={styles.pinyin} {...tidyText}>{pinyin}</Text> : null}
         {meaning ? (meaningLines ? <Gloss text={meaning} lines={meaningLines} style={styles.meaning} /> : <Text style={styles.meaning} {...tidyText}>{meaning}</Text>) : null}
       </View>
