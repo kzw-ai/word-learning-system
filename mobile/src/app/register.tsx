@@ -1,7 +1,7 @@
 // 源文件：pages/register.tsx（网页版）。RN 版：跳转用 router.replace。
 import { router, useFocusEffect } from 'expo-router';
 import { useCallback, useEffect, useRef, useState, type ComponentRef } from 'react';
-import { KeyboardAvoidingView, StyleSheet, View, type TextInput } from 'react-native';
+import { KeyboardAvoidingView, StyleSheet, View, type ScrollView, type TextInput } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import Text from '@/components/Text';
 import { FormField, FormLink } from '@/components/Form';
@@ -67,6 +67,8 @@ export default function Register() {
   const [signedIn, setSignedIn] = useState(false);
   // 注册成功但访客进度没能并进新账号（留在本机的访客身份下）
   const [guestKept, setGuestKept] = useState(false);
+  // 出错的一格连同说明滚进来，见 FormField 的 scroll
+  const scrollRef = useRef<ComponentRef<typeof ScrollView>>(null);
   const submittingRef = useRef(false);
   const mountedRef = useRef(true);
 
@@ -312,6 +314,7 @@ export default function Register() {
           </>
         }
         style={[styles.content, short && styles.contentShort]}
+        scrollRef={scrollRef}
         scroll={{ keyboardShouldPersistTaps: 'handled' }}
       >
         <PageTitle sub="Keep your progress on every device.">Sign up</PageTitle>
@@ -319,6 +322,7 @@ export default function Register() {
         <View style={[styles.fields, short && styles.fieldsShort]}>
           <FormField
             ref={inputs.username}
+            scroll={scrollRef}
             label="Username"
             value={username}
             onChangeText={change('username', setUsername)}
@@ -332,6 +336,7 @@ export default function Register() {
           />
           <FormField
             ref={inputs.email}
+            scroll={scrollRef}
             label="Email (optional)"
             hint="You can sign in with it"
             value={email}
@@ -347,6 +352,7 @@ export default function Register() {
           />
           <FormField
             ref={inputs.password}
+            scroll={scrollRef}
             label="Password"
             hint="At least 6 characters"
             password
@@ -362,6 +368,7 @@ export default function Register() {
           />
           <FormField
             ref={inputs.confirmPassword}
+            scroll={scrollRef}
             label="Confirm password"
             password
             value={confirmPassword}

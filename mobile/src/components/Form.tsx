@@ -1,30 +1,34 @@
-import { useState, type ComponentRef, type Ref } from 'react';
-import { Platform, Pressable, StyleSheet, Switch, TextInput, View, type TextInputProps } from 'react-native';
+import { useRef, useState, type ComponentRef, type Ref, type RefObject } from 'react';
+import { Platform, Pressable, StyleSheet, Switch, TextInput, View, type ScrollView, type TextInputProps } from 'react-native';
 import Animated, { useAnimatedStyle, withTiming } from 'react-native-reanimated';
 import NoticeLine from './NoticeLine';
 import Text from './Text';
+import { useShowError } from '@/hooks/useShowError';
 import { useCarriedTapGuard } from '@/hooks/useTapSettle';
 import { caret, ios, latinFont, MAX_SCALE, radius, textLimit, textStyle } from '@/theme';
 
 /**
  * 登录、注册的输入框（同网页 FormField）：白底加一圈细边（能动手的地方都是白底描边，同选择题的选项），标签在上面用灰字。
  * hint：要求写在标签右边（「At least 6 characters」）。写成占位字的话，一输入就看不到了；标签已经说了是什么，也不再用占位字重复一遍。
- * error：这一格哪里不对，写在框下面，框描红边。password：右侧一个「Show / Hide」文字按钮（蓝色，能点）。
+ * error：这一格哪里不对，写在框下面，框描红边；给了 scroll（外面滚动的那一层）的，有光标时把说明滚进来。password：右侧一个「Show / Hide」文字按钮（蓝色，能点）。
  */
 export function FormField({
   label,
   hint,
   error,
   password = false,
+  scroll,
   ref,
   onFocus,
   onBlur,
   ...inputProps
-}: { label: string; hint?: string; error?: string | null; password?: boolean; ref?: Ref<ComponentRef<typeof TextInput>> } & Omit<TextInputProps, 'ref'>) {
+}: { label: string; hint?: string; error?: string | null; password?: boolean; scroll?: RefObject<ComponentRef<typeof ScrollView> | null>; ref?: Ref<ComponentRef<typeof TextInput>> } & Omit<TextInputProps, 'ref'>) {
   const [shown, setShown] = useState(false);
   const [focused, setFocused] = useState(false);
+  const field = useRef<ComponentRef<typeof View>>(null);
+  useShowError(field, scroll, Boolean(error) && focused);
   return (
-    <View style={styles.field}>
+    <View ref={field} style={styles.field}>
       {/* 输入框自己念标签和要求，这一行读屏时跳过，不念两遍 */}
       <View style={styles.labelRow} accessibilityElementsHidden importantForAccessibility="no-hide-descendants">
         <Text style={styles.label}>{label}</Text>
