@@ -196,7 +196,7 @@ describe.each([['编译前', () => Page], ['编译后', Compiled]])('%s', (_name
     await React.act(async () => { jest.runAllTimers(); });
     jest.useRealTimers();
     expect([page.sheet(), mockScroll.to]).toEqual([undefined, []]);
-    expect(plain(textOf(page.box))).toMatch(/Not quiteThe answer is 在\.I run in the park\. It’s nice\.It happens there\./);
+    expect(plain(textOf(page.box))).toMatch(/CorrectI run in the park\. It’s nice\.It happens there\./);
   });
 
   test('三、四级没有拼音：例句、常见错误、题干、规则都是原来的画法', async () => {
