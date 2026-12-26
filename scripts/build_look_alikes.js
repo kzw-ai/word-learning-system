@@ -1,6 +1,6 @@
 // 算出手写题的形近字名单 src/lib/exercise/lookAlikes.json：写进去会被判成答案的别的字（百 ← 白、午 ← 牛），和答案差在哪一笔。
 // 判对以后再看是不是写成了它们，见 src/lib/exercise/lookAlikes.ts、src/lib/handwritingLookAlike.ts。
-// 用法：node --no-warnings scripts/build_look_alikes.js <词库副本.db>     （只读，约八分钟）
+// 用法：node --no-warnings scripts/build_look_alikes.js <词库副本.db>     （只读，约五分钟）
 // 什么时候重跑：词表加了字、改了 src/lib/handwriting.ts 或 handwritingLookAlike.ts。跑完再跑 tests/handwriting/eval_grading.js。
 //
 // pairs：答案 → 形近字，越容易混的越靠前。「体+7」多它的第 7 笔，「白-1」少答案的第 1 笔，「牛~4」笔画一样多、第 4 笔不一样。收的条件：
@@ -22,6 +22,8 @@ const OUT = path.join(ROOT, 'src/lib/exercise/lookAlikes.json');
 const ALSO = '旱侯贝孝含仓';
 /** 只差长短、位置的，不比：写得随意时分不清，宁可算对 */
 const TOO_CLOSE = ['千干于', '已己', '土士', '未末', '人入八'];
+/** 写成的字、答案：自己的笔迹里没冤枉过，拿别处公开的手写样本（Tomoe）试时冤枉过，也不收 */
+const HARMED = ['白自', '冬各'];
 /** 多音字：四个等级里就有两个读音的，和另一个读音也常见的 */
 const MANY_READINGS = '发为好重都大要觉和地得只空教便行应着调乐长了累兴干的差还几看中会没给说什么分当数种相背量省倒转降角折假传朝藏曾卡担弹处更系切似尽禁难露落率参单冲扎挑片漂喝号圈宿盛石舍模泊薄炸占奔宁校答吧呢哪那少识强把提供观间将结据拉论任散仔脏正作通奇亲同饮过济色择';
 
@@ -53,7 +55,7 @@ const compare = ({ dbFile, part, parts }) => {
     const alike = [];
     for (const [char, shape] of standard) {
       if (char === answer || Math.abs(shape.length - data.medians.length) > 1) continue;
-      if (TOO_CLOSE.some(group => group.includes(char) && group.includes(answer))) continue;
+      if (TOO_CLOSE.some(group => group.includes(char) && group.includes(answer)) || HARMED.includes(char + answer)) continue;
       // 标准写法离得远的、先写几遍一遍都不会判对的，不用细算
       const whole = gradeHandwriting(shape, data);
       if (whole.meanCost > 0.15 || whole.expected - whole.matched + whole.extra > 3) continue;
