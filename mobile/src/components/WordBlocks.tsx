@@ -29,6 +29,7 @@ import { pinyinLine, toneMarks } from '@/lib/pinyinLine';
 import { markTarget, rubyPinyin } from '@/lib/rubyPinyin';
 import type { WordCharacter, WordExample } from '@/lib/types';
 import { isRealWordForm } from '@/lib/wordForm';
+import { glueWords } from '@/lib/zhText';
 import { FEW, GUTTER, ios, MAX_SCALE, pinyinStyle, radius, textLimit, textStyle, tidyText, useBigText, useScale, useScreenClass, useTextScale } from '@/theme';
 
 /** 叠字词（妈妈、谢谢）两个字一样：只讲一次，不把同一块重复放两遍。只管一、二级的，返回留下的字和它是第几个 */
@@ -409,7 +410,7 @@ function KnownCharacter({ item, index, pad, onOpen }: { item: WordCharacter; ind
         <Text style={cardStyles.knownCharacter} maxFontSizeMultiplier={MAX_SCALE.hero}>{item.character}</Text>
         <View style={cardStyles.flex}>
           <Text style={cardStyles.knownPinyin}>{toneMarks(item.pinyin)}</Text>
-          <Senses definition={item.definition} narrow style={textStyle.note} />
+          <Senses definition={glueWords(item.definition, [])} narrow style={textStyle.note} />
         </View>
         {/* 朝下的箭头：图标里只有朝右的，转过来 */}
         <View style={cardStyles.down}><Icon name="forward" size={18} color={ios.secondary} /></View>

@@ -2,6 +2,7 @@ import { Fragment } from 'react';
 import { View, type StyleProp, type TextStyle } from 'react-native';
 import Text from '@/components/Text';
 import { definitionSenses } from '@/lib/definition';
+import { glueWords } from '@/lib/zhText';
 import { ios, tidyText } from '@/theme';
 
 /** 给读屏器念的释义：词性写进文字里 */
@@ -29,7 +30,7 @@ export function Senses({ definition, narrow = false, style }: { definition: stri
 
 /**
  * 窄栏里的另一种排法：词性单独占一行，意思写在它下面（单字页；一、二级词页的逐字小块）。
- * brief：和上一条词性一样时不再写一遍（字页下面还要放部件，省出一行）。spaced：换一个词性时空开一点
+ * brief：一、二级的：和上一条词性一样时不再写一遍（字页下面还要放部件，省出一行），意思里夹的词（「used in 什么」）不拆到两行。spaced：换一个词性时空开一点
  */
 export function StackedSenses({ definition, brief = false, spaced = false, style }: { definition: string; brief?: boolean; spaced?: boolean; style?: StyleProp<TextStyle> }) {
   return (
@@ -37,7 +38,7 @@ export function StackedSenses({ definition, brief = false, spaced = false, style
       {definitionSenses(definition).map((sense, i, senses) => (
         <Fragment key={i}>
           {sense.pos && !(brief && sense.pos === senses[i - 1]?.pos) && <Text style={[style, { color: ios.secondary, fontWeight: '600' }, spaced && i > 0 && { marginTop: 8 }]}>{sense.pos}</Text>}
-          <Text style={style} {...tidyText}>{loosen(sense.text)}</Text>
+          <Text style={style} {...tidyText}>{brief ? glueWords(loosen(sense.text), []) : loosen(sense.text)}</Text>
         </Fragment>
       ))}
     </View>

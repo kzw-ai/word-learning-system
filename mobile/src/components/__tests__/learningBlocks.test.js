@@ -224,6 +224,12 @@ describe('词页', () => {
     expect(old.text()).toBe('顺shùnverb to obey利lìnoun sharp');
   });
 
+  test('一、二级的字，意思里夹的词不拆到两行；三、四级照旧', async () => {
+    const meaning = async more => (await draw(React.createElement(Blocks.CharacterCards, { characters: [char('什', 'shén', 'pron. used in 什么 (what)', more), HAO] }))).text();
+    expect(await meaning({ note: '…' })).toContain('used in 什\u2060么 (what)');
+    expect((await draw(React.createElement(Blocks.CharacterCards, { characters: [char('什', 'shén', 'pron. used in 什么 (what)')] }))).text()).toContain('used in 什么 (what)');
+  });
+
   test('带出的词：拼音那一列按最长的词对齐；没有的不显示；字号调大时排在词下面', async () => {
     const word = { hanzi: '水', builds: [{ hanzi: '水果', pinyin: 'shuǐguǒ', definition: 'fruit' }, { hanzi: '喝水杯', pinyin: 'hēshuǐbēi', definition: 'cup' }] };
     const page = await draw(React.createElement(Blocks.WordBuilds, { word }));
