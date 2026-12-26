@@ -61,11 +61,12 @@ export default function OptionGrid({ options, answer, selected, eliminated, reve
               <OptionTile
                 state={state}
                 long={long}
+                tight={tight}
                 hotkey={revealed || waiting ? undefined : index + 1}
                 disabled={revealed || waiting || state === 'tried'}
                 onClick={() => onChoose(option)}
                 aria-pressed={option === selected}
-                className={long ? '!min-h-[54px] short:!min-h-[48px] flat:!min-h-[40px] !py-1.5 flat:!py-1' : tight ? 'narrow:!text-[20px]' : undefined}
+                className={long ? '!min-h-[54px] short:!min-h-[48px] flat:!min-h-[40px] !py-1.5 flat:!py-1' : undefined}
               >
                 {/* 选项的中文要用中文语音读，所以不用 aria-label（它整条按英文读） */}
                 <span className="sr-only">{letter}. </span>

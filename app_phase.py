@@ -2616,7 +2616,7 @@ def word_exercise_set(word, review_types, question_limit=EXERCISE_QUESTION_LIMIT
         beginner = word.hsk_level in BEGINNER_LEVELS
         glyph = word_questions(word, base_hanzi)
         # 一、二级：题干里的每个词上面标拼音，用例句、搭配现成的拼音行
-        readings = {_collocation_key(e.sentence): e.pinyin or '' for e in Example.query.filter_by(word_id=word.id)} if beginner else {}
+        sentences = {_collocation_key(e.sentence): e for e in Example.query.filter_by(word_id=word.id)} if beginner else {}
         questions = []
         for index, item in enumerate(selected, start=1):
             options = json.loads(item.options_json) if item.options_json else []
@@ -2639,8 +2639,11 @@ def word_exercise_set(word, review_types, question_limit=EXERCISE_QUESTION_LIMIT
                 question['gloss'] = collocation_gloss(glosses, item.stem, item.correct_answer)
             if beginner and item.question_type != 'definition':
                 whole = _BLANK.sub(item.correct_answer, item.stem)
-                question['reading'] = (collocation_pinyin(whole) if item.question_type == 'collocation'
-                                       else readings.get(_collocation_key(whole), ''))
+                sentence = sentences.get(_collocation_key(whole))
+                question['reading'] = collocation_pinyin(whole) if item.question_type == 'collocation' else (sentence.pinyin or '' if sentence else '')
+                # 填字题答题前就写整句的英文：跟着题一起给，不等词条接口（来晚了格子会往下跳，出错了就没有）
+                if item.question_type == 'fill_word' and sentence and sentence.translation:
+                    question['translation'] = sentence.translation
             if 'part' in can and item.question_type == 'fill_word' and 'part' in glyph and glyph['glyph'] == {
                     'char': item.correct_answer, 'mode': 'part'}:
                 question['part'] = shown_part(glyph['part'])
@@ -2946,10 +2949,15 @@ def get_recent_sessions(user_id, current_user_id=None, **kwargs):
 HSK_LEVELS = (1, 2, 3, 4)
 
 
-def user_hsk_level(user_id):
-    """学习者选的等级；没选过、没有档案时按四级"""
+def chosen_hsk_level(user_id):
+    """学习者选的等级；没选过、没有档案时是 None"""
     level = db.session.query(UserProfile.hsk_level).filter_by(user_id=user_id).scalar()
-    return level if level in HSK_LEVELS else 4
+    return level if level in HSK_LEVELS else None
+
+
+def user_hsk_level(user_id):
+    """按几级出词：没选过的按四级"""
+    return chosen_hsk_level(user_id) or 4
 
 
 @app.route('/api/users/<user_id>/hsk-level', methods=['PUT'])
@@ -4311,6 +4319,8 @@ def generate_dashboard_data(user_id, time_range, tz_offset_minutes=0):
                 'masteredWords': mastery_dist[0] or 0,
                 'averageMastery': avg_mastery,
                 'hskLevel': user_hsk_level(user_id),
+                # 没选过的和选了四级的，上面都是 4：网页要分清，没选过的新人从一级学起
+                'levelChosen': chosen_hsk_level(user_id) is not None,
                 'levels': levels,
                 **({'finishedLevel': finished} if finished else {})
             },

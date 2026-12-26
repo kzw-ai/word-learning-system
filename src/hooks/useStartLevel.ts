@@ -6,7 +6,7 @@ import { isGuestId } from '@/src/lib/guestIdentity';
 /** 没说过自己的水平时从一级学起 */
 const DEFAULT_LEVEL: Level = 1;
 
-/** 在这台设备上选过（或默认过）等级。还是访客时选的，注册以后照样算 */
+/** 在这台设备上选过（或默认过）等级。还是访客时选的，注册、登录以后照样算 */
 const hasChosen = (userId: string): boolean => {
   const chosen = chosenLevel();
   return chosen !== null && (chosen.userId === userId || isGuestId(chosen.userId));
@@ -17,7 +17,8 @@ const hasChosen = (userId: string): boolean => {
  * 所以由网页给一个词都没学过、也没说过自己水平的人存成一级：
  * - 访客第一次打开就存；账号等他答了或跳过了再存（可能是在 App 上注册、还没开始学的，不能一打开就改）
  * - 存不上的由 useHskLevel 记着，下次打开、点开始时再存
- * - 学过词的、服务器上选过别的等级的都不动
+ * - 答完了才登录的，账号又没选过等级：照这台设备上还是访客时答的存
+ * - 学过词的、学到一半的、服务器上选过等级的都不动
  * isNewLearner：统计、到期的词、学习位置都取到了，什么都没学过。provenNew：没全取到，但也看得出没学过
  */
 export const useStartLevel = (userId: string, hsk: ReturnType<typeof useHskLevel>, { returning, isNewLearner, provenNew }: {
@@ -27,18 +28,22 @@ export const useStartLevel = (userId: string, hsk: ReturnType<typeof useHskLevel
 }) => {
   const { level: saved, levelKnown, levelUnsaved, chooseLevel, stats } = hsk;
   const guest = isGuestId(userId);
-  const undecided = Boolean(userId) && !returning && (guest || isNewLearner) && (!levelKnown || saved === 4)
+  const undecided = Boolean(userId) && !returning && (guest || isNewLearner) && (!levelKnown || (saved === 4 && !stats?.levelChosen))
     && !onboardingSeen() && !hasChosen(userId);
-  const level = undecided ? DEFAULT_LEVEL : saved;
+  const chosen = chosenLevel();
+  const fromGuest = !guest && !returning && stats?.levelChosen === false && chosen && isGuestId(chosen.userId) ? chosen.level : null;
+  const level = undecided ? DEFAULT_LEVEL : fromGuest ?? saved;
 
   useEffect(() => {
     if (isNewLearner && undecided && guest) chooseLevel(DEFAULT_LEVEL);
+    else if (isNewLearner && fromGuest) chooseLevel(fromGuest);
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [isNewLearner, stats]);
 
-  /** 关掉开头说明、点开始时：还没定的按一级存，没存上的再存一次。别的标签页这时可能已经选过了，重新看一遍 */
+  /** 关掉开头说明、点开始时：还没定的按一级（或访客时答的）存，没存上的再存一次。别的标签页这时可能已经选过了，重新看一遍 */
   const settle = () => {
     if (undecided && provenNew && !hasChosen(userId)) chooseLevel(DEFAULT_LEVEL);
+    else if (fromGuest && provenNew) chooseLevel(fromGuest);
     else if (levelUnsaved) chooseLevel(level);
   };
 

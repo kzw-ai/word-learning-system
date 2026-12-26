@@ -10,7 +10,7 @@ import ResultSheet from '@/components/learning/ResultSheet';
 import StrokeOrderAnimation from '@/components/learning/StrokeOrderAnimation';
 import type { WordData } from '@/hooks/useWordData';
 import { autoPlayOn } from '@/src/lib/autoPlay';
-import { curly, definitionPlain, keepReading } from '@/src/lib/definition';
+import { curly, definitionPlain, definitionSenses, keepReading } from '@/src/lib/definition';
 import { normaliseAnswer } from '@/src/lib/exercise/answers';
 import type { WroteInstead } from '@/src/lib/exercise/soundAlikes';
 import { answerPhrase, answerSentence, briefMeaning, isHanzi, type AnswerText, type FillMode } from '@/src/lib/exercise/questions';
@@ -19,6 +19,8 @@ import type { ExerciseQuestionPayload } from '@/src/lib/types';
 
 /** 自己写的字和标准写法并排对照，两个方格一样大（--pair 在下面按屏幕定，横过来的手机上小一号） */
 const PAIR = 'var(--pair)';
+/** 填字题的释义不超过这么多个字母才写在两个方格右边 */
+const BESIDE = 24;
 
 /** 正确的那一条：中文、拼音、英文，右边是发音。lines 是英文最多几行（见 Gloss），整句的翻译不限 */
 const AnswerLine = ({ answer, lines, label, onPlay, autoPlay = false }: { answer: AnswerText; lines?: string; label: string; onPlay: () => void; autoPlay?: boolean }) => (
@@ -116,13 +118,18 @@ const AnswerSheet = React.forwardRef<HTMLDivElement, {
   action: React.ReactNode;
 }>(({ question, wordLabel, word, definition, correct, retried, streak, comesBack, wrongPick, fill, onPlay, about, wrongOne, whole, speak = false, action }, ref) => {
   const meaning = definitionPlain(definition);
+  // 几个词性的词（花：flower；to spend）题里用的不一定是第一条，只写第一条会对不上（「花钱」下面写 flower）
+  const several = definitionSenses(definition).length > 1;
   // 顺带提一句这个词的意思时只写第一条：面板每高一行，上面的选项就可能被顶走
-  const brief = briefMeaning(definition);
+  const brief = several ? meaning : briefMeaning(definition);
   const phrase = answerPhrase(question, word);
   const sentence = question.type === 'choose_word' ? answerSentence(question, word) : null;
-  // 搭配、整句上面已经带着拼音和英文。不再重复；搭配答错了多给一行这个词本身的意思（整句的英文已经有两三行，不再加）
+  // 搭配、整句上面已经带着拼音和英文。不再重复；搭配答错了多给一行这个词本身的意思（整句的英文已经有两三行，不再加；几个词性的也不加）
   const complete = phrase?.pinyin || sentence?.pinyin;
   const typed = fill?.mode === 'type' ? fill.text.trim() : '';
+  // 填字题：短的写在两个方格右边；长的（吗：used at the end of a sentence…）在那一栏里会挤成五行，放到方格下面
+  const fillMeaning = several ? meaning : briefMeaning(definition, true);
+  const below = fillMeaning.length > BESIDE;
   const own = fill && (
     fill.mode === 'write' && fill.strokes.length > 0 ? <HandwritingThumb strokes={fill.strokes} size={PAIR} result={correct ? 'right' : 'wrong'} />
       // 打的就是答案字时不放：和右边的标准写法一模一样。用系统字体：楷体只收了词库里的字
@@ -137,7 +144,7 @@ const AnswerSheet = React.forwardRef<HTMLDivElement, {
       ) : null
   );
 
-  const sense = (phrase || sentence) && (!complete || (phrase && !correct)) && brief && (
+  const sense = (phrase || sentence) && (!complete || (phrase && !correct && !several)) && brief && (
     <Gloss
       className={complete ? '[--lines:1]' : '[--lines:2]'}
       before={<><span className="font-zh font-medium text-ios-label" lang="zh-CN">{wordLabel}</span>{!complete && word?.pinyin ? ` ${word.pinyin}` : ''}: </>}
@@ -215,9 +222,10 @@ const AnswerSheet = React.forwardRef<HTMLDivElement, {
               <div className="flex-1 basis-[88px] min-w-0 pt-0.5">
                 <p className="text-[24px] leading-tight font-semibold" lang="zh-CN">{wordLabel}</p>
                 {word?.pinyin && <p className="mt-0.5 text-body leading-snug font-medium tracking-normal text-ios-pinyin">{word.pinyin}</p>}
-                <p className="text-note leading-snug text-tidy text-ios-label"><Gloss className="[--lines:3] narrow:[--lines:2] flat:[--lines:1]" text={briefMeaning(definition, true)} /></p>
+                {!below && <p className="text-note leading-snug text-tidy text-ios-label"><Gloss className="[--lines:3] narrow:[--lines:2] flat:[--lines:1]" text={fillMeaning} /></p>}
               </div>
             </div>
+            {below && <p className="text-note leading-snug text-tidy text-ios-label"><Gloss className="[--lines:2] flat:[--lines:1]" text={fillMeaning} /></p>}
           </>
         )}
         {/* 这个词本身的意思，和选错的那个词上下两行：行首一个勾、一个叉。答对了、没选错过时只有上面这一行，不用标 */}

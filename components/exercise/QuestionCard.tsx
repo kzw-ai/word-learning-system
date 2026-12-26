@@ -5,7 +5,7 @@ import { Phrases } from '@/components/ZhText';
 import PhraseStem, { fitsTiles } from '@/components/exercise/PhraseStem';
 import Stem, { FILLED } from '@/components/learning/Stem';
 import { RubyText } from '@/components/learning/WordBlocks';
-import { curly, definitionSenses, keepMeanings } from '@/src/lib/definition';
+import { curly, definitionSenses, splitLastAside } from '@/src/lib/definition';
 import { parseFillHint } from '@/src/lib/fillHint';
 import { hasLongOptions, questionTitle, type AnswerText, type FillMode } from '@/src/lib/exercise/questions';
 import { stemWords, tilePinyin } from '@/src/lib/exercise/reading';
@@ -29,14 +29,11 @@ const Instruction = ({ children, className = '' }: { children: React.ReactNode; 
 const definitionSize = (length: number) => (length <= 40 ? 'text-[30px] short:text-[25px] leading-[1.2] font-bold tracking-[-0.03em]'
   : length <= 80 ? 'text-[24px] short:text-[21px] leading-[1.25] font-bold tracking-[-0.025em]' : 'text-[20px] short:text-[18px] leading-[1.35] font-semibold tracking-[-0.015em]');
 
-/** 释义最后的一句补充（「please (to ask politely)」）。很短的不算：to wait (for) 是一口气读的 */
-const ASIDE = /^([^()]*(?:\([^()]*\)[^()]*)*) (\([^()]{11,}\))$/;
-
 /** 释义题的题干：每条意思上面一行小字是词性。asideBelow：最后的补充另起一行、小一号，大字不断在括号中间（一、二级） */
 const DefinitionStem = ({ definition, asideBelow }: { definition: string; asideBelow: boolean }) => {
   const senses = definitionSenses(definition).map(sense => {
-    const [, main, aside] = (asideBelow && ASIDE.exec(sense.text.replace(/\u00a0/g, ' '))) || [];
-    return main ? { ...sense, text: keepMeanings(main), aside } : { ...sense, aside: undefined };
+    const { main, aside } = asideBelow ? splitLastAside(sense.text) : { main: sense.text, aside: null };
+    return { ...sense, text: main, aside };
   });
   const size = definitionSize(definition.length - senses.reduce((n, { aside }) => n + (aside ? aside.length + 1 : 0), 0));
   return (

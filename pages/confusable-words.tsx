@@ -389,7 +389,7 @@ const WordPanels = ({ words, target }: { words: ConfusableWord[]; target: number
           <div key={i} className={`row-span-4 grid grid-rows-subgrid grid-cols-[minmax(0,1fr)] p-[var(--pad)] rounded-panel ${i === target ? TARGET : 'bg-ios-bg'}`}>
             <div className="-mr-1.5 flex items-center justify-between">
               {word.hanzi ? (
-                <h2 lang="zh-CN" className="font-zh font-medium whitespace-nowrap leading-[1.25]" style={{ fontSize: `min(36px, calc((var(--inner) - 46px) / ${chars}))` }}>{word.hanzi}</h2>
+                <h2 lang="zh-CN" className="font-zh font-medium whitespace-nowrap leading-[1.25]" style={{ fontSize: `clamp(20px, calc((var(--inner) - 46px) / ${chars}), 36px)` }}>{word.hanzi}</h2>
               ) : <h2 className="font-semibold whitespace-nowrap" style={pinyinSize}>{word.pinyin}</h2>}
               <PlayWord word={word} />
             </div>
@@ -499,10 +499,13 @@ function ContrastQuiz({ pair, locked, sheetFor, sheetSlot, actions, onResult, on
   useEffect(() => {
     if (sheetFor === null || !sheetSlot) return;
     const question = document.querySelector<HTMLElement>(`[data-quiz-question="${sheetFor}"]`);
-    // 标了拼音的题干高，矮屏上连同选项露不全时让出题干的开头：选项上的勾叉要看得见
-    const tall = Boolean(reading) && (question?.offsetHeight ?? 0) > (document.querySelector('[data-screen-scroll]')?.clientHeight ?? 0);
-    question?.scrollIntoView({ block: tall ? 'end' : 'nearest', behavior: scrollBehavior() });
-  }, [sheetFor, sheetSlot, sheetState, reading]);
+    const area = document.querySelector('[data-screen-scroll]');
+    if (!question || !area) return;
+    // 矮屏上题干连同选项露不全时让出题干：选项上的勾叉要看得见
+    const { scrollPaddingTop, scrollPaddingBottom } = getComputedStyle(area);
+    const tall = question.offsetHeight > area.clientHeight - parseFloat(scrollPaddingTop) - parseFloat(scrollPaddingBottom);
+    (tall ? question.querySelector('[data-quiz-options]') : question)?.scrollIntoView({ block: 'nearest', behavior: scrollBehavior() });
+  }, [sheetFor, sheetSlot, sheetState]);
 
   if (questions.length === 0) return null;
 

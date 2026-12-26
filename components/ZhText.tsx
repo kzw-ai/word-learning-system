@@ -24,11 +24,14 @@ export const useClauses = (root: React.RefObject<HTMLElement>) => {
     const el = root.current;
     const clauses = Array.from(el?.querySelectorAll<HTMLElement>('[data-clause]') ?? []);
     if (!el || clauses.length === 0) return;
-    // 不许折行时有多宽
+    // 不许折行时有多宽。量的这一下会变矮：先按原来的高度撑住，不然页面滚到底时会自己往回退一截
+    const { minHeight } = el.style;
+    el.style.minHeight = `${el.getBoundingClientRect().height}px`;
     clauses.forEach(({ style }) => Object.assign(style, { display: '', whiteSpace: 'nowrap', maxWidth: 'none' }));
     const width = el.getBoundingClientRect().width;
     const long = clauses.map(clause => clause.getBoundingClientRect().width > width);
     clauses.forEach(({ style }, i) => Object.assign(style, { display: long[i] ? 'inline' : '', whiteSpace: '', maxWidth: '' }));
+    el.style.minHeight = minHeight;
   };
   const latest = useRef(fit);
   latest.current = fit;

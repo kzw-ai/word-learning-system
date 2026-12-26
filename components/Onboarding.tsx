@@ -37,7 +37,7 @@ const ANSWERS: { level: Level; text: string }[] = [
 const TONES: Page = {
   shows: 'tones',
   title: 'The tone changes the word',
-  body: 'The mark over the letter shows how your voice moves. Tap each one: same sound, different tone, different\u00a0word.',
+  body: 'These letters are pinyin. The mark on top shows how your voice moves. Tap each one to hear\u00a0it.',
 };
 
 const STEPS: Page[] = [

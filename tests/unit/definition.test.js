@@ -1,7 +1,20 @@
-// 释义拆成一条一条的意思（src/lib/definition.ts 的 splitMeanings、splitAsides、definitionSenses）。用法：node --test tests/unit/definition.test.js
+// 释义拆成一条一条的意思（src/lib/definition.ts 的 splitMeanings、splitAsides、splitLastAside、definitionSenses）。用法：node --test tests/unit/definition.test.js
 const assert = require('node:assert/strict');
 const { test } = require('node:test');
-const { definitionSenses, splitAsides, splitMeanings } = require('./load_ts').loader()('src/lib/definition');
+const { curly, definitionSenses, splitAsides, splitLastAside, splitMeanings } = require('./load_ts').loader()('src/lib/definition');
+
+test('短的词里的连字符不断行', () => {
+  assert.equal(curly('to ask a yes-or-no question'), 'to ask a yes\u2011or\u2011no question');
+  assert.equal(curly('state-of-the-art, fast (-ly)'), 'state-of-the-art, fast (\u2011ly)', '长的照常断');
+});
+
+test('大字释义：最后一句长的补充另起一行', () => {
+  const plain = text => { const { main, aside } = splitLastAside(text); return [main.replace(/\u00a0/g, ' '), aside]; };
+  assert.deepEqual(plain('to spend (time); to celebrate (a birthday, a holiday)'), ['to spend (time); to celebrate', '(a birthday, a holiday)']);
+  assert.deepEqual(plain('to wait (for)'), ['to wait (for)', null], '很短的是一口气读的');
+  assert.deepEqual(plain('(read guo) used after a verb'), ['(read guo) used after a verb', null], '不在最后');
+  assert.deepEqual(plain('(only a sound)'), ['(only a sound)', null], '整条都在括号里');
+});
 
 test('按分号拆开；分号在括号里的不拆；接回去和原来一样', () => {
   const cases = {

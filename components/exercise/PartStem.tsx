@@ -138,8 +138,9 @@ const CELLS = [
   '',
   '[--cell:136px] short:[--cell:104px] narrow:short:[--cell:80px]',
   '[--cell:124px] short:[--cell:96px] narrow:[--cell:104px] narrow:short:[--cell:80px]',
-  '[--cell:88px] narrow:[--cell:74px] narrow:short:[--cell:64px]',
-  '[--cell:62px] narrow:[--cell:54px]'
+  // 横过来的窄手机（568×320）：画板只有半个屏幕宽，两边留白、格子间隔去掉以后几个字平分
+  '[--cell:88px] narrow:[--cell:74px] narrow:short:[--cell:64px] flat:[--cell:min(88px,calc((50vw-78px)/3))]',
+  '[--cell:62px] narrow:[--cell:54px] flat:[--cell:min(62px,calc((50vw-86px)/4))]'
 ];
 
 /**

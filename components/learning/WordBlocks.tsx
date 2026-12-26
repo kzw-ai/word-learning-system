@@ -12,7 +12,7 @@ import WordTiles from '@/components/learning/WordTiles';
 import type { WordData } from '@/hooks/useWordData';
 import { hasCharacterNotes } from '@/src/hooks/useLearningNavigation';
 import { autoPlayOn } from '@/src/lib/autoPlay';
-import { curly, definitionSenses } from '@/src/lib/definition';
+import { curly, definitionSenses, splitLastAside } from '@/src/lib/definition';
 import { loadCharacterData } from '@/src/lib/handwriting';
 import { pinyinLine, toneMarks } from '@/src/lib/pinyinLine';
 import { keepParticles, markTarget, rubyPinyin, splitMarks, type RubyWord } from '@/src/lib/rubyPinyin';
@@ -35,15 +35,15 @@ const loosen = (text: string) =>
 
 /**
  * 一个字的释义，放在一百多像素宽的窄栏里。stacked：词性单独占一行；默认写在它那几条意思前面，排成一段。
- * brief：和上一条词性一样时不再写一遍（字页下面还要放部件，省出一行）
+ * brief：和上一条词性一样时不再写一遍（字页下面还要放部件，省出一行）。spaced：换一个词性时空开一点
  */
-const Senses = ({ definition, stacked = false, brief = false }: { definition: string; stacked?: boolean; brief?: boolean }) => (
+const Senses = ({ definition, stacked = false, brief = false, spaced = false }: { definition: string; stacked?: boolean; brief?: boolean; spaced?: boolean }) => (
   <>
     {definitionSenses(definition).map((sense, i, senses) => (
       <React.Fragment key={i}>
         {i > 0 && !stacked && '; '}
         {/* 词性后面可以换行：不然词性加上粘住的一条意思放不下时，会从单词中间断开（appointmen / t） */}
-        {sense.pos && !(brief && sense.pos === senses[i - 1]?.pos) && <><span className={`font-semibold whitespace-nowrap text-ios-secondary ${stacked ? 'block' : 'mr-1.5'}`}>{sense.pos}</span>{!stacked && <wbr />}</>}
+        {sense.pos && !(brief && sense.pos === senses[i - 1]?.pos) && <><span className={`font-semibold whitespace-nowrap text-ios-secondary ${stacked ? 'block' : 'mr-1.5'} ${spaced && i > 0 ? 'mt-2' : ''}`}>{sense.pos}</span>{!stacked && <wbr />}</>}
         <span className={stacked ? 'block' : undefined}><Phrases text={loosen(sense.text)} /></span>
       </React.Fragment>
     ))}
@@ -113,21 +113,32 @@ export function CharacterCards({ word, audio, foldKnown = false }: { word: WordD
           {cards.map(({ item, index: i }) => {
             const known = isKnown(i);
             if (known && !opened.includes(i)) return <KnownCharacter key={i} item={item} index={i} audio={audio} onOpen={() => setOpened(before => [...before, i])} />;
-            const character = (
+            const drawing = (
+              <StrokeOrderAnimation
+                character={item.character}
+                size={size}
+                bare
+                autoPlay={known || turn(i) <= playUpTo}
+                onComplete={known ? undefined : () => setPlayUpTo(prev => Math.max(prev, turn(i) + 1))}
+                round={round}
+              />
+            );
+            const pinyin = <p className="text-[26px] narrow:text-[22px] leading-tight font-bold tracking-normal text-ios-label"><span className="sr-only" lang="zh-CN">{item.character}, </span>{toneMarks(item.pinyin)}</p>;
+            // 十四个字母以上的单词（accomplishment）只有两个字的释义里有，小一号才放得下
+            const meaning = <p className={`mt-1 leading-snug text-tidy break-words text-ios-label ${/[a-z]{14}/i.test(item.definition) ? 'text-cap' : 'text-note'}`}><Senses definition={item.definition} stacked brief={noted} spaced={noted && single} /></p>;
+            const character = noted && single ? (
+              // 田字格大，右边只剩一栏：喇叭放在拼音那一行，意思占满整栏，几个词性的不挤成一长条
               <>
-                <StrokeOrderAnimation
-                  character={item.character}
-                  size={size}
-                  bare
-                  autoPlay={known || turn(i) <= playUpTo}
-                  onComplete={known ? undefined : () => setPlayUpTo(prev => Math.max(prev, turn(i) + 1))}
-                  round={round}
-                />
-                <div className={`flex-1 min-w-0 ml-3.5 ${noted && single ? 'mr-3 narrow:ml-3' : 'mr-1.5 narrow:ml-3 narrow:mr-1'}`}>
-                  <p className="text-[26px] narrow:text-[22px] leading-tight font-bold tracking-normal text-ios-label"><span className="sr-only" lang="zh-CN">{item.character}, </span>{toneMarks(item.pinyin)}</p>
-                  {/* 十四个字母以上的单词（accomplishment）只有两个字的释义里有，小一号才放得下 */}
-                  <p className={`mt-1 leading-snug text-tidy break-words text-ios-label ${/[a-z]{14}/i.test(item.definition) ? 'text-cap' : 'text-note'}`}><Senses definition={item.definition} stacked brief={noted} /></p>
+                <div className="shrink-0 self-start">{drawing}</div>
+                <div className="flex-1 min-w-0 ml-4 narrow:ml-3">
+                  <div className="flex items-center justify-between gap-2">{pinyin}<CharacterAudio item={item} index={i} audio={audio} /></div>
+                  {meaning}
                 </div>
+              </>
+            ) : (
+              <>
+                {drawing}
+                <div className="flex-1 min-w-0 ml-3.5 mr-1.5 narrow:ml-3 narrow:mr-1">{pinyin}{meaning}</div>
                 <CharacterAudio item={item} index={i} audio={audio} />
               </>
             );
@@ -245,16 +256,21 @@ const senseSize = (text: string, first: boolean) => {
   return SENSE_SIZES[Math.min(SENSE_SIZES.length - 1, (step < 0 ? 3 : step) + (first ? 0 : 1))];
 };
 
-/** 释义：素材里多个词性用「 | 」隔开（「n. science | adj. scientific」），一个词性一段，第一段最大 */
+/**
+ * 释义：素材里多个词性用「 | 」隔开（「n. science | adj. scientific」），一个词性一段，第一段最大。
+ * 一、二级的最后那句补充另起一行、小一号，和练习的题干一样
+ */
 export function DefinitionBlock({ word }: { word: WordData }) {
-  const senses = definitionSenses(word.definition);
+  const beginner = word.characters?.some(hasCharacterNotes);
+  const senses = definitionSenses(word.definition).map(({ pos, text }) => ({ pos, ...(beginner ? splitLastAside(text) : { main: text, aside: null }) }));
   return (
     <section aria-label="Meaning" className="flex flex-col gap-3.5 short:gap-2.5">
       {senses.length === 0 && <EmptyNote>No definition yet.</EmptyNote>}
       {senses.map((sense, i) => (
         <div key={i}>
           {sense.pos && <p className="text-note font-semibold text-ios-secondary">{sense.pos}</p>}
-          <p className={`mt-0.5 text-tidy break-words text-ios-label ${senseSize(sense.text, i === 0)}`}><Phrases text={sense.text} weight="" /></p>
+          <p className={`mt-0.5 text-tidy break-words text-ios-label ${senseSize(sense.main, i === 0)}`}><Phrases text={sense.main} weight="" /></p>
+          {sense.aside && <p className="mt-1 text-body text-tidy text-ios-secondary"><Phrases text={sense.aside} /></p>}
         </div>
       ))}
     </section>
@@ -292,7 +308,7 @@ export function CharacterBreakdown({ word }: { word: WordData }) {
           <span className={`font-zh font-medium text-[30px] leading-none text-ios-label ${place.character}`} lang="zh-CN">{item.character}</span>
           <p className="min-w-0 text-body leading-snug font-semibold tracking-normal text-ios-label">{toneMarks(item.pinyin)}</p>
           <span className={`col-start-3 row-start-1 inline-flex ${place.audio}`}><CharacterAudio item={item} index={i} variant="plain" /></span>
-          <p className={`min-w-0 text-note leading-snug text-tidy break-words text-ios-label ${place.meaning}`}><Senses definition={item.definition} stacked={hasCharacterNotes(item)} /></p>
+          <p className={`min-w-0 text-note leading-snug text-tidy break-words text-ios-label ${place.meaning}`}><Senses definition={item.definition} stacked={hasCharacterNotes(item)} brief={hasCharacterNotes(item)} /></p>
         </div>
       ))}
       <SecondIsLight word={word} className="text-note" />
@@ -327,10 +343,10 @@ export function WordBuilds({ word }: { word: WordData }) {
 // 四分之三的词只有一两条搭配：每条一块画板，词块放大；更多条的排成一块画板里的列表
 const FEW = 2;
 
-/** 画板下面提一下这个词的意思：从搭配、例句回想词义时不用翻回词页 */
+/** 画板下面提一下这个词的意思：从搭配、例句回想词义时不用翻回词页。几个词性的不写：上面用的不一定是第一条（「去过中国」下面写 to spend (time)） */
 const WordReminder = ({ word, className }: { word: WordData; className: string }) => {
-  const [sense] = definitionSenses(word.definition);
-  return sense ? <p className={`text-body text-tidy text-ios-secondary line-clamp-2 ${className}`}><Zh className="mr-1.5 font-semibold text-ios-label">{word.hanzi}</Zh><Phrases text={sense.text} /></p> : null;
+  const [sense, ...others] = definitionSenses(word.definition);
+  return sense && others.length === 0 ? <p className={`text-body text-tidy text-ios-secondary line-clamp-2 narrow:line-clamp-3 ${className}`}><Zh className="mr-1.5 font-semibold text-ios-label">{word.hanzi}</Zh><Phrases text={sense.text} /></p> : null;
 };
 
 export function CollocationList({ word, audio }: { word: WordData; audio?: AudioRef }) {
@@ -375,6 +391,12 @@ const pinyinWidth = (pinyin: string) => Array.from(pinyin.normalize('NFD').repla
 // 「的、了、吗」和前一个词连着不换行，最多连这么宽：最窄的手机上也放得下
 const roomFor = (run: RubyWord[]) => run.reduce((sum, word) => sum + Math.max(Array.from(word.zh).length * 32, pinyinWidth(word.pinyin) * 18) + (word.target ? 16 : 0) + 6, 0) <= 246;
 
+// 问号、叹号右边空着大半格，后面的引号往回收：「你见过雪吗？”」
+const closeQuote = (marks: string) => {
+  const [, end, quote] = /^(.*[？！])([”’])$/.exec(marks) ?? [];
+  return quote ? <>{end}<span className="-ml-[0.45em]">{quote}</span></> : marks;
+};
+
 /**
  * 一句话，拼音标在每个词的正上方，正在学的词圈出来。词和词之间才折行，一行放得下的小句不拆开；标点跟在词后面，不算在词的宽度里，拼音才对得正。
  * target：练习题里正在考的词另外画（空位、填上的字），targetEms 是它比字宽出几个字。gap：每个词下面留的行距
@@ -393,7 +415,7 @@ export const RubyText = ({ words, sentence, className, target, targetEms = 0, ga
           <span className={`font-sans text-[length:var(--pinyin)] leading-tight tracking-normal whitespace-nowrap ${word.target && !target ? 'text-ios-tint-pressed' : 'text-ios-pinyin'}${!word.pinyin && word.reserved ? ' invisible' : ''}`}>{word.pinyin || word.reserved || '\u00a0'}</span>
           <span className="whitespace-nowrap">{word.target && target ? target(core) : core}</span>
         </span>
-        {after && <span style={{ marginLeft: hug }}>{after}</span>}
+        {after && <span style={{ marginLeft: hug }}>{closeQuote(after)}</span>}
       </span>
     );
   };

@@ -426,7 +426,7 @@ const TodayReview = () => {
                   : nextTime ? `Words you learn come back here. Your next review is ${nextTime}.`
                     : 'Words you learn come back here for review, just before you’d forget them.'}
             >
-              {!doneToday ? 'Nothing to review yet' : later ? 'Done for now' : 'Reviews done for today'}
+              {!doneToday ? (nextTime && !later ? 'No reviews due today' : 'Nothing to review yet') : later ? 'Done for now' : 'Reviews done for today'}
             </PageTitle>
             {doneToday ? (
               <Panel className="mt-5 short:mt-3 px-5 py-6 short:py-5 flex items-center gap-4">

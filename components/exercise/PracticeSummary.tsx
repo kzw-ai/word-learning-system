@@ -98,9 +98,13 @@ export default function PracticeSummary({ result, wordLabel, word, definition, a
   const title = !next ? <>{zh} is done for today</>
     : soon ? <>{zh} needs another look today</>
       : <>{zh} comes{NBSP}back {next.when}</>;
+  // 连词成句下次复习不一定考（句子里的词要大多学过，几种新题还轮着来），不说会再看到
+  const back = missed.filter(({ type }) => type !== 'order').length;
+  const which = back < missed.length ? plural(back, 'one of them', `${back} of them`) : plural(back, 'it', 'them');
+  const again = soon ? ' It’s already in today’s reviews.' : back > 0 ? ` You’ll see ${which} again ${next ? 'then' : 'when you review it'}.` : '';
   const sub = [
     missed.length > 0
-      ? `You missed ${missed.length} of ${total} ${plural(total, 'question')}. ${soon ? 'It’s already in today’s reviews.' : `You’ll see ${plural(missed.length, 'it', 'them')} again ${next ? 'then' : 'when you review it'}.`}`
+      ? `You missed ${missed.length} of ${total} ${plural(total, 'question')}.${again}`
       : next ? (soon ? 'It’s already in today’s reviews.' : 'Just before you’d forget it.') : 'It’ll come back in your reviews.',
     ...(lastReview ? ['That was your last review for today.'] : [])
   ].join(' ');
@@ -157,7 +161,7 @@ export default function PracticeSummary({ result, wordLabel, word, definition, a
         </div>
         {missed.length > 0 && (
           <Section title="Missed the first time" className="mt-7 short:mt-5">
-            <Panel><MissedRows items={missed.map(question => ({ question, word, wordLabel, definition: definitionPlain(definition) }))} full={fullMeaning} /></Panel>
+            <Panel><MissedRows items={missed.map(question => ({ question, word, wordLabel, definition: definitionPlain(definition) }))} full={fullMeaning} shown={wordLabel} /></Panel>
           </Section>
         )}
       </main>

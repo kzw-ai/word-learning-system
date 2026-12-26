@@ -179,7 +179,7 @@ const Review = () => {
         );
       }
       return (
-        <Message icon={done && !later && <DoneIcon />} title={!done ? 'Nothing to review yet' : later ? 'Done for now' : 'Reviews done for today'} action="Back to home" hint="go home" onAction={goHome} onExit={exit}>
+        <Message icon={done && !later && <DoneIcon />} title={!done ? (next && !later ? 'No reviews due today' : 'Nothing to review yet') : later ? 'Done for now' : 'Reviews done for today'} action="Back to home" hint="go home" onAction={goHome} onExit={exit}>
           {next && next !== 'now' ? `Your next review is ${next}.` : done ? 'Come back tomorrow, or learn a new word now.' : 'Words you learn come back here for review.'}
         </Message>
       );

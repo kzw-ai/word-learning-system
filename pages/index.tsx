@@ -549,9 +549,9 @@ const HomeBody = () => {
                 <h2 className="text-note font-semibold text-ios-label">Five short steps for each word</h2>
                 <ol className="mt-3 short:mt-1.5 flex gap-1.5">
                   {STEPS.map((step, i) => (
-                    <li key={step} className={`${i === 0 || i === 3 ? 'flex-[1.25]' : 'flex-1'} min-w-0 text-center text-cap text-ios-secondary`}>
+                    <li key={step} className={`${i === 0 || i === 3 ? 'flex-[1.25]' : 'flex-1'} min-w-0 text-center text-cap narrow:text-[11.5px] text-ios-secondary`}>
                       <span className="block h-2 rounded-full bg-ios-tint-soft mb-1.5" aria-hidden="true" />
-                      {/* 320 宽的手机上五个名字放不下，第一个用短的 */}
+                      {/* 320 宽的手机上五个名字放不下，第一个用短的，字也小一点 */}
                       {i === 0 ? <><span className="narrow:hidden">{step}</span><span className="hidden narrow:inline" aria-hidden="true">Chars</span></> : step}
                     </li>
                   ))}

@@ -64,8 +64,8 @@ export const answerSentence = (question: ExerciseQuestionPayload, word: WordData
   const text = completeSentence(stem, question.correctAnswer);
   const example = word?.examples?.find(item => compact(item.sentence) === compact(text));
   return example
-    ? { text: example.sentence, pinyin: example.pinyin ? pinyinLine(example.pinyin) : '', translation: example.translation ?? '', audio: example.audio }
-    : { text, pinyin: '', translation: '' };
+    ? { text: example.sentence, pinyin: example.pinyin ? pinyinLine(example.pinyin) : '', translation: example.translation ?? question.translation ?? '', audio: example.audio }
+    : { text, pinyin: '', translation: question.translation ?? '' };
 };
 
 /** 填好的整条搭配：词条里有这一条就带上它的拼音、翻译和录音 */

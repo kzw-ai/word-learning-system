@@ -456,17 +456,18 @@ class TestAdaptiveEndpoints:
         url = f'/api/analytics/user/{learner}/dashboard'
         try:
             data = anon_client.get(url, headers=guest_headers(learner)).get_json()['data']['overallProgress']
-            assert data['hskLevel'] == 4
+            assert (data['hskLevel'], data['levelChosen']) == (4, False)
             assert data['levels'] == {level: {'words': totals[level], 'studied': int(level in '34')} for level in totals}
             put = lambda body, who=learner: anon_client.put(f'/api/users/{learner}/hsk-level', json=body,
                                                            headers=guest_headers(who))
             assert put({'level': 5}).status_code == put({'level': 0}).status_code == 400
             assert put({'level': '3'}).status_code == 400
             assert put({'level': 3}, _learner('otherlevel')).status_code == 403
-            for level in (1, 2, 3):
+            for level in (1, 2, 3, 4):
                 assert put({'level': level}).get_json()['data'] == {'hskLevel': level}
+            # 选了四级和没选过，网页要分得清
             data = anon_client.get(url, headers=guest_headers(learner)).get_json()['data']['overallProgress']
-            assert data['hskLevel'] == 3
+            assert (data['hskLevel'], data['levelChosen']) == (4, True)
         finally:
             with app.app_context():
                 mod.UserProgress.query.filter_by(user_id=learner).delete()
@@ -8457,6 +8458,7 @@ class TestBeginnerLevels:
         assert 'reading' not in definition
         assert collocation['reading'] == '请/qǐng 坐/zuò' and collocation['gloss'] == 'please sit'
         assert fill['reading'] == '请/qǐng 坐/zuò 。' and fill['correctAnswer'] == '请'
+        assert fill['translation'] and 'translation' not in collocation, '整句的英文跟着填字题一起给'
         assert fill['part']['answer'] == '讠' and fill['id'].startswith('authored-')
         order = self._set(anon_client, lessons['吗'], can=self.CAN)[2]
         assert (order['id'], order['question'], order['options']) == (f"order-{lessons['吗']}", self.ORDER['translation'], self.ORDER['tiles'])

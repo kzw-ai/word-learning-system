@@ -36,6 +36,8 @@ export interface LevelStats {
   /** 学过几个词；统计还没取回、只是先记下点选的等级时没有 */
   studiedWords?: number;
   hskLevel: Level;
+  /** 服务器上选过等级。没选过的 hskLevel 也是 4；旧版后端没有这一项 */
+  levelChosen?: boolean;
   /** 各级的词一共几个、学过几个（键是 "1" 到 "4"） */
   levels: Record<string, { words: number; studied: number }>;
   /** 一、二级学完、没有新词了才有 */
@@ -84,19 +86,19 @@ export const chosenLevel = (): ChosenLevel | null => {
   }
 };
 
+/** 服务器上存着的等级；null：没选过 */
+const levelOnServer = ({ hskLevel, levelChosen }: LevelStats): Level | null => (levelChosen === false ? null : hskLevel ?? null);
+
 /**
  * 选过、服务器上却不是它的等级，要补存。只管一个词都没学过的人：学过的人以服务器上的为准，不拿本机以前的选择去改。
  * 访客只在这个浏览器里，存过的也对一遍：注册以后等级并进了账号、访客名下清空了，退出登录时不变回四级。
- * 账号存过的不管：可能在别的设备上改过
+ * 账号存过的不管：可能在别的设备上改过。还是访客时选的、登录的账号没选过，由首页照它存（见 useStartLevel）
  */
 const unsavedLevel = (userId: string, stats: LevelStats | null): Level | null => {
   const chosen = chosenLevel();
-  if (!userId || !chosen || stats?.studiedWords !== 0 || (chosen.saved && !isGuestId(userId))) return null;
-  const onServer = levelSavesFor(userId).confirmed ?? stats.hskLevel;
-  if (chosen.level === onServer) return null;
-  if (chosen.userId === userId) return chosen.level;
-  // 还是访客时选的没存上就注册了：账号并过来的是空的，照当时选的补。账号自己选过的（不是四级）不动
-  return isGuestId(chosen.userId) && !isGuestId(userId) && onServer === 4 ? chosen.level : null;
+  if (!userId || chosen?.userId !== userId || stats?.studiedWords !== 0 || (chosen.saved && !isGuestId(userId))) return null;
+  const { confirmed } = levelSavesFor(userId);
+  return chosen.level === (confirmed === undefined ? levelOnServer(stats) : confirmed) ? null : chosen.level;
 };
 
 /**
@@ -153,7 +155,7 @@ const READ_BACK_TIMEOUT_MS = 8_000;
 // 服务器上现在存的等级（null：没选过）；取不到、被中止时 undefined
 const readServerLevel = (userId: string, signal: AbortSignal): Promise<Level | null | undefined> =>
   fetchJson<Dashboard>(`/api/analytics/user/${userId}/dashboard`, { cache: 'no-store', signal })
-    .then(result => (result.success ? result.data.overallProgress.hskLevel ?? null : undefined))
+    .then(result => (result.success ? levelOnServer(result.data.overallProgress) : undefined))
     .catch(() => undefined);
 
 const saveLevel = (userId: string, next: Level, shownNow: Level) => {
@@ -295,8 +297,8 @@ export const useHskLevel = (userId: string, onSaved?: () => void) => {
   const chooseLevel = (next: Level) => {
     if (!userId) return;
     // 点的就是显示着的等级：一般不用存（正在存的更不用）。但这一页还没取到自己的统计时，显示的可能是之前的页面留下的
-    // （别的设备随后可能改过）；上次没存上（提示还在）时显示的可能也不准：学习者明确点了就照存
-    if (next === level && (levelSavesFor(userId).latest || (statsLoadedHere.current && !levelError))) {
+    // （别的设备随后可能改过）；上次没存上（提示还在）时显示的可能也不准；没选过的显示的也是四级：学习者明确点了就照存
+    if (next === level && (levelSavesFor(userId).latest || (statsLoadedHere.current && !levelError && levelSavesFor(userId).confirmed === next))) {
       // 不用存，但他确实选了这一级：记下来，新访客不再按没选过的算（见 useStartLevel）
       if (!levelSavesFor(userId).latest) rememberChosen({ userId, level: next, saved: true });
       levelSettled();
@@ -339,11 +341,11 @@ export const useHskLevel = (userId: string, onSaved?: () => void) => {
           // 读的期间没有保存成功过：这就是服务器上的等级（别的设备改过的也以它为准；没存上的保存不改服务器）。
           // 还在存的那次之后成功了会再更新确认值。读的期间有保存成功，这份统计可能是存之前读的，不用
           if (saves.saved === savedBefore && readNo > saves.readAdopted) {
-            saves.confirmed = loaded.hskLevel ?? null;
+            saves.confirmed = levelOnServer(loaded);
             saves.readAdopted = readNo;
             // 存到服务器上了，只是回复没收到（关了页面、断了网）：不用再补
             const chosen = chosenLevel();
-            if (!saves.latest && chosen?.userId === userId && chosen.level === loaded.hskLevel) rememberChosen({ ...chosen, saved: true });
+            if (!saves.latest && chosen?.userId === userId && chosen.level === saves.confirmed) rememberChosen({ ...chosen, saved: true });
           }
           statsLoadedHere.current = true;
           setStats(loaded);

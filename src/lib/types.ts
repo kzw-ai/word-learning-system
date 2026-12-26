@@ -146,6 +146,8 @@ export interface ExerciseQuestionPayload {
   gloss?: string | null;
   correctAnswer: string;
   feedback?: string;
+  /** 一、二级的填字题：整句的英文。旧后端没有，用词条里的 */
+  translation?: string;
   /** 一、二级的题：题干那句话（那条搭配）的拼音行，标在每个词上面。含要考的词的，答完以前不显示那一个 */
   reading?: string;
   /** 补部件。填字题带着它时先补部件，学习者可以改成手写 */
