@@ -1,17 +1,23 @@
 import { StyleSheet } from 'react-native';
 import Text from './Text';
+import { withZh } from './Zh';
+import { hasCharacterNotes } from '@/hooks/useLearningNavigation';
 import { definitionSenses } from '@/lib/definition';
-import { ios, textStyle, tidyText, useBigText } from '@/theme';
+import type { WordCharacter } from '@/lib/types';
+import { ios, textStyle, tidyText, useBigText, useScreenClass } from '@/theme';
 
-/** 画板下面提一下这个词的意思：从搭配、例句回想词义时不用翻回词页（同网页 WordBlocks） */
-export default function WordReminder({ word }: { word: { hanzi: string; definition: string } }) {
-  const [sense] = definitionSenses(word.definition);
+/** 画板下面提一下这个词的意思：从搭配、例句回想词义时不用翻回词页（同网页 WordBlocks）。几个词性的不写：上面用的不一定是第一条（「去过中国」下面写 to spend (time)） */
+export default function WordReminder({ word }: { word: { hanzi: string; definition: string; characters?: WordCharacter[] } }) {
+  const [sense, ...others] = definitionSenses(word.definition);
   // 系统字号调得很大时不截断
   const big = useBigText();
-  if (!sense) return null;
+  const { narrow } = useScreenClass();
+  if (!sense || others.length > 0) return null;
+  // 一、二级有几个词的意思写得长（啊、地），窄屏上两行放不下
+  const lines = narrow && word.characters?.some(hasCharacterNotes) ? 3 : 2;
   return (
-    <Text style={styles.line} numberOfLines={big ? undefined : 2} {...tidyText}>
-      <Text style={styles.word} accessibilityLanguage="zh-CN">{word.hanzi}</Text>
+    <Text style={styles.line} numberOfLines={big ? undefined : lines} {...tidyText}>
+      <Text style={styles.word} accessibilityLanguage="zh-CN">{withZh(word.hanzi)}</Text>
       {`\u2002${sense.text}`}
     </Text>
   );
