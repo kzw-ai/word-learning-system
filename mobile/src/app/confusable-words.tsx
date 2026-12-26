@@ -9,13 +9,13 @@ import { authenticatedFetch } from '@/lib/authClient';
 import { getActiveAuthUserId, getAuthEpoch, isAuthTransitioning } from '@/lib/authHeaders';
 import { hapticError, hapticSuccess } from '@/lib/haptics';
 import { spokenOption } from '@/lib/spokenOption';
-import type { ConfusablePair, ContrastQuestion } from '@/lib/types';
+import type { ConfusablePair, ConfusableWord, ContrastQuestion } from '@/lib/types';
 import { useLearningSession } from '@/context/LearningSessionContext';
 import { useLearningContext } from '@/context/LearningContext';
 import { focusReader } from '@/hooks/useReaderFocus';
 import { useTapSettle } from '@/hooks/useTapSettle';
 import { useTimeTracking } from '@/hooks/useTimeTracking';
-import { Explained, ExampleSentences, Mistakes, PairWords, PhraseTable, PlayWord, Points, WordPanels } from '@/components/Contrast';
+import { Explained, ExampleSentences, Mistakes, PairWords, PhraseTable, PlayWord, Points, Rule, WordPanels } from '@/components/Contrast';
 import Icon from '@/components/Icon';
 import { LoadError, Loading } from '@/components/LoadState';
 import MessageCard from '@/components/MessageCard';
@@ -27,16 +27,19 @@ import Panel, { Section } from '@/components/Panel';
 import { RIGHT } from '@/components/PhraseTiles';
 import PrimaryButton from '@/components/PrimaryButton';
 import ResultSheet from '@/components/ResultSheet';
+import RubySentence from '@/components/RubySentence';
 import SafeArea from '@/components/SafeArea';
 import Screen from '@/components/Screen';
 import Text from '@/components/Text';
 import ZhFlow, { flowPieces, type ZhPiece } from '@/components/ZhFlow';
 import { activeNow } from '@/lib/activeClock';
 import { announce, resultText } from '@/lib/announce';
-import { splitReason } from '@/lib/contrastLayout';
+import { splitReason, stemRuby } from '@/lib/contrastLayout';
 import { screenReaderOn } from '@/lib/screenReader';
 import { parseExamples, splitDifference } from '@/lib/contrastText';
-import { GUTTER, ios, pinyinStyle, proseText, spacing, textStyle, useScreenClass, useTextScale, warm, zhFont } from '@/theme';
+import { answeredScroll, BLANK as SLOT, blankEms, joinStem, optionSize, type Span } from '@/lib/contrastView';
+import { curly } from '@/lib/definition';
+import { GUTTER, ios, pinyinStyle, proseText, spacing, textStyle, useScale, useScreenClass, useTextScale, warm, zhFont } from '@/theme';
 import { addBackListener } from '@/lib/expiredPrompt';
 
 // 辨析页的英文讲解比学习页长，两次操作之间最多算 180 秒有效时长
@@ -49,7 +52,7 @@ type SaveState = 'saving' | 'saved' | 'failed' | 'stale' | 'locked';
 const newAttemptId = () => Crypto.randomUUID();
 
 /** 离内容顶端多远：a 在 b 里面 */
-const topIn = (inside: ComponentRef<typeof View> | null, content: ComponentRef<typeof View> | null) => {
+const topIn = (inside: ComponentRef<typeof View> | null, content: ComponentRef<typeof View> | null): Span | null => {
   if (!inside || !content) return null;
   const box = inside.getBoundingClientRect();
   const top = box.top - content.getBoundingClientRect().top;
@@ -100,11 +103,65 @@ function QuizStem({ text, answer, letters, ref }: { text: string; answer: string
   return <ZhFlow ref={ref} groups={groups} size={size} lineHeight={Math.round(size * 1.6)} room={room} label={after === null ? before : `${before}${answer ?? ' blank '}${after}`} />;
 }
 
+/**
+ * 一、二级的题干：每个词上面标着拼音，空位的答完才标（同网页 RubyStem）。空位的宽窄由藏在里面的两个词撑开，按宽的那个定：
+ * 答完句子不重新折行，也不会从空位看出是哪个词。没有拼音的（三、四级）照旧是 children
+ */
+function RubyStem({ question, words, answer, children, ref }: { question: ContrastQuestion; words: ConfusableWord[]; answer: string | null; children: ReactNode; ref?: Ref<ComponentRef<typeof View>> }) {
+  const { width, short, narrow } = useScreenClass();
+  // 矮屏上比练习页再小一点：题目、选项和结果面板要在一屏里
+  const [size, pinyinSize] = short ? [21, 15] : narrow ? [23, 15] : [25, 16];
+  const [font, small] = [size * useTextScale(size), pinyinSize * useTextScale(pinyinSize)];
+  const room = width - GUTTER * 4;
+  const filled = stemRuby(question.stem, question.correct_answer, question.reading, true);
+  if (!filled) return <>{children}</>;
+  const blank = blankEms(words, small / font);
+  const joined = joinStem(filled.words, question.correct_answer, { font, small, room, blank });
+  const label = `${filled.before}${answer ?? ' blank '}${filled.after}`;
+  // 藏在空位里的两个词和它们的拼音，只撑宽度
+  const sizers = (at: number) => words.map(word => (
+    <View key={word.id} style={styles.sizer}>
+      <Text style={[styles.slotText, { fontSize: at, paddingHorizontal: at * SLOT.pad }]} allowFontScaling={false}>{word.hanzi}</Text>
+      <Text style={[styles.slotText, { fontSize: small }]} allowFontScaling={false}>{word.pinyin}</Text>
+    </View>
+  ));
+  return (
+    // 读屏器念整句，下一题的焦点落在这里
+    <View ref={ref} accessible accessibilityLabel={label} accessibilityLanguage="zh-CN">
+      <View importantForAccessibility="no-hide-descendants">
+        <RubySentence
+          words={answer ? joined : joined.map(word => (word.target ? { ...word, pinyin: '' } : word))}
+          sentence={label}
+          size={size}
+          pinyinSize={pinyinSize}
+          room={room}
+          gap={short ? 6 : 10}
+          targetEms={blank - Array.from(question.correct_answer).length}
+          target={(_, at) => (
+            <View style={{ minWidth: at * SLOT.min, marginHorizontal: at * SLOT.side }}>
+              {/* 两种框各有 key，换的时候重建：安卓上同一个框从虚线改成实线，画出来还是虚线 */}
+              {answer ? (
+                <View key="answer" style={[styles.slot, RIGHT, { height: at * 1.3 }]}>
+                  {/* 行高不小于黑体自己的 1.4，再小的话 iOS 上字会往下沉（同 Stem） */}
+                  <Text style={[styles.slotText, { fontSize: at, lineHeight: at * 1.5, marginVertical: at * -0.25 }]} allowFontScaling={false}>{answer}</Text>
+                </View>
+              ) : <View key="blank" style={[styles.slot, styles.blank, { height: at * 1.3 }]} />}
+              {sizers(at)}
+            </View>
+          )}
+        />
+      </View>
+    </View>
+  );
+}
+
 /** 刚答的那道题的结果：放进底部升起来的面板里 */
 interface QuizResult {
   index: number;
   right: boolean;
   answer: string;
+  /** 标题右边的喇叭 */
+  badge?: ReactNode;
   /** 正确的词、说明、没存上时怎么办、都答完以后的总数 */
   body: ReactNode;
 }
@@ -112,9 +169,9 @@ interface QuizResult {
 interface QuizHandle {
   /** 去下一道没答的：返回它在内容里的位置，和读屏焦点放在哪 */
   next: () => { y: number; node: ComponentRef<typeof View> | null } | null;
-  /** 第 index 道的位置；下一道没答的那道的选项在哪 */
-  question: (index: number) => { top: number; bottom: number } | null;
-  options: () => { top: number; bottom: number } | null;
+  /** 第 index 道和它的选项的位置；下一道没答的那道的选项在哪 */
+  question: (index: number) => { question: Span; options: Span | null } | null;
+  options: () => Span | null;
 }
 
 /**
@@ -154,7 +211,8 @@ function ContrastQuiz({ ref, pair, content, hasSheet, shown, onShow, onResult, o
   // 各题保存状态的同步副本：改状态时当场告诉外层有没有没存上的（等渲染后再告诉的话，刚选完马上离开会漏掉确认）
   const savedRef = useRef<Record<number, SaveState>>({});
   const mountedRef = useRef(true);
-  const { short } = useScreenClass();
+  const { short, width } = useScreenClass();
+  const fontScale = useScale();
 
   const setSaveState = (index: number, state: SaveState) => {
     // 这组题已经卸载（换了一对、离开了）：迟到的保存结果不再报给外层，免得外层以为现在这对有没存上的
@@ -212,7 +270,10 @@ function ContrastQuiz({ ref, pair, content, hasSheet, shown, onShow, onResult, o
       const at = topIn(upcoming === 0 ? section.current : rows.current[upcoming], content.current);
       return at && { y: at.top, node: stems.current[upcoming] };
     },
-    question: index => topIn(rows.current[index], content.current),
+    question: index => {
+      const question = topIn(rows.current[index], content.current);
+      return question && { question, options: topIn(optionRows.current[index], content.current) };
+    },
     options: () => (upcoming < 0 ? null : topIn(optionRows.current[upcoming], content.current)),
   }), [upcoming, content, flash]);
 
@@ -283,9 +344,18 @@ function ContrastQuiz({ ref, pair, content, hasSheet, shown, onShow, onResult, o
   const correct = questions.filter((_, i) => isRight(i)).length;
   const letters = Math.max(...questions.flatMap(q => q.options).map(option => Array.from(option).length), 2);
 
-  /** 答完一道题以后的说明：为什么用这个词、没存上时怎么办 */
+  /** 一、二级：系统字号调大时选项里的词小一点，不碰勾叉。平常的字号不变（字号同 OptionTile） */
+  const fitted = (q: ContrastQuestion) => {
+    const base = letters > 2 ? (width >= 390 ? 26 : width >= 360 ? 23 : 20) : short ? 26 : 30;
+    const chars = Math.max(...q.options.map(option => Array.from(option).length));
+    const size = q.reading ? optionSize(base, chars, (width - GUTTER * 2 - 12) / 2, fontScale) : base;
+    return size < base ? { fontSize: size, lineHeight: size * 1.3 } : undefined;
+  };
+
+  /** 答完一道题以后的说明：整句的英文、为什么用这个词、没存上时怎么办 */
   const outcome = (i: number, onSheet = false) => (
     <>
+      {questions[i].translation ? <Text style={styles.small} {...proseText}>{curly(questions[i].translation ?? '')}</Text> : null}
       {questions[i].explanation ? <Explained text={questions[i].explanation ?? ''} style={textStyle.body} /> : null}
       {saved[i] === 'failed' && <QuizNotice text="Your answer wasn’t saved." action="Try again" onAction={() => save(i, picked[i])} onSheet={onSheet} />}
     </>
@@ -306,14 +376,17 @@ function ContrastQuiz({ ref, pair, content, hasSheet, shown, onShow, onResult, o
   draw.current = () => {
     if (shown === null || !picked[shown] || saved[shown] === 'stale') return null;
     const word = [pair.word1, pair.word2].find(({ hanzi }) => hanzi === answerOf(shown));
+    // 矮屏上，题干里已经标着拼音的（一、二级）不再写一遍这个词，只留喇叭，放到「Correct」右边：少占一行，不盖住题目
+    const brief = short && Boolean(questions[shown].reading);
     return {
       index: shown,
       right: isRight(shown),
       answer: answerOf(shown),
+      badge: brief && word ? <View style={styles.badge}><PlayWord word={word} /></View> : undefined,
       body: (
         <View style={styles.result}>
           {/* 正确的词：大字、拼音、发音，和练习页的结果面板一样。矮屏上拼音跟在字后面，少占一行 */}
-          {word && (
+          {word && !brief && (
             <View style={styles.answer}>
               <View style={[styles.flex, short && styles.answerShort]}>
                 <Text style={[styles.answerWord, short && styles.answerWordShort]} accessibilityLanguage="zh-CN">{word.hanzi}</Text>
@@ -341,7 +414,11 @@ function ContrastQuiz({ ref, pair, content, hasSheet, shown, onShow, onResult, o
           const answered = !!choice && saved[i] !== 'stale';
           return (
             <View key={i} ref={node => { rows.current[i] = node; }} collapsable={false} style={styles.question}>
-              <Panel style={styles.stem}><QuizStem ref={node => { stems.current[i] = node; }} text={q.stem} answer={answered ? answerOf(i) : null} letters={letters} /></Panel>
+              <Panel style={[styles.stem, short && q.reading ? styles.stemShort : null]}>
+                <RubyStem ref={node => { stems.current[i] = node; }} question={q} words={[pair.word1, pair.word2]} answer={answered ? answerOf(i) : null}>
+                  <QuizStem ref={node => { stems.current[i] = node; }} text={q.stem} answer={answered ? answerOf(i) : null} letters={letters} />
+                </RubyStem>
+              </Panel>
               <View ref={node => { optionRows.current[i] = node; }} collapsable={false}>
                 <Animated.View style={[styles.options, flashing === i && { opacity: flash }]} accessibilityRole="radiogroup">
                   {q.options.map(option => {
@@ -349,6 +426,8 @@ function ContrastQuiz({ ref, pair, content, hasSheet, shown, onShow, onResult, o
                     return (
                       <OptionTile
                         key={option}
+                        tight={letters > 2}
+                        textStyle={fitted(q)}
                         // 题目改过的那道答不了了，也变浅
                         state={state === 'idle' && choice ? 'dimmed' : state}
                         selected={option === choice}
@@ -548,17 +627,22 @@ export default function ConfusableWordsPage() {
   // 等原生的滚动视图也变矮了再滚（安卓上马上滚的话，跟着来的排版会把它停下）
   const keepTimer = useRef<ReturnType<typeof setTimeout>>(undefined);
   useEffect(() => () => clearTimeout(keepTimer.current), []);
-  const keepInView = () => {
-    if (resultFor === null) return;
+  const keepInView = useCallback(() => {
     clearTimeout(keepTimer.current);
-    keepTimer.current = setTimeout(() => showAnswered(resultFor), 120);
-  };
-  const showAnswered = (index: number) => {
-    const question = quizRef.current?.question(index);
-    const { y, height } = view.current;
-    if (!question || height === 0) return;
-    if (question.bottom + spacing.lg > y + height) scrollRef.current?.scrollTo({ y: Math.min(question.top, question.bottom + spacing.lg - height), animated: true });
-  };
+    if (resultFor === null) return;
+    keepTimer.current = setTimeout(() => {
+      const at = quizRef.current?.question(resultFor);
+      const { y, height } = view.current;
+      const to = at && height > 0 ? answeredScroll({ ...at, y, height, margin: spacing.lg }) : null;
+      if (to !== null) scrollRef.current?.scrollTo({ y: to, animated: true });
+    }, 120);
+  }, [resultFor]);
+  // 上一题的结果还升着就接着答下一题：两题的面板一样高时（系统字号调大，都到了最高）内容区没变，不会再报尺寸。
+  // 只有这一对、没有底栏的，结果写在题目下面，不用滚
+  const rises = single || pairs.length > 1;
+  useEffect(() => {
+    if (rises) keepInView();
+  }, [rises, keepInView]);
 
   // 停留时长：每对按目标词（word1）记一个学习会话，模块记作 contrast；不计入论文表 4.2 的复习。
   // 换到另一对时结束上一个会话，目标词相同的两对也分开记（sessionKey）。
@@ -745,7 +829,7 @@ export default function ConfusableWordsPage() {
   const gap = short ? styles.sectionShort : styles.section;
 
   return (
-    <PairWords value={{ words: names, target }}>
+    <PairWords value={{ words: names, target, readings: currentPair.readings }}>
       <Screen
         nav={nav}
         scrollRef={scrollRef}
@@ -763,12 +847,12 @@ export default function ConfusableWordsPage() {
         // 底栏收起时内容一直排到屏幕最下边：最后一题别压在底部的横条上
         style={quizLeft && { paddingBottom: GUTTER + insets.bottom }}
         sheet={sheet ? (
-          <ResultSheet key={sheet.index} correct={sheet.right} answer={sheet.answer} title={sheet.right ? 'Correct' : 'Not quite'} action={actions}>{sheet.body}</ResultSheet>
+          <ResultSheet key={sheet.index} correct={sheet.right} answer={sheet.answer} title={sheet.right ? 'Correct' : 'Not quite'} badge={sheet.badge} action={actions}>{sheet.body}</ResultSheet>
         ) : actions && <BottomBar tucked={quizLeft && atQuiz}>{actions}</BottomBar>}
       >
         <View ref={contentRef} collapsable={false}>
           <PageTitle>{`${names[0]} or ${names[1]}?`}</PageTitle>
-          {currentPair.tips ? <Explained text={currentPair.tips} style={[textStyle.body, styles.tips]} /> : null}
+          {currentPair.tips ? (currentPair.readings ? <Rule text={currentPair.tips} style={styles.tips} /> : <Explained text={currentPair.tips} style={[textStyle.body, styles.tips]} />) : null}
 
           <WordPanels key={currentPair.id} words={words} target={target} firstWord={firstWordRef} />
 
@@ -828,18 +912,24 @@ const styles = StyleSheet.create({
   blank: { borderWidth: 2, borderStyle: 'dashed', borderColor: ios.blank },
   // 空位换成填上的词时安卓不会自己把虚线改回实线
   filled: { borderStyle: 'solid', alignItems: 'center' },
+  slot: { borderRadius: 8, alignItems: 'center', justifyContent: 'center' },
+  slotText: { fontWeight: '500', letterSpacing: 0 },
+  sizer: { height: 0, opacity: 0, overflow: 'hidden' },
   quiz: { marginTop: 36, paddingTop: 12 },
   quizShort: { marginTop: 28 },
   questions: { marginTop: 20, gap: 40 },
   questionsShort: { marginTop: 16, gap: 32 },
   question: { gap: 12 },
   stem: { padding: GUTTER },
+  stemShort: { paddingVertical: 14 },
   options: { flexDirection: 'row', gap: 12 },
   below: { gap: 6, marginTop: 4 },
   verdict: { flexDirection: 'row', alignItems: 'center', gap: 8 },
   verdictText: { ...textStyle.lead, fontWeight: '700' },
   summary: { flexDirection: 'row', alignItems: 'flex-start', gap: 6, marginTop: 4 },
   result: { gap: 8 },
+  // 喇叭比标题高一截，不把标题那行撑高
+  badge: { marginVertical: -4 },
   answer: { flexDirection: 'row', alignItems: 'center', gap: 12 },
   answerShort: { flexDirection: 'row', flexWrap: 'wrap', alignItems: 'baseline', columnGap: 10 },
   answerWord: { ...zhFont(600), fontSize: 26, lineHeight: 33 },

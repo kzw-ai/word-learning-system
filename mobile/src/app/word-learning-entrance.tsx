@@ -5,6 +5,7 @@ import Calendar from '@/components/Calendar';
 import Icon from '@/components/Icon';
 import { LoadError, Loading } from '@/components/LoadState';
 import NavBar, { NavButton, NavIconButton } from '@/components/NavBar';
+import NoticeLine from '@/components/NoticeLine';
 import OptionTile from '@/components/OptionTile';
 import PageTitle from '@/components/PageTitle';
 import Panel from '@/components/Panel';
@@ -13,17 +14,20 @@ import Screen from '@/components/Screen';
 import SecondaryButton from '@/components/SecondaryButton';
 import Text from '@/components/Text';
 import WordTiles from '@/components/WordTiles';
+import { withZh } from '@/components/Zh';
 import { authenticatedFetch, sendRecommendationFeedback } from '@/lib/authClient';
 import { resumePosition, STUDY_STEPS, type UnfinishedWord } from '@/lib/resume';
 import { formatReviewTime, reviewMillis } from '@/lib/reviewTime';
 import { fetchWord } from '@/lib/apiClient';
 import { getLocal, setLocal } from '@/lib/storage';
+import type { FinishedLevel } from '@/lib/types';
 import { isRealWordForm } from '@/lib/wordForm';
 import { useLearningContext } from '@/context/LearningContext';
 import { todayReviewKey, useLearningSession } from '@/context/LearningSessionContext';
 import { useLatestState } from '@/hooks/useLatestState';
 import { useReaderFocus } from '@/hooks/useReaderFocus';
-import { moduleRouteMap } from '@/hooks/useLearningNavigation';
+import { finishedTitle, LEVEL_NOT_SAVED, startLevelLabel, useLevelUp } from '@/hooks/useHskLevel';
+import { moduleRouteMap, skipsCharacterPage } from '@/hooks/useLearningNavigation';
 import { questionsLeftText, useRoundProgress } from '@/hooks/useRoundProgress';
 import { useComprehensiveTracking } from '@/hooks/useTimeTracking';
 import { ios, MAX_SCALE, radius, textStyle, tidyText, useScreenClass, useTextScale, warm, zhFont } from '@/theme';
@@ -65,7 +69,8 @@ export default function WordLearningEntrance() {
   // 用户已经在这个词上手动选过：学习位置随后变了（服务器上的学习位置晚到）也不动这个选择，换了要问的词才重新预选（同网页）
   const pickedForRef = useRef<number | null>(null);
   const [submitting, setSubmitting, submittingRef] = useLatestState(false);
-  const [caughtUp, setCaughtUp] = useState<{ nextReviewAt: string | null } | null>(null);
+  const [caughtUp, setCaughtUp] = useState<{ nextReviewAt: string | null; finished: FinishedLevel | null } | null>(null);
+  const { levelUp, saving: levelSaving, failed: levelFailed } = useLevelUp(userId);
   // 今天到期的词；null = 还没取到。全部存着、显示时再去掉今天复习过的（同首页）
   const [allDue, setAllDue] = useState<{ word_id: number; word: string }[] | null>(null);
   // 没做完的一轮里剩下的词也算（答过题的已经不在服务器的列表上），同首页
@@ -224,14 +229,14 @@ export default function WordLearningEntrance() {
       .then(resp => resp.json())
       .then(result => {
         if (cancelled || userIdRef.current !== requestUser) return;
-        const { word_id, word, recommendationId, type, next_review_at, unfinished } = (result.success && result.data) || {};
+        const { word_id, word, recommendationId, type, next_review_at, unfinished, finishedLevel } = (result.success && result.data) || {};
         // 词形要有汉字（同网页）：推荐引擎不可用时的简化推荐以前会拿拼音当词形
         if (word_id && isRealWordForm(word)) {
           setTargetWord({ id: word_id, word, recommendationId });
           if (unfinished?.wordId === word_id && STUDY_STEPS.includes(unfinished.module)) setResume(unfinished);
           setLoadedFor(requestUser);
         } else if (type === 'all_caught_up') {
-          setCaughtUp({ nextReviewAt: next_review_at ?? null });
+          setCaughtUp({ nextReviewAt: next_review_at ?? null, finished: finishedLevel ?? null });
           setLoadedFor(requestUser);
         } else {
           setLoadFailed(true);
@@ -248,15 +253,15 @@ export default function WordLearningEntrance() {
     };
   }, [userId, hydrated, passedWordId, reloadKey]);
 
-  // 要问的词的拼音（只给有两个常用读音的单字词看）和有没有搭配（告诉学习者会从哪一步开始）。取不到就不显示
-  const [askedWord, setAskedWord] = useState<{ id: number; reading: string | null; hasPhrases: boolean } | null>(null);
+  // 要问的词的拼音（只给有两个常用读音的单字词看）、有没有搭配、有没有字页（告诉学习者会从哪一步开始）。取不到就不显示
+  const [askedWord, setAskedWord] = useState<{ id: number; reading: string | null; hasPhrases: boolean; hasCharacterPage?: boolean } | null>(null);
   const targetId = targetWord?.id;
   useEffect(() => {
     if (targetId === undefined) return;
     let cancelled = false;
     const waited = setTimeout(() => setAskedWord(known => (known?.id === targetId ? known : { id: targetId, reading: null, hasPhrases: true })), READING_WAIT_MS);
     fetchWord(targetId)
-      .then(raw => ({ id: targetId, reading: raw.ambiguousReading ? raw.pinyin : null, hasPhrases: (raw.collocations ?? []).length > 0 }))
+      .then(raw => ({ id: targetId, reading: raw.ambiguousReading ? raw.pinyin : null, hasPhrases: (raw.collocations ?? []).length > 0, hasCharacterPage: !skipsCharacterPage(raw) }))
       .catch(() => ({ id: targetId, reading: null, hasPhrases: true }))
       .then(info => {
         if (!cancelled) setAskedWord(info);
@@ -305,10 +310,14 @@ export default function WordLearningEntrance() {
     try {
       const resolvedWordId = targetWord.id;
       const resolvedWord = targetWord.word;
-      // 单字词拆不出字：选 A 的也从词页开始（档位仍记 A）
-      const singleChar = Array.from(resolvedWord).length === 1;
-      const resolvedModule = singleChar && opt.module === 'character' ? 'word' : opt.module;
-      const resolvedPath = singleChar && opt.module === 'character' ? '/word-learning' : opt.path;
+      // 单字词拆不出字：选 A 的也从词页开始（档位仍记 A）。一、二级的单字词有字页，字全学过的词没有；
+      // 词的数据没取到时不知道有没有，按几个字猜（猜错了字页自己会转到词页）
+      const skipCharacters = askedInfo?.id === resolvedWordId && askedInfo.hasCharacterPage !== undefined
+        ? !askedInfo.hasCharacterPage
+        : Array.from(resolvedWord).length === 1;
+      const skipped = skipCharacters && opt.module === 'character';
+      const resolvedModule = skipped ? 'word' : opt.module;
+      const resolvedPath = skipped ? '/word-learning' : opt.path;
       const recommendationId = targetWord.recommendationId ?? null;
 
       tracking.trackEvent('vks_test_complete', 'entrance', {
@@ -383,7 +392,9 @@ export default function WordLearningEntrance() {
   // 选了以后从哪一步开始。没选时先说清为什么要问：不说的话，像是在考他。
   // 每一句在最窄的手机上都只占一行：选了以后变成两行的话，下面的选项会跳一下
   const startNote = {
-    A: singleCharacter ? 'You’ll start with the word itself.' : 'You’ll start with the characters.',
+    // 几个字的词：字是不是都学过了要等词的数据，没到以前先不说，免得说了又改
+    A: singleCharacter ? (askedInfo?.hasCharacterPage ? 'You’ll start with the character.' : 'You’ll start with the word itself.')
+      : askedInfo === null ? undefined : askedInfo.hasCharacterPage === false ? 'You’ll start with the word itself.' : 'You’ll start with the characters.',
     B: 'You’ll start with the word itself.',
     C: askedInfo?.hasPhrases === false ? 'You’ll skip to example sentences.' : 'You’ll skip to phrases.',
     D: 'You’ll skip to example sentences.',
@@ -418,13 +429,29 @@ export default function WordLearningEntrance() {
       .filter((at): at is number => at !== null).map(at => new Date(Math.max(at, tomorrow.getTime())));
     // 只有一两句话、没有词和日历可放的：居中
     const plain = !checking && count === 0 && (dueFailed || !caughtUp.nextReviewAt);
+    // 一、二级学完了：接着去下一级，存好等级就在这一页问那一级的第一个词。存着的时候离开了、换了账号就不管了
+    const { finished } = caughtUp;
+    const startNextLevel = async () => {
+      if (finished && await levelUp(finished) && mountedRef.current && !leavingRef.current && userIdRef.current === userId) setReloadKey(k => k + 1);
+    };
+    const notSaved = finished && levelFailed ? <NoticeLine>{LEVEL_NOT_SAVED}</NoticeLine> : null;
     return (
       <Screen
         nav={nav}
         center={plain}
         style={checking && styles.fill}
         footer={checking ? undefined : count > 0 || dueFailed ? (
-          <PrimaryButton title={openRound ? 'Continue your review' : count > 0 ? `Review ${dueWords}` : 'Go to today’s review'} onPress={() => leaveTo(count > 0 ? '/review' : '/today-review')} />
+          <View style={styles.actions}>
+            {notSaved}
+            <PrimaryButton title={openRound ? 'Continue your review' : count > 0 ? `Review ${dueWords}` : 'Go to today’s review'} onPress={() => leaveTo(count > 0 ? '/review' : '/today-review')} />
+            {finished && <SecondaryButton title={startLevelLabel(finished)} loading={levelSaving} onPress={() => void startNextLevel()} />}
+          </View>
+        ) : finished ? (
+          <View style={styles.actions}>
+            {notSaved}
+            <PrimaryButton title={startLevelLabel(finished)} loading={levelSaving} onPress={() => void startNextLevel()} />
+            <SecondaryButton title="See my progress" onPress={() => leaveTo('/learning-dashboard')} />
+          </View>
         ) : (
           // 不能停在这里没路走：去看板看进度
           <PrimaryButton title="See my progress" onPress={() => leaveTo('/learning-dashboard')} />
@@ -440,7 +467,7 @@ export default function WordLearningEntrance() {
                 ? `${dueWords} ${count === 1 ? 'is' : 'are'} due for review today.`
                 : 'You’ve learned all the new words at this level. Check today’s review for words that are due.'}
             >
-              No new words left
+              {finished ? finishedTitle(finished) : 'No new words left'}
             </PageTitle>
             {count > 0 && <DueWords words={dueForms} />}
           </View>
@@ -448,7 +475,9 @@ export default function WordLearningEntrance() {
           <View style={plain && styles.center}>
             {/* 学完是成就：暖橙色图标 */}
             <Icon name="done" size={48} color={warm.icon} />
-            <PageTitle style={styles.doneTitle} sub={nextReview ? `Your next review is ${nextReview}.` : 'There are no new words to learn right now.'}>You’re all caught up</PageTitle>
+            <PageTitle style={styles.doneTitle} sub={nextReview ? `Your next review is ${nextReview}.` : finished ? `HSK\u00a0${finished.next} is next.` : 'There are no new words to learn right now.'}>
+              {finished ? finishedTitle(finished) : 'You’re all caught up'}
+            </PageTitle>
             {!plain && (
               <Panel style={[styles.calendar, short && styles.calendarShort]}>
                 <Calendar weeks={3} today={today} next={reviewDays} label={`Next review ${nextReview}`} />
@@ -493,7 +522,7 @@ export default function WordLearningEntrance() {
           </View>
         }
       >
-        <PageTitle ref={heading} sub="Pick up where you left off, or start this word over.">{`You’re partway through ${resume.word}`}</PageTitle>
+        <PageTitle ref={heading} sub="Pick up where you left off, or start this word over.">{withZh(`You’re partway through ${resume.word}`)}</PageTitle>
         <WordPanel>
           <WordTiles word={resume.word} max={short ? 88 : 128} />
           <Text style={styles.onBrand}>Next: {STEP_NAMES[resume.module]}</Text>

@@ -1,13 +1,15 @@
 import { createContext, Fragment, useContext, type ComponentRef, type ReactNode, type Ref } from 'react';
-import { Platform, StyleSheet, View, type StyleProp, type TextStyle } from 'react-native';
+import { Platform, StyleSheet, View, type StyleProp, type TextStyle, type ViewStyle } from 'react-native';
 import AudioPlayer from './AudioPlayer';
 import Icon from './Icon';
 import Panel from './Panel';
 import { TARGET } from './PhraseTiles';
+import RubySentence from './RubySentence';
 import Text from './Text';
 import ZhFlow, { flowWidth, markWords } from './ZhFlow';
-import { alignPhrases, ellipsis, parseMistake, splitPoint, type Example, type Mistake } from '@/lib/contrastLayout';
+import { alignPhrases, ellipsis, pairRuby, parseMistake, splitPoint, type Example, type Mistake } from '@/lib/contrastLayout';
 import type { MarkedLine } from '@/lib/contrastText';
+import { ruleSentences } from '@/lib/contrastView';
 import { definitionSenses } from '@/lib/definition';
 import { latinWidth } from '@/lib/textWidth';
 import type { ConfusableWord } from '@/lib/types';
@@ -18,8 +20,8 @@ import { GUTTER, ios, pinyinStyle, proseText, radius, textStyle, tidyText, useSc
  * 辨析页讲解的各块（同网页 pages/confusable-words.tsx，改动两边一起改）：说明和例子分开，错的和对的上下对照，两个词的搭配左右对照。
  */
 
-/** 正在讲的两个词，和其中正在学的是第几个：讲解、搭配、例句里都标出来，正在学的那个在画板、表头、例句里有蓝圈 */
-export const PairWords = createContext<{ words: string[]; target: number }>({ words: [], target: 0 });
+/** 正在讲的两个词，和其中正在学的是第几个：讲解、搭配、例句里都标出来，正在学的那个在画板、表头、例句里有蓝圈。readings 是各句的拼音行（一、二级） */
+export const PairWords = createContext<{ words: string[]; target: number; readings?: Record<string, string> }>({ words: [], target: 0 });
 
 /** 系统字号调得很大时左右两栏改成上下排：并排的话一行只有一两个单词 */
 export const useStacked = () => useScale() >= 1.5;
@@ -71,6 +73,16 @@ export function Explained({ text, style }: { text: string; style?: StyleProp<Tex
   );
 }
 
+/** 标题下面的规则（一、二级）：一句放得下就整句换行。iOS 的行内文字不能整段不断，一句一块自己换行；读屏器念整段 */
+export function Rule({ text, style }: { text: string; style?: StyleProp<ViewStyle> }) {
+  const scale = useTextScale(textStyle.body.fontSize);
+  return (
+    <View style={[styles.rule, { columnGap: 5 * scale }, style]} accessible accessibilityLabel={spokenMarks(text)}>
+      {ruleSentences(text).map((sentence, i) => <View key={i} style={styles.ruleSentence}><Explained text={sentence} style={textStyle.body} /></View>)}
+    </View>
+  );
+}
+
 const MARK = 18;
 
 /** 前面带对错图标的一条中文，两个词垫白底。ring：正在学的那个用蓝圈。room：连图标在内有多宽可以用 */
@@ -97,6 +109,52 @@ function MarkedChinese({ text: raw, right, ring = false, size = 19, lineHeight =
         <Icon name={right ? 'correct' : 'wrong'} size={MARK} color={right ? ios.green : ios.red} />
       </View>
       {flow}
+    </View>
+  );
+}
+
+/** 标着拼音的一句里，汉字、拼音多大 */
+const RUBY = { example: 22, mistake: 20, pinyin: 15 };
+/** 圈、白底比字两边各多出几个字宽 */
+const RUBY_PAD = 0.18;
+
+/**
+ * 例句、常见错误里的一句：一、二级每个词上面标拼音，正在学的词圈蓝圈（ring），两个词里另外的垫白底。
+ * 没有拼音的（三、四级）是 plain。right：前面带对错图标，对着汉字，不对着拼音。room：连图标在内有多宽可以用
+ */
+function RubyLine({ text, ring = false, right, size, room, plain }: { text: string; ring?: boolean; right?: boolean; size: number; room: number; plain: ReactNode }) {
+  const { words, target, readings } = useContext(PairWords);
+  const scale = useTextScale(size);
+  const pinyinScale = useTextScale(RUBY.pinyin);
+  const mark = MARK * useScale(1.6);
+  const ruby = pairRuby(text, readings?.[text], words);
+  if (!ruby) return <>{plain}</>;
+  const line = (
+    <RubySentence
+      words={ruby}
+      sentence={text}
+      size={size}
+      pinyinSize={RUBY.pinyin}
+      room={room - (right === undefined ? 0 : mark + 8)}
+      gap={8}
+      targetEms={ring ? RUBY_PAD * 2 : 0}
+      target={(word, font) => {
+        const ringed = ring && word === words[target];
+        // 蓝圈占地方：后面跟着标点时别压在圈上；白底两边各探出一点，不占地方
+        const look = ringed ? [styles.rubyTarget, { paddingHorizontal: font * RUBY_PAD - TARGET.borderWidth }]
+          : [styles.rubyWord, { paddingHorizontal: font * RUBY_PAD, marginHorizontal: -font * RUBY_PAD }];
+        return <View style={look}><Text style={[styles.rubyText, { fontSize: font, lineHeight: Math.round(font * 1.25) }]} allowFontScaling={false}>{word}</Text></View>;
+      }}
+    />
+  );
+  if (right === undefined) return line;
+  const drop = Math.round(RUBY.pinyin * pinyinScale * 1.25) + (Math.round(size * scale * 1.25) - mark) / 2;
+  return (
+    <View style={[styles.marked, styles.rubyMarked]}>
+      <View style={{ marginTop: drop }} accessible accessibilityLabel={right ? 'Right' : 'Wrong'}>
+        <Icon name={right ? 'correct' : 'wrong'} size={MARK} color={right ? ios.green : ios.red} />
+      </View>
+      {line}
     </View>
   );
 }
@@ -198,11 +256,12 @@ export function PhraseTable({ rows }: { rows: MarkedLine[][] }) {
 /** 对的例句：正在学的词圈蓝圈，下面英文、说明 */
 export function ExampleSentences({ examples }: { examples: { line: string; example: MarkedLine | null }[] }) {
   const { width } = useScreenClass();
+  const room = width - GUTTER * 4;
   return (
     <Panel style={styles.sentences}>
       {examples.map(({ line, example }, i) => (
         <View key={i} style={[styles.sentence, i > 0 && styles.line]}>
-          <MarkedChinese text={example?.chinese ?? line} ring size={20} lineHeight={35} room={width - GUTTER * 4} />
+          <RubyLine text={example?.chinese ?? line} ring size={RUBY.example} room={room} plain={<MarkedChinese text={example?.chinese ?? line} ring size={20} lineHeight={35} room={room} />} />
           {example?.english ? <Text style={[styles.english, styles.tight]} {...proseText}>{keepLast(example.english)}</Text> : null}
           {example?.note ? <Explained text={example.note} style={[textStyle.note, styles.note]} /> : null}
         </View>
@@ -214,13 +273,16 @@ export function ExampleSentences({ examples }: { examples: { line: string; examp
 /** 一条常见错误：什么时候会错，红叉、绿勾上下对照，下面是意思和为什么 */
 function MistakeRow({ when, wrong, right, note }: Mistake) {
   const { width } = useScreenClass();
+  const { readings } = useContext(PairWords);
+  const room = width - GUTTER * 4;
   const indent = { paddingLeft: MARK * useScale(1.6) + 8 };
   return (
     <View style={styles.mistake}>
       {when ? <Explained text={when} style={styles.english} /> : null}
       {[...wrong, ...right].map((item, i) => (
-        <View key={i}>
-          <MarkedChinese text={item.chinese} right={i >= wrong.length} room={width - GUTTER * 4} />
+        // 标了拼音的一句有两层，折行时更高：两句之间比一句里的两行隔得开
+        <View key={i} style={readings && i > 0 && styles.apart}>
+          <RubyLine text={item.chinese} right={i >= wrong.length} size={RUBY.mistake} room={room} plain={<MarkedChinese text={item.chinese} right={i >= wrong.length} room={room} />} />
           {item.english ? <View style={indent}><Explained text={item.english} style={styles.english} /></View> : null}
         </View>
       ))}
@@ -315,6 +377,13 @@ const styles = StyleSheet.create({
   note: { marginTop: 4 },
   line: { borderTopWidth: 1, borderTopColor: ios.separator },
   marked: { flexDirection: 'row', alignItems: 'flex-start' },
+  rule: { flexDirection: 'row', flexWrap: 'wrap' },
+  ruleSentence: { maxWidth: '100%' },
+  rubyMarked: { gap: 8 },
+  rubyText: { fontWeight: '600', letterSpacing: 0 },
+  rubyWord: { borderRadius: 8, backgroundColor: ios.surface },
+  // 圈的上下边不占地方，字和旁边的词在一条线上
+  rubyTarget: { ...TARGET, borderRadius: 8, marginVertical: -TARGET.borderWidth },
   examples: { paddingHorizontal: 16, paddingVertical: 14, gap: 6 },
   examplesLong: { gap: 10 },
   example: { flexDirection: 'row', gap: EXAMPLE_GAP },
@@ -338,6 +407,7 @@ const styles = StyleSheet.create({
   mistakes: { paddingHorizontal: GUTTER, paddingVertical: GUTTER },
   mistakeLine: { borderTopWidth: 1, borderTopColor: ios.separator, marginTop: 16, paddingTop: 16 },
   mistake: { gap: 6 },
+  apart: { marginTop: 10 },
   panels: { flexDirection: 'row', gap: 12, marginTop: 20 },
   panelsShort: { marginTop: 16 },
   panelsStacked: { flexDirection: 'column' },

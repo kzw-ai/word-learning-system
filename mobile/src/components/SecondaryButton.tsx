@@ -1,5 +1,6 @@
 import { ActivityIndicator, Pressable, StyleSheet, type StyleProp, type ViewStyle } from 'react-native';
 import Text from './Text';
+import { withZh } from './Zh';
 import { BUTTON_HEIGHT, ios, MAX_SCALE, textStyle } from '@/theme';
 import { useNoteUserActivity } from '@/context/LearningSessionContext';
 import { useCarriedTapGuard } from '@/hooks/useTapSettle';
@@ -46,7 +47,7 @@ export default function SecondaryButton({
       {loading ? (
         <ActivityIndicator color={ios.secondary} />
       ) : (
-        <Text style={[styles.text, destructive && styles.destructive]} maxFontSizeMultiplier={MAX_SCALE.button}>{title}</Text>
+        <Text style={[styles.text, destructive && styles.destructive]} maxFontSizeMultiplier={MAX_SCALE.button}>{withZh(title)}</Text>
       )}
     </Pressable>
   );

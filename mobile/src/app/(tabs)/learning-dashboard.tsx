@@ -10,6 +10,7 @@ import { LoadError } from '@/components/LoadState';
 import MessageCard from '@/components/MessageCard';
 import Meter, { Stat } from '@/components/Meter';
 import NavBar from '@/components/NavBar';
+import NoticeLine from '@/components/NoticeLine';
 import PageTitle from '@/components/PageTitle';
 import Panel, { Section } from '@/components/Panel';
 import PrimaryButton from '@/components/PrimaryButton';
@@ -19,10 +20,11 @@ import Text from '@/components/Text';
 import WordTiles from '@/components/WordTiles';
 import { authenticatedFetch, sendRecommendationFeedback } from '@/lib/authClient';
 import { useForegroundRefresh } from '@/hooks/useForegroundRefresh';
+import { finishedTitle, LEVEL_NOT_SAVED, startLevelLabel, useLevelUp } from '@/hooks/useHskLevel';
 import { moduleRouteMap } from '@/hooks/useLearningNavigation';
 import { useRoundProgress } from '@/hooks/useRoundProgress';
 import { atPosition, atStudyStep, partwayWord, resumePosition, type UnfinishedWord } from '@/lib/resume';
-import type { DashboardData, Recommendation } from '@/lib/types';
+import type { DashboardData, Level, Recommendation } from '@/lib/types';
 import { levelSaved } from '@/lib/levelStore';
 import { formatReviewTime, laterToday } from '@/lib/reviewTime';
 import { todayReviewKey } from '@/lib/reviewDay';
@@ -52,11 +54,11 @@ const PLAN: Record<string, string> = {
 };
 const planLine = (module: string | null) => PLAN[module ?? ''] ?? '';
 
-/** 练习题的三种题型，叫法同学习页的步骤 */
-const QUESTIONS = [
+/** 练习题的三种题型，叫法同学习页的步骤。一、二级的字形题多半是选部件，不用动手写，叫 Characters（同小结） */
+const questionsAt = (level?: Level) => [
   { type: 'definition', label: 'Meaning' },
   { type: 'collocation', label: 'Phrases' },
-  { type: 'fill_word', label: 'Writing' },
+  { type: 'fill_word', label: level !== undefined && level <= 2 ? 'Characters' : 'Writing' },
 ];
 
 const percent = (ratio: number) => `${(ratio * 100).toFixed(0)}%`;
@@ -92,6 +94,13 @@ function LearningDashboard() {
   const [recommendation, setRecommendation] = useState<Recommendation | null>(null);
   const currentUserRef = useRef(userId);
   currentUserRef.current = userId;
+  const mountedRef = useRef(true);
+  useEffect(() => {
+    mountedRef.current = true;
+    return () => {
+      mountedRef.current = false;
+    };
+  }, []);
   // 请求序号：重取（回到前台、点重试）时旧请求晚到的结果不覆盖新的
   const dashboardSeqRef = useRef(0);
   const recommendationSeqRef = useRef(0);
@@ -310,10 +319,28 @@ function LearningDashboard() {
   };
 
   const overall = dashboardData?.overallProgress;
-  const hskLevel = overall?.hskLevel ?? 4;
+  // 旧接口没有等级：不当成四级，照全部的词写
+  const hskLevel = overall?.hskLevel;
   const levelProgress = overall?.levels?.[String(hskLevel)];
   const levelWords = levelProgress?.words ?? overall?.totalWords ?? 0;
   const levelStudied = levelProgress?.studied ?? overall?.studiedWords ?? 0;
+  const overviewTitle = hskLevel ? `HSK ${hskLevel} words studied` : 'Words studied';
+
+  // 一、二级学完了：下面不放「Learn a new word」，直接带到下一级。存着的时候离开了这页、换了账号，就不再带过去
+  const finished = overall?.finishedLevel ?? null;
+  const { levelUp, saving: levelSaving, failed: levelFailed } = useLevelUp(userId);
+  const startingNextRef = useRef(false);
+  const startNextLevel = async () => {
+    if (!finished || startingNextRef.current) return;
+    startingNextRef.current = true;
+    const saved = await levelUp(finished);
+    startingNextRef.current = false;
+    if (saved && mountedRef.current && currentUserRef.current === userId) router.replace('/word-learning-entrance');
+  };
+
+  // 上面推荐的就是「Start HSK 2」；没存上的提示写在按下的那个按钮旁边
+  const offersNextLevel = Boolean(finished && recommendation && !recommendation.word_id && !openRound);
+  const notSaved = finished && levelFailed ? <NoticeLine style={styles.notice}>{LEVEL_NOT_SAVED}</NoticeLine> : null;
 
   const mastery = overall?.averageMastery ?? 0;
   // 旧接口只给总数
@@ -345,7 +372,7 @@ function LearningDashboard() {
   // 掌握和正确率按学过的所有词算，学过的词数只算所选等级：别的等级学过的说一声，两边的数才对得上
   const studied = overall?.studiedWords ?? 0;
   const outsideLevel = Math.max(0, studied - levelStudied);
-  const questionTypes = QUESTIONS.flatMap(({ type, label }) => {
+  const questionTypes = questionsAt(hskLevel).flatMap(({ type, label }) => {
     const answers = dashboardData?.accuracyByType?.find(row => row.questionType === type);
     return answers && answers.totalAttempts > 0 ? [{ label, accuracy: answers.accuracy }] : [];
   });
@@ -380,11 +407,11 @@ function LearningDashboard() {
         />
       )}
 
-      {/* 总览：所选等级（三级或四级）的词学过几个，和首页一致；旧接口没有这些字段时退回全部词 */}
+      {/* 总览：所选等级的词学过几个，和首页一致；旧接口没有这些字段时退回全部词 */}
       {(overall || !statsFailed) && (
         <Panel style={styles.card}>
-          <View accessible accessibilityLabel={overall ? `HSK ${hskLevel} words studied: ${levelStudied} of ${levelWords}` : 'Words studied: loading'}>
-            <Text style={styles.overviewTitle}>{overall ? `HSK ${hskLevel} words studied` : 'Words studied'}</Text>
+          <View accessible accessibilityLabel={overall ? `${overviewTitle}: ${levelStudied} of ${levelWords}` : 'Words studied: loading'}>
+            <Text style={styles.overviewTitle}>{overviewTitle}</Text>
             {overall ? (
               <Text style={styles.overview}><Text style={styles.overviewCount}>{String(levelStudied)}</Text> of {levelWords}</Text>
             ) : <Blank style={styles.overviewBlank} />}
@@ -421,7 +448,16 @@ function LearningDashboard() {
         {error && !recommendation && !statsFailed && <LoadError title="Couldn’t load your next word" onRetry={reloadAll} />}
 
         {/* 暂时没有任务：不显示开始按钮。学完是成就，暖橙色图标 */}
-        {recommendation && !recommendation.word_id && !openRound && (nextReview === 'now' ? (
+        {offersNextLevel && finished && (
+          <>
+            <MessageCard icon={<Icon name="done" size={48} color={warm.icon} />} title={finishedTitle(finished)}>
+              {nextReview === 'now' ? 'Some words are due for review today.' : nextReview ? `Your next review is ${nextReview}.` : 'They’ll come back in your reviews.'}
+            </MessageCard>
+            <PrimaryButton title={startLevelLabel(finished)} loading={levelSaving} onPress={() => void startNextLevel()} />
+            {notSaved}
+          </>
+        )}
+        {recommendation && !recommendation.word_id && !openRound && !finished && (nextReview === 'now' ? (
           // 新词学完了，但有词已经到期：不能说「全部完成」（同自评页）
           <MessageCard title="No new words left">Check today’s review for words that are due.</MessageCard>
         ) : (
@@ -488,18 +524,21 @@ function LearningDashboard() {
           />
           {/* 上面推荐的就是新词、就是学到一半的词时不再放一个「学新词」：两个按钮去的是同一个地方。
               上面推荐的是复习、又有学到一半的词：这里是接着学它，不另开一个新词 */}
-          {!isNewWord && (!partway || openRound) && !(loading && !recommendation) && (
+          {!isNewWord && (!partway || openRound) && !(loading && !recommendation) && !offersNextLevel && (
             <ListRow
               icon="learn"
-              label={unfinishedWord ? `Continue ${unfinishedWord.word}` : 'Learn a new word'}
+              label={unfinishedWord ? `Continue ${unfinishedWord.word}` : finished ? startLevelLabel(finished) : 'Learn a new word'}
+              disabled={levelSaving}
               onPress={() => {
                 sendRecommendationFeedback(userId, recommendation?.recommendationId, false, unfinishedWord ? unfinishedWord.module : 'word-learning-entrance');
                 if (unfinishedWord) continueWord(unfinishedWord);
+                else if (finished) void startNextLevel();
                 else router.replace('/word-learning-entrance');
               }}
             />
           )}
         </ListCard>
+        {!offersNextLevel && notSaved}
       </Section>
 
       {questionTypes.length > 0 && (
@@ -585,4 +624,5 @@ const styles = StyleSheet.create({
   today: { gap: 16 },
   statRow: { flexDirection: 'row', gap: 16 },
   quiet: { ...textStyle.body, color: ios.secondary },
+  notice: { paddingHorizontal: 4 },
 });
