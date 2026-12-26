@@ -1,5 +1,5 @@
 """一、二级的练习和复习：听音选词、补部件、连词成句、手写，从自评做到小结，隔几天再复习；中途离开、断网、连点、只用键盘、
-各种尺寸；学完一级去下一级；辨析只列自己这一级的。用法、前置准备见 tests/README.md「网页浏览器回归」；
+各种尺寸；学完一级去下一级；辨析只列自己这一级的、标着拼音。用法、前置准备见 tests/README.md「网页浏览器回归」；
 后端的数据库副本里要先导入一、二级的素材，带上补部件、连词成句（scripts/import_hsk12.py --extras）。
 
   python3 tests/web/beginner_practice.py             # 全部
@@ -687,6 +687,75 @@ def t_pairs(browser):
         ctx.close()
 
 
+# 页面上标了拼音的每一句：[[拼音, 汉字, 左, 上, 宽]…]
+RUBY = """root => [...document.querySelectorAll(root + ' p[lang="zh-CN"]')].map(line => { const box = line.getBoundingClientRect();
+    return [...line.querySelectorAll('.inline-flex.items-end')].map(word => { const [pinyin, hanzi] = word.querySelector('.flex-col').children, at = word.getBoundingClientRect();
+        return [pinyin.innerText.trim(), hanzi.innerText.trim(), Math.round(at.left - box.left), Math.round(at.top - box.top), Math.round(at.width)]; }); }).filter(words => words.length)"""
+
+
+def t_pairs_pinyin(browser):
+    """一、二级的辨析：例句、常见错误、小测题干都标拼音，空位答完才标、答题前后句子不动；「过 / 了」的「过」全页读轻声。三、四级的不标"""
+    pair_id = rows("SELECT id FROM confusable_pairs WHERE questions LIKE '%word1_reading%'")[0][0]
+    light = json.loads(rows('SELECT questions FROM confusable_pairs WHERE id = ?', pair_id)[0][0])[0]['pair']['word1_reading']
+    for size in ({'width': 390, 'height': 844}, {'width': 320, 'height': 568}, {'width': 844, 'height': 390}, {'width': 1440, 'height': 900}):
+        name = f"{size['width']}x{size['height']}"
+        ctx = browser.new_context(viewport=size, is_mobile=size['width'] < 1000, has_touch=size['width'] < 1000)
+        page = ctx.new_page()
+        page.goto(BASE + '/')
+        skip_intro(page)
+        rounds.serve_audio(page)
+        played = []
+        page.on('request', lambda request: played.append(request.url) if '/api/audio/' in request.url else None)
+        page.goto(f'{BASE}/confusable-words?pair={pair_id}&from=review')
+        page.get_by_role('button', name='See the difference').wait_for(timeout=15000)
+        pair = page.evaluate("id => fetch('/api/confusable/pair/' + id).then(reply => reply.json()).then(data => data.pair)", pair_id)
+        card = page.locator('main h2').first.locator('xpath=../..')
+        ok(f'pairs pinyin {name}: the card says guo, with the meaning that goes with it', f"\n{light['pinyin']}\n" in card.inner_text() and light['definition'].split('. ')[1][:20] in card.inner_text().replace('\n', ' '))
+        page.wait_for_timeout(600)
+        page.get_by_role('button', name=f"Play {light['pinyin']}").first.click()
+        ok(f'pairs pinyin {name}: and plays it', wait_until(page, lambda: any(light['audio'] in url for url in played), 5000))
+        page.get_by_role('button', name='See the difference').click()
+        page.locator('[data-quiz-question="3"]').wait_for()
+        page.wait_for_timeout(900)
+        # 讲解里的句子：去掉和小测重复的那几句以后，剩下的每一句
+        said = [x for line in pair['examples'].split('\n') for x in re.split(r'\s*→\s*', re.sub(r'\s*\(.*', '', line[1:]).strip())]
+        said += [x for line in pair['reason'].split('Common mistakes:\n')[1].split('\n') for x in re.findall('([\u4e00-\u9fff][\u4e00-\u9fff，。？！]*)\\s*[✗✓]', line)]
+        plain = lambda text: re.sub('[^\u4e00-\u9fff]', '', text)
+        shown = page.evaluate(RUBY, 'main')
+        ok(f'pairs pinyin {name}: every example and mistake', sorted(plain(x) for x in said) == sorted(''.join(w[1] for w in line) for line in shown[:-4]) and all(w[0] for line in shown[:-4] for w in line))
+        before = page.evaluate(RUBY, '[data-quiz-question]')
+        ok(f'pairs pinyin {name}: only the blank has no pinyin', len(before) == 4 and all([w[1] == '' for w in line].count(True) == 1 and all(bool(w[0]) == bool(w[1]) for w in line) for line in before))
+        for i, question in enumerate(pair['questions']):
+            if i:
+                page.get_by_role('button', name='Next question').click()
+                page.wait_for_timeout(900)
+            right = question['options'].index(question['correct_answer'])
+            page.locator(f'[data-quiz-question="{i}"] [data-quiz-options] button').nth(right if i % 2 else 1 - right).click()
+            page.locator('[data-quiz-result]').wait_for()
+            page.wait_for_timeout(500)
+            if question['correct_answer'] == pair['word1']['hanzi'] and size['height'] > 400:
+                result = page.locator('[data-quiz-result]')
+                # 矮屏上结果面板不重复写词（上面的题干里有字有拼音），只留喇叭，选项才露得出来
+                ok(f'pairs pinyin {name}: result {i + 1} says guo', result.get_by_role('button', name=f"Play {light['pinyin']}", exact=True).filter(visible=True).count() == 1
+                   and (f"\n{light['pinyin']}\n" in result.inner_text()) == (size['height'] >= 600))
+            if size['height'] > 400:
+                hidden = page.evaluate("""i => document.querySelector(`[data-quiz-question="${i}"] [data-quiz-options]`).getBoundingClientRect().bottom
+                    - document.querySelector('[data-quiz-result]').getBoundingClientRect().top""", i)
+                ok(f'pairs pinyin {name}: the options stay in sight after answer {i + 1} ({round(-hidden)}px to spare)', hidden <= 0)
+        after = page.evaluate(RUBY, '[data-quiz-question]')
+        ok(f'pairs pinyin {name}: the answer gets its pinyin', all(w[0] and w[1] for line in after for w in line)
+           and [''.join(w[1] for w in line) for line in after] == [plain(q['stem'].replace('( )', q['correct_answer'])) for q in pair['questions']])
+        ok(f'pairs pinyin {name}: nothing moves when the answer shows', [[w[2:] for w in line] for line in before] == [[w[2:] for w in line] for line in after])
+        ok(f'pairs pinyin {name}: no sideways scroll', page.evaluate("() => { const box = document.querySelector('[data-screen-scroll]'); return box.scrollWidth <= box.clientWidth + 1; }"))
+        ctx.close()
+    ctx, page, guest = guest_page(browser)
+    other = rows('SELECT p.id FROM confusable_pairs p JOIN word w ON w.id = p.word1_id WHERE w.hsk_level = 4 AND p.questions IS NOT NULL ORDER BY p.id LIMIT 1')[0][0]
+    page.goto(f'{BASE}/confusable-words?pair={other}&from=review&revisit=1')
+    page.locator('[data-quiz-question="0"]').wait_for(timeout=15000)
+    ok('pairs pinyin: levels 3 and 4 stay as they were', page.evaluate(RUBY, 'main') == [] and page.locator('[data-quiz-question="0"] p[lang="zh-CN"]').inner_text().strip() != '')
+    ctx.close()
+
+
 def t_other_levels(browser):
     """三、四级的练习一点不变：没有听音开头，没有补部件、连词成句，题干不标拼音"""
     ctx, page, guest = guest_page(browser)
@@ -705,7 +774,7 @@ def t_other_levels(browser):
 
 
 TESTS = {'journey': t_journey, 'leave and return': t_leave_and_return, 'offline': t_offline, 'part not drawn': t_part_not_drawn, 'double click': t_double_click, 'keyboard': t_keyboard,
-         'sizes': t_sizes, 'level done': t_level_done, 'pairs': t_pairs, 'other levels': t_other_levels}
+         'sizes': t_sizes, 'level done': t_level_done, 'pairs': t_pairs, 'readings of a pair': t_pairs_pinyin, 'other levels': t_other_levels}
 
 if __name__ == '__main__':
     wanted = [a for a in sys.argv[1:] if not a.startswith('--')]

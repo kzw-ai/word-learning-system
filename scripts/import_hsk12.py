@@ -11,6 +11,7 @@
   三、四级那一行一个字不动。所以凡是按汉字找词的地方都要分清是哪一边的（见 import_hsk4_batches.hanzi_map）。
 - 素材里的 confusable_pairs 是易混淆词对（格式同三、四级，word1 是后学的那个），两个词都在一、二级自己的那几行里找。
   所有素材的词都导完以后再导词对：词对里的词可能在后面那份里。重复运行只同步改过的内容。
+  词对比三、四级多出来的读音、例句拼音怎么存，见 import_hsk4_batches.stored_questions。
 - 部件、带出的词、两种新题不进库，写成清单：data/ 下的 character_parts.json、word_builds.json（提交在仓库里），
   data/learning_materials/hsk12/词的题目.json（连词成句是教材原句，不提交，部署时和素材一起复制到服务器）。
   换了清单不用重启后端。清单里已有、这次素材里没有的留着，可以一批一批导。

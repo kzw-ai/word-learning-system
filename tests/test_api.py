@@ -8068,6 +8068,35 @@ class TestBeginnerLevels:
         assert [row for row in self._rows(imp, 'SELECT * FROM confusable_pairs ORDER BY id') if row[1] != ids['壬水']] == others
         assert imp.import_pairs(imp.db, []) == (0, 0, [])
 
+    def test_a_pair_can_have_its_own_readings(self, imp, anon_client):
+        """这一对里读法和词条不同的词（「过/了」的「过」读轻声）、例句和题干的拼音：导入时存进 questions，接口取出来放在该放的地方；
+        没有这几样的词照词条的，三、四级的词对一点不变；题目版本号不变，以前的作答还算数"""
+        import json
+        from confusable_api import question_version
+        imp.import_words(imp.db, {'batch': '试', 'words': [self._word('壬水', order=2), self._word('发生', order=1)]})
+        ids, question = self._ids(imp), {**self.PAIR['questions'][0], 'reading': '壬水/rénshuǐ 。'}
+        sound = {'pinyin': 'renshui', 'audio': '/api/audio/light.mp3', 'definition': 'part. light'}
+        pair = {**self.PAIR, 'word1_reading': sound, 'readings': {'壬水。': '壬水/rénshuǐ 。'}, 'questions': [question, {**question, 'stem': '不 ( ) 。', 'reading': '不/bù 壬水/rénshuǐ 。'}]}
+        assert imp.import_pairs(imp.db, [self.PAIR]) == (1, 0, [])
+        pair_id, plain = self._rows(imp, 'SELECT id, questions FROM confusable_pairs WHERE word1_id = ?', ids['壬水'])[0]
+        assert json.loads(plain) == self.PAIR['questions'], '没有这几样的，存的和以前一样'
+        before = anon_client.get(f'/api/confusable/pair/{pair_id}').get_json()['pair']
+        assert 'readings' not in before and before['word1']['pinyin'] != 'renshui'
+        assert [imp.import_pairs(imp.db, [pair]) for _ in range(2)] == [(0, 1, []), (0, 0, [])], '加了拼音是更新，再导一遍不变'
+        single = anon_client.get(f'/api/confusable/pair/{pair_id}').get_json()['pair']
+        learner = _learner('b12ownread')
+        assert anon_client.put(f'/api/users/{learner}/hsk-level', json={'level': 1}, headers=guest_headers(learner)).status_code == 200
+        listed = [p for p in anon_client.get('/api/confusable/pairs', headers=guest_headers(learner)).get_json()['pairs'] if p['id'] == pair_id]
+        for got in (single, *listed):
+            assert got['word1'] == {**before['word1'], **sound} and got['word2'] == before['word2']
+            assert got['readings'] == pair['readings']
+            assert [q['reading'] for q in got['questions']] == [q['reading'] for q in pair['questions']]
+            assert not any('pair' in q for q in got['questions'])
+            assert got['questions'][0]['version'] == before['questions'][0]['version'] == question_version(self.PAIR['questions'][0])
+        assert len(listed) == 1
+        with pytest.raises(ValueError):
+            imp.import_pairs(imp.db, [{**pair, 'questions': []}])
+
     def test_strokes_of_each_part(self, imp, capsys):
         import json
         strokes = lambda character, parts: [p.get('strokes') for p in imp.with_strokes(character, [{'part': part} for part in parts])]

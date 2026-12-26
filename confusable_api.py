@@ -24,17 +24,28 @@ def question_version(question):
     return hashlib.sha256(json.dumps(key, ensure_ascii=False, sort_keys=True).encode()).hexdigest()[:16]
 
 
-def parse_questions(raw):
-    """confusable_pairs.questions（JSON）→ 辨析题列表，每题附上 version；旧数据没有这一列的值时为空列表。
-    答完题显示的解释换成弯引号（见 curly_quotes），题干、选项、答案照原文：版本号和判分都按它们"""
+def _stored_questions(raw):
     try:
         questions = json.loads(raw) if raw else []
     except ValueError:
         return []
-    if not isinstance(questions, list):
-        return []
-    return [dict(q, version=question_version(q), **({'explanation': curly_quotes(q['explanation'])} if 'explanation' in q else {}))
-            for q in questions if isinstance(q, dict)]
+    return [q for q in questions if isinstance(q, dict)] if isinstance(questions, list) else []
+
+
+def parse_questions(raw):
+    """confusable_pairs.questions（JSON）→ 辨析题列表，每题附上 version；旧数据没有这一列的值时为空列表。
+    答完题显示的解释换成弯引号（见 curly_quotes），题干、选项、答案照原文：版本号和判分都按它们。
+    一、二级的题另有 reading：题干填好以后的拼音行"""
+    return [{**{k: v for k, v in q.items() if k != 'pair'}, 'version': question_version(q),
+             **({'explanation': curly_quotes(q['explanation'])} if 'explanation' in q else {})} for q in _stored_questions(raw)]
+
+
+def pair_notes(raw):
+    """跟着整对走的几样，导入时存在第一道题的 pair 里（见 scripts/import_hsk4_batches.py 的 stored_questions）：
+    word1_reading、word2_reading 是这个词在这一对里的拼音、录音、释义（「过/了」的「过」读轻声），没有的照词条的；
+    readings 是例句和常见错误的拼音行 {句子: 拼音行}。三、四级的词对都没有，返回空"""
+    notes = next((q.get('pair') for q in _stored_questions(raw)), None)
+    return notes if isinstance(notes, dict) else {}
 
 
 def curly_quotes(value):
@@ -144,6 +155,26 @@ def register_confusable_apis(app, db, require_authentication, check_ownership, p
             audio = db.session.execute(text("SELECT audio FROM word WHERE id = :id"), {'id': word_id}).scalar()
         return {'id': word_id, 'hanzi': hanzi, 'pinyin': pinyin, 'definition': definition, 'audio': audio or None}
 
+    def pair_payload(row, prefetched=None):
+        """词对的一行（列的先后见下面两处查询）→ 接口返回的样子"""
+        questions, notes = parse_questions(row[12]), pair_notes(row[12])
+        reason, source = plain_reason(row[7])
+        word1 = {**word_payload(row[1], row[3], row[5], prefetched), **notes.get('word1_reading', {})}
+        word2 = {**word_payload(row[2], row[4], row[6], prefetched), **notes.get('word2_reading', {})}
+        return {
+            'id': row[0],
+            'word1': word1,
+            'word2': word2,
+            'reason': curly_quotes(reason),
+            'reason_source': source,
+            'difference': curly_quotes(row[8]),
+            'examples': curly_quotes(examples_without_answers(row[9], questions, (word1['hanzi'], word2['hanzi']))),
+            'tips': curly_quotes(row[10]),
+            'difficulty_level': row[11],
+            'questions': questions,
+            **({'readings': notes['readings']} if notes.get('readings') else {}),
+        }
+
     def prefetch_words(word_ids):
         """一次查齐这些词的单字（按 character 表顺序）和整词发音"""
         word_ids = sorted(set(word_ids))
@@ -205,26 +236,8 @@ def register_confusable_apis(app, db, require_authentication, check_ownership, p
             
             rows = db.session.execute(text(sql), params).fetchall()
             prefetched = prefetch_words([row[1] for row in rows] + [row[2] for row in rows])
-            pairs = []
-            
-            for row in rows:
-                questions = parse_questions(row[12])
-                reason, source = plain_reason(row[7])
-                word1 = word_payload(row[1], row[3], row[5], prefetched)
-                word2 = word_payload(row[2], row[4], row[6], prefetched)
-                pairs.append({
-                    'id': row[0],
-                    'word1': word1,
-                    'word2': word2,
-                    'reason': curly_quotes(reason),
-                    'reason_source': source,
-                    'difference': curly_quotes(row[8]),
-                    'examples': curly_quotes(examples_without_answers(row[9], questions, (word1['hanzi'], word2['hanzi']))),
-                    'tips': curly_quotes(row[10]),
-                    'difficulty_level': row[11],
-                    'questions': questions
-                })
-            
+            pairs = [pair_payload(row, prefetched) for row in rows]
+
             return jsonify({
                 'success': True,
                 'pairs': pairs,
@@ -296,26 +309,9 @@ def register_confusable_apis(app, db, require_authentication, check_ownership, p
             if not result:
                 return jsonify({'success': False, 'error': '未找到该易混淆词对'}), 404
             
-            questions = parse_questions(result[12])
-            reason, source = plain_reason(result[7])
-            word1 = word_payload(result[1], result[3], result[5])
-            word2 = word_payload(result[2], result[4], result[6])
-            pair = {
-                'id': result[0],
-                'word1': word1,
-                'word2': word2,
-                'reason': curly_quotes(reason),
-                'reason_source': source,
-                'difference': curly_quotes(result[8]),
-                'examples': curly_quotes(examples_without_answers(result[9], questions, (word1['hanzi'], word2['hanzi']))),
-                'tips': curly_quotes(result[10]),
-                'difficulty_level': result[11],
-                'questions': questions
-            }
-            
             return jsonify({
                 'success': True,
-                'pair': pair
+                'pair': pair_payload(result)
             })
             
         except Exception as e:
