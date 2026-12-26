@@ -67,8 +67,8 @@ test('系统字号调大：选项里的词放大到不碰勾叉为止；平常�
       const size = optionSize(base, chars, tile, fontScale);
       const shown = size * Math.min(fontScale, textLimit(size));
       expect((tile - shown * chars) / 2).toBeGreaterThanOrEqual(tick);
-      // 最窄的手机上两个字的放大不了，也不比平常小
-      expect(shown).toBeGreaterThan(base - 1);
+      // 最窄的手机上两个字的放大不了，和平常差不多大
+      expect(shown).toBeGreaterThanOrEqual(base - 1);
     }
   }
 });

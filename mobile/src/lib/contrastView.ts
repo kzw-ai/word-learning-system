@@ -43,9 +43,10 @@ export const joinStem = (words: RubyWord[], answer: string, size: StemSize): Rub
   const at = words.findIndex(word => word.target);
   const release = (...loose: number[]) => words.map((word, i) => (loose.includes(i) ? { ...word, joined: false } : word));
   const tries = [words, release(at + 1), release(at, at + 1)];
-  const runsOf = (list: RubyWord[]) => keepParticles(list, run => runWidth(run, answer, size) <= size.room);
-  const held = (list: RubyWord[]) => runsOf(list).find(run => run.some(word => word.target)) ?? [];
-  const best = tries.find(list => runWidth(held(list), answer, size) <= size.room) ?? tries[2];
+  // 字宽是估的，差个百分之几：留一点，免得伸进画板的留白
+  const fits = (run: RubyWord[]) => runWidth(run, answer, size) <= size.room * 0.96;
+  const held = (list: RubyWord[]) => keepParticles(list, fits).find(run => run.some(word => word.target)) ?? [];
+  const best = tries.find(list => fits(held(list))) ?? tries[2];
   const run = held(best);
   const from = run.findIndex(word => word.target);
   // 「过、了、的」填上以后带着轻声的拼音，本来就跟着前一个词：没填时也要跟着
@@ -63,7 +64,7 @@ export const optionSize = (base: number, chars: number, tile: number, fontScale:
   const { size: tick, inset } = chars > 2 ? TICK.tight : TICK.plain;
   const room = tile - 2 * (tick * Math.min(fontScale, TICK.scale) + inset);
   let size = base;
-  while (size > 12 && size * chars * Math.min(fontScale, textLimit(size)) > room) size -= 0.5;
+  while (size > 8 && size * chars * Math.min(fontScale, textLimit(size)) > room) size -= 0.25;
   return size;
 };
 
