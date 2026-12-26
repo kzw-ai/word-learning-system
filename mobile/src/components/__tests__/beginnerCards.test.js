@@ -162,6 +162,8 @@ describe('结果面板', () => {
     const said = async instead => (await show(sheet({ fill: { ...fill, instead } }))).text();
     expect(await said({ wrote: { char: '白', pinyin: 'bái', meaning: 'white' }, answer: { char: '百' } })).toContain('You wrote 白 bái “white”. This one is 百.');
     expect(await said({ wrote: { char: '行' }, answer: { char: '很' } })).toContain('You wrote 行. This one is 很.');
+    // 不在连字符后面断开成「(like -」「ly)」
+    expect(await said({ wrote: { char: '她', pinyin: 'tā', meaning: 'she' }, answer: { char: '地', pinyin: 'de', meaning: '(like -ly)' } })).toContain('This one is 地 (like \u2011ly).');
   });
 
   test('几个词性的意思都写；搭配答错时不写这个词的第一条意思（对不上）', async () => {
