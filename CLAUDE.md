@@ -135,6 +135,9 @@ touch data/review_rounds_off   # 马上退回逐词复习
 rm data/review_rounds_off      # 恢复
 ```
 新题的素材（短释义、不能同题的词）在 `data/review_questions.json`，改了以后跑 `python3 scripts/check_review_round.py <词库副本.db>` 核对。
+一、二级的另有一份：不能同题的词、不考意思的词手写在 `data/beginner_questions.json`，改了同样跑上面这个脚本（库里要导入过一、二级，它两份都查）；
+补部件和连词成句的题目清单是 `data/learning_materials/hsk12/词的题目.json`，由 `scripts/import_hsk12.py` 从素材生成，含教材原句、不提交，
+改了素材就重新导入，看它最后列出的提醒，不要手改清单。服务器上没有这个文件时，启动日志里有 ❌，字形题全部变成手写。
 
 ### 用户身份（不要在生产环境放开）
 - 身份只认两种凭证：登录 session token，或未登录访客的 `guest_id` cookie（前端首次访问自动生成，见 `src/lib/guestIdentity.ts`）

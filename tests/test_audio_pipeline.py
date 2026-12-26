@@ -12,6 +12,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parent.parent / '学习资料制
 
 import step6g_collocation_pinyin as phrases  # noqa: E402  # pyrefly: ignore
 import step8_audio  # noqa: E402  # pyrefly: ignore
+import step8b_option_audio as option_audio  # noqa: E402  # pyrefly: ignore
 import step8c_check_audio as check_audio  # noqa: E402  # pyrefly: ignore
 import tts  # noqa: E402  # pyrefly: ignore
 
@@ -156,3 +157,47 @@ class TestCollocationPinyin:
             words = {t.rsplit('/', 1)[0]: t for t in fix.split()} if isinstance(fix, str) else fix
             assert all(w in text for w in words), text
             assert not isinstance(fix, str) or ''.join(words) == text
+
+
+class TestBeginnerWordsAreLeftOut:
+    """库里导入了一、二级的词以后，这几步照样只做论文词库和三、四级的：两边同一个词的读音、分词、录音都可能不同"""
+
+    @pytest.fixture
+    def db(self, tmp_path):
+        import json
+        import sqlite3
+        path = tmp_path / 'words.db'
+        conn = sqlite3.connect(path)
+        conn.executescript("""CREATE TABLE word (id INTEGER PRIMARY KEY, pinyin TEXT, hsk_level INTEGER);
+            CREATE TABLE character (id INTEGER PRIMARY KEY, character TEXT, pinyin TEXT, word_id INTEGER);
+            CREATE TABLE collocation (id INTEGER PRIMARY KEY, collocation TEXT, word_id INTEGER);
+            CREATE TABLE example (id INTEGER PRIMARY KEY, sentence TEXT, pinyin TEXT, word_id INTEGER);
+            CREATE TABLE exercise_item (id INTEGER PRIMARY KEY, options_json TEXT, word_id INTEGER);""")
+        # 「十块钱」两边的分词不同；「只」三级学 zhǐ，一级学量词 zhī。没有等级的是论文词库里的旧词
+        for word_id, (hanzi, pinyin, level, phrase, line, options) in enumerate([
+                ('块', 'kuài', None, '十 块 钱', '钱/qián', ['块', '张']), ('只', 'zhǐ', 3, '只 有', '有/yǒu', ['只', '才']),
+                ('只', 'zhī', 1, '一 只 狗', '狗/gǒu', ['只', '猫']), ('钱', 'qián', 1, '十 块钱', '有/yòu 有/yòu 块钱/kuàiqián', ['钱', '水'])], 1):
+            conn.execute('INSERT INTO word VALUES (?, ?, ?)', (word_id, pinyin, level))
+            conn.execute('INSERT INTO character (character, pinyin, word_id) VALUES (?, ?, ?)', (hanzi, pinyin, word_id))
+            conn.execute('INSERT INTO collocation (collocation, word_id) VALUES (?, ?)', (phrase, word_id))
+            conn.execute('INSERT INTO example (sentence, pinyin, word_id) VALUES (?, ?, ?)', (hanzi, line, word_id))
+            conn.execute('INSERT INTO exercise_item (options_json, word_id) VALUES (?, ?)', (json.dumps(options), word_id))
+        conn.commit()
+        yield conn, path
+        conn.close()
+
+    def test_phrases(self, db, tmp_path, monkeypatch, capsys):
+        import json
+        manifest = tmp_path / '搭配拼音.json'
+        monkeypatch.setattr(phrases, 'MANIFEST', manifest)
+        manifest.write_text(json.dumps({'collocations': {'一只狗': '一/yì 只/zhī 狗/gǒu', '只有': '只/zhī 有/yǒu'}}), encoding='utf-8')
+        phrases.main(db[1])
+        assert json.loads(manifest.read_text(encoding='utf-8'))['collocations'] == {
+            '十块钱': '十/shí 块/kuài 钱/qián', '只有': '只/zhǐ 有/yǒu', '一只狗': '一/yì 只/zhī 狗/gǒu'}, '一、二级的原样留着'
+        assert '2 条搭配' in capsys.readouterr().out
+
+    def test_options_and_course_words(self, db):
+        conn, path = db
+        assert option_audio.option_texts(conn) == sorted(['块', '张', '只', '才'])
+        assert option_audio.word_pinyin(conn) == {'块': 'kuài', '只': 'zhǐ'}
+        assert [(w['hanzi'], w['pinyin']) for w in step8_audio.thesis_words(path)] == [('块', 'kuài'), ('只', 'zhǐ')]

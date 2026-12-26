@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """
 混合复习里不计排期的几种题怎么配：听音选词（listen）、看词选意思（meaning）；一、二级的词还有补部件（part）、
-连词成句（order），这两种的内容是现成的（data/word_questions.json），这里只管轮到哪一种。
+连词成句（order），这两种的内容是现成的（data/learning_materials/hsk12/词的题目.json），这里只管轮到哪一种。
 
 只有纯逻辑：读素材文件、给词库建索引、选干扰项。查数据、判对错、入库在 app_phase.py。
 素材文件 data/review_questions.json 的键是汉字词，不是词号：本机库和线上库的词号不同。
@@ -101,6 +101,7 @@ class Entry(NamedTuple):
     toneless: frozenset
     sounds: frozenset    # 各个读音第一个音节的声母、韵母
     order: int = 0       # 一、二级：第几个学
+    pinyin: str = ''     # 词库里原来的写法，可能有两个读音
 
 
 def make_entry(word, pinyin='', audio='', level=None, pos=(), measure=False, order=0):
@@ -109,7 +110,7 @@ def make_entry(word, pinyin='', audio='', level=None, pos=(), measure=False, ord
     syllables = [first_syllable(spelling) for spelling in spellings]
     return Entry(word, audio or '', level, frozenset(pos), measure, readings,
                  frozenset(map(without_tones, readings)),
-                 frozenset([('initial', i) for i, _ in syllables if i] + [('final', f) for _, f in syllables if f]), order or 0)
+                 frozenset([('initial', i) for i, _ in syllables if i] + [('final', f) for _, f in syllables if f]), order or 0, pinyin or '')
 
 
 class Lexicon:
@@ -227,16 +228,21 @@ class BeginnerMaterials:
         def ok(value, item):
             return isinstance(value, list) and all(map(item, value))
 
+        def pairs(key):
+            table = {}
+            for pair in data[key]:
+                for a, b in (pair, pair[::-1]):
+                    table.setdefault(a, set()).add(b)
+            return table
+
         if not (isinstance(data, dict) and isinstance(data.get('version'), str) and data['version']
                 and ok(data.get('noMeaning'), lambda v: isinstance(v, str))
-                and ok(data.get('meaningConflicts'), lambda v: ok(v, lambda w: isinstance(w, str)) and len(v) == 2)):
+                and all(ok(data.get(key), lambda v: ok(v, lambda w: isinstance(w, str)) and len(v) == 2)
+                        for key in ('meaningConflicts', 'listenConflicts'))):
             raise ValueError('beginner_questions.json 的格式不对')
         self.version = data['version']
         self.no_extra, self.no_meaning = frozenset(), frozenset(data['noMeaning'])
-        self.meaning_conflicts, self.listen_conflicts = {}, {}
-        for pair in data['meaningConflicts']:
-            for a, b in (pair, pair[::-1]):
-                self.meaning_conflicts.setdefault(a, set()).add(b)
+        self.meaning_conflicts, self.listen_conflicts = pairs('meaningConflicts'), pairs('listenConflicts')
         self.fillers, self.filler_pinyin, self.pinyin_hint = {}, {}, {}
         self.meanings, self.gloss, self._words = {}, {}, {}
         for word, pinyin, definition in words:
@@ -319,13 +325,13 @@ class ExtraQuestions:
         return known or make_entry(word, self.materials.filler_pinyin.get(word, ''), audio,
                                    measure='measure word' in self.materials.fillers.get(word, ''))
 
-    def for_word(self, word_id, own_distractors=(), last=None):
-        """own_distractors：这个词释义题里现成的干扰项（Entry）；last：上次考新题的 (题型, 对错)。
+    def for_word(self, word_id, own_distractors=(), last=None, quiet=False):
+        """own_distractors：这个词释义题里现成的干扰项（Entry）；last：上次考新题的 (题型, 对错)；quiet：不出听音。
         两种都配，由前端按「方不方便听」挑；都配不出来时返回 None"""
         answer = self.lexicon.by_id.get(word_id)
         if answer is None or answer.word in self.materials.no_extra:
             return None
-        built = {'listen': self._listen(word_id, answer, own_distractors),
+        built = {'listen': None if quiet else self._listen(word_id, answer, own_distractors),
                  'meaning': self._meaning(word_id, answer, own_distractors)}
         available = [kind for kind in EXTRA_QUESTION_TYPES if built[kind]]
         return {'preferred': preferred_type(word_id, last, available), **built} if available else None
@@ -353,8 +359,8 @@ class ExtraQuestions:
                             rank=lambda entry: (not alike(entry), not entry.pos & answer.pos), wanted=alike)
         return picked and {
             'id': f'listen-{word_id}', 'type': 'listen', 'audio': answer.audio,
-            # meaning：选错了告诉学习者选的那个词是什么意思（素材里没有的是 None）
-            'options': [{'text': entry.word, 'audio': entry.audio, 'meaning': self._meaning_of(entry.word)}
+            # meaning、pinyin：选错了告诉学习者选的那个词是什么意思、怎么读（素材里没有意思的是 None，拿不准读音的不带）
+            'options': [{'text': entry.word, 'audio': entry.audio, 'meaning': self._meaning_of(entry.word), **self._pinyin_of(entry)}
                         for entry in self._shuffled([answer, *picked])],
             'answer': answer.word,
         }
@@ -396,6 +402,14 @@ class ExtraQuestions:
 
     def _meaning_of(self, word):
         return self.materials.gloss.get(word)
+
+    def _pinyin_of(self, entry):
+        """录音读的那个音。词库里写了两个读音的（只 zhǐ / zhī）照素材的 pinyinHint：整词录音读的也是它（2026-12-26 比过音高）；
+        那里没有的拿不准，不带"""
+        pinyin = entry.pinyin.strip()
+        if len(entry.readings) > 1:
+            pinyin = self.materials.pinyin_hint.get(entry.word, '')
+        return {'pinyin': pinyin} if pinyin else {}
 
     def _learned_for(self, answer):
         return self.learned
@@ -441,14 +455,14 @@ class BeginnerQuestions(ExtraQuestions):
         answer = self.lexicon.by_id.get(word_id)
         return self._listen(word_id, answer, ()) if answer else None
 
-    def pick(self, word_id, history, ready):
+    def pick(self, word_id, history, ready, quiet=False):
         """混合复习里这个词另加的那道题 {preferred, listen, meaning, part, order}，一道也出不了时为 None。
-        ready：现成的题 {part: 题, order: 题}，出不了的不带。只给轮到的那种；轮到听音、补部件时看词选意思也给：
-        不方便听、画不出笔画时换上"""
+        ready：现成的题 {part: 题, order: 题}，出不了的不带；quiet：不出听音，在其余几种里轮。只给轮到的那种；
+        轮到听音、补部件时看词选意思也给：当场不方便听、画不出笔画时换上"""
         answer = self.lexicon.by_id.get(word_id)
         if answer is None:
             return None
-        built = {'listen': self._listen(word_id, answer, ()), 'meaning': self._meaning(word_id, answer, ()),
+        built = {'listen': None if quiet else self._listen(word_id, answer, ()), 'meaning': self._meaning(word_id, answer, ()),
                  'part': ready.get('part'), 'order': ready.get('order')}
         kind = next_beginner_type(history, [kind for kind in BEGINNER_QUESTION_TYPES if built[kind]])
         if kind is None:

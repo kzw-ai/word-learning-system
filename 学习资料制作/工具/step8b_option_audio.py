@@ -1,9 +1,11 @@
 """第 8b 步　练习题中文选项的发音（练习页每个中文选项旁边的小喇叭）。
 
 用法：学习资料制作/.venv/bin/python 学习资料制作/工具/step8b_option_audio.py [--db 路径]
-        从库里（默认 words_extended.db；本地库比服务器旧时，用跑过启动初始化的副本）所有练习题的中文选项生成 mp3，
+        从库里（默认 words_extended.db；本地库比服务器旧时，用跑过启动初始化的副本）论文词库、三级、四级所有练习题的中文选项生成 mp3，
         清单写到 data/learning_materials/audio/选项.json（{选项原文: 地址}），出题接口按清单给每个选项带上发音。
 产出：data/learning_materials/audio/<内容指纹>.mp3，和第 8 步的音频放在一起（不提交，部署时复制到服务器）。
+
+一、二级的题另有一份清单（选项-一二级.json，工具/一二级/总装.py --audio）：同一个字两边学的读音可能不同（只 zhī / zhǐ），不能混在一起。
 
 以前选项没有音频，用的是手机自带的朗读：iPhone 打开静音开关时不出声，声音也和学习页的晓晓不一样。
 
@@ -41,7 +43,7 @@ def forced(ch, py):
 
 def option_texts(conn):
     texts = set()
-    for (raw,) in conn.execute('SELECT options_json FROM exercise_item'):
+    for (raw,) in conn.execute(f'SELECT options_json FROM exercise_item JOIN word ON word.id = word_id WHERE {common.NOT_BEGINNER}'):
         for option in json.loads(raw or '[]'):
             if isinstance(option, str) and re.search(r'[一-鿿]', option):
                 texts.add(option)
@@ -50,7 +52,7 @@ def option_texts(conn):
 
 def word_pinyin(conn):
     out = {}
-    for word_id, py in conn.execute('SELECT id, pinyin FROM word'):
+    for word_id, py in conn.execute(f'SELECT id, pinyin FROM word WHERE {common.NOT_BEGINNER}'):
         hanzi = ''.join(c for (c,) in conn.execute('SELECT character FROM character WHERE word_id = ? ORDER BY id', (word_id,)))
         if hanzi:
             out[hanzi] = py

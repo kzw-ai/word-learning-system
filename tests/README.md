@@ -7,6 +7,8 @@
 | `test_adaptive_engine.py` | pytest 单元测试 | 改良 SM-2 间隔计算、质量因子、ease factor、模块推荐规则、到期复习优先级 | 否（临时数据库） |
 | `test_api.py` | pytest 集成测试 | 核心 API、易混淆词、会话追踪、自适应推荐、混合复习、认证流程、用户数据隔离 | 否（Flask test client + 临时数据库） |
 | `test_review_round.py` | pytest 单元测试 | 混合复习两种新题（听音选词、看词选意思）的选项规则，`data/review_questions.json` 的格式；一、二级的四种新题轮着来、干扰项不拿级别更高的词 | 否 |
+| `test_level_sides.py` | pytest 集成测试 | 库里有了一、二级的词以后：后端启动两次不改它们，三、四级学习者看到的和没导入时一样 | 否（临时数据库，每份库另开一个进程） |
+| `test_check_review_round.py` | pytest 单元测试 | 核对脚本 `scripts/check_review_round.py`：有没有一、二级的词都能跑，每条规则真的挡得住 | 否 |
 | `unit/*.test.js` | Node 单元测试（`npm run test:unit`，持续集成里也跑） | 不用浏览器的前端逻辑：例句拼音拆到每个字上、界面字体文件齐全、释义拆成一条一条的、混合复习一轮的选词出题顺序和补交、一、二级的补部件和连词成句 | 否 |
 | `e2e/smoke.test.js` | E2E 冒烟测试 | 所有给学习者看的页面的渲染与运行时错误、正式构建里 4 个开发页打不开（404）、老用户回访水合、首页主按钮、标签栏、设置页入口与学习链路的页面跳转，`pages/` 里的页面都列进了测试 | **是**（前端 :3000 + 后端 :5004） |
 | `test_time_tracking.js` | 手动脚本 | 时间追踪 API 手动验证 | 是（后端 :5004） |
