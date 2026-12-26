@@ -128,13 +128,13 @@ PHOTO = """() => { const meaning = document.querySelector('section[aria-label="M
   while (walk.nextNode()) for (const word of walk.currentNode.textContent.matchAll(/[A-Za-z]+/g)) { const r = document.createRange(); r.setStart(walk.currentNode, word.index); r.setEnd(walk.currentNode, word.index + word[0].length);
     if (new Set([...r.getClientRects()].map(b => Math.round(b.top))).size > 1) broken.push(word[0]); }
   const t = text.getBoundingClientRect(), p = photo?.getBoundingClientRect();
-  return { shown: Boolean(photo?.naturalWidth), beside: Boolean(p) && p.left >= t.right && p.right <= innerWidth - 12, wide: Math.round(t.width), broken }; }"""
+  return { shown: Boolean(photo?.naturalWidth), beside: Boolean(p) && p.left >= Math.max(t.right, ...[...text.querySelectorAll('span')].map(e => e.getBoundingClientRect().right)) + 6 && p.right <= innerWidth - 12, wide: Math.round(t.width), broken }; }"""
 
 
 def t_photo(browser):
-    """词页的照片：在意思右边，长单词不从中间断开；没有照片的词、三、四级的词没有；取不到时意思占满一行"""
+    """词页的图：在意思右边，长单词不从中间断开、不压到图上；没有照片的词、三、四级的词没有；取不到时意思占满一行"""
     ctx, page, guest = fresh(browser)
-    for word in ('苹果', '休息', '超市'):
+    for word in ('苹果', '休息', '超市', '好看'):
         for size in ((390, 844), (360, 740), (320, 568)):
             page.set_viewport_size({'width': size[0], 'height': size[1]})
             open_page(page, guest, 'word', IDS[word], word)

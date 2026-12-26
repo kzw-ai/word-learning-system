@@ -247,8 +247,10 @@ export function WordHero({ word, audio }: { word: WordData; audio?: AudioRef }) 
 
 // 释义的字号：短的 30px，长的降档，最长的（「被」一百六十多个字母）用正文，不排成一堵黑墙
 const SENSE_SIZES = ['text-[30px] leading-[1.15] font-bold tracking-[-0.015em] short:text-[25px]', 'text-headline', 'text-lead font-semibold', 'text-body font-medium'];
-const senseSize = (text: string, first: boolean) => {
-  const step = [40, 72, 110].findIndex(limit => text.length <= limit);
+/** narrow：旁边有照片。里面有断不开的长词（good‑looking）时小一号，不挤到照片上 */
+const senseSize = (text: string, first: boolean, narrow = false) => {
+  const long = narrow && loosen(text).split(' ').some(word => word.length > 12);
+  const step = long ? 1 : [40, 72, 110].findIndex(limit => text.length <= limit);
   return SENSE_SIZES[Math.min(SENSE_SIZES.length - 1, (step < 0 ? 3 : step) + (first ? 0 : 1))];
 };
 
@@ -279,7 +281,7 @@ export function DefinitionBlock({ word }: { word: WordData }) {
       {senses.map((sense, i) => (
         <div key={i}>
           {sense.pos && <p className="text-note font-semibold text-ios-secondary">{sense.pos}</p>}
-          <p className={`mt-0.5 text-tidy break-words text-ios-label ${senseSize(sense.main, i === 0)}`}>{photo ? <Meanings text={sense.main} /> : <Phrases text={sense.main} weight="" />}</p>
+          <p className={`mt-0.5 text-tidy break-words text-ios-label ${senseSize(sense.main, i === 0, Boolean(photo))}`}>{photo ? <Meanings text={sense.main} /> : <Phrases text={sense.main} weight="" />}</p>
           {sense.aside && <p className="mt-1 text-body text-tidy text-ios-secondary"><Phrases text={sense.aside} /></p>}
         </div>
       ))}

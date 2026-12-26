@@ -7978,12 +7978,15 @@ class TestBeginnerLevels:
         assert photo(ids['发生']) == 'none', '清单不在时照常能用'
 
     def test_photos_in_the_repository(self):
-        """清单里的照片都在，文件夹里没有多的；每张都记了来源、作者和许可"""
+        """清单里的图都在，文件夹里没有多的；真实照片都记了来源、作者和许可，AI 画的都标明"""
         import json
         photos = json.loads((PROJECT_ROOT / 'data/word_photos.json').read_text(encoding='utf-8'))['photos']
         assert len(photos) > 100
         assert sorted(photo['file'] for photo in photos.values()) == sorted(path.name for path in (PROJECT_ROOT / 'public/word-photos').iterdir())
-        assert all(photo['source'].startswith('http') and photo['author'] and ('CC0' in photo['license'] or '公共领域' in photo['license']) for photo in photos.values())
+        drawn = {word for word, photo in photos.items() if 'ai' in photo}
+        assert drawn and all(set(photos[word]) == {'file', 'ai'} for word in drawn)
+        assert all(photo['source'].startswith('http') and photo['author'] and ('CC0' in photo['license'] or '公共领域' in photo['license'])
+                   for word, photo in photos.items() if word not in drawn)
 
     # ---- 导入 ----
 

@@ -1559,7 +1559,7 @@ CHARACTER_PARTS_MANIFEST = os.path.join(basedir, 'data', 'character_parts.json')
 _character_parts_cache = {'mtime': None, 'characters': {}}
 WORD_BUILDS_MANIFEST = os.path.join(basedir, 'data', 'word_builds.json')
 _word_builds_cache = {'mtime': None, 'builds': {}}
-# 一、二级能拍出来的词的照片（{词: {file, source, author, license}}），由 学习资料制作/工具/一二级/配图.py 生成，照片在 public/word-photos/
+# 一、二级能拍出来的词的照片（{词: {file, source, author, license}}，AI 画的是 {file, ai}），由 学习资料制作/工具/一二级/配图.py 生成，照片在 public/word-photos/
 WORD_PHOTOS_MANIFEST = os.path.join(basedir, 'data', 'word_photos.json')
 _word_photos_cache = {'mtime': None, 'photos': {}}
 # 一、二级的词的字形题怎么出（手写还是补部件）、补部件和连词成句两种题（{词: {glyph, part, order}}），同样由导入脚本生成。
