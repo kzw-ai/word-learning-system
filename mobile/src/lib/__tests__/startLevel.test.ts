@@ -10,7 +10,7 @@ jest.mock('../authHeaders', () => ({ getActiveAuthUserId: () => 'u1', isAuthTran
 
 import type { ChosenLevel } from '../chosenLevel';
 import { getLevelState, type LevelState } from '../levelStore';
-import { hasLevel, levelToSave, levelToSettle, startLevel, unsavedLevel, type StartInput } from '../startLevel';
+import { asksLevel, hasLevel, levelToSave, levelToSettle, startLevel, unsavedLevel, type StartInput } from '../startLevel';
 import type { DashboardData, Level } from '../types';
 
 const GUEST = 'guest_aaaaaaaaaaaaaaaa';
@@ -43,11 +43,27 @@ describe('从几级学起', () => {
     expect(start(input({ stats: null, levelKnown: false, isNewLearner: false, provenNew: false, looked: false }))).toMatchObject({ level: 1, undecided: true, save: null, settle: null });
   });
 
-  it('选过的、看过开头说明的：不再替他定', () => {
+  it('选过的不再替他定；问过却没存下来的（存到一半关了 App）还是一级，不停在四级', () => {
     chose(GUEST, 3);
     expect(start(input({ saved: 3 }))).toEqual({ level: 3, undecided: false, unsure: false, pending: false, save: null, settle: null });
     chosen = null;
-    expect(start(input({ seen: true }))).toMatchObject({ level: 4, undecided: false, save: null, settle: null });
+    expect(start(input({ seen: true }))).toMatchObject({ level: 1, undecided: true, save: 1, settle: 1 });
+    expect(start(input({ userId: 'u1', seen: true }))).toMatchObject({ level: 1, undecided: true, save: null, settle: 1 });
+  });
+
+  it('退出登录、删号以后换了访客编号：照这台设备上最后选的，后端没有那一级的词就按一级', () => {
+    chose('guest_bbbbbbbbbbbbbbbb', 1);
+    expect(start(input({ seen: true }))).toMatchObject({ level: 1, undecided: true, save: 1 });
+    chose('u1', 3);
+    expect(start(input({ seen: true }))).toMatchObject({ level: 3, undecided: true, save: 3, settle: 3 });
+    const threeGone = stats({ levels: { 1: row(300), 2: row(197), 3: row(0), 4: row(600) } } as unknown as Partial<Stats>);
+    expect(start(input({ seen: true, stats: threeGone }))).toMatchObject({ level: 1, save: 1 });
+    // 别的账号选的不算到这个账号头上
+    chose('u2', 3);
+    expect(start(input({ userId: 'u1', seen: true }))).toMatchObject({ level: 1, undecided: true, save: null });
+    // 学过词的、服务器上选过的访客不动
+    expect(start(input({ returning: true, isNewLearner: false, provenNew: false }))).toMatchObject({ level: 4, undecided: false, save: null });
+    expect(start(input({ saved: 2, stats: stats({ levelChosen: true, hskLevel: 2 }) }))).toMatchObject({ level: 2, undecided: false, save: null });
   });
 
   it('学过的人不动：升级上来的老用户还是四级', () => {
@@ -88,6 +104,20 @@ describe('从几级学起', () => {
   it('没存上的等级，点开始时再存一次', () => {
     chose(GUEST, 1, false);
     expect(start(input({ saved: 1 }), true).settle).toBe(1);
+  });
+});
+
+describe('打开时问不问会多少中文', () => {
+  it('什么都没学过、还没问过才问；升级上来没学过的也问，选过等级的也一样', () => {
+    expect(asksLevel(input())).toBe(true);
+    expect(asksLevel(input({ userId: 'u1', saved: 3, stats: stats({ levelChosen: true, hskLevel: 3 }) }))).toBe(true);
+    expect(asksLevel(input({ seen: true }))).toBe(false);
+    expect(asksLevel(input({ returning: true, isNewLearner: false }))).toBe(false);
+  });
+
+  it('本机记着的还没读回来、没有一级的旧后端：不问', () => {
+    expect(asksLevel(input({ loaded: false }))).toBe(false);
+    expect(asksLevel(input({ stats: stats({ levels: { 3: row(300), 4: row(600) } } as unknown as Partial<Stats>) }))).toBe(false);
   });
 });
 
