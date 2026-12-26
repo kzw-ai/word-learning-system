@@ -18,7 +18,7 @@ A vocabulary learning website for beginner and intermediate learners of Chinese 
 - HSK 1 and 2 words also explain what each part of a character does, and list the other words it builds.
 - Each word comes with a character breakdown, collocations, example sentences and practice questions. Confusable words (near-synonyms and the like) are paired and get their own contrast exercises.
 - Words, characters, collocations and example sentences all have audio: pre-generated Mandarin recordings, with the browser's speech synthesis as a fallback.
-- The word lists, collocations, example sentences and the wrong options in multiple-choice questions were produced in batches following section 5.3 of the thesis, and each batch was reviewed by the author before going live. See [学习资料制作](./学习资料制作/README.md) (in Chinese).
+- The word lists, collocations, example sentences and the wrong options in multiple-choice questions were produced in batches following section 5.3 of the thesis. The author reviewed every HSK 3 and 4 batch before it went live. The HSK 1 and 2 materials were written and cross-checked by separate AI reviewers. See [学习资料制作](./学习资料制作/README.md) (in Chinese).
 
 ## 🧭 How learning works
 

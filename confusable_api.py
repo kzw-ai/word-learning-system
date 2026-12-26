@@ -35,7 +35,7 @@ def _stored_questions(raw):
 def parse_questions(raw):
     """confusable_pairs.questions（JSON）→ 辨析题列表，每题附上 version；旧数据没有这一列的值时为空列表。
     答完题显示的解释换成弯引号（见 curly_quotes），题干、选项、答案照原文：版本号和判分都按它们。
-    一、二级的题另有 reading：题干填好以后的拼音行"""
+    一、二级的题另有 reading：题干填好以后的拼音行；translation：整句的英文"""
     return [{**{k: v for k, v in q.items() if k != 'pair'}, 'version': question_version(q),
              **({'explanation': curly_quotes(q['explanation'])} if 'explanation' in q else {})} for q in _stored_questions(raw)]
 

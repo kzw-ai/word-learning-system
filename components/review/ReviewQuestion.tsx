@@ -344,7 +344,7 @@ export default function ReviewQuestion({ view, actions, word, exitLabel, onExit,
           action={(
             <>
               {copyFirst ? (
-                <div className="flex flex-col gap-2.5 short:gap-2">
+                <div className="flex flex-col gap-2.5 short:gap-2 short:narrow:flex-row-reverse short:narrow:[&>button]:px-2">
                   <PrimaryButton ref={primaryRef} {...settle(again)} data-copy-again="">{writing ? 'Write it again' : 'Type it again'}</PrimaryButton>
                   <SecondaryButton onCard {...settle(goOn)} data-feedback-continue="">Continue</SecondaryButton>
                 </div>
@@ -390,6 +390,7 @@ export default function ReviewQuestion({ view, actions, word, exitLabel, onExit,
           correct={correct}
           checkRef={primaryRef}
           lineRef={optionsRef}
+          onPlay={() => played('order-hint')}
         >
           {saidLine}
         </OrderCard>

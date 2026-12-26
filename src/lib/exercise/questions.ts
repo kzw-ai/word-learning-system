@@ -64,8 +64,8 @@ export const answerSentence = (question: ExerciseQuestionPayload, word: WordData
   const text = completeSentence(stem, question.correctAnswer);
   const example = word?.examples?.find(item => compact(item.sentence) === compact(text));
   return example
-    ? { text: example.sentence, pinyin: example.pinyin ? pinyinLine(example.pinyin) : '', translation: example.translation ?? '', audio: example.audio }
-    : { text, pinyin: '', translation: '' };
+    ? { text: example.sentence, pinyin: example.pinyin ? pinyinLine(example.pinyin) : '', translation: example.translation ?? question.translation ?? '', audio: example.audio }
+    : { text, pinyin: '', translation: question.translation ?? '' };
 };
 
 /** 填好的整条搭配：词条里有这一条就带上它的拼音、翻译和录音 */
@@ -87,5 +87,9 @@ export const answerPhrase = (question: ExerciseQuestionPayload, word: WordData |
  */
 export const briefMeaning = (definition: string, narrow = false): string => {
   const text = definitionSenses(definition)[0]?.text ?? '';
-  return narrow ? text.split('; ').map(meaning => (meaning.length > 12 ? meaning.replace(/\u00a0/g, ' ') : meaning)).join('; ') : text;
+  return narrow ? loosen(text) : text;
 };
+const loosen = (text: string) => text.split('; ').map(meaning => (meaning.length > 12 ? meaning.replace(/\u00a0/g, ' ') : meaning)).join('; ');
+
+/** 每个词性的意思各一条，放在窄栏里（同 briefMeaning 的 narrow） */
+export const everyMeaning = (definition: string): string[] => definitionSenses(definition).map(({ text }) => loosen(text));

@@ -235,16 +235,23 @@ class AdaptiveRecommendationEngine:
         unstudied = """NOT EXISTS (SELECT 1 FROM user_progress up WHERE up.word_id = w.id AND up.user_id = ?)
             AND EXISTS (SELECT 1 FROM example e WHERE e.word_id = w.id)
             AND EXISTS (SELECT 1 FROM character c WHERE c.word_id = w.id)""" + self.not_learned_elsewhere(cursor, user_id)
+        # 目标词在一、二级学过同一个的也算学过，时间按那一行：不算的话，搭档词要等到按词频轮到才出来，辨析一直不解锁
+        same = json.dumps([[word_id, other] for word_id, others in same_words.twins(cursor).items() for other in others])
         cursor.execute(f"""
             SELECT w.id, w.pinyin FROM confusable_pairs p
             JOIN word w ON w.id = p.word2_id
             JOIN word target ON target.id = p.word1_id
-            JOIN user_progress t ON t.word_id = p.word1_id AND t.user_id = ?
+            JOIN (SELECT word_id, MIN(first_studied) AS first_studied FROM (
+                    SELECT word_id, first_studied FROM user_progress WHERE user_id = ?
+                    UNION ALL
+                    SELECT json_extract(same.value, '$[0]'), up.first_studied FROM json_each(?) same
+                    JOIN user_progress up ON up.word_id = json_extract(same.value, '$[1]') AND up.user_id = ?
+                  ) GROUP BY word_id) t ON t.word_id = p.word1_id
             WHERE p.word2_level < COALESCE(target.hsk_level, 4) AND date(t.first_studied) < date('now') AND {unstudied}
                 AND COALESCE(target.hsk_level, 4) NOT IN (1, 2)
             ORDER BY t.first_studied, p.id
             LIMIT 1
-        """, (user_id, user_id))
+        """, (user_id, same, user_id, user_id))
         row = cursor.fetchone()
         if row:
             return row

@@ -120,8 +120,8 @@ export const splitMarks = (zh: string): [before: string, core: string, after: st
   return [chars.slice(0, from).join(''), chars.slice(from, to).join(''), chars.slice(to).join('')];
 };
 
-/** 读轻声、不能放在一行开头的字。「过 guò」「得 děi」「着 zháo」是动词，照常可以换行 */
-const PARTICLES: Record<string, string> = { 的: 'de', 地: 'de', 得: 'de', 了: 'le', 着: 'zhe', 过: 'guo', 吗: 'ma', 呢: 'ne', 吧: 'ba', 啊: 'a', 呀: 'ya', 嘛: 'ma' };
+/** 读轻声、不能放在一行开头的字。「过 guò」「得 děi」「着 zháo」「上 shàng」是动词，照常可以换行。上、里：「在桌子上」「在房间里」 */
+const PARTICLES: Record<string, string> = { 的: 'de', 地: 'de', 得: 'de', 了: 'le', 着: 'zhe', 过: 'guo', 吗: 'ma', 呢: 'ne', 吧: 'ba', 啊: 'a', 呀: 'ya', 嘛: 'ma', 上: 'shang', 里: 'li' };
 
 /**
  * 哪几个词要排在同一行：「的、了、吗」跟着前一个词，不单独掉到下一行开头。

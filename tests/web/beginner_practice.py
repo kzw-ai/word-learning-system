@@ -780,6 +780,67 @@ def t_pairs_pinyin(browser):
     ctx.close()
 
 
+def t_pairs_in_sight(browser):
+    """辨析小测在小屏、横屏上：每道答完，两个选项（带着勾叉）都露在结果面板上面"""
+    ids = [row[0] for row in rows("SELECT p.id FROM confusable_pairs p JOIN word w ON w.id = p.word1_id WHERE w.hsk_level IN (1, 2) ORDER BY p.id")]
+    for size in ({'width': 320, 'height': 568}, {'width': 667, 'height': 375}):
+        ctx, page, guest = guest_page(browser, viewport=size, is_mobile=True, has_touch=True, reduced_motion='reduce')
+        rounds.serve_audio(page)
+        hidden = []
+        for pair_id in ids[::6]:
+            page.goto(f'{BASE}/confusable-words?pair={pair_id}&from=review')
+            page.get_by_role('button', name='See the difference').click()
+            for i in range(4):
+                if i:
+                    page.wait_for_timeout(550)
+                    page.get_by_role('button', name='Next question').click()
+                page.locator(f'[data-quiz-question="{i}"] [data-quiz-options] button').first.click()
+                page.locator('[data-quiz-result]').wait_for()
+                page.wait_for_timeout(1000)
+                top, bottom = page.evaluate("""i => { const box = document.querySelector(`[data-quiz-question="${i}"] [data-quiz-options]`).getBoundingClientRect(), area = document.querySelector('[data-screen-scroll]').getBoundingClientRect();
+                    return [box.top - area.top, area.bottom - box.bottom]; }""", i)
+                if min(top, bottom) < -1:
+                    hidden.append((pair_id, i + 1, round(top), round(bottom)))
+        ok(f"pairs in sight {size['width']}x{size['height']}: options after each answer, {len(ids[::6])} pairs {hidden}", not hidden)
+        ctx.close()
+
+
+def practice_until_write(page, questions):
+    for question in list(questions):
+        if kind(page) == 'write':
+            return question
+        solve(page, question)
+        go_on(page)
+    raise AssertionError('no writing question')
+
+
+def t_several_meanings(browser):
+    """几个词性的词：搭配答错了不写它的第一条意思（「花钱」下面写 flower 对不上）；写字题几个意思都写"""
+    ctx, page, guest = guest_page(browser)
+    rounds.serve_audio(page)
+    questions = watch_questions(page)
+    open_practice(page, guest, '花')
+    said = []
+    for question in list(questions):
+        solve(page, question, kind(page) != 'collocation')
+        if question['type'] == 'collocation':
+            said.append(page.locator('[data-feedback]').inner_text())
+        go_on(page)
+    ok(f'meanings: not in the phrase panel {said}', len(said) == 2 and not any('flower;' in text or ': flower' in text for text in said))
+    ctx.close()
+    ctx, page, guest = guest_page(browser)
+    rounds.serve_audio(page)
+    questions = watch_questions(page)
+    open_practice(page, guest, '花')
+    practice(page, questions, {'definition'})
+    ok('meanings: the summary still has the second one', 'to spend' in page.locator('[data-missed]').inner_text())
+    open_practice(page, guest, '画')
+    question = practice_until_write(page, questions)
+    solve(page, question, False)
+    ok('meanings: the writing panel has both', all(part in page.locator('[data-feedback]').inner_text().replace('\u00a0', ' ') for part in ('to draw', 'picture')))
+    ctx.close()
+
+
 def t_other_levels(browser):
     """三、四级的练习一点不变：没有听音开头，没有补部件、连词成句，题干不标拼音"""
     ctx, page, guest = guest_page(browser)
@@ -794,11 +855,29 @@ def t_other_levels(browser):
     ok('HSK 4: the same three kinds as before', {q['type'] for q in questions} == {'definition', 'collocation', 'fill_word'} and all('part' not in q and 'reading' not in q for q in questions))
     done = practice(page, questions)
     ok('HSK 4: no new kinds on the page', {now for _, now, _ in done} == {'definition', 'collocation', 'write'})
+    # 画板里最多两行、写不全：小结里错过的意思题照旧写着意思
+    page.set_viewport_size({'width': 320, 'height': 568})
+    ids = {name: word_id for word_id, name in rows("SELECT w.id, group_concat(c.character, '') FROM word w JOIN character c ON c.word_id = w.id WHERE w.hsk_level > 2 GROUP BY w.id")}
+    seed(page, guest, ids['被'], '被', 'exercise', when='2031-01-01T00:00:00.000Z', extra={'entryModule': 'exercise', 'vksLevel': 'B'})
+    page.goto(BASE + '/exercise')
+    page.wait_for_selector('[data-round-progress]')
+    page.wait_for_timeout(700)
+    practice(page, questions, {'definition'})
+    ok('HSK 3: the summary says what the missed word means', 'passive voice' in page.locator('[data-missed]').inner_text())
+    # 搭配页底部那行意思只在高屏上写
+    seed(page, guest, ids['发生'], '发生', 'collocation', when='2031-01-01T00:00:00.000Z', extra={'entryModule': 'collocation', 'vksLevel': 'A'})
+    page.goto(BASE + '/collocation-learning')
+    page.get_by_role('button', name='Play phrase 1').wait_for()
+    page.wait_for_timeout(500)
+    meaning = page.get_by_text('happen; occur; take place')
+    short = meaning.count() > 0 and meaning.first.is_visible()
+    page.set_viewport_size({'width': 390, 'height': 844})
+    ok('HSK 4: the word’s meaning is under the phrases on tall screens only', not short and meaning.first.is_visible())
     ctx.close()
 
 
 TESTS = {'journey': t_journey, 'leave and return': t_leave_and_return, 'offline': t_offline, 'part not drawn': t_part_not_drawn, 'double click': t_double_click, 'keyboard': t_keyboard,
-         'sizes': t_sizes, 'level done': t_level_done, 'pairs': t_pairs, 'readings of a pair': t_pairs_pinyin, 'other levels': t_other_levels}
+         'sizes': t_sizes, 'level done': t_level_done, 'pairs': t_pairs, 'readings of a pair': t_pairs_pinyin, 'in sight': t_pairs_in_sight, 'several meanings': t_several_meanings, 'other levels': t_other_levels}
 
 if __name__ == '__main__':
     wanted = [a for a in sys.argv[1:] if not a.startswith('--')]

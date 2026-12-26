@@ -256,9 +256,15 @@ def t_order_tiles(browser):
     while page.locator('[data-line] button').count():
         page.locator('[data-line] button').last.click()
     # 头两块放反：只有这两块是红的
+    played = []
+    page.on('request', lambda request: played.append(request.url) if '/api/audio/' in request.url else None)
     put(page, [tiles[1], tiles[0], *tiles[2:]])
+    ok('red: no sentence to listen to before the first try', page.get_by_role('button', name='Play the sentence').count() == 0)
     check(page)
     page.get_by_text(re.compile('^Not quite')).first.wait_for()
+    # 放完了按钮才又叫 Play the sentence
+    again = wait_until(page, lambda: played and page.get_by_role('button', name='Play the sentence').count() == 1, 4000)
+    ok(f'red: then the sentence is said, and can be played again {played}', again and all(order['audio'] in url for url in played))
     ok(f'red: only the two in each other’s place {line(page)}', line(page) == ['!' + tiles[1], '!' + tiles[0], *tiles[2:]])
     ok('red: the note agrees', 'Move the red words.' in page.locator('main').inner_text() and 'The other words are in the right place.' in page.locator('main').inner_text())
     shot(page, 'order-red')

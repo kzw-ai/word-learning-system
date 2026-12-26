@@ -328,6 +328,8 @@ const TodayReview = () => {
   const weeks = comingUp.length === 0 ? 0
     : Math.max(reviews.length > 0 ? 2 : 3, Math.min(3, weeksTo(comingUp[comingUp.length - 1], today)), weeksTo(comingUp[0], today));
   const nextTime = backTomorrow && !later ? 'tomorrow' : nextReviewAt ? formatReviewTime(nextReviewAt) : null;
+  // 时间刚到、列表还没重取的那一下是 now：不说「No reviews due today」，也不说「Your next review is now」
+  const nextWhen = nextTime === 'now' ? null : nextTime;
   const doneToday = reviews.length === 0 && reviewed.length > 0;
   // 最近三个要复习的日子各有几个词。今天复习过的词今天不再出现，服务器还排在今天的算明天；只写日历上看得到的日子
   const upcomingDays: { day: Date; words: number }[] = [];
@@ -409,7 +411,7 @@ const TodayReview = () => {
               {reviews.map(review => (
                 <ListRow
                   key={review.id}
-                  label={<span lang="zh-CN" className="block py-1 font-zh font-medium text-[28px] narrow:text-[24px] leading-tight whitespace-nowrap">{review.word}</span>}
+                  label={<span lang="zh-CN" className="block py-1 font-zh font-medium text-[28px] narrow:text-[24px] leading-tight whitespace-nowrap"><Zh className="text-[1em]">{review.word}</Zh></span>}
                   detail={review.note && <span className="text-note">{review.note}</span>}
                   onClick={() => startRound(review.id)}
                   data-review-word={review.word}
@@ -422,11 +424,11 @@ const TodayReview = () => {
             {/* 今天真复习过、都做完了才是成就：暖橙色图标。一个词都没复习过的人看到「复习完了」加徽章，说的不是事实 */}
             <PageTitle
               sub={later && doneToday ? `Your next review is today at ${later}.`
-                : doneToday ? (nextTime ? `Your next review is ${nextTime}.` : 'Come back tomorrow, or learn a new word now.')
-                  : nextTime ? `Words you learn come back here. Your next review is ${nextTime}.`
+                : doneToday ? (nextWhen ? `Your next review is ${nextWhen}.` : 'Come back tomorrow, or learn a new word now.')
+                  : nextWhen ? `Words you learn come back here. Your next review is ${nextWhen}.`
                     : 'Words you learn come back here for review, just before you’d forget them.'}
             >
-              {!doneToday ? 'Nothing to review yet' : later ? 'Done for now' : 'Reviews done for today'}
+              {!doneToday ? (nextWhen && !later ? 'No reviews due today' : 'Nothing to review yet') : later ? 'Done for now' : 'Reviews done for today'}
             </PageTitle>
             {doneToday ? (
               <Panel className="mt-5 short:mt-3 px-5 py-6 short:py-5 flex items-center gap-4">

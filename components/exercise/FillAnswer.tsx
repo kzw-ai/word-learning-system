@@ -1,4 +1,4 @@
-import React from 'react';
+import React, { useEffect, useRef } from 'react';
 import { NoticeLine } from '@/components/app/icons';
 import HandwritingPad from '@/components/learning/HandwritingPad';
 import { noteClick, useCarriedPress } from '@/src/hooks/useClickSettle';
@@ -53,9 +53,18 @@ export default function FillAnswer({ mode, strokes, onStrokes, text, onText, onS
    */
   beginner?: boolean;
 }) {
+  // 句子和英文都折两行时，矮屏上（375×553，iPhone SE 的 Safari）格子下边和「Show me」在底栏后面：出题时滚到刚好露全。
+  // 格子上手指拖不动页面，不滚的话初学者不知道下面还有按钮
+  const padRef = useRef<HTMLDivElement>(null);
+  const recall = Boolean(onShowMe);
+  useEffect(() => {
+    if (!beginner || mode !== 'write') return;
+    const frame = requestAnimationFrame(() => padRef.current?.scrollIntoView({ block: 'nearest' }));
+    return () => cancelAnimationFrame(frame);
+  }, [beginner, mode, recall]);
   if (mode === 'write') {
     return (
-      <div className={`[container-type:inline-size] flat:[container-type:normal] flex-1 pt-4 short:pt-3 flex flex-col items-center justify-center gap-3 ${beginner ? 'short:flex-row short:gap-2 flat:gap-3 ' : ''}flat:col-start-2 flat:row-start-1 flat:row-span-2 flat:pt-0 flat:flex-row`}>
+      <div ref={padRef} className={`scroll-mb-2 [container-type:inline-size] flat:[container-type:normal] flex-1 pt-4 short:pt-3 flex flex-col items-center justify-center gap-3 ${beginner ? 'short:flex-row short:gap-2 flat:gap-3 ' : ''}flat:col-start-2 flat:row-start-1 flat:row-span-2 flat:pt-0 flat:flex-row`}>
         <HandwritingPad strokes={strokes} onChange={onStrokes} disabled={locked} trace={trace} toolsBeside={beginner} />
         <div key={onShowMe ? 'recall' : 'copy'} className={`flex gap-2 narrow:gap-1.5 ${onShowMe ? 'flex-wrap justify-center max-w-[260px] ' : ''}${beginner ? 'short:flex-col short:flex-nowrap short:max-w-none short:flex-1 short:gap-2 short:narrow:gap-1 flat:flex-none ' : ''}flat:flex-col`}>
           <ToolButton beside={beginner} disabled={locked || strokes.length === 0} onClick={() => onStrokes(strokes.slice(0, -1))}>Undo</ToolButton>

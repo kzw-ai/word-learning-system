@@ -15,7 +15,7 @@ import sys
 import traceback
 import urllib.request
 
-from playwright.sync_api import sync_playwright
+from playwright.sync_api import Error as PlaywrightError, sync_playwright
 
 from beginner_practice import expected_kinds, go_on, solve
 from review_round import serve_audio
@@ -603,16 +603,17 @@ def t_start_level_accounts(browser):
     page.wait_for_timeout(700)
     page.get_by_role('button', name='Skip').click()
     wait_until(page, lambda: saved_level(current_identity(page)) == 1, 8000)
-    login(page, user, True)
-    account = current_identity(page)
+    # 登录以前就学过：登录后一到首页就看得出来
+    account = rows('SELECT user_id FROM user_profile WHERE username = ?', user)[0][0]
     learned(account, rows('SELECT id FROM word WHERE hsk_level = 4 ORDER BY id LIMIT 1')[0][0])
+    login(page, user, True)
     page.goto(BASE + '/')
     ok('sign in: an old account without a level stays on HSK 4', r.ok and wait_until(
         page, lambda: page.get_by_label('1 of 600 HSK 4 words studied').count() > 0, 10000) and saved_level(account) is None)
     ctx.close()
 
     # 一个词都没学过的账号，在新设备上直接登录：问他；没答以前不动服务器（可能是在 App 上刚注册的），跳过才按一级；自己选过的跳过也不动
-    for chosen, after in ((None, 1), (3, 3)):
+    for chosen, after in ((None, 1), (3, 3), (4, 4)):
         user = new_user()
         ctx, page = first_visit(browser)
         page.request.post(BASE + '/api/auth/register', data={'username': user, 'password': PASSWORD})
@@ -641,8 +642,89 @@ def t_start_level_accounts(browser):
     ok('sign in: a new account can answer HSK 4', shown_level(page) == 'HSK 4')
     page.get_by_role('button', name='Skip').click()
     page.wait_for_timeout(1500)
-    ok('sign in: and stays there after Skip', shown_level(page) == 'HSK 4' and saved_level(current_identity(page)) in (None, 4))
+    ok('sign in: and stays there after Skip', shown_level(page) == 'HSK 4' and saved_level(current_identity(page)) == 4)
     ctx.close()
+
+    # 访客答过再登录：没选过、什么都没学过的账号照他答的；自己选过四级的、学到一半的（还没有学习记录）不动
+    word_id, word = rows("SELECT w.id, group_concat(c.character, '') FROM word w JOIN character c ON c.word_id = w.id WHERE w.hsk_level = 4 GROUP BY w.id LIMIT 1")[0]
+    for about, chosen, partway, after in (('without a level', None, False, 2), ('that chose HSK 4', 4, False, 4), ('partway through a word', None, True, None)):
+        user = new_user()
+        ctx, page = first_visit(browser)
+        page.request.post(BASE + '/api/auth/register', data={'username': user, 'password': PASSWORD})
+        page.goto(BASE + '/')
+        asked(page).wait_for()
+        answer(page, 2)
+        guest = current_identity(page)
+        wait_until(page, lambda: saved_level(guest) == 2, 8000)
+        page.wait_for_timeout(600)
+        page.get_by_role('button', name='Skip').click()
+        con = sqlite3.connect(DB, timeout=10)
+        con.execute('UPDATE user_profile SET hsk_level = ? WHERE username = ?', (chosen, user))
+        con.commit()
+        con.close()
+        if partway:
+            signed_in = page.request.post(BASE + '/api/auth/login', data={'username': user, 'password': PASSWORD}).json()['data']
+            account, session = signed_in['user_id'], signed_in['session_token']
+            page.request.put(f'{BASE}/api/users/{account}/learning-state', headers={'X-Session-Token': session},
+                             data={'wordId': word_id, 'word': word, 'module': 'word', 'vksLevel': 'A', 'recommendationId': None})
+        login(page, user, True)
+        page.goto(BASE + '/')
+        page.get_by_role('button', name=f'Continue {word}' if partway else 'Start my first word').last.wait_for()
+        page.wait_for_timeout(1500)
+        ok(f'answer, then sign in to an account {about}: HSK {after}', saved_level(current_identity(page)) == after
+           and page.get_by_role('dialog').count() == 0 and (partway or shown_level(page) == f'HSK {after}'))
+        ctx.close()
+
+
+def t_sign_in_slow(browser):
+    """访客答过再登录，网慢：统计、学习位置有一样没回来就点开始，先等着；标题和第一个词不会一个二级一个四级；学到一半的账号等级不动"""
+    word_id, word = rows("SELECT w.id, group_concat(c.character, '') FROM word w JOIN character c ON c.word_id = w.id WHERE w.hsk_level = 4 GROUP BY w.id LIMIT 1")[0]
+    for slow, partway in (('dashboard', False), ('learning-state', False), ('learning-state', True)):
+        ctx, page = first_visit(browser)
+        user = new_user()
+        register(page, user)
+        page.goto(BASE + '/')
+        asked(page).wait_for()
+        answer(page, 2)
+        guest = current_identity(page)
+        wait_until(page, lambda: saved_level(guest) == 2, 8000)
+        page.wait_for_timeout(600)
+        page.get_by_role('button', name='Skip').click()
+        if partway:
+            signed_in = page.request.post(BASE + '/api/auth/login', data={'username': user, 'password': PASSWORD}).json()['data']
+            page.request.put(f"{BASE}/api/users/{signed_in['user_id']}/learning-state", headers={'X-Session-Token': signed_in['session_token']},
+                             data={'wordId': word_id, 'word': word, 'module': 'word', 'vksLevel': 'A', 'recommendationId': None})
+        held = []
+        page.route(re.compile(rf'/api/.*user_[^/]*/{slow}'), lambda route: held.append(route) if route.request.method == 'GET' else route.continue_())
+        login(page, user, True)
+        if not page.url.rstrip('/') == BASE:
+            page.goto(BASE + '/')
+        account = current_identity(page)
+        start = page.get_by_role('button', name='Start my first word')
+        start.wait_for()
+        page.wait_for_timeout(900)
+        shown = plain_text(page)
+        ok(f'slow {slow}{" (partway)" if partway else ""}: HSK 2 in the title, no HSK 4 word under it', 'Learn HSK 2 words' in shown
+           and not page.locator('main [lang="zh-CN"]').filter(has_text='得').count())
+        start.click()
+        page.wait_for_timeout(500)
+        ok(f'slow {slow}: the tap waits', path_of(page) == '/' and held)
+        page.unroute(re.compile(rf'/api/.*user_[^/]*/{slow}'))
+        for route in held:
+            try:
+                route.continue_()
+            except PlaywrightError:  # 登录后跳转时断掉的那次
+                pass
+        if partway:
+            page.get_by_role('button', name=f'Continue {word}').last.wait_for()
+            page.wait_for_timeout(1000)
+            ok('slow: the word half done is still there, no level written', saved_level(account) is None)
+        else:
+            page.wait_for_url('**/word-learning-entrance**')
+            page.locator('[data-target-word]').wait_for()
+            first = page.locator('[data-target-word]').inner_text()
+            ok(f'slow {slow}: then the first HSK 2 word ({first})', saved_level(account) == 2 and beginner_words().get(first) is not None)
+        ctx.close()
 
 
 def t_how_it_works(browser):
@@ -684,11 +766,40 @@ def t_word_notes(browser):
     ok('notes: 一 says when it is yí and yì', all(part in (open_word(words['一']['id'], '一') or '') for part in ('yī', 'yí gè', 'yì tiān')))
     shot(page, 'note-一')
     ok('notes: 不 says when it is bú', 'bú qù' in (open_word(words['不']['id'], '不') or ''))
+    ok('notes: two third tones in a row, how they are said', all(said in (open_word(words[word]['id'], word) or '') for word, said in (('你好', 'ní hǎo'), ('洗手间', 'xíshǒujiān'))))
+    dips = [w['hanzi'] for w in words.values() if len(w['hanzi']) > 1 and re.search('[ǎěǐǒǔǚ][a-z]*(?:ng|n|r)? ?[bpmfdtnlgkhjqxrzcsyw]h?[a-z]?[ǎěǐǒǔǚ]', w['pinyin'])]
+    ok(f'notes: on every word like that {dips}', len(dips) == 8 and all('come together' in (open_word(words[w]['id'], w) or '') for w in dips))
     ok('notes: other words have none', open_word(words['学生']['id'], '学生') is None)
     plain = rows("""SELECT w.id, group_concat(c.character, '') FROM word w JOIN character c ON c.word_id = w.id
                     WHERE COALESCE(w.hsk_level, 0) NOT IN (1, 2) AND (w.definition LIKE 'm.%' OR w.pinyin = 'bù') GROUP BY w.id LIMIT 3""")
     ok('notes: nor do HSK 3 and 4 words', len(plain) == 3 and all(open_word(*w) is None for w in plain))
     ctx.close()
+
+
+def t_stays_put(browser):
+    """例句页滚到底以后，后台重取的词条到了：页面不自己往回退（量小句宽度的那一下变矮过）"""
+    known = dict(rows("SELECT group_concat(c.character, ''), w.id FROM word w JOIN character c ON c.word_id = w.id WHERE w.hsk_level IN (3, 4) GROUP BY w.id"))
+    for word, word_id, size in (('长', beginner_words()['长']['id'], {'width': 320, 'height': 568}), ('科学', known['科学'], {'width': 390, 'height': 844}),
+                                ('长', beginner_words()['长']['id'], {'width': 260, 'height': 520})):  # 手机浏览器放大到 150%：面板带 zoom
+        ctx, page, guest = guest_page(browser, viewport=size, is_mobile=True, has_touch=True)
+        seed(page, guest, word_id, word, 'collocation', when='2031-01-01T00:00:00.000Z', extra={'entryModule': 'character'})
+        page.goto(BASE + PATHS['collocation'])
+        arrive(page, 'collocation')
+        page.wait_for_timeout(700)
+        held = []
+        page.route(re.compile(r'/word/\d+$'), lambda route: held.append(route))
+        main_button(page)
+        arrive(page, 'sentence')
+        page.wait_for_timeout(900)
+        at = page.evaluate("() => { const box = document.querySelector('[data-screen-scroll]'); box.scrollTo(0, 99999); return box.scrollTop; }")
+        page.wait_for_timeout(200)
+        for route in held:
+            route.continue_()
+        page.unroute(re.compile(r'/word/\d+$'))
+        page.wait_for_timeout(900)
+        after = page.evaluate("() => document.querySelector('[data-screen-scroll]').scrollTop")
+        ok(f"stays put: {word} at {size['width']} scrolled to {round(at)}, then {round(after)}", held and at > 0 and abs(after - at) < 2)
+        ctx.close()
 
 
 # ---------- 学过的字 ----------
@@ -842,7 +953,7 @@ def t_finished_home(browser):
 
 
 TESTS = {'walk': t_walk, 'back and resume': t_back_and_resume, 'parts': t_parts, 'levels': t_levels, 'ask': t_ask, 'start level': t_start_level,
-         'accounts': t_start_level_accounts, 'how it works': t_how_it_works, 'notes': t_word_notes, 'known': t_known, 'other person': t_known_other_person,
+         'accounts': t_start_level_accounts, 'sign in slow': t_sign_in_slow, 'how it works': t_how_it_works, 'notes': t_word_notes, 'stays put': t_stays_put, 'known': t_known, 'other person': t_known_other_person,
          'repeated': t_repeated, 'finished': t_finished_home}
 
 if __name__ == '__main__':

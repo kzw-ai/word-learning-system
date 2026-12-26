@@ -1,8 +1,11 @@
 import React, { useEffect, useImperativeHandle, useLayoutEffect, useRef, useState } from 'react';
+import AudioPlayer from '@/components/AudioPlayer';
 import { NoticeLine } from '@/components/app/icons';
 import { Panel } from '@/components/app/Section';
+import { autoPlayOn } from '@/src/lib/autoPlay';
 import { curly } from '@/src/lib/definition';
 import { isTile, pinyinOnTiles, placeTile, takeTile, wrongPlaces, type Slot } from '@/src/lib/exercise/order';
+import { isQuiet } from '@/src/lib/exercise/quiet';
 import type { OrderPuzzle } from '@/src/lib/types';
 
 const EDGE = 'shadow-[inset_0_0_0_1.5px_theme(colors.ios.edge),0_3px_0_theme(colors.ios.edge)]';
@@ -64,10 +67,11 @@ const useSlide = (box: React.RefObject<HTMLElement>, key: string) => {
 
 /**
  * 连词成句：上面是英文和排好的一行，下面是打乱的词块。点一块放上去，点上面的拿回来：从中间拿走的原处留一个空位，下一块先补它。
- * 词块上面标拼音：初学时句子里多半是没学过的词。要考的词不标，答完再标。没有喇叭：考的是知不知道先后。
- * 第一次排错，只有位置不对的标红，留在原处自己改，挪开的就不红了；揭晓以后词块不能再动
+ * 词块上面标拼音：初学时句子里多半是没学过的词。要考的词不标，答完再标。一开始没有喇叭：考的是知不知道先后。
+ * 第一次排错，只有位置不对的标红，留在原处自己改，挪开的就不红了；同时放一遍整句，词块多半没学过的人能听着排
+ * （说了听不了的不放）。揭晓以后词块不能再动
  */
-export default function OrderCard({ puzzle, tiles, placed, onPlace, wrongAnswer, revealed, correct, checkRef, lineRef, children }: {
+export default function OrderCard({ puzzle, tiles, placed, onPlace, wrongAnswer, revealed, correct, checkRef, lineRef, onPlay, children }: {
   puzzle: OrderPuzzle;
   /** 打乱的词块 */
   tiles: string[];
@@ -82,6 +86,8 @@ export default function OrderCard({ puzzle, tiles, placed, onPlace, wrongAnswer,
   checkRef?: React.RefObject<HTMLButtonElement>;
   /** 排好的那几行：揭晓以后滚到结果面板上面，看得见哪里排错了 */
   lineRef?: React.Ref<HTMLDivElement>;
+  /** 听了一遍整句 */
+  onPlay?: () => void;
   /** 词块下面说一声（换了一道题、少了几个词） */
   children?: React.ReactNode;
 }) {
@@ -201,11 +207,12 @@ export default function OrderCard({ puzzle, tiles, placed, onPlace, wrongAnswer,
             )))}
           </div>
           {wrongAnswer && !revealed && (
-            <div ref={noticeRef} tabIndex={-1} className="mt-5 short:mt-3 outline-none scroll-mb-5">
-              <NoticeLine role="status" className="px-1">
+            <div ref={noticeRef} tabIndex={-1} className="mt-5 short:mt-3 outline-none scroll-mb-5 flex items-center gap-3">
+              <NoticeLine role="status" className="flex-1 min-w-0 px-1">
                 Not quite. {wrongNow.length > 0 ? 'Move the red words.' : 'Try again.'}
-                {right > 0 && wrongNow.length > 0 && <span className="block mt-0.5 font-normal text-ios-secondary">The other {right === 1 ? 'word is' : 'words are'} in the right place.</span>}
+                {right > 0 && wrongNow.length > 0 && <span className="block narrow:hidden mt-0.5 font-normal text-ios-secondary">The other {right === 1 ? 'word is' : 'words are'} in the right place.</span>}
               </NoticeLine>
+              {!isQuiet() && <AudioPlayer text={puzzle.sentence} audioUrl={puzzle.audio} language="zh-CN" variant="soft" label="Play the sentence" onPlay={onPlay} autoPlay={autoPlayOn()} />}
             </div>
           )}
           {children}

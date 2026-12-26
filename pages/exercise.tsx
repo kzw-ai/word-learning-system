@@ -73,18 +73,18 @@ const firstPractice = {
   }
 };
 
-/** 这个词排好的下次复习时间。查不到、等太久都算没有 */
-const fetchNextReview = async (owner: { userId: string; wordId: number }): Promise<string | null> => {
+/** 这个词排好的下次复习时间，没练过的是 null；查不到、等太久是 undefined */
+const fetchNextReview = async (owner: { userId: string; wordId: number }): Promise<string | null | undefined> => {
   const controller = new AbortController();
   const timer = setTimeout(() => controller.abort(), NEXT_REVIEW_WAIT_MS);
   try {
     const response = await authenticatedFetch(`/api/analytics/user/${owner.userId}/progress`, { cache: 'no-store', signal: controller.signal });
     const result = await response.json();
-    if (!response.ok || !result?.success || !Array.isArray(result.data)) return null;
+    if (!response.ok || !result?.success || !Array.isArray(result.data)) return undefined;
     const row = result.data.find((item: { wordId?: number; nextReview?: string | null }) => item.wordId === owner.wordId);
     return (row?.nextReview as string | null | undefined) ?? null;
   } catch {
-    return null;
+    return undefined;
   } finally {
     clearTimeout(timer);
   }
@@ -351,7 +351,8 @@ const Exercise = () => {
       if (normalizedQuestions.some(isBeginnerQuestion) && firstPractice.get() !== ownerKey(learner)) {
         void fetchNextReview(learner).then(next => {
           if (requestId !== loadRequestRef.current || !mountedRef.current) return;
-          if (next) setPractised(true);
+          // 不知道练过没有的按练过：照着描等于给出答案，默写想不起来还能点「Show me」
+          if (next !== null) setPractised(true);
           else firstPractice.set(ownerKey(learner));
         });
       }
@@ -1025,7 +1026,7 @@ const Exercise = () => {
     }
 
     const [nextReviewAt, level, dueLeft] = await Promise.all([
-      fetchNextReview(owner),
+      fetchNextReview(owner).then(next => next ?? null),
       learningSession.reviewMode ? null : fetchLevelProgress(owner),
       learningSession.reviewMode ? fetchDueLeft(owner, [...reviewed, ...reviewedInRounds(owner.userId)]) : null
     ]);
@@ -1210,8 +1211,8 @@ const Exercise = () => {
               {/* 收尾没存上：提示下面只留一个「Try again」，不让人在「再写一次」和 Continue 之间猜该点哪个 */}
               {saveError && <NoticeLine key={saveFailures} role="alert" data-save-error="" className="mb-3">{saveError}</NoticeLine>}
               {copyFirst && !saveError ? (
-                // 竖屏上下排；横过来的手机上按钮在右边一栏，照样上下排
-                <div className="flex flex-col gap-2.5 short:gap-2">
+                // 竖屏上下排；横过来的手机上按钮在右边一栏，照样上下排。又窄又矮的（320×568）左右排：上下排时释义被按钮盖住
+                <div className="flex flex-col gap-2.5 short:gap-2 short:narrow:flex-row-reverse short:narrow:[&>button]:px-2">
                   <PrimaryButton ref={enterContinues ? undefined : primaryButtonRef} {...settle(handleCopyAgain)} disabled={finishing || roundFinished} data-copy-again="">
                     {isWriting ? 'Write it again' : 'Type it again'}
                   </PrimaryButton>
@@ -1263,6 +1264,7 @@ const Exercise = () => {
           correct={isCorrect}
           checkRef={primaryButtonRef}
           lineRef={optionsRef}
+          onPlay={() => playAudio('order-hint')}
         />
       ) : (
         <QuestionCard

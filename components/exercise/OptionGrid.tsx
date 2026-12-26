@@ -37,7 +37,7 @@ export default function OptionGrid({ options, answer, selected, eliminated, reve
   const wrong = eliminated.length > 0 && !revealed ? wrongOf(eliminated[eliminated.length - 1]) : null;
   const wrongRef = useRef<HTMLDivElement>(null);
   useGlossFit(wrongRef);
-  // 三个字的词在窄屏上：字小一号，答完以后喇叭、勾叉不压在字上
+  // 三个字的词：字小一号，答完以后喇叭、勾叉不压在字上
   const tight = !long && options.some(option => Array.from(option).length > 2);
   const stateOf = (option: string): OptionState => {
     if (revealed && option === answer) return 'right';
@@ -61,11 +61,12 @@ export default function OptionGrid({ options, answer, selected, eliminated, reve
               <OptionTile
                 state={state}
                 long={long}
+                tight={tight}
                 hotkey={revealed || waiting ? undefined : index + 1}
                 disabled={revealed || waiting || state === 'tried'}
                 onClick={() => onChoose(option)}
                 aria-pressed={option === selected}
-                className={long ? '!min-h-[54px] short:!min-h-[48px] flat:!min-h-[40px] !py-1.5 flat:!py-1' : tight ? 'narrow:!text-[20px]' : undefined}
+                className={long ? '!min-h-[54px] short:!min-h-[48px] flat:!min-h-[40px] !py-1.5 flat:!py-1' : undefined}
               >
                 {/* 选项的中文要用中文语音读，所以不用 aria-label（它整条按英文读） */}
                 <span className="sr-only">{letter}. </span>
@@ -74,7 +75,7 @@ export default function OptionGrid({ options, answer, selected, eliminated, reve
               </OptionTile>
               {/* 与选项按钮并列而非嵌套：<button> 里不能再放 <button> */}
               {withAudio && (
-                <div ref={state === 'right' ? answerAudioRef : undefined} className={`absolute top-1/2 -translate-y-1/2 ${long ? 'right-12' : 'left-1 narrow:left-0'}`}>
+                <div ref={state === 'right' ? answerAudioRef : undefined} className={`absolute top-1/2 -translate-y-1/2 ${long ? 'right-12' : tight ? 'left-0' : 'left-1 narrow:left-0'}`}>
                   <AudioPlayer
                     text={option.replace(/（[^）]*）/g, '')}
                     audioUrl={optionAudio?.[option]}

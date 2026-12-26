@@ -1,6 +1,7 @@
 import React, { useImperativeHandle, useRef } from 'react';
 import AudioPlayer from '@/components/AudioPlayer';
 import { FlameIcon } from '@/components/app/icons';
+import { Zh } from '@/components/app/PageTitle';
 import { fitGloss, Gloss, useGlossFit } from '@/components/exercise/Gloss';
 import { MarkedLine, OptionNote, wrongOption, type WrongOption } from '@/components/exercise/OptionNote';
 import ZhText, { Phrases, Spoken, Unbroken } from '@/components/ZhText';
@@ -10,15 +11,18 @@ import ResultSheet from '@/components/learning/ResultSheet';
 import StrokeOrderAnimation from '@/components/learning/StrokeOrderAnimation';
 import type { WordData } from '@/hooks/useWordData';
 import { autoPlayOn } from '@/src/lib/autoPlay';
-import { curly, definitionPlain, keepReading } from '@/src/lib/definition';
+import { curly, definitionPlain, definitionSenses, keepReading, splitMeanings } from '@/src/lib/definition';
 import { normaliseAnswer } from '@/src/lib/exercise/answers';
 import type { WroteInstead } from '@/src/lib/exercise/soundAlikes';
-import { answerPhrase, answerSentence, briefMeaning, isHanzi, type AnswerText, type FillMode } from '@/src/lib/exercise/questions';
+import { answerPhrase, answerSentence, briefMeaning, everyMeaning, isHanzi, type AnswerText, type FillMode } from '@/src/lib/exercise/questions';
+import { isQuiet } from '@/src/lib/exercise/quiet';
 import type { Stroke } from '@/src/lib/handwriting';
 import type { ExerciseQuestionPayload } from '@/src/lib/types';
 
 /** 自己写的字和标准写法并排对照，两个方格一样大（--pair 在下面按屏幕定，横过来的手机上小一号） */
 const PAIR = 'var(--pair)';
+/** 填字题：每个词性头一条意思加起来不超过这么多个字母，就写在两个方格右边（那一栏三行放得下） */
+const BESIDE = 40;
 
 /** 正确的那一条：中文、拼音、英文，右边是发音。lines 是英文最多几行（见 Gloss），整句的翻译不限 */
 const AnswerLine = ({ answer, lines, label, onPlay, autoPlay = false }: { answer: AnswerText; lines?: string; label: string; onPlay: () => void; autoPlay?: boolean }) => (
@@ -116,11 +120,13 @@ const AnswerSheet = React.forwardRef<HTMLDivElement, {
   action: React.ReactNode;
 }>(({ question, wordLabel, word, definition, correct, retried, streak, comesBack, wrongPick, fill, onPlay, about, wrongOne, whole, speak = false, action }, ref) => {
   const meaning = definitionPlain(definition);
+  // 几个词性的词（花：flower；to spend）题里用的不一定是第一条，只写第一条会对不上（「花钱」下面写 flower）
+  const several = definitionSenses(definition).length > 1;
   // 顺带提一句这个词的意思时只写第一条：面板每高一行，上面的选项就可能被顶走
-  const brief = briefMeaning(definition);
+  const brief = several ? meaning : briefMeaning(definition);
   const phrase = answerPhrase(question, word);
   const sentence = question.type === 'choose_word' ? answerSentence(question, word) : null;
-  // 搭配、整句上面已经带着拼音和英文。不再重复；搭配答错了多给一行这个词本身的意思（整句的英文已经有两三行，不再加）
+  // 搭配、整句上面已经带着拼音和英文。不再重复；搭配答错了多给一行这个词本身的意思（整句的英文已经有两三行，不再加；几个词性的也不加）
   const complete = phrase?.pinyin || sentence?.pinyin;
   const typed = fill?.mode === 'type' ? fill.text.trim() : '';
   const own = fill && (
@@ -137,13 +143,20 @@ const AnswerSheet = React.forwardRef<HTMLDivElement, {
       ) : null
   );
 
-  const sense = (phrase || sentence) && (!complete || (phrase && !correct)) && brief && (
+  // 填字题：意思写在方格右边，不加高面板；头一条就长的（吗：used at the end of a sentence…）在那一栏里会挤成五行，才放到方格下面。
+  // 横过来的手机上面板矮、只有一个方格时右边宽：一律写在右边
+  const fillMeanings = everyMeaning(definition);
+  const below = Boolean(own) && fillMeanings.map(text => splitMeanings(text)[0]).join('; ').length > BESIDE;
+
+  const sense = (phrase || sentence) && (!complete || (phrase && !correct && !several)) && brief && (
     <Gloss
       className={complete ? '[--lines:1]' : '[--lines:2]'}
-      before={<><span className="font-zh font-medium text-ios-label" lang="zh-CN">{wordLabel}</span>{!complete && word?.pinyin ? ` ${word.pinyin}` : ''}: </>}
+      before={<><Zh className="font-medium text-ios-label">{wordLabel}</Zh>{!complete && word?.pinyin ? ` ${word.pinyin}` : ''}: </>}
       text={brief}
     />
   );
+  // 答对了就念出来：关了自动播放、说了听不了的不出声
+  const says = speak && correct && autoPlayOn() && !isQuiet();
   const wrong = wrongOne ?? wrongOption(question, wrongPick);
   const sheetRef = useRef<HTMLDivElement>(null);
   useImperativeHandle(ref, () => sheetRef.current as HTMLDivElement);
@@ -183,7 +196,7 @@ const AnswerSheet = React.forwardRef<HTMLDivElement, {
           <div className="flex items-center gap-3">
             <p className="flex-1 min-w-0 text-body leading-snug text-tidy text-ios-label" data-about=""><Phrases text={keepReading(curly(about))} special={halfPart} /></p>
             <span className="inline-flex rounded-full bg-ios-surface">
-              <AudioPlayer text={wordLabel} audioUrl={word?.audio || undefined} language="zh-CN" label="Play the word" onPlay={() => onPlay('answer-word')} autoPlay={speak && correct && autoPlayOn()} />
+              <AudioPlayer text={wordLabel} audioUrl={word?.audio || undefined} language="zh-CN" label="Play the word" onPlay={() => onPlay('answer-word')} autoPlay={says} />
             </span>
           </div>
         )}
@@ -194,7 +207,7 @@ const AnswerSheet = React.forwardRef<HTMLDivElement, {
             lines={whole ? undefined : '[--lines:3] short:[--lines:2] flat:[--lines:1]'}
             label={whole ? 'Play the sentence' : 'Play the word'}
             onPlay={() => onPlay(whole ? 'answer-sentence' : 'answer-word')}
-            autoPlay={speak && correct && autoPlayOn()}
+            autoPlay={says}
           />
         )}
         {whole?.another && <p className="text-note text-ios-secondary" data-another="">Your order is right too.</p>}
@@ -215,16 +228,17 @@ const AnswerSheet = React.forwardRef<HTMLDivElement, {
               <div className="flex-1 basis-[88px] min-w-0 pt-0.5">
                 <p className="text-[24px] leading-tight font-semibold" lang="zh-CN">{wordLabel}</p>
                 {word?.pinyin && <p className="mt-0.5 text-body leading-snug font-medium tracking-normal text-ios-pinyin">{word.pinyin}</p>}
-                <p className="text-note leading-snug text-tidy text-ios-label"><Gloss className="[--lines:3] narrow:[--lines:2] flat:[--lines:1]" text={briefMeaning(definition, true)} /></p>
+                <p className={`text-note leading-snug text-tidy text-ios-label ${below ? 'hidden flat:block' : ''}`}><Gloss className="[--lines:3] narrow:[--lines:2] flat:[--lines:3]" text={fillMeanings} /></p>
               </div>
             </div>
+            {below && <p className="flat:hidden text-note leading-snug text-tidy text-ios-label"><Gloss className="[--lines:2]" text={fillMeanings} /></p>}
           </>
         )}
         {/* 这个词本身的意思，和选错的那个词上下两行：行首一个勾、一个叉。答对了、没选错过时只有上面这一行，不用标 */}
         {sense && (correct && !wrong ? <p className="text-note leading-snug text-ios-secondary">{sense}</p>
           : <MarkedLine correct className={complete ? 'short:hidden' : ''}>{sense}</MarkedLine>)}
         {wrong && <MarkedLine correct={false} data-option-note=""><OptionNote option={wrong} /></MarkedLine>}
-        {comesBack && <p className="text-note text-ios-secondary" data-comes-back="">You’ll see this one again at the end.</p>}
+        {comesBack && <p className={`text-note text-ios-secondary ${fill ? 'flat:hidden' : ''}`} data-comes-back="">You’ll see this one again at the end.</p>}
       </div>
     </ResultSheet>
   );

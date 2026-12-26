@@ -456,17 +456,18 @@ class TestAdaptiveEndpoints:
         url = f'/api/analytics/user/{learner}/dashboard'
         try:
             data = anon_client.get(url, headers=guest_headers(learner)).get_json()['data']['overallProgress']
-            assert data['hskLevel'] == 4
+            assert (data['hskLevel'], data['levelChosen']) == (4, False)
             assert data['levels'] == {level: {'words': totals[level], 'studied': int(level in '34')} for level in totals}
             put = lambda body, who=learner: anon_client.put(f'/api/users/{learner}/hsk-level', json=body,
                                                            headers=guest_headers(who))
             assert put({'level': 5}).status_code == put({'level': 0}).status_code == 400
             assert put({'level': '3'}).status_code == 400
             assert put({'level': 3}, _learner('otherlevel')).status_code == 403
-            for level in (1, 2, 3):
+            for level in (1, 2, 3, 4):
                 assert put({'level': level}).get_json()['data'] == {'hskLevel': level}
+            # 选了四级和没选过，网页要分得清
             data = anon_client.get(url, headers=guest_headers(learner)).get_json()['data']['overallProgress']
-            assert data['hskLevel'] == 3
+            assert (data['hskLevel'], data['levelChosen']) == (4, True)
         finally:
             with app.app_context():
                 mod.UserProgress.query.filter_by(user_id=learner).delete()
@@ -7393,6 +7394,9 @@ class TestReviewRound(_RoundCase):
         # 当天到期的词太多时前端带 extras=0：只有论文三种题
         plain = self._round(anon_client, learner, '水平', '得', extras=0)['data']
         assert [item['extra'] for item in plain] == [None, None]
+        # 说了现在不方便听（quiet=1）：三、四级的词也不出听音题，看词选意思照出
+        quiet = [item['extra'] for item in self._round(anon_client, learner, '水平', '得', quiet=1)['data']]
+        assert [extra['listen'] for extra in quiet] == [None, None] and quiet[0]['meaning'] and quiet[0]['preferred'] == 'meaning'
         assert [[q['id'] for q in item['questions']] for item in plain] == \
             [[q['id'] for q in item['questions']] for item in reply['data'][:2]]
 
@@ -8067,6 +8071,12 @@ class TestBeginnerLevels:
         assert [row[:4] for row in mine] == [(ids['壬水'], ids['发生'], 'new', 1)] and json.loads(mine[0][4])[0]['explanation'] == 'better'
         assert [row for row in self._rows(imp, 'SELECT * FROM confusable_pairs ORDER BY id') if row[1] != ids['壬水']] == others
         assert imp.import_pairs(imp.db, []) == (0, 0, [])
+        # 素材里两个词换了先后：还是那一对，词号跟着换，讲解、等级才对得上
+        ends = lambda: tuple(self._rows(imp, 'SELECT id, word1_id, word2_id FROM confusable_pairs ORDER BY id')[-1])
+        number, first, second = ends()
+        swapped = {**changed, 'word1': changed['word2'], 'word2': changed['word1']}
+        assert imp.import_pairs(imp.db, [swapped]) == (0, 1, []) and ends() == (number, second, first)
+        assert imp.import_pairs(imp.db, [swapped]) == (0, 0, [])
 
     def test_a_pair_can_have_its_own_readings(self, imp, anon_client):
         """这一对里读法和词条不同的词（「过/了」的「过」读轻声）、例句和题干的拼音：导入时存进 questions，接口取出来放在该放的地方；
@@ -8210,6 +8220,19 @@ class TestBeginnerLevels:
         assert update({'打': [{'hanzi': '打开'}]}) == ['水', '打']
         assert list(json.loads(imp.WORD_BUILDS.read_text(encoding='utf-8'))['builds']) == ['水', '打']
         assert update({'水': []}) == ['打'], '撤掉的去掉'
+
+    def test_a_broken_write_leaves_the_old_manifest(self, imp, monkeypatch):
+        """写清单写到一半断了（磁盘满）：原来那份还在、还读得出来"""
+        import json
+        imp.update_manifest(imp.WORD_BUILDS, 'builds', {'水': [{'hanzi': '水果'}]})
+        def half(self, text, **_):
+            with open(self, 'w', encoding='utf-8') as f:
+                f.write(text[:20])
+            raise OSError('No space left on device')
+        monkeypatch.setattr(type(imp.WORD_BUILDS), 'write_text', half)
+        with pytest.raises(OSError):
+            imp.update_manifest(imp.WORD_BUILDS, 'builds', {'打': [{'hanzi': '打开'}]})
+        assert list(json.loads(imp.WORD_BUILDS.read_text(encoding='utf-8'))['builds']) == ['水']
 
     def test_several_files_in_one_run(self, imp, tmp_path, capsys):
         """命令行：几份素材一起导，词对里的词可以在后面那份里；再跑一遍什么都不变"""
@@ -8435,6 +8458,7 @@ class TestBeginnerLevels:
         assert 'reading' not in definition
         assert collocation['reading'] == '请/qǐng 坐/zuò' and collocation['gloss'] == 'please sit'
         assert fill['reading'] == '请/qǐng 坐/zuò 。' and fill['correctAnswer'] == '请'
+        assert fill['translation'] and 'translation' not in collocation, '整句的英文跟着填字题一起给'
         assert fill['part']['answer'] == '讠' and fill['id'].startswith('authored-')
         order = self._set(anon_client, lessons['吗'], can=self.CAN)[2]
         assert (order['id'], order['question'], order['options']) == (f"order-{lessons['吗']}", self.ORDER['translation'], self.ORDER['tiles'])
@@ -8772,6 +8796,25 @@ class TestBeginnerLevels:
                     model.query.filter_by(word_id=word_id).delete()
                 mod.db.session.delete(mod.db.session.get(mod.Word, word_id))
             mod.db.session.commit()
+
+    def test_opened_here_learned_there_is_not_resumed(self, app, anon_client, twin):
+        """在三级打开过「自己」没练，后来在一级学了：换回三级，不叫人接着学三级那一个。没学过的「还」照样提醒"""
+        import app_phase as mod
+        from datetime import datetime
+        learner = _learner('b12reopen')
+        def opened(word_id, session_id):
+            with app.app_context():
+                mod.db.session.add(mod.LearningSession(session_id=session_id, user_id=learner, word_id=word_id, session_type='learning', module_type='word',
+                                                       start_time=datetime.utcnow(), created_at=datetime.utcnow()))
+                mod.db.session.commit()
+        unfinished = lambda: anon_client.get(f'/api/review/user/{learner}/due?next=1', headers=guest_headers(learner)).get_json()['unfinished']
+        anon_client.put(f'/api/users/{learner}/hsk-level', json={'level': 3}, headers=guest_headers(learner))
+        opened(twin['自己3'], 'b12reopen-1')
+        assert unfinished()['wordId'] == twin['自己3']
+        _practised(learner, twin['自己'])
+        assert unfinished() is None
+        opened(twin['还3'], 'b12reopen-2')
+        assert unfinished()['wordId'] == twin['还3']
 
     def test_a_word_learned_on_either_side_counts_once(self, app, anon_client, twin):
         """「学了几个」：在一级学过「自己」，三级也算学过（推荐会跳过它，不算的话三级永远学不完）；读音不同的「还」不算。复习仍各归各的"""

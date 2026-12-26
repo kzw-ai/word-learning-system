@@ -28,15 +28,16 @@ const answerOf = ({ question, word, wordLabel, definition }: Missed): { text: st
 
 /**
  * 小结里第一次就答错的题：中文、英文，和考的是什么。中文相同的几道（同一个词听错、意思选错、部件补错）合成一行，
- * 下面写考过哪几样，不把同一个词写好几遍。full：意思写全，不限几行（一、二级的语法词，意思是一整句用法）
+ * 下面写考过哪几样，不把同一个词写好几遍。full：意思写全，不限几行（一、二级的语法词，意思是一整句用法）。
+ * shown：意思在上面写全了的那个词，这里不再写一遍
  */
-export default function MissedRows({ items, full = false }: { items: Missed[]; full?: boolean }) {
+export default function MissedRows({ items, full = false, shown }: { items: Missed[]; full?: boolean; shown?: string }) {
   const rows: { text: string; translation: string; names: string[]; whole: boolean }[] = [];
   items.forEach(item => {
     const { text, translation } = answerOf(item);
     const name = item.question.part ? NAMES.part : NAMES[item.question.type];
     const same = rows.find(row => row.text === text);
-    if (!same) rows.push({ text, translation, names: [name], whole: full || Boolean(item.question.order) });
+    if (!same) rows.push({ text, translation: text === shown ? '' : translation, names: [name], whole: full || Boolean(item.question.order) });
     else if (!same.names.includes(name)) same.names.push(name);
   });
   return (

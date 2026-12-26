@@ -69,14 +69,14 @@ export default function CharacterParts({ item, large = false }: { item: WordChar
     return () => { cancelled = true; };
   }, [character, drawn]);
   return (
-    <div className={`flex flex-col ${large ? 'gap-3 roomy:gap-4 mouse:gap-3 [--glyph:56px] short:[--glyph:48px] roomy:[--glyph:76px] mouse:[--glyph:56px]' : 'gap-2 [--glyph:44px]'} narrow:[--glyph:36px] short:narrow:[--glyph:36px]`}>
+    <div className={`flex flex-col ${large ? 'gap-3 roomy:gap-4 mouse:gap-3 [--glyph:56px] short:[--glyph:48px] roomy:[--glyph:76px] mouse:[--glyph:56px]' : 'gap-2 [--glyph:40px] [@media(max-width:374px)]:[--glyph:36px]'} narrow:[--glyph:36px] short:narrow:[--glyph:36px]`}>
       {drawn && (
         <ul aria-label="Parts" className={`flex ${large ? 'gap-2.5' : 'gap-2'} ${parts.length > 2 ? 'flex-wrap' : ''}`}>
           {parts.map((part, i) => {
             const { label, value, quiet } = describe(part);
             return (
-              // 大的上下排、小的左右排。宽度跟着字数分：一边的意思长时，另一边让出地方；窄屏上还放不下时小的那种折行，不伸出卡片
-              <li key={i} className={`rounded-chip flex items-center ${quiet ? '' : 'bg-ios-surface'} ${large ? 'flex-1 flex-col gap-1.5 px-2 py-2.5 text-center short:flex-auto short:flex-row short:gap-2 short:p-1.5 short:pr-2.5 short:narrow:pr-1.5 short:narrow:gap-1.5 short:text-left' : `gap-2 p-1.5 pr-2.5 narrow:gap-1.5 narrow:pr-1.5 ${quiet ? 'flex-initial' : 'flex-auto'}`}`}>
+              // 大的上下排、小的左右排。宽度跟着字数分：一边的意思长时，另一边让出地方；窄屏上还放不下时小的那种折行，不伸出卡片。没有底色的（只剩字形）两边不留空，少折一些行
+              <li key={i} className={`rounded-chip flex items-center ${quiet ? '' : 'bg-ios-surface'} ${large ? 'flex-1 flex-col gap-1.5 px-2 py-2.5 text-center short:flex-auto short:flex-row short:gap-2 short:p-1.5 short:pr-2.5 short:narrow:pr-1.5 short:narrow:gap-1.5 short:text-left' : `gap-1.5 ${quiet ? 'py-1.5 flex-initial' : 'p-1.5 pl-1 flex-auto'}`}`}>
                 <PartGlyph part={part} strokes={strokes} />
                 <p className="text-note leading-tight text-ios-secondary">
                   <span className="sr-only" lang="zh-CN">{part.part}, </span>

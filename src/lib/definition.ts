@@ -5,8 +5,9 @@ export const curly = (text: string): string =>
     .replace(/'/g, '’')
     .replace(/(^|[\s([\u2014/])"/g, '$1“')
     .replace(/"/g, '”')
-    // 词尾（-ly、-est）前面的连字符换成不断行的，不然窄屏上会断成「-」和「ly」
-    .replace(/(^|[\s([\u2014/])-(?=[a-z])/gi, '$1\u2011');
+    // 词尾（-ly、-est）前面的连字符换成不断行的，不然窄屏上会断成「-」和「ly」；短的词（yes-or-no）里的也一样
+    .replace(/(^|[\s([\u2014/])-(?=[a-z])/gi, '$1\u2011')
+    .replace(/[a-z]+(?:-[a-z]+)+/gi, word => (word.length <= 12 ? word.replace(/-/g, '\u2011') : word));
 
 /** 字的讲解里「as in 昨 zuó」：字和它的拼音不拆到两行 */
 export const keepReading = (text: string) => text.replace(/([\u3400-\u9fff]) (?=[a-z]*[\u00e0-\u01dc])/g, '$1\u00a0');
@@ -68,6 +69,15 @@ export const splitAsides = (meaning: string): string[] => {
   const parts = meaning.split(/(^\([^()]*\)\s*|\s*\([^()]*\))/);
   const rest = parts.filter((_, i) => i % 2 === 0).join('');
   return /[()]/.test(rest) || !rest.trim() ? [meaning] : parts;
+};
+
+/** 释义最后的一句补充（「please (to ask politely)」）。很短的不算：to wait (for) 是一口气读的 */
+const LAST_ASIDE = /^([^()]*(?:\([^()]*\)[^()]*)*) (\([^()]{11,}\))$/;
+
+/** 用大字写的释义（一、二级）：最后那句补充拆出来，另起一行、小一号，大字不断在括号中间。没有补充的 aside 是空 */
+export const splitLastAside = (text: string): { main: string; aside: string | null } => {
+  const [, main, aside] = LAST_ASIDE.exec(text.replace(/\u00a0/g, ' ')) ?? [];
+  return main ? { main: keepMeanings(main), aside } : { main: text, aside: null };
 };
 
 /** 词性写全称：「aux.」「m.」「part.」这些缩写，英文不是母语的学习者多半不认识 */

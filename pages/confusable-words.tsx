@@ -23,7 +23,7 @@ import { isIdentityCurrent, useLearningContext } from '@/src/context/LearningCon
 import useTimeTracking from '@/hooks/useTimeTracking';
 import { alignPhrases, ellipsis, findWords, pairRuby, parseMistake, splitPoint, splitReason, stemRuby, type Example, type Mistake } from '@/src/lib/contrastLayout';
 import { parseExamples, splitDifference, type MarkedLine } from '@/src/lib/contrastText';
-import { definitionSenses } from '@/src/lib/definition';
+import { curly, definitionSenses } from '@/src/lib/definition';
 import { canGoBackInApp } from '@/src/lib/inAppHistory';
 import { splitWords } from '@/src/lib/zhText';
 import { activeNow } from '@/src/lib/activeClock';
@@ -68,6 +68,8 @@ interface ContrastQuestion {
   explanation?: string;
   /** 一、二级：题干填好以后的拼音行 */
   reading?: string;
+  /** 一、二级：整句的英文，答完才显示（先给的话，多半看英文就知道选哪个） */
+  translation?: string;
   // 后端按题干、选项、答案算出的版本号；作答时带回去，题目改过时后端返回 409
   version: string;
 }
@@ -379,7 +381,7 @@ const WordPanels = ({ words, target }: { words: ConfusableWord[]; target: number
   // 意思里最长的一个单词（recommendation）：比一栏还宽时整段小一点，不从单词中间断开
   const longest = Math.max(...words.flatMap(({ definition }) => definition.split(/[\s/]+/)).map(piece => piece.length));
   return (
-    <div className="mt-5 short:mt-4 grid grid-cols-2 gap-x-3 [--pad:16px] narrow:[--pad:12px] [--sense:17px] narrow:[--sense:15px] [--inner:calc(min(50vw,215px)-26px-2*var(--pad))]">
+    <div className="mt-5 short:mt-4 grid grid-cols-2 gap-x-3 [--pad:16px] narrow:[--pad:12px] [--sense:17px] narrow:[--sense:15px] [--inner:calc(min(50vw/var(--zoom,1),215px)-26px-2*var(--pad))]">
       {words.map((word, i) => {
         const [first, ...rest] = definitionSenses(word.definition);
         const pinyinSize = { fontSize: `min(19px, calc(var(--inner) / ${(letters * 0.62).toFixed(2)}))` };
@@ -497,10 +499,13 @@ function ContrastQuiz({ pair, locked, sheetFor, sheetSlot, actions, onResult, on
   useEffect(() => {
     if (sheetFor === null || !sheetSlot) return;
     const question = document.querySelector<HTMLElement>(`[data-quiz-question="${sheetFor}"]`);
-    // 标了拼音的题干高，矮屏上连同选项露不全时让出题干的开头：选项上的勾叉要看得见
-    const tall = Boolean(reading) && (question?.offsetHeight ?? 0) > (document.querySelector('[data-screen-scroll]')?.clientHeight ?? 0);
-    question?.scrollIntoView({ block: tall ? 'end' : 'nearest', behavior: scrollBehavior() });
-  }, [sheetFor, sheetSlot, sheetState, reading]);
+    const area = document.querySelector('[data-screen-scroll]');
+    if (!question || !area) return;
+    // 矮屏上题干连同选项露不全时让出题干：选项上的勾叉要看得见
+    const { scrollPaddingTop, scrollPaddingBottom } = getComputedStyle(area);
+    const tall = question.offsetHeight > area.clientHeight - parseFloat(scrollPaddingTop) - parseFloat(scrollPaddingBottom);
+    (tall ? question.querySelector('[data-quiz-options]') : question)?.scrollIntoView({ block: 'nearest', behavior: scrollBehavior() });
+  }, [sheetFor, sheetSlot, sheetState]);
 
   if (questions.length === 0) return null;
 
@@ -583,6 +588,7 @@ function ContrastQuiz({ pair, locked, sheetFor, sheetSlot, actions, onResult, on
   /** 答完一道题以后的说明：为什么用这个词、没存上时怎么办 */
   const outcome = (i: number) => (
     <>
+      {questions[i].translation && <p className="text-note text-tidy text-ios-secondary" data-quiz-translation="">{curly(questions[i].translation ?? '')}</p>}
       {questions[i].explanation && <p className="whitespace-pre-line text-body text-tidy"><Explained text={questions[i].explanation ?? ''} /></p>}
       {saved[i] === 'switched' && (
         <QuizNotice
@@ -639,6 +645,7 @@ function ContrastQuiz({ pair, locked, sheetFor, sheetSlot, actions, onResult, on
                   return (
                     <OptionTile
                       key={option}
+                      tight={q.options.some(word => Array.from(word).length > 2)}
                       // 题目改过的那道答不了了，也变浅
                       state={state === 'other' || (state === 'idle' && choice) ? 'dimmed' : state}
                       disabled={Boolean(choice) || locked}

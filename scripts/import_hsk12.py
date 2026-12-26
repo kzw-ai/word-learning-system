@@ -31,6 +31,7 @@ import argparse
 import csv
 import json
 import math
+import os
 import re
 import sys
 from collections import Counter
@@ -392,7 +393,10 @@ def update_manifest(path, key, entries):
         # 一个字一行：改了哪个字，提交记录里一眼看得出
         path.parent.mkdir(parents=True, exist_ok=True)
         rows = ',\n'.join(f'  {json.dumps(k, ensure_ascii=False)}: {json.dumps(v, ensure_ascii=False)}' for k, v in merged.items())
-        path.write_text(f'{{"{key}": {{\n{rows}\n}}}}\n', encoding='utf-8')
+        # 先写到旁边再换过去：写到一半断了，原来的还在，后端也不会读到半个文件
+        beside = path.with_name(path.name + '.new')
+        beside.write_text(f'{{"{key}": {{\n{rows}\n}}}}\n', encoding='utf-8')
+        os.replace(beside, path)
     return merged
 
 

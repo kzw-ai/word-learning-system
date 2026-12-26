@@ -132,9 +132,9 @@ def session_token(page):
     return page.evaluate("localStorage.getItem('session_token') || sessionStorage.getItem('session_token')")
 
 
-def guest_page(browser, level=4):
-    """新的访客：手机尺寸的新浏览器环境，打开首页、跳过新手引导（level 同 skip_intro）"""
-    ctx = browser.new_context(**MOBILE)
+def guest_page(browser, level=4, **options):
+    """新的访客：手机尺寸（或 options 指定的）的新浏览器环境，打开首页、跳过新手引导（level 同 skip_intro）"""
+    ctx = browser.new_context(**(options or MOBILE))
     page = ctx.new_page()
     page.goto(BASE + '/')
     skip_intro(page, level)

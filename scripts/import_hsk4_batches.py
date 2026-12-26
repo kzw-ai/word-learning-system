@@ -184,9 +184,11 @@ def sync_pair(conn, p, id1, id2, batch, pair_owners, question_owners, level=4):
     pair_id, old_questions = row[0], row[6]
     owner = pair_owners.get(pair_id)
     if owner == batch:
-        if tuple(row[1:]) != fields:
+        # 素材里两个词换了先后：词号跟着换，不然讲解、读音、等级都对到另一个词上
+        ids = conn.execute('SELECT word1_id, word2_id FROM confusable_pairs WHERE id = ?', (pair_id,)).fetchone()
+        if tuple(row[1:]) != fields or ids != (id1, id2):
             conn.execute('''UPDATE confusable_pairs SET reason = ?, difference = ?, examples = ?, tips = ?,
-                difficulty_level = ?, questions = ?, word2_level = ? WHERE id = ?''', (*fields, pair_id))
+                difficulty_level = ?, questions = ?, word2_level = ?, word1_id = ?, word2_id = ? WHERE id = ?''', (*fields, id1, id2, pair_id))
             return 'updated'
         return None
     if owner is not None:
