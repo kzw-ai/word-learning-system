@@ -6,15 +6,18 @@ export const hasMouse = () => window.matchMedia('(hover: hover) and (pointer: fi
 
 const KEY = 'fill-input-mode';
 
-/** 填字题用手写还是打字：学习者选过就按选的（记在本机）。没选过时手机、平板默认手写（论文 3.2 节），电脑上用鼠标不好写，默认打字 */
-export const preferredFillMode = (): FillMode => {
+/**
+ * 填字题用手写还是打字：学习者选过就按选的（记在本机）。没选过时手机、平板默认手写（论文 3.2 节），电脑上用鼠标不好写，默认打字；
+ * 一、二级（beginner）在电脑上也默认手写：考的是笔画少的字，初学者多半还没装中文输入法
+ */
+export const preferredFillMode = (beginner = false): FillMode => {
   try {
     const saved = localStorage.getItem(KEY);
     if (saved === 'type' || saved === 'write') return saved;
   } catch {
     /* 读不了就按设备 */
   }
-  return isDesk() && hasMouse() ? 'type' : 'write';
+  return isDesk() && hasMouse() && !beginner ? 'type' : 'write';
 };
 
 export const rememberFillMode = (mode: FillMode) => {

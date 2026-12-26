@@ -45,7 +45,7 @@ const PageTitle = ({ pathname }: { pathname: string }) => {
   const { session } = useLearningSession();
   const word = STUDY_PAGES.includes(pathname) ? session.word : null;
   const parts = [word, PAGE_TITLES[pathname], APP_TITLE].filter(Boolean);
-  return <Head><title>{parts.length > 1 ? parts.join(' · ') : `${APP_TITLE}: HSK 3 and HSK 4 vocabulary`}</title></Head>;
+  return <Head><title>{parts.length > 1 ? parts.join(' · ') : `${APP_TITLE}: HSK 1 to 4 vocabulary`}</title></Head>;
 };
 
 /** 混合复习里没交上的作答（断网时答的、答完马上关了页面的）：知道是谁了就补交，不用等再进复习页 */

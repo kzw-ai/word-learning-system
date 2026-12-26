@@ -4,6 +4,8 @@ interface AnswerKeys {
   /** 现在能选的选项有几个；填字题、答完以后是 0 */
   optionCount: number;
   onChoose: (index: number) => void;
+  /** 连词成句：退格键拿回最后放上去的那块 */
+  onBack?: () => void;
   /** 这一刻的主按钮（Check、Continue、Write it again）：回车等于点它，禁用时点不动 */
   primary: RefObject<HTMLButtonElement | null>;
   /** 答完以后正确答案的发音按钮外面那层；没有发音时为空，空格照常滚动页面 */
@@ -41,7 +43,13 @@ export const useAnswerKeys = (keys: AnswerKeys) => {
       if (document.getElementById('__next')?.hasAttribute('inert')) return;
       const target = event.target instanceof Element ? event.target : null;
       if (target?.closest(TYPING)) return;
-      const { optionCount, onChoose, primary, audio } = latest.current;
+      const { optionCount, onChoose, onBack, primary, audio } = latest.current;
+
+      if (event.key === 'Backspace' && onBack) {
+        event.preventDefault();
+        onBack();
+        return;
+      }
 
       const index = optionIndex(event);
       if (index >= 0 && index < optionCount) {

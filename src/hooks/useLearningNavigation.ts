@@ -48,16 +48,24 @@ export const resolveModuleLabel = (module?: string | null) => {
   return moduleLabelMap[key] ?? module;
 };
 
-/** 单字词（如「得」）拆不出字：字页和词页内容一样，跳过字页，从词页开始 */
+/** 单字词（如「得」）：拆不出字 */
 export const isSingleCharacter = (word?: { characters?: unknown[] } | null) =>
   (word?.characters?.length ?? 0) === 1;
+
+/** 这个字有部件或一句讲解可看（一、二级的字） */
+export const hasCharacterNotes = (character: { parts?: unknown[]; note?: string }) =>
+  Boolean(character.parts?.length || character.note);
+
+/** 单字词的字页和词页内容一样，跳过，从词页开始；字上有部件或讲解的（一、二级）有东西可看，照样有字页 */
+export const hasNoCharacterPage = (word?: { characters?: { parts?: unknown[]; note?: string }[] } | null) =>
+  isSingleCharacter(word) && !word?.characters?.some(hasCharacterNotes);
 
 /** 没有搭配的词（一百多个，多是连词、副词）：搭配页是空的，跳过，从词页直接到例句页。词还没取到时不算 */
 export const hasNoPhrases = (word?: { collocations?: unknown[] } | null) =>
   Boolean(word) && (word?.collocations?.length ?? 0) === 0;
 
 export interface NavigationOptions {
-  /** 跳过字页（单字词） */
+  /** 跳过字页（没有讲解的单字词，见 hasNoCharacterPage） */
   skipCharacter?: boolean;
   /** 跳过搭配页（没有搭配的词） */
   skipCollocation?: boolean;

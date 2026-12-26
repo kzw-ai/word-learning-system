@@ -5,7 +5,7 @@
 [![Live](https://img.shields.io/badge/Live-learnchinese.kzwbelieve.top-brightgreen)](https://learnchinese.kzwbelieve.top)
 [![GitHub stars](https://img.shields.io/github/stars/kzw-ai/word-learning-system?style=social)](https://github.com/kzw-ai/word-learning-system)
 
-A vocabulary learning website for intermediate learners of Chinese (HSK levels 3 and 4), built from a master's thesis at **Peking University**, *"Research and Design of an Adaptive Intermediate Chinese Vocabulary Learning System"*. Learners study each word in five steps (character → word → collocation → sentence → practice). The system schedules how many times and how often each word is reviewed using the rules from the thesis, and it records learning behavior such as time spent on each question and how often an answer was changed, for research analysis.
+A vocabulary learning website for beginner and intermediate learners of Chinese (HSK levels 1 to 4), built from a master's thesis at **Peking University**, *"Research and Design of an Adaptive Intermediate Chinese Vocabulary Learning System"*. Learners study each word in five steps (character → word → collocation → sentence → practice). The system schedules how many times and how often each word is reviewed using the rules from the thesis, and it records learning behavior such as time spent on each question and how often an answer was changed, for research analysis.
 
 - **Use it online**: <https://learnchinese.kzwbelieve.top>. Works on phones and computers; no sign-up needed.
 - **Mobile app** (React Native): in the `mobile/` folder on the [`feat/react-native`](https://github.com/kzw-ai/word-learning-system/tree/feat/react-native) branch. Not yet in the app stores.
@@ -14,7 +14,8 @@ A vocabulary learning website for intermediate learners of Chinese (HSK levels 3
 
 ## 📚 What you learn
 
-- **600 HSK 4 words** (the thesis's target words) and **300 HSK 3 words**. You choose HSK 3 or HSK 4 on the home page and can switch at any time.
+- **300 HSK 1 words** and **197 HSK 2 words** from the 2025 syllabus (HSK 3.0), and **300 HSK 3 words** and **600 HSK 4 words** (the thesis's target words) from the earlier one (HSK 2.0). You choose a level on the home page and can switch at any time.
+- HSK 1 and 2 words also explain what each part of a character does, and list the other words it builds.
 - Each word comes with a character breakdown, collocations, example sentences and practice questions. Confusable words (near-synonyms and the like) are paired and get their own contrast exercises.
 - Words, characters, collocations and example sentences all have audio: pre-generated Mandarin recordings, with the browser's speech synthesis as a fallback.
 - The word lists, collocations, example sentences and the wrong options in multiple-choice questions were produced in batches following section 5.3 of the thesis, and each batch was reviewed by the author before going live. See [学习资料制作](./学习资料制作/README.md) (in Chinese).
@@ -29,10 +30,10 @@ A vocabulary learning website for intermediate learners of Chinese (HSK levels 3
    | C | I know the meaning, not which words go with it | Collocations |
    | D | I know the collocations, but can't use it in a sentence yet | Sentences |
    | E | I can use it in a sentence | Practice |
-2. **Five steps**: character → word → collocation → sentence → practice. Single-character words skip the character step, and words without collocations skip the collocation step. Swipe or tap the progress bar to move between steps.
-3. **Practice**: three question types, definition, collocation and fill-in. Fill-in questions are handwritten by default on phones and graded stroke by stroke; on a computer they default to typing, and learners can still switch to writing with the mouse.
+2. **Five steps**: character → word → collocation → sentence → practice. Single-character words at HSK 3 and 4 skip the character step, and words without collocations skip the collocation step. Swipe or tap the progress bar to move between steps.
+3. **Practice**: three question types, definition, collocation and fill-in. Fill-in questions are handwritten by default on phones and graded stroke by stroke; on a computer they default to typing, and learners can still switch to writing with the mouse. HSK 1 and 2 words start with a listening question; for some characters they ask for the missing part instead of handwriting, and words without collocations ask learners to put a sentence in order.
 4. **Confusable-word contrast**: a target word and its confusable partner are first learned separately; contrast questions open once both are learned well enough. An HSK 4 word must have finished its learning phase; an HSK 1 to 3 partner must have been learned and reviewed once.
-5. **Mixed review rounds**: words due for review are practiced up to four at a time, with their questions mixed together. A word answered wrong last time shows its study material first, and missed questions come back at the end of the round. The first dozen words each day also get one extra question that does not count toward their schedule: pick the word you hear, or pick what a word means. A round can be left at any point and picked up later.
+5. **Mixed review rounds**: words due for review are practiced up to four at a time, with their questions mixed together. A word answered wrong last time shows its study material first, and missed questions come back at the end of the round. The first dozen words each day also get one extra question that does not count toward their schedule: pick the word you hear, or pick what a word means (HSK 1 and 2 words also ask for a missing part or the order of a sentence). A round can be left at any point and picked up later.
 6. **Today's review and the dashboard**: words due for review are listed under Today's Review; the dashboard shows progress and the recommended next step. Due reviews come first, then new words, balanced across high-, mid- and low-frequency words.
 
 ## 🔄 How reviews are scheduled
@@ -149,7 +150,7 @@ npm install
 
 ### Learning materials
 
-The repository includes the materials from the thesis teaching experiment (`data/learning_materials/`, about 60 words). The HSK 3 and HSK 4 batch materials and the audio recordings are not in the repository, so a local copy has only these words and no confusable-word contrast; use the [live site](https://learnchinese.kzwbelieve.top) for the full content.
+The repository includes the materials from the thesis teaching experiment (`data/learning_materials/`, about 60 words). The materials for HSK 1 to 4 and the audio recordings are not in the repository, so a local copy has only these words and no confusable-word contrast; use the [live site](https://learnchinese.kzwbelieve.top) for the full content.
 
 ```bash
 # 1. Start the backend once to create the database (words_extended.db);
@@ -195,7 +196,7 @@ End-to-end tests and the browser regression for multi-device learning position a
 
 | Page | Route | What it does |
 |---|---|---|
-| Home | `/` | Choose HSK 3 or HSK 4 on the first visit; continue learning from here afterwards |
+| Home | `/` | Choose HSK 1, 2, 3 or 4 on the first visit; continue learning from here afterwards |
 | VKS self-rating | `/word-learning-entrance` | Rate a new word to decide where to start |
 | Characters | `/character-learning` | Pronunciation and meaning of each character in the word |
 | Word | `/word-learning` | Meaning and usage |

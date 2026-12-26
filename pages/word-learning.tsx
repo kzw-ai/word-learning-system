@@ -1,9 +1,9 @@
 import React, { useEffect, useRef } from 'react';
 import LearningScreen from '@/components/app/LearningScreen';
-import { CharacterBreakdown, DefinitionBlock, HowToWrite, WordHero } from '@/components/learning/WordBlocks';
+import { CharacterBreakdown, DefinitionBlock, HowToWrite, WordBuilds, WordHero } from '@/components/learning/WordBlocks';
 import { useWordData } from '@/hooks/useWordData';
 import { useLearningSession, useStudyingMark } from '@/src/context/LearningSessionContext';
-import { hasNoPhrases, isSingleCharacter, useLearningNavigation } from '@/src/hooks/useLearningNavigation';
+import { hasNoCharacterPage, hasNoPhrases, isSingleCharacter, useLearningNavigation } from '@/src/hooks/useLearningNavigation';
 import { useSwipeNavigation } from '@/src/hooks/useSwipeNavigation';
 import NoWordNotice from '@/components/learning/NoWordNotice';
 import { useLearningContext } from '@/src/context/LearningContext';
@@ -16,14 +16,14 @@ export default function Component() {
   const { word, loading, error, refresh: reloadWord } = useWordData({ initialWordId: learningSession.wordId ?? undefined });
   // 词显示出来了、就是学习位置里的那个：登记「正在学」（服务器位置重试才到、又是另一个词时不打断）
   useStudyingMark(word && word.id === learningSession.wordId ? word.id : null);
-  // 单字词跳过字页（字页和词页内容一样）。词还没取到、取不到（或还是上一个词）时先按学习位置里的词形判断：
-  // 不然取不到词时步骤条上的「Characters」能点，会去没有内容的字页
-  const singleChar = word && word.id === learningSession.wordId
-    ? isSingleCharacter(word)
-    : Array.from(learningSession.word ?? '').length === 1;
+  // 单字词跳过字页（字页和词页内容一样；一、二级的字有讲解，不跳）。词还没取到、取不到（或还是上一个词）时先按学习位置
+  // 里的词形判断：不然取不到词时步骤条上的「Characters」能点，会去没有内容的字页。这一轮记着是从字页开始的，就是有字页
+  const noCharacterPage = word && word.id === learningSession.wordId
+    ? hasNoCharacterPage(word)
+    : Array.from(learningSession.word ?? '').length === 1 && learningSession.entryModule !== 'character';
   // 没有搭配的词跳过搭配页
   const noPhrases = hasNoPhrases(word);
-  const { previous, next, exit, leave, goTo } = useLearningNavigation('word', { skipCharacter: singleChar, skipCollocation: noPhrases });
+  const { previous, next, exit, leave, goTo } = useLearningNavigation('word', { skipCharacter: noCharacterPage, skipCollocation: noPhrases });
 
   const tracking = useComprehensiveTracking({
     userId,
@@ -53,9 +53,9 @@ export default function Component() {
   useEffect(() => {
     if (!sessionHydrated || !serverStateLoaded || !learningSession.wordId || word?.id !== learningSession.wordId) return;
     // 单字词从字页转过来的：这一轮本来从字页开始，改记为从词页开始（进度条不显示被跳过的字页）
-    const fixEntry = singleChar && learningSession.entryModule === 'character';
+    const fixEntry = noCharacterPage && learningSession.entryModule === 'character';
     updateLearningSession({ module: 'word', ...(fixEntry ? { entryModule: 'word' } : {}) });
-  }, [sessionHydrated, serverStateLoaded, learningSession.wordId, word?.id, singleChar, learningSession.entryModule, updateLearningSession]);
+  }, [sessionHydrated, serverStateLoaded, learningSession.wordId, word?.id, noCharacterPage, learningSession.entryModule, updateLearningSession]);
 
   // 只给学习位置里的那个词补写词形：换了身份或位置以后，旧请求取回的词、兜底的默认词都不能写进学习位置；
   // 没有汉字的占位词形（没有字表的词）也不写
@@ -103,7 +103,7 @@ export default function Component() {
       audio={heroAudio}
       module="word"
       entry={learningSession.entryModule}
-      skipCharacter={singleChar}
+      skipCharacter={noCharacterPage}
       skipCollocation={noPhrases}
       exitLabel={exit.label}
       onExit={handleExit}
@@ -120,8 +120,9 @@ export default function Component() {
           <WordHero word={word} audio={heroAudio} />
           <div className="flex flex-col gap-5 short:gap-4">
             <DefinitionBlock word={word} />
-            {/* 单字词拆不出字，又跳过了字页：在这里看怎么写 */}
-            {isSingleCharacter(word) ? <HowToWrite key={word.id} character={word.hanzi} /> : <CharacterBreakdown word={word} />}
+            {/* 单字词拆不出字，又跳过了字页：在这里看怎么写。有字页的（一、二级）已经在那里看过 */}
+            {hasNoCharacterPage(word) && <HowToWrite key={word.id} character={word.hanzi} />}
+            {isSingleCharacter(word) ? <WordBuilds word={word} /> : <CharacterBreakdown word={word} />}
           </div>
         </div>
       )}

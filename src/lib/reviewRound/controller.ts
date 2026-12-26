@@ -1,6 +1,7 @@
 // 混合复习一轮的总控：取题或接着做、收答案、计时、存进度、交作答、小结。界面只看 getView()，只调下面几个动作
 import { pickNow, studyDay, today, unique, wantsExtras } from './plan';
 import { RoundClock } from './clock';
+import { isRightChoice, partAnswerText } from '@/src/lib/exercise/kinds';
 import { isMissingOrBroken, isOffline, type ReviewApi } from './api';
 import { EventLog } from './events';
 import type { AnswerOutbox, SessionStart } from './outbox';
@@ -69,6 +70,8 @@ export interface AnswerInput {
   answer: string;
   /** 填字题界面判好的对错（gradeTyped、gradeWritten）。选择题不用给，按答案判 */
   correct?: boolean;
+  /** 补部件：answer 是选的部件 */
+  byPart?: boolean;
   /** 选好以后又改了几次 */
   hesitations?: number;
   mark?: CheckMark;
@@ -202,13 +205,13 @@ export class ReviewRoundController {
   };
 
   /** 交答案。again：第一次选错，划掉再选；ignored：没收（连点、题已经换了） */
-  answer = ({ answer, correct, hesitations = 0, mark = this.check() }: AnswerInput): AnswerOutcome | 'ignored' => {
+  answer = ({ answer, correct, byPart = false, hesitations = 0, mark = this.check() }: AnswerInput): AnswerOutcome | 'ignored' => {
     const { round, view } = this;
     if (!round || view.phase !== 'question' || mark.key !== view.key || !this.owns()) return 'ignored';
     const { question } = view;
-    const accepted = question.type === 'fill_word' ? [question.correctAnswer, ...question.options] : [question.correctAnswer];
-    const isCorrect = question.type === 'fill_word' && correct !== undefined ? correct : accepted.indexOf(answer) >= 0;
-    const taken = takeAnswer(round, answer, isCorrect, mark.endedAt);
+    const isCorrect = question.type === 'fill_word' && !byPart
+      ? correct ?? [question.correctAnswer, ...question.options].indexOf(answer) >= 0 : isRightChoice(question, answer, byPart);
+    const taken = takeAnswer(round, answer, isCorrect, mark.endedAt, byPart);
     if (!taken) return 'ignored';
     const word = this.wordOf(question.wordId);
     const { tries } = taken;
@@ -218,7 +221,7 @@ export class ReviewRoundController {
       questionId: question.id,
       questionType: question.type,
       questionContent: question.question,
-      userAnswer: answer,
+      userAnswer: byPart ? partAnswerText(question, answer) : answer,
       correctAnswer: question.correctAnswer,
       isCorrect,
       startTime: new Date(this.timer.startedAt).toISOString(),
@@ -247,10 +250,10 @@ export class ReviewRoundController {
     this.dropListening(false);
   };
 
-  /** 这一道的录音放不出来：只换这一道。已经在看结果的、已经不在这道题上的不换，返回换了没有 */
-  audioFailed = (): boolean => {
+  /** 这一道出不了（听音的录音放不出来、补部件的笔画取不到）：只换这一道。已经在看结果的、已经不在这道题上的不换，返回换了没有 */
+  cannotAsk = (): boolean => {
     const { view } = this;
-    if (view.phase !== 'question' || view.question.type !== 'listen' || view.stage === 'result') return false;
+    if (view.phase !== 'question' || ['listen', 'part'].indexOf(view.question.type) < 0 || view.stage === 'result') return false;
     this.dropListening(true);
     return true;
   };

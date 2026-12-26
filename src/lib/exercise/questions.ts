@@ -1,12 +1,21 @@
 import { cleanCollocation } from '@/components/CollocationText';
 import type { WordData } from '@/hooks/useWordData';
 import { definitionSenses } from '@/src/lib/definition';
+import { isRightOrder, orderText } from '@/src/lib/exercise/order';
 import { completeSentence, parseFillHint } from '@/src/lib/fillHint';
 import { pinyinLine } from '@/src/lib/pinyinLine';
-import type { ExerciseQuestionPayload } from '@/src/lib/types';
+import type { ExerciseQuestionPayload, PracticeQuestion } from '@/src/lib/types';
 
 /** 这一轮里的一道题。originIndex：在原来那几道题里排第几（从 0 起），最后再考的那次沿用，进度条按它找到自己那一段 */
-export type RoundQuestion = ExerciseQuestionPayload & { originIndex: number };
+export type RoundQuestion = PracticeQuestion & { originIndex: number };
+
+/** 连词成句答完以后看的、听的是整句；别的题没有。given：学习者排的那一串，排成另一种也对的顺序时说一声 */
+export const sentenceToSay = ({ order }: PracticeQuestion, given: string): AnswerText | undefined =>
+  (order ? {
+    text: order.sentence, pinyin: order.pinyin ? pinyinLine(order.pinyin) : '', translation: order.translation, audio: order.audio || undefined,
+    pieces: order.tiles.join('') === order.sentence ? order.tiles : undefined,
+    another: isRightOrder(order, given) && given !== orderText(order.tiles)
+  } : undefined);
 
 /** 填字题用手写还是打字 */
 export type FillMode = 'write' | 'type';
@@ -42,6 +51,10 @@ export interface AnswerText {
   pinyin: string;
   translation: string;
   audio?: string;
+  /** 折行时不拆开的几块（连词成句的词块：「今天晴了」不断在「晴」后面）。没有的话自动分词 */
+  pieces?: string[];
+  /** 学习者答的是另一种也对的说法 */
+  another?: boolean;
 }
 
 /** 填好的整句：正好是这个词的例句就带上它的拼音、翻译和录音，不是就只有原文（用浏览器朗读） */

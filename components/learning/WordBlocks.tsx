@@ -5,10 +5,12 @@ import { cleanCollocation } from '@/components/CollocationText';
 import { Phrases, Spoken, Unbroken } from '@/components/ZhText';
 import { Zh } from '@/components/app/PageTitle';
 import { Panel } from '@/components/app/Section';
+import CharacterParts from '@/components/learning/CharacterParts';
 import StrokeOrderAnimation from '@/components/learning/StrokeOrderAnimation';
 import { PhraseTiles, TARGET, TextWithTarget } from '@/components/learning/WordChip';
 import WordTiles from '@/components/learning/WordTiles';
 import type { WordData } from '@/hooks/useWordData';
+import { hasCharacterNotes } from '@/src/hooks/useLearningNavigation';
 import { autoPlayOn } from '@/src/lib/autoPlay';
 import { curly, definitionSenses } from '@/src/lib/definition';
 import { loadCharacterData } from '@/src/lib/handwriting';
@@ -31,14 +33,17 @@ const EmptyNote = ({ children }: { children: React.ReactNode }) => (
 const loosen = (text: string) =>
   text.split('; ').map(meaning => (meaning.replace(/[\u3400-\u9fff]/g, 'xx').length > 12 ? meaning.replace(/\u00a0/g, ' ') : meaning)).join('; ');
 
-/** 一个字的释义，放在一百多像素宽的窄栏里。stacked：词性单独占一行；默认写在它那几条意思前面，排成一段 */
-const Senses = ({ definition, stacked = false }: { definition: string; stacked?: boolean }) => (
+/**
+ * 一个字的释义，放在一百多像素宽的窄栏里。stacked：词性单独占一行；默认写在它那几条意思前面，排成一段。
+ * brief：和上一条词性一样时不再写一遍（字页下面还要放部件，省出一行）
+ */
+const Senses = ({ definition, stacked = false, brief = false }: { definition: string; stacked?: boolean; brief?: boolean }) => (
   <>
-    {definitionSenses(definition).map((sense, i) => (
+    {definitionSenses(definition).map((sense, i, senses) => (
       <React.Fragment key={i}>
         {i > 0 && !stacked && '; '}
         {/* 词性后面可以换行：不然词性加上粘住的一条意思放不下时，会从单词中间断开（appointmen / t） */}
-        {sense.pos && <><span className={`font-semibold whitespace-nowrap text-ios-secondary ${stacked ? 'block' : 'mr-1.5'}`}>{sense.pos}</span>{!stacked && <wbr />}</>}
+        {sense.pos && !(brief && sense.pos === senses[i - 1]?.pos) && <><span className={`font-semibold whitespace-nowrap text-ios-secondary ${stacked ? 'block' : 'mr-1.5'}`}>{sense.pos}</span>{!stacked && <wbr />}</>}
         <span className={stacked ? 'block' : undefined}><Phrases text={loosen(sense.text)} /></span>
       </React.Fragment>
     ))}
@@ -58,7 +63,8 @@ const WatchAgain = ({ onClick, className }: { onClick: () => void; className: st
 
 /**
  * 字页：一个字一块画板，左边田字格写给你看，中间拼音、释义，右边发音（几块画板的喇叭在一条竖线上）。
- * 几个字依次写，写完一个再写下一个。换了词要从头播：用的地方给 key={word.id}
+ * 几个字依次写，写完一个再写下一个。换了词要从头播：用的地方给 key={word.id}。
+ * 一、二级的字下面还有部件和一句讲解（CharacterParts）：田字格小一点，两个字的词在手机上不用滚；单字词一页就一个字，放大
  */
 export function CharacterCards({ word, audio }: { word: WordData; audio?: AudioRef }) {
   const characters = word.characters ?? [];
@@ -67,7 +73,9 @@ export function CharacterCards({ word, audio }: { word: WordData; audio?: AudioR
   if (characters.length === 0) return <EmptyNote>No character breakdown for this word.</EmptyNote>;
   // 田字格的边长：屏幕剩下的高度几行平分（--chrome 是顶栏、标题、按钮占掉的；横屏一行两个字），画板四边留白一样宽；
   // 再给右边的文字和喇叭留出宽度（--text 含间距，词库里最长的单词放得下，不从中间断开）
-  const size = 'clamp(80px, min((var(--app-h) - var(--safe-t) - var(--safe-b) - var(--chrome)) / var(--rows) - 12px - 2 * var(--pad), var(--column) - 2 * var(--pad) - var(--text)), 168px)';
+  const noted = characters.some(hasCharacterNotes);
+  const single = characters.length === 1;
+  const size = noted ? (single ? 'clamp(96px, calc(var(--column) - 2 * var(--pad) - var(--text)), 150px)' : '92px') : 'clamp(80px, min((var(--app-h) - var(--safe-t) - var(--safe-b) - var(--chrome)) / var(--rows) - 12px - 2 * var(--pad), var(--column) - 2 * var(--pad) - var(--text)), 168px)';
   const rows = { '--portrait': characters.length, '--landscape': Math.ceil(characters.length / 2) } as React.CSSProperties;
   return (
     <div className="flex-1 flex flex-col">
@@ -77,27 +85,35 @@ export function CharacterCards({ word, audio }: { word: WordData; audio?: AudioR
           className={`flex flex-col flat:grid flat:grid-cols-2 gap-3 [--text:178px] narrow:[--text:174px] [--chrome:292px] short:[--chrome:272px] mouse:[--chrome:324px] flat:[--chrome:204px] [--rows:var(--portrait)] flat:[--rows:var(--landscape)] [--column:288px] supports-[width:1cqw]:[--column:100cqw] flat:supports-[width:1cqw]:[--column:calc(50cqw-6px)] narrow:[--pad:12px] ${characters.length > 2 ? '[--pad:12px]' : '[--pad:16px]'}`}
           style={rows}
         >
-          {characters.map((item, i) => (
-            <Panel key={i} className="p-[var(--pad)] flex items-center">
-              <StrokeOrderAnimation
-                character={item.character}
-                size={size}
-                bare
-                autoPlay={i <= playUpTo}
-                onComplete={() => setPlayUpTo(prev => Math.max(prev, i + 1))}
-                round={round}
-              />
-              <div className="flex-1 min-w-0 ml-3.5 mr-1.5 narrow:ml-3 narrow:mr-1">
-                <p className="text-[26px] narrow:text-[22px] leading-tight font-bold tracking-normal text-ios-label"><span className="sr-only" lang="zh-CN">{item.character}, </span>{toneMarks(item.pinyin)}</p>
-                {/* 十四个字母以上的单词（accomplishment）只有两个字的释义里有，小一号才放得下 */}
-                <p className={`mt-1 leading-snug text-tidy break-words text-ios-label ${/[a-z]{14}/i.test(item.definition) ? 'text-cap' : 'text-note'}`}><Senses definition={item.definition} stacked /></p>
-              </div>
-              <CharacterAudio item={item} index={i} audio={audio} />
-            </Panel>
-          ))}
+          {characters.map((item, i) => {
+            const character = (
+              <>
+                <StrokeOrderAnimation
+                  character={item.character}
+                  size={size}
+                  bare
+                  autoPlay={i <= playUpTo}
+                  onComplete={() => setPlayUpTo(prev => Math.max(prev, i + 1))}
+                  round={round}
+                />
+                <div className="flex-1 min-w-0 ml-3.5 mr-1.5 narrow:ml-3 narrow:mr-1">
+                  <p className="text-[26px] narrow:text-[22px] leading-tight font-bold tracking-normal text-ios-label"><span className="sr-only" lang="zh-CN">{item.character}, </span>{toneMarks(item.pinyin)}</p>
+                  {/* 十四个字母以上的单词（accomplishment）只有两个字的释义里有，小一号才放得下 */}
+                  <p className={`mt-1 leading-snug text-tidy break-words text-ios-label ${/[a-z]{14}/i.test(item.definition) ? 'text-cap' : 'text-note'}`}><Senses definition={item.definition} stacked brief={noted} /></p>
+                </div>
+                <CharacterAudio item={item} index={i} audio={audio} />
+              </>
+            );
+            return noted ? (
+              <Panel key={i} className={`p-[var(--pad)] flex flex-col ${single ? 'gap-4' : 'gap-2.5'}`}>
+                <div className="flex items-center">{character}</div>
+                {hasCharacterNotes(item) && <CharacterParts item={item} large={single} />}
+              </Panel>
+            ) : <Panel key={i} className="p-[var(--pad)] flex items-center">{character}</Panel>;
+          })}
         </div>
       </div>
-      <WatchAgain className="mt-3 self-center" onClick={() => { setPlayUpTo(0); setRound(n => n + 1); }} />
+      <WatchAgain className={`${noted ? '' : 'mt-3'} self-center`} onClick={() => { setPlayUpTo(0); setRound(n => n + 1); }} />
     </div>
   );
 }
@@ -112,7 +128,7 @@ const CharacterAudio = ({ item, index, audio, variant = 'soft' }: { item: NonNul
 const ENOUGH = 0.7;
 
 /**
- * 单字词没有字页：在词页的释义下面写一遍给学习者看。露出来了才开始写（矮屏上要往下滚，提前写完就看不到了）；
+ * 三、四级的单字词没有字页：在词页的释义下面写一遍给学习者看。露出来了才开始写（矮屏上要往下滚，提前写完就看不到了）；
  * 笔画取不到时整块不显示。用的地方给 key={word.id}
  */
 export function HowToWrite({ character }: { character: string }) {
@@ -233,6 +249,28 @@ export function CharacterBreakdown({ word }: { word: WordData }) {
   );
 }
 
+/** 单字词带出的词（一、二级）：学了「水」，「水果」就认得一半。没有的不显示 */
+export function WordBuilds({ word }: { word: WordData }) {
+  const builds = word.builds ?? [];
+  if (builds.length === 0) return null;
+  return (
+    <section aria-label={`Words with ${word.hanzi}`}>
+      <h2 className="text-lead font-bold text-ios-label">Words with <Zh>{word.hanzi}</Zh></h2>
+      <Panel className="mt-2.5 px-4">
+        {builds.map(item => (
+          <div key={item.hanzi} className="py-3 flex items-center gap-4 border-t border-[#d9e0f0] first:border-t-0">
+            <p className="shrink-0 min-w-[56px] text-[26px] leading-none font-medium text-ios-label"><Zh className="text-[1em]">{item.hanzi}</Zh></p>
+            <div className="min-w-0">
+              <p className="text-body leading-snug font-semibold tracking-normal text-ios-label">{item.pinyin}</p>
+              <p className="text-note leading-snug text-tidy break-words text-ios-label"><Phrases text={curly(item.definition)} /></p>
+            </div>
+          </div>
+        ))}
+      </Panel>
+    </section>
+  );
+}
+
 // 四分之三的词只有一两条搭配：每条一块画板，词块放大；更多条的排成一块画板里的列表
 const FEW = 2;
 
@@ -284,18 +322,21 @@ const pinyinWidth = (pinyin: string) => Array.from(pinyin.normalize('NFD').repla
 // 「的、了、吗」和前一个词连着不换行，最多连这么宽：最窄的手机上也放得下
 const roomFor = (run: RubyWord[]) => run.reduce((sum, word) => sum + Math.max(Array.from(word.zh).length * 32, pinyinWidth(word.pinyin) * 18) + (word.target ? 16 : 0) + 6, 0) <= 246;
 
-/** 一句话，拼音标在每个词的正上方，正在学的词圈出来。词和词之间才折行；标点跟在词后面，不算在词的宽度里，拼音才对得正 */
-const RubyText = ({ words, sentence, className }: { words: RubyWord[]; sentence: string; className: string }) => {
+/**
+ * 一句话，拼音标在每个词的正上方，正在学的词圈出来。词和词之间才折行；标点跟在词后面，不算在词的宽度里，拼音才对得正。
+ * target：练习题里正在考的词另外画（空位、填上的字）。gap：每个词下面留的行距
+ */
+export const RubyText = ({ words, sentence, className, target, gap = 'mb-3.5' }: { words: RubyWord[]; sentence: React.ReactNode; className: string; target?: (word: string) => React.ReactNode; gap?: string }) => {
   const draw = (word: RubyWord, key: number) => {
     const [before, core, after] = splitMarks(word.zh);
     // 拼音比词宽时（「上 shang」）词的两边有空：标点往回收，挨着字，不挨着拼音
     const hug = word.target ? undefined : `min(0px, calc((${Array.from(core).reduce((n, char) => n + (/[!-~]/.test(char) ? 0.6 : 1), 0)}em - ${pinyinWidth(word.pinyin).toFixed(2)} * var(--pinyin)) / 2))`;
     return (
-      <span key={key} className="inline-flex items-end mr-1.5 mb-3.5 leading-[1.25] align-bottom">
+      <span key={key} className={`inline-flex items-end mr-1.5 ${gap} leading-[1.25] align-bottom`}>
         {before && <span style={{ marginRight: hug }}>{before}</span>}
-        <span className={`inline-flex flex-col items-center ${word.target ? `px-2 -my-1 py-1 rounded-chip ${TARGET}` : ''}`}>
-          <span className={`font-sans text-[length:var(--pinyin)] leading-tight tracking-normal whitespace-nowrap ${word.target ? 'text-ios-tint-pressed' : 'text-ios-pinyin'}`}>{word.pinyin || '\u00a0'}</span>
-          <span className="whitespace-nowrap">{core}</span>
+        <span className={`inline-flex flex-col items-center ${word.target && !target ? `px-2 -my-1 py-1 rounded-chip ${TARGET}` : ''}`}>
+          <span className={`font-sans text-[length:var(--pinyin)] leading-tight tracking-normal whitespace-nowrap ${word.target && !target ? 'text-ios-tint-pressed' : 'text-ios-pinyin'}`}>{word.pinyin || '\u00a0'}</span>
+          <span className="whitespace-nowrap">{word.target && target ? target(core) : core}</span>
         </span>
         {after && <span style={{ marginLeft: hug }}>{after}</span>}
       </span>

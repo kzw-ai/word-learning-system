@@ -9,16 +9,24 @@ import { shownDay, useForegroundRefresh, type FetchState } from '@/src/hooks/use
  * 在设置页换了等级马上回首页，首页接着用没存完的那次保存。
  */
 
-export type Level = 3 | 4;
+export type Level = 1 | 2 | 3 | 4;
 
-/** 分段控件的两项：词数是汉办新 HSK（2.0）词表的 */
-export const LEVEL_OPTIONS: { value: Level; label: string; note: string }[] = [
-  { value: 3, label: 'HSK 3', note: '300 words' },
-  { value: 4, label: 'HSK 4', note: '600 words' },
+/** 分段控件的四项。四个并排，每个里面再放一行词数的话小屏上放不下：词数写在控件下面，见 levelNote */
+export const LEVEL_OPTIONS: { value: Level; label: string }[] = [
+  { value: 1, label: 'HSK 1' },
+  { value: 2, label: 'HSK 2' },
+  { value: 3, label: 'HSK 3' },
+  { value: 4, label: 'HSK 4' },
 ];
 
-/** 新版 HSK（3.0）已经开考，词表不同：备考的人要知道这里是哪一版 */
-export const LEVEL_NOTE = 'New words at each level, from the HSK\u00a02.0 list';
+/** 各级用的是哪一版词表：一、二级按 2025 年的新大纲（HSK 3.0），三、四级还是 2.0 的 */
+export const LEVEL_LISTS: Record<Level, string> = { 1: 'HSK\u00a03.0 list', 2: 'HSK\u00a03.0 list', 3: 'HSK\u00a02.0 list', 4: 'HSK\u00a02.0 list' };
+
+/** 选中的那一级有多少新词（词库里数的）、出自哪一版词表（新旧两版词表不同，备考的人要知道）。还没取到时空着，取不到就只写词表 */
+export const levelNote = (level: Level, stats: LevelStats | null, failed = false): string => {
+  const words = stats?.levels[String(level)]?.words;
+  return words ? `${words} new words from the ${LEVEL_LISTS[level]}` : failed ? `Words from the ${LEVEL_LISTS[level]}` : '\u00a0';
+};
 
 export const LEVEL_NOT_SAVED = 'Couldn’t save your level. Check your connection and try again.';
 
@@ -26,9 +34,22 @@ export interface LevelStats {
   /** 学过几个词；统计还没取回、只是先记下点选的等级时没有 */
   studiedWords?: number;
   hskLevel: Level;
-  /** 三级、四级词各一共几个、学过几个（键是 "3"、"4"） */
+  /** 各级的词一共几个、学过几个（键是 "1" 到 "4"） */
   levels: Record<string, { words: number; studied: number }>;
+  /** 一、二级学完、没有新词了才有 */
+  finishedLevel?: FinishedLevel;
 }
+
+/** 学完了的那一级、它有几个词，和接着去哪一级 */
+export interface FinishedLevel {
+  level: Level;
+  words: number;
+  next: Level;
+}
+
+/** 学完一级说的话：标题和按钮，首页、看板、自评页都一样 */
+export const finishedTitle = ({ level, words }: FinishedLevel): string => `You’ve learned all ${words} HSK\u00a0${level} words`;
+export const startLevel = ({ next }: FinishedLevel): string => `Start HSK\u00a0${next}`;
 
 type Dashboard = { success: boolean; data: { overallProgress: LevelStats } };
 
@@ -158,6 +179,19 @@ export const levelSaved = async (userId: string): Promise<boolean> => {
     if (saves?.latest === waiting || !saves?.latest) break;
   }
   return true;
+};
+
+/** 一、二级学完了，换到下一级：看板、自评页用（首页有 useHskLevel）。存上了返回 true；没存上 failed 为真，要提示 */
+export const useLevelUp = (userId: string) => {
+  const [state, setState] = useState<'idle' | 'saving' | 'failed'>('idle');
+  const levelUp = async ({ level, next }: FinishedLevel): Promise<boolean> => {
+    setState('saving');
+    saveLevel(userId, next, level);
+    const saved = await levelSaved(userId);
+    setState(saved ? 'idle' : 'failed');
+    return saved;
+  };
+  return { levelUp, saving: state === 'saving', failed: state === 'failed' };
 };
 
 /** onSaved：等级存上了（这一页或之前的页面点的）。学到一半的词、推荐按等级算，要重取的页面用 */

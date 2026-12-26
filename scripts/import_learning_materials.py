@@ -429,18 +429,12 @@ def load_all_words() -> list[dict]:
     return words
 
 
-def existing_hanzi_map(cursor: sqlite3.Cursor) -> dict[str, int]:
-    """通过 character 表反查已有词的汉字 -> word_id"""
-    cursor.execute(
-        "SELECT word_id, GROUP_CONCAT(character, '') FROM character GROUP BY word_id"
-    )
-    return {hanzi: word_id for word_id, hanzi in cursor.fetchall() if hanzi}
-
-
 def import_words(words: list[dict]) -> None:
     conn = sqlite3.connect(DB_PATH)
     cursor = conn.cursor()
-    known = existing_hanzi_map(cursor)
+    # 用到才加载：它一加载就定下批次目录，测试里目录要先换掉
+    import import_hsk4_batches
+    known = import_hsk4_batches.hanzi_map(conn)
     added = skipped = 0
 
     for w in words:

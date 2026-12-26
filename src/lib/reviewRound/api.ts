@@ -1,6 +1,7 @@
 // 混合复习用到的几个接口
 import { fetchJson, httpStatus } from '@/src/lib/apiClient';
 import { authenticatedFetch } from '@/src/lib/authClient';
+import { prefetchPart } from '@/src/lib/exercise/kinds';
 import type { Post } from './outbox';
 import type { ContrastLink, RoundPayload } from './types';
 
@@ -32,8 +33,13 @@ export const reviewApi: ReviewApi = {
       `/api/review/user/${userId}/due?limit=200`, FRESH));
     return { words: result.data.map(item => item.word_id), nextReviewAt: result.nextReviewAt ?? null };
   },
-  round: (userId, words, extras) => checked(fetchJson<RoundPayload & { success: boolean }>(
-    `/api/review/user/${userId}/round?words=${words.join(',')}&extras=${extras ? 1 : 0}`, FRESH)),
+  // can：除了听音、看词选意思，这个前端还认得哪些新题
+  round: async (userId, words, extras) => {
+    const payload = await checked(fetchJson<RoundPayload & { success: boolean }>(
+      `/api/review/user/${userId}/round?words=${words.join(',')}&extras=${extras ? 1 : 0}&can=part,order`, FRESH));
+    payload.data.forEach(({ questions, extra }) => [...questions, extra?.part].forEach(question => question?.part && prefetchPart(question.part)));
+    return payload;
+  },
   superseded: async (userId, sessions, since) => {
     const query = sessions.map(({ wordId, sessionId }) => `${wordId}:${encodeURIComponent(sessionId)}`).join(',');
     const { data } = await checked(fetchJson<{ success: boolean; data: Record<string, { superseded: boolean }> }>(

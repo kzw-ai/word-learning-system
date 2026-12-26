@@ -289,14 +289,10 @@ def parse_all():
 
 
 def resolve_word_ids(conn, slides):
-    """把目标词的汉字映射到 word.id（词形由 character 表拼接得出）。"""
-    cursor = conn.cursor()
-    cursor.execute("""
-        SELECT word_id, GROUP_CONCAT(character, '')
-        FROM (SELECT word_id, character FROM character ORDER BY word_id, id)
-        GROUP BY word_id
-    """)
-    hanzi_to_id = {h: wid for wid, h in cursor.fetchall() if h}
+    """把目标词的汉字映射到 word.id（词形由 character 表拼接得出）。课件是三、四级的，不认一、二级里同一个词的那一行"""
+    # 用到才加载：它一加载就定下批次目录，测试里目录要先换掉
+    import import_hsk4_batches
+    hanzi_to_id = import_hsk4_batches.hanzi_map(conn)
     resolved, unmatched = [], []
     for s in slides:
         wid = hanzi_to_id.get(s['word'])

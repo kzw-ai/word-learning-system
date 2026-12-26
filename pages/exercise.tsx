@@ -11,21 +11,26 @@ import { Key, KeyHint } from '@/components/app/KeyHint';
 import { LoadError, Loading } from '@/components/app/LoadState';
 import Screen from '@/components/app/Screen';
 import NavBar, { NavIconButton } from '@/components/app/NavBar';
-import { PrimaryButton, SecondaryButton } from '@/components/app/PillButton';
-import { NoticeLine } from '@/components/app/icons';
+import { PrimaryButton, SecondaryButton, TextButton } from '@/components/app/PillButton';
+import { InfoLine, NoticeLine } from '@/components/app/icons';
 import AnswerSheet from '@/components/exercise/AnswerSheet';
 import FillAnswer from '@/components/exercise/FillAnswer';
 import OptionGrid from '@/components/exercise/OptionGrid';
 import { wrongOption } from '@/components/exercise/OptionNote';
+import OrderCard from '@/components/exercise/OrderCard';
+import PartQuestion, { usePartNotes } from '@/components/exercise/PartQuestion';
 import PracticeNav from '@/components/exercise/PracticeNav';
 import PracticeSummary, { type PracticeResult } from '@/components/exercise/PracticeSummary';
 import QuestionCard from '@/components/exercise/QuestionCard';
 import NoWordNotice from '@/components/learning/NoWordNotice';
+import { ListenStem } from '@/components/review/ExtraStem';
 import type { QuestionState } from '@/components/learning/PracticeBar';
 import { useLeaveGuard } from '@/src/hooks/useLeaveGuard';
 import { describeHandwriting, gradeTyped, gradeWritten, needsHanzi, newAttemptId, writtenAnswerText } from '@/src/lib/exercise/answers';
 import { hasMouse, isDesk, preferredFillMode, rememberFillMode } from '@/src/lib/exercise/fillMode';
-import { answerSentence, isHanzi, shuffled, type FillMode, type RoundQuestion } from '@/src/lib/exercise/questions';
+import { asksForPart, asPractice, isBeginnerQuestion, isExtraType, isRightChoice, mixedChoices, partAnswerText, prefetchPart, withChoices } from '@/src/lib/exercise/kinds';
+import { orderQuestion, orderText } from '@/src/lib/exercise/order';
+import { answerSentence, isHanzi, sentenceToSay, shuffled, type FillMode, type RoundQuestion } from '@/src/lib/exercise/questions';
 import { loadCharacterData, type HandwritingResult, type Stroke } from '@/src/lib/handwriting';
 import { activeNow } from '@/src/lib/activeClock';
 import { reviewedInRounds, stillToReview, unfinishedRound } from '@/src/lib/reviewRound';
@@ -57,7 +62,14 @@ const Exercise = () => {
   const [fillInAnswer, setFillInAnswer] = useState(''); // 填空题答案
   const [fillMode, setFillMode] = useState<FillMode>('write');
   const [handStrokes, setHandStrokes] = useState<Stroke[]>([]);
-  useEffect(() => setFillMode(preferredFillMode()), []);
+  // 连词成句：排好的词块（options 里的第几块）
+  const [placed, setPlaced] = useState<number[]>([]);
+  // 补部件的字形题，学习者自己改成了手写（只管这一道）
+  const [writeInstead, setWriteInstead] = useState(false);
+  // 听音题的录音放不出来、去掉了：在接下来那道题下面说一声
+  const [skippedAudio, setSkippedAudio] = useState(false);
+  const beginner = currentQuestion ? isBeginnerQuestion(currentQuestion) : false;
+  useEffect(() => setFillMode(preferredFillMode(beginner)), [beginner]);
   // 填字题一出来就预先取答案字的笔画数据，点 Check 时不用等
   useEffect(() => {
     if (currentQuestion?.type === 'fill_word') loadCharacterData(currentQuestion.correctAnswer).catch(() => undefined);
@@ -90,7 +102,7 @@ const Exercise = () => {
   useEffect(() => {
     if (!writeUnavailable) return;
     setWriteUnavailable(false);
-    setFillMode(preferredFillMode());
+    setFillMode(preferredFillMode(beginner));
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [currentQuestion, questionIndex]);
   // 答错再练：选择题第一次选错先不揭晓，划掉选错的项再选一次（eliminated）；填字题揭晓后可以照着再写一遍
@@ -258,7 +270,9 @@ const Exercise = () => {
       const data = await fetchWordExercises(targetWordId, { limit: 5, options: 4 });
       // 已经离开练习页：不能再把学习位置写回「练习」
       if (requestId !== loadRequestRef.current || !mountedRef.current) return;
-      const normalizedQuestions: RoundQuestion[] = data.questions.map((question, originIndex) => ({ ...question, originIndex }));
+      const normalizedQuestions: RoundQuestion[] = data.questions.map((question, originIndex) => ({ ...orderQuestion(question), originIndex }));
+      // 补部件要画的几个字先取着
+      normalizedQuestions.forEach(({ part }) => part && prefetchPart(part));
 
       if (!normalizedQuestions.length) {
         throw new Error('No exercises came back for this word');
@@ -291,6 +305,9 @@ const Exercise = () => {
       setSelectedOption('');
       setFillInAnswer(''); // 重置填空答案
       setHandStrokes([]);
+      setPlaced([]);
+      setWriteInstead(false);
+      setSkippedAudio(false);
       setShowFeedback(false);
       setIsCorrect(false);
       // 只有一道题的词重新取题时，题号和题目都可能没变，切题的 effect 不一定跑
@@ -387,6 +404,8 @@ const Exercise = () => {
     setSelectedOption('');
     setFillInAnswer(''); // 重置填空答案
     setHandStrokes([]);
+    setPlaced([]);
+    setWriteInstead(false);
     setShowFeedback(false);
     setIsCorrect(false);
     setEliminated([]);
@@ -416,20 +435,30 @@ const Exercise = () => {
   // 快捷键（见 useAnswerKeys）：点的就是页面上的按钮，按钮不能点时按键也不起作用
   const primaryButtonRef = useRef<HTMLButtonElement>(null);
   const answerAudioRef = useRef<HTMLDivElement>(null);
+  // 界面上怎么出：补部件、连词成句、听音都照选择题排；补部件的字形题，选的是部件，不写字
+  const asPart = currentQuestion !== null && asksForPart(currentQuestion, writeInstead);
+  const practice = currentQuestion && asPractice(currentQuestion, writeInstead);
+  const ordering = currentQuestion?.order;
+  const isFillNow = currentQuestion?.type === 'fill_word' && !asPart;
+  const partNotes = usePartNotes(asPart ? currentQuestion?.part : undefined);
   // 正在重新取题时上一套题还在手上，但屏幕上没有：按键不能替它选答案
-  const choosing = !loading && questionsReady && Boolean(currentQuestion) && currentQuestion?.type !== 'fill_word' && !showFeedback;
+  const choosing = !loading && questionsReady && Boolean(currentQuestion) && !isFillNow && !showFeedback;
   useAnswerKeys({
-    optionCount: choosing ? currentQuestion?.options.length ?? 0 : 0,
+    optionCount: choosing ? practice?.options.length ?? 0 : 0,
     onChoose: index => {
-      const option = currentQuestion?.options[index];
-      if (option && !eliminated.includes(option)) handleOptionChange(option);
+      const option = practice?.options[index];
+      if (ordering) {
+        if (!placed.includes(index)) setPlaced([...placed, index]);
+      } else if (option && !eliminated.includes(option)) handleOptionChange(option);
     },
+    onBack: ordering && choosing ? () => setPlaced(placed.slice(0, -1)) : undefined,
     primary: primaryButtonRef,
-    audio: answerAudioRef
+    // 补部件、连词成句答完按空格听结果面板里的那个（面板上第一个按钮）
+    audio: showFeedback && (asPart || ordering) ? feedbackRef : answerAudioRef
   });
   // 用鼠标的电脑上打字作答：题目一出来光标就在框里，不用先点一下。触屏设备不这么做，会突然弹出键盘
   const fillInputRef = useRef<HTMLInputElement>(null);
-  const typing = currentQuestion?.type === 'fill_word' && fillMode === 'type' && !showFeedback;
+  const typing = isFillNow && fillMode === 'type' && !showFeedback;
   useEffect(() => {
     if (typing && isDesk() && hasMouse()) fillInputRef.current?.focus({ preventScroll: true });
   }, [typing, currentQuestion, questionIndex]);
@@ -484,7 +513,7 @@ const Exercise = () => {
     if (gradingRef.current === key) return;
     // 只打了拼音，或者汉字里还夹着拼音（「sheng生」）：不判分。当场全选，接着打的汉字直接换掉它。
     // 要赶在判分禁用输入框之前：iPhone 上一禁用键盘就收起来，之后再聚焦也弹不出来
-    if (currentQuestion?.type === 'fill_word' && fillMode === 'type' && needsHanzi(fillInAnswer, currentQuestion.correctAnswer)) {
+    if (currentQuestion && isFillNow && fillMode === 'type' && needsHanzi(fillInAnswer, currentQuestion.correctAnswer)) {
       setNeedHanzi(true);
       fillInputRef.current?.focus({ preventScroll: true });
       fillInputRef.current?.select();
@@ -513,8 +542,10 @@ const Exercise = () => {
     const stillHere = () => mountedRef.current && round === roundRef.current && isCurrentOwner(owner);
 
     // 检查用户是否已作答
-    const writing = currentQuestion.type === 'fill_word' && fillMode === 'write';
-    const hasAnswer = currentQuestion.type === 'fill_word' ? (writing ? handStrokes.length > 0 : fillInAnswer.trim()) : selectedOption;
+    const writing = isFillNow && fillMode === 'write';
+    const sentence = orderText(placed.map(i => currentQuestion.options[i]));
+    const hasAnswer = isFillNow ? (writing ? handStrokes.length > 0 : fillInAnswer.trim())
+      : ordering ? placed.length === currentQuestion.options.length && !eliminated.includes(sentence) : selectedOption;
     if (!hasAnswer) {
       return;
     }
@@ -555,34 +586,32 @@ const Exercise = () => {
     if (written) {
       correct = written.result.correct;
       userAnswer = writtenAnswerText(written);
-    } else if (currentQuestion.type === 'fill_word') {
+    } else if (isFillNow) {
       userAnswer = fillInAnswer.trim();
       correct = gradeTyped(userAnswer, currentQuestion.correctAnswer, alsoCorrect);
     } else {
-      userAnswer = selectedOption;
-      correct = selectedOption === currentQuestion.correctAnswer;
+      const chosen = ordering ? sentence : selectedOption;
+      userAnswer = asPart ? partAnswerText(currentQuestion, chosen) : chosen;
+      correct = isRightChoice(currentQuestion, chosen, asPart);
     }
 
     const attemptCount = (attemptsRef.current[currentQuestion.id] ?? 0) + 1;
     attemptsRef.current[currentQuestion.id] = attemptCount;
     if (attemptCount === 1) {
-      lastAnswerDayRef.current = answerDay;
+      // 听音、连词成句不排复习，不算今天练过这个词
+      if (!isExtraType(currentQuestion.type)) lastAnswerDayRef.current = answerDay;
       firstTryRef.current[currentQuestion.originIndex] = correct;
     }
     // 第一次就答错的题（再练、再选都不算）一轮最后再考一次；再考的题本身不再排队
     if (!correct && attemptCount === 1 && !isRepeat) {
-      const repeat = currentQuestion.type === 'fill_word'
-        ? currentQuestion
-        : { ...currentQuestion, options: shuffled(currentQuestion.options) };
-      repeatQueueRef.current = [...repeatQueueRef.current, repeat];
+      repeatQueueRef.current = [...repeatQueueRef.current, withChoices(currentQuestion, mixedChoices(currentQuestion, shuffled))];
     }
     // 选择题第一次选错：先不揭晓，划掉这一项再选（剩下至少两项才有得选）
-    const isChoice = currentQuestion.type !== 'fill_word';
-    const canChooseAgain = isChoice && !correct && eliminated.length === 0
-      && currentQuestion.options.length - 1 >= 2;
+    const canChooseAgain = !isFillNow && !correct && eliminated.length === 0 && (practice?.options.length ?? 0) - 1 >= 2;
     const segment = currentQuestion.originIndex;
     if (canChooseAgain) {
-      setEliminated([selectedOption]);
+      // 连词成句：排错的留在原处，自己改
+      setEliminated([ordering ? sentence : selectedOption]);
       setSelectedOption('');
       setStreak(0);
       setResults(prev => {
@@ -625,7 +654,8 @@ const Exercise = () => {
       hesitationCount: currentHesitations,
       confidenceLevel,
       attemptCount,
-      attemptId: newAttemptId()
+      attemptId: newAttemptId(),
+      ...(isExtraType(currentQuestion.type) ? { extra: { selectedAnswer: userAnswer, options: currentQuestion.options } } : {})
     };
     const recordOwner = owner;
     changeInFlight(recordOwner, 1);
@@ -694,6 +724,26 @@ const Exercise = () => {
     // 再打一遍：直接进框里，同 typeInstead（手写时没有输入框，这句不起作用）
     fillInputRef.current?.focus();
     startTimer();
+  };
+
+  /**
+   * 听音题：现在不方便听，或者录音放不出来（failed）。它不排复习，直接去掉，不换别的题。
+   * 它总是第一道；最后重考时又放不出来，就当看过了往下走
+   */
+  const skipListening = (failed = false) => {
+    if (showFeedback || advancingRef.current) return;
+    if (isRepeat) {
+      void handleContinue();
+      return;
+    }
+    const rest = exerciseQuestions.filter(question => question.type !== 'listen');
+    if (rest.length === 0) return;
+    repeatQueueRef.current = repeatQueueRef.current.filter(question => question.type !== 'listen');
+    firstTryRef.current = [];
+    setResults([]);
+    setSkippedAudio(failed);
+    setBaseCount(rest.length);
+    setExerciseQuestions(rest.map((question, originIndex) => ({ ...question, originIndex })));
   };
 
   const handleContinue = async () => {
@@ -980,6 +1030,7 @@ const Exercise = () => {
         onPlay={() => trackAudioPlay(wordLabel, 'summary-audio')}
         reviewing={reviewing}
         hiddenToday={reviewing && reviewedToday(learningSession).includes(wordId)}
+        fullMeaning={exerciseQuestions.some(isBeginnerQuestion)}
         exitLabel={exitLabel}
         onExit={() => {
           trackButtonClick('leave-button', exitLabel);
@@ -994,15 +1045,19 @@ const Exercise = () => {
     );
   }
 
-  const isFill = currentQuestion.type === 'fill_word';
+  const isFill = isFillNow;
   const isWriting = isFill && fillMode === 'write';
+  const wrote = orderText(placed.map(i => currentQuestion.options[i]));
+  const arranged = placed.length === currentQuestion.options.length;
+  // 听音题：答完以前按空格是再听一遍
+  const listening = currentQuestion.type === 'listen';
   const retried = (attemptsRef.current[currentQuestion.id] ?? 1) > 1;
-  const filledSentence = isFill ? answerSentence(currentQuestion, word) : null;
+  const filledSentence = isFill && practice ? answerSentence(practice, word) : null;
   // 填字题答错：先照着再写一遍，也可以直接往下
   const copyFirst = isFill && showFeedback && !isCorrect;
   // 回车点哪个：平时先再写一遍。已经收尾只是没跳成（不能再写）时是 Continue；收尾没存上时只有「Try again」一个按钮
   const enterContinues = !copyFirst || roundFinished;
-  const canHear = isFill || isHanzi(currentQuestion.correctAnswer);
+  const canHear = isFill || asPart || isHanzi(currentQuestion.correctAnswer);
   // 正在答的那一段：第一次选错后再选、一轮最后再考时是琥珀色（results 里已经记了错），揭晓以后按结果上色
   const states = Array.from({ length: baseCount }, (_, i): QuestionState => {
     if (i === currentQuestion.originIndex && !showFeedback) return results[i] === false ? 'again' : 'now';
@@ -1030,17 +1085,18 @@ const Exercise = () => {
             ref={primaryButtonRef}
             onClickCapture={handleSubmit}
             loading={grading}
-            disabled={followingAway || (isFill ? (isWriting ? handStrokes.length === 0 : !fillInAnswer.trim()) : !selectedOption)}
+            disabled={followingAway || (isFill ? (isWriting ? handStrokes.length === 0 : !fillInAnswer.trim())
+              : ordering ? !arranged || eliminated.includes(wrote) : !selectedOption)}
           >
             Check
           </PrimaryButton>
-          <KeyHint>{choosing && <><Key>1</Key> to <Key>{currentQuestion.options.length}</Key> choose, </>}<Key>Enter</Key> check</KeyHint>
+          <KeyHint>{choosing && <><Key>1</Key> to <Key>{practice!.options.length}</Key> choose, </>}{ordering && <><Key>⌫</Key> undo, </>}<Key>Enter</Key> check{listening && <>, <Key>Space</Key> listen</>}</KeyHint>
         </>
       )}
       sheet={showFeedback && (
         <AnswerSheet
           ref={feedbackRef}
-          question={currentQuestion}
+          question={practice!}
           wordLabel={wordLabel}
           word={word}
           definition={wordDefinition}
@@ -1048,7 +1104,10 @@ const Exercise = () => {
           retried={retried}
           streak={streak}
           comesBack={!isRepeat && firstTryRef.current[currentQuestion.originIndex] === false}
-          wrongPick={isFill ? undefined : isCorrect ? eliminated[0] : selectedOption}
+          wrongPick={isFill || ordering ? undefined : isCorrect ? eliminated[0] : selectedOption}
+          {...(asPart ? { about: currentQuestion.part?.note, wrongOne: partNotes(isCorrect ? eliminated[0] : selectedOption) } : {})}
+          whole={sentenceToSay(currentQuestion, wrote)}
+          speak={asPart || Boolean(ordering)}
           fill={isFill ? { mode: fillMode, strokes: handStrokes, text: fillInAnswer, hint: handwritingHint } : undefined}
           onPlay={playAudio}
           action={(
@@ -1072,51 +1131,103 @@ const Exercise = () => {
         />
       )}
     >
-      <QuestionCard
-        question={currentQuestion}
-        word={wordLabel}
-        mode={fillMode}
-        revealed={showFeedback}
-        selected={selectedOption}
-        copying={copyMode}
-        sentence={filledSentence}
-        // 空格键：填字题放整句，选择题放选项里正确的那个词
-        sentenceAudioRef={isFill ? answerAudioRef : undefined}
-        onPlaySentence={() => playAudio('answer-sentence')}
-      >
-        {/* 填字题答完以后作答区收起：写的（打的）字缩小放进结果面板，和标准写法并排 */}
-        {!isFill ? (
-          <OptionGrid
-            options={currentQuestion.options}
-            answer={currentQuestion.correctAnswer}
-            selected={selectedOption}
-            eliminated={eliminated}
-            revealed={showFeedback}
-            optionAudio={currentQuestion.optionAudio}
-            wrongOf={option => wrongOption(currentQuestion, option)}
-            onChoose={handleOptionChange}
-            onPlay={index => playAudio(`option-${index}`)}
-            gridRef={optionsRef}
-            noticeRef={tryAgainRef}
-            answerAudioRef={answerAudioRef}
-          />
-        ) : !showFeedback && (
-          <FillAnswer
-            mode={fillMode}
-            strokes={handStrokes}
-            onStrokes={setHandStrokes}
-            text={fillInAnswer}
-            onText={setFillInAnswer}
-            onSubmit={handleSubmit}
-            onTypeInstead={typeInstead}
-            onWriteInstead={() => chooseFillMode('write')}
-            locked={grading}
-            needHanzi={needHanzi}
-            writeUnavailable={writeUnavailable}
-            inputRef={fillInputRef}
-          />
-        )}
-      </QuestionCard>
+      {asPart && currentQuestion.part ? (
+        <PartQuestion
+          key={questionIndex}
+          question={{ ...currentQuestion, part: currentQuestion.part }}
+          word={wordLabel}
+          pinyin={word?.pinyin ?? ''}
+          definition={wordDefinition}
+          selected={selectedOption}
+          eliminated={eliminated}
+          revealed={showFeedback}
+          correct={isCorrect}
+          onChoose={handleOptionChange}
+          onUnavailable={() => setWriteInstead(true)}
+          onWriteInstead={() => {
+            trackButtonClick('write-instead-button', 'Write it instead', { questionId: currentQuestion.id });
+            setSelectedOption('');
+            setWriteInstead(true);
+          }}
+          gridRef={optionsRef}
+          noticeRef={tryAgainRef}
+        />
+      ) : ordering ? (
+        <OrderCard
+          key={questionIndex}
+          puzzle={ordering}
+          tiles={currentQuestion.options}
+          placed={placed}
+          onPlace={setPlaced}
+          wrongAnswer={eliminated[0]?.split(' ') ?? null}
+          revealed={showFeedback}
+          correct={isCorrect}
+        />
+      ) : (
+        <QuestionCard
+          question={practice!}
+          word={wordLabel}
+          mode={fillMode}
+          revealed={showFeedback}
+          selected={selectedOption}
+          copying={copyMode}
+          sentence={filledSentence}
+          // 空格键：填字题放整句，选择题放选项里正确的那个词
+          sentenceAudioRef={isFill ? answerAudioRef : undefined}
+          onPlaySentence={() => playAudio('answer-sentence')}
+          prompt={listening ? {
+            title: 'Which word do you hear?',
+            stem: <ListenStem key={questionIndex} id={currentQuestion.id} audio={currentQuestion.audio ?? ''} buttonRef={showFeedback ? undefined : answerAudioRef as React.RefObject<HTMLSpanElement>} onPlay={() => playAudio('listen-question')} onFailed={() => skipListening(true)} />
+          } : undefined}
+        >
+          {/* 填字题答完以后作答区收起：写的（打的）字缩小放进结果面板，和标准写法并排 */}
+          {!isFill ? (
+            <>
+              <OptionGrid
+                options={currentQuestion.options}
+                answer={currentQuestion.correctAnswer}
+                selected={selectedOption}
+                eliminated={eliminated}
+                revealed={showFeedback}
+                optionAudio={currentQuestion.optionAudio}
+                wrongOf={option => wrongOption(practice!, option)}
+                onChoose={handleOptionChange}
+                onPlay={index => playAudio(`option-${index}`)}
+                gridRef={optionsRef}
+                noticeRef={tryAgainRef}
+                answerAudioRef={listening && !showFeedback ? undefined : answerAudioRef}
+              />
+              {skippedAudio && questionIndex === 0 && !showFeedback && eliminated.length === 0 && (
+                <InfoLine role="status" className="mt-4 px-1">The recording didn’t play, so we skipped that question.</InfoLine>
+              )}
+              {listening && !showFeedback && (
+                <TextButton onClick={() => {
+                  trackButtonClick('cannot-listen-button', 'I can’t listen right now', { questionId: currentQuestion.id });
+                  skipListening();
+                }}
+                >
+                  I can’t listen right now
+                </TextButton>
+              )}
+            </>
+          ) : !showFeedback && (
+            <FillAnswer
+              mode={fillMode}
+              strokes={handStrokes}
+              onStrokes={setHandStrokes}
+              text={fillInAnswer}
+              onText={setFillInAnswer}
+              onSubmit={handleSubmit}
+              onTypeInstead={typeInstead}
+              onWriteInstead={() => chooseFillMode('write')}
+              locked={grading}
+              needHanzi={needHanzi}
+              writeUnavailable={writeUnavailable}
+              inputRef={fillInputRef}
+            />
+          )}
+        </QuestionCard>
+      )}
     </Screen>
   );
 };

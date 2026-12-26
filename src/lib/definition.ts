@@ -8,6 +8,9 @@ export const curly = (text: string): string =>
     // 词尾（-ly、-est）前面的连字符换成不断行的，不然窄屏上会断成「-」和「ly」
     .replace(/(^|[\s([\u2014/])-(?=[a-z])/gi, '$1\u2011');
 
+/** 字的讲解里「as in 昨 zuó」：字和它的拼音不拆到两行 */
+export const keepReading = (text: string) => text.replace(/([\u3400-\u9fff]) (?=[a-z]*[\u00e0-\u01dc])/g, '$1\u00a0');
+
 /**
  * 释义的显示。素材里有两种词典记号学习者看不懂：
  * - 量词：「sofa (CL:條|条,張|张)」「key (for a lock); CL: 把」，整个去掉；
@@ -70,7 +73,7 @@ export const splitAsides = (meaning: string): string[] => {
 /** 词性写全称：「aux.」「m.」「part.」这些缩写，英文不是母语的学习者多半不认识 */
 const POS_NAMES: Record<string, string> = {
   n: 'noun', v: 'verb', adj: 'adjective', adv: 'adverb', m: 'measure word', conj: 'conjunction', prep: 'preposition',
-  pron: 'pronoun', part: 'particle', num: 'number', aux: 'modal verb', det: 'determiner', postp: 'postposition', int: 'interjection',
+  pron: 'pronoun', part: 'particle', num: 'number', aux: 'modal verb', det: 'determiner', postp: 'postposition', int: 'interjection', interj: 'interjection',
   pref: 'prefix', suf: 'suffix', suffix: 'suffix', onom: 'sound word'
 };
 const posName = (abbreviations: string): string =>
@@ -78,11 +81,16 @@ const posName = (abbreviations: string): string =>
 
 const POS = /^([a-z]{1,6}\.(?:\s*[/;]\s*[a-z]{1,6}\.)*)\s+([\s\S]+)$/;
 
+// 一、二级的释义里直接写全称的（「modal verb can」）。「measure word for people」是整句话，不拆
+const POS_IN_FULL = /^(modal verb|phrase|suffix|prefix)\s+([\s\S]+)$/;
+
 /** 每一段拆成词性（noun、modal verb，兼类的「verb / adjective」）和释义；没写词性的 pos 是空 */
 export const definitionSenses = (raw: string | null | undefined): { pos: string | null; text: string }[] =>
   definitionParts(raw).map(part => {
     const match = POS.exec(part);
-    return match ? { pos: posName(match[1]), text: keepMeanings(match[2]) } : { pos: null, text: keepMeanings(part) };
+    if (match) return { pos: posName(match[1]), text: keepMeanings(match[2]) };
+    const full = POS_IN_FULL.exec(part);
+    return full ? { pos: full[1], text: keepMeanings(full[2]) } : { pos: null, text: keepMeanings(part) };
   });
 
 /** 写成一行、不带词性：首页的词卡、小结这类只要认出是哪个词的地方 */

@@ -1,9 +1,11 @@
 // 一轮的状态怎么变：都是纯函数，收一个 StoredRound、返回新的一个，不碰存储、网络和时钟
+import { asksForPart, choicesOf, isExtraType, isOffered, mixedChoices, withChoices } from '@/src/lib/exercise/kinds';
+import { orderQuestion } from '@/src/lib/exercise/order';
 import type { ExerciseQuestionPayload } from '@/src/lib/types';
 import { arrange } from './order';
 import { dueAgainAt, PASS_ACCURACY } from './plan';
 import {
-  ROUND_FORMAT,
+  ROUND_FORMAT, ROUND_FORMAT_WITH_PUZZLES,
   type ExtraPayload, type MaterialModule, type QuestionMark, type ReviewQuestion, type RoundItemPayload, type RoundProgress,
   type RoundStep, type RoundWord, type SegmentState, type StoredRound, type WordSummary
 } from './types';
@@ -14,7 +16,7 @@ type QuestionStep = Extract<RoundStep, { kind: 'question' }>;
 const MATERIALS: string[] = ['character', 'word', 'collocation', 'sentence'];
 const IDLE = { eliminated: [], done: null, copying: false };
 
-export const isExtra = (question: ReviewQuestion): boolean => question.type === 'listen' || question.type === 'meaning';
+export const isExtra = (question: ReviewQuestion): boolean => isExtraType(question.type);
 
 /** 各选项的一样东西（录音、意思、是哪个词的），没有的不放 */
 const byOption = (extra: ExtraPayload, field: 'audio' | 'meaning' | 'word'): Record<string, string> =>
@@ -23,7 +25,7 @@ const byOption = (extra: ExtraPayload, field: 'audio' | 'meaning' | 'word'): Rec
     return value ? { ...all, [option.text]: value } : all;
   }, {});
 
-const extraQuestion = (wordId: number, extra: ExtraPayload): ReviewQuestion => ({
+const extraQuestion = (wordId: number, extra: ExtraPayload): ReviewQuestion => orderQuestion({
   id: extra.id,
   type: extra.type,
   wordId,
@@ -34,14 +36,18 @@ const extraQuestion = (wordId: number, extra: ExtraPayload): ReviewQuestion => (
   optionAudio: byOption(extra, 'audio'),
   optionMeaning: byOption(extra, 'meaning'),
   optionWord: byOption(extra, 'word'),
-  correctAnswer: extra.answer
+  correctAnswer: extra.answer,
+  ...(extra.part ? { part: extra.part } : {}),
+  ...(extra.order ? { order: extra.order } : {})
 });
 
-/** 这个词出哪道新题：默认用 preferred；不方便听、没有录音时用看词选意思；都没有就不出 */
+/** 这个词出哪道新题：默认用 preferred；不方便听、没有录音、没给出来时用看词选意思；都没有就不出 */
 const chooseExtra = (extra: RoundItemPayload['extra'], quiet: boolean): ExtraPayload | null => {
   if (!extra) return null;
   const listen = !quiet && extra.listen?.audio ? extra.listen : null;
-  return extra.preferred === 'listen' ? listen ?? extra.meaning : extra.meaning ?? listen;
+  const { preferred, meaning = null } = extra;
+  if (preferred === 'part' || preferred === 'order') return extra[preferred] ?? meaning ?? listen;
+  return preferred === 'listen' ? listen ?? meaning : meaning ?? listen;
 };
 
 /** 一步属于哪一段：先看材料，再释义、搭配、填字、新题，重考在最后 */
@@ -51,7 +57,7 @@ const sectionOf = (round: Pick<StoredRound, 'questions'>, step: RoundStep): numb
   const { type } = round.questions[step.questionId];
   if (type === 'definition') return 1;
   if (type === 'collocation') return 2;
-  return type === 'listen' || type === 'meaning' ? 4 : 3;
+  return isExtraType(type) ? 4 : 3;
 };
 
 const inOrder = (round: Pick<StoredRound, 'questions'>, steps: RoundStep[], last: number | null): RoundStep[] =>
@@ -79,8 +85,8 @@ export const createRound = ({ id, items, startedAt, version, now, sessionIdFor, 
     item.questions.forEach((question: ExerciseQuestionPayload) => add({ ...question, wordId }));
     const extra = chooseExtra(item.extra, quiet);
     if (extra) add(extraQuestion(wordId, extra));
-    // 出的是听音题：看词选意思也留着，不方便听时换上
-    const spare = extra?.type === 'listen' && item.extra?.meaning ? extraQuestion(wordId, item.extra.meaning) : null;
+    // 出的是听音、补部件：看词选意思也留着，不方便听、笔画画不出来时换上
+    const spare = (extra?.type === 'listen' || extra?.type === 'part') && item.extra?.meaning ? extraQuestion(wordId, item.extra.meaning) : null;
     if (spare) questions[spare.id] = spare;
     return {
       wordId,
@@ -100,7 +106,7 @@ export const createRound = ({ id, items, startedAt, version, now, sessionIdFor, 
     };
   });
   return {
-    format: ROUND_FORMAT,
+    format: Object.keys(questions).some(key => questions[key].type === 'part' || questions[key].order) ? ROUND_FORMAT_WITH_PUZZLES : ROUND_FORMAT,
     id,
     startedAt,
     materialVersion: version,
@@ -125,7 +131,7 @@ export const currentStep = (round: StoredRound): RoundStep | null => round.steps
 /** 这一步的题，选项按这一步要显示的顺序 */
 export const questionAt = (round: StoredRound, step: QuestionStep): ReviewQuestion => {
   const question = round.questions[step.questionId];
-  return step.options ? { ...question, options: step.options } : question;
+  return step.options ? withChoices(question, step.options) : question;
 };
 
 /** 走到头了：第一次答错的题排成最后的重考（选择题另打乱选项）；没有要重考的就是做完了 */
@@ -134,14 +140,8 @@ const settleEnd = (round: StoredRound, now: number, shuffle: Shuffle): StoredRou
   if (round.repeatsAdded || round.missed.length === 0) return { ...round, finishedAt: now, current: IDLE };
   const repeats = round.missed.map((questionId): RoundStep => {
     const question = round.questions[questionId];
-    return {
-      kind: 'question',
-      wordId: question.wordId,
-      questionId,
-      repeat: true,
-      // 填字题的 options 是另一种也对的写法，不是选项
-      ...(question.type === 'fill_word' ? {} : { options: shuffle(question.options) })
-    };
+    const options = mixedChoices(question, shuffle);
+    return { kind: 'question', wordId: question.wordId, questionId, repeat: true, ...(options.length ? { options } : {}) };
   });
   const last = round.steps[round.at - 1]?.wordId ?? null;
   return { ...round, steps: [...round.steps, ...inOrder(round, repeats, last)], missed: [], repeatsAdded: true, current: IDLE };
@@ -166,22 +166,23 @@ export interface TakenAnswer {
 
 /**
  * 交一次答案，规矩同练习页：选择题第一次选错先不揭晓，划掉这一项再选一次；第一次就答错的题这一轮末尾重考一次；
- * 填字题答错以后可以照着再写。不该收的（已经答完、选了划掉的项）返回 null
+ * 填字题答错以后可以照着再写。不该收的（已经答完、选了划掉的项）返回 null。
+ * byPart：带补部件的填字题，选的是部件（answer），按选择题算；学习者改成手写的不给
  */
-export const takeAnswer = (round: StoredRound, answer: string, correct: boolean, now: number): TakenAnswer | null => {
+export const takeAnswer = (round: StoredRound, answer: string, correct: boolean, now: number, byPart = false): TakenAnswer | null => {
   const step = currentStep(round);
   const { current } = round;
   if (!step || step.kind !== 'question' || (current.done && !current.copying)) return null;
   const question = questionAt(round, step);
-  const isChoice = question.type !== 'fill_word';
-  if (isChoice && (question.options.indexOf(answer) < 0 || current.eliminated.indexOf(answer) >= 0)) return null;
+  const isChoice = question.type !== 'fill_word' || (byPart && asksForPart(question));
+  if (isChoice && (!isOffered(question, answer) || current.eliminated.indexOf(answer) >= 0)) return null;
 
   const before: QuestionMark = round.marks[question.id] ?? { tries: 0, first: false };
   const tries = before.tries + 1;
   const mark: QuestionMark = { ...before, tries, first: tries === 1 ? correct : before.first };
   // 重考看第一下答得对不对：划掉一项以后再选对的不算
   if (step.repeat && mark.fixed === undefined) mark.fixed = correct;
-  const again = isChoice && !correct && current.eliminated.length === 0 && question.options.length > 2;
+  const again = isChoice && !correct && current.eliminated.length === 0 && choicesOf(question).length > 2;
   const firstWrong = tries === 1 && !correct && !step.repeat;
   return {
     question,
@@ -224,13 +225,12 @@ const changeRest = (round: StoredRound, now: number, shuffle: Shuffle, change: (
 };
 
 /**
- * 不方便听（onlyCurrent：只有现在这一道放不出来）：还没做的听音题换成看词选意思，没有就去掉。
- * 已经选错过一次的听音题不换，直接去掉，这一轮末尾也不重考它
+ * 不方便听：还没做的听音题换成看词选意思，没有就去掉。onlyCurrent：只换现在这一道，它的录音放不出来、笔画取不到。
+ * 已经选错过一次的不换，直接去掉，这一轮末尾也不重考它
  */
 export const withoutListening = (round: StoredRound, now: number, shuffle: Shuffle, onlyCurrent = false): StoredRound => {
   const here = currentStep(round);
-  const concerned = (id: string) => round.questions[id].type === 'listen'
-    && (!onlyCurrent || (here?.kind === 'question' && here.questionId === id));
+  const concerned = (id: string) => (onlyCurrent ? here?.kind === 'question' && here.questionId === id : round.questions[id].type === 'listen');
   return changeRest({ ...round, missed: round.missed.filter(id => !concerned(id)) }, now, shuffle, step => {
     if (step.kind !== 'question' || !concerned(step.questionId)) return step;
     const meaningId = round.words.find(word => word.wordId === step.wordId)?.meaningId;

@@ -11,7 +11,7 @@ import { NoticeLine } from '@/components/app/icons';
 import { Onboarding } from '@/components/Onboarding';
 import { useLearningContext } from '@/src/context/LearningContext';
 import { useNotStudyingPage } from '@/src/context/LearningSessionContext';
-import { LEVEL_NOT_SAVED, LEVEL_NOTE, LEVEL_OPTIONS, useHskLevel } from '@/src/hooks/useHskLevel';
+import { LEVEL_NOT_SAVED, levelNote, LEVEL_OPTIONS, useHskLevel } from '@/src/hooks/useHskLevel';
 import { autoPlayOn, setAutoPlay } from '@/src/lib/autoPlay';
 import { isGuestId } from '@/src/lib/guestIdentity';
 import { getLoginItem } from '@/src/lib/loginStore';
@@ -22,7 +22,7 @@ const SettingsBody = () => {
   const { userId, signOut } = useLearningContext();
   // 不在学的页面：刚离开的学习页不用等交接时间，暂存的服务器位置马上按时间比较
   useNotStudyingPage();
-  const { level, levelKnown, levelError, chooseLevel, statsFailed, reloadStats } = useHskLevel(userId);
+  const { level, levelKnown, levelError, chooseLevel, stats, statsFailed, reloadStats } = useHskLevel(userId);
   // 首帧（身份还没读出来）和服务器生成的页面一致，按默认的开着；身份一到整页重建，再读这台设备记的
   const [autoPlay, setAutoPlayShown] = useState(() => (userId ? autoPlayOn() : true));
   const [showOnboarding, setShowOnboarding] = useState(false);
@@ -56,7 +56,7 @@ const SettingsBody = () => {
           <Section title="Learning">
             <Segmented label="Your level" value={levelKnown ? level : null} onChange={chooseLevel} options={LEVEL_OPTIONS} />
             {levelError ? <NoticeLine role="alert">{LEVEL_NOT_SAVED}</NoticeLine>
-              // 不知道是哪一级时两个都不选中：说一声为什么
+              // 不知道是哪一级时都不选中：说一声为什么
               : statsFailed && !levelKnown ? (
                 <NoticeLine role="alert">
                   Couldn’t load your level.{' '}
@@ -64,7 +64,7 @@ const SettingsBody = () => {
                     Try again
                   </button>
                 </NoticeLine>
-              ) : <p className="text-note text-balance text-ios-secondary">{LEVEL_NOTE}</p>}
+              ) : <p className="text-note text-balance text-ios-secondary">{levelKnown ? levelNote(level, stats, statsFailed) : '\u00a0'}</p>}
             <FormSwitch panel id="auto-play" label="Play words automatically" checked={autoPlay} onChange={on => { setAutoPlay(on); setAutoPlayShown(on); }} />
           </Section>
 

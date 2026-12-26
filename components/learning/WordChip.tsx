@@ -32,14 +32,30 @@ const TILE_FONT = 'text-[length:var(--font-fixed)] supports-[width:1cqw]:text-[l
  * slot：练习题，目标词的位置换成虚线空位、选中的词、答对答错的颜色。这时读屏器一块一块念，不念完整的搭配（那就是答案）。
  * beside：同一页的几条搭配，字都按其中最长的那条定，几块画板里的一样大
  */
-export function PhraseTiles({ text, target, slot, beside = [], size = 'normal' }: { text: string; target: string; slot?: React.ReactNode; beside?: string[]; size?: keyof typeof TILE_SIZES }) {
+export function PhraseTiles({ text, target, slot, beside = [], size = 'normal', pinyin }: {
+  text: string;
+  target: string;
+  slot?: React.ReactNode;
+  beside?: string[];
+  size?: keyof typeof TILE_SIZES;
+  /** 一、二级的搭配题：每一块上面的拼音，和词块一一对应，空着的占住位置 */
+  pinyin?: string[];
+}) {
   const { tiles } = split(text, target);
   const longest = [text, ...beside].map(item => split(item, target)).reduce((a, b) => (b.chars + b.tiles.length > a.chars + a.tiles.length ? b : a));
   const row = (
     <span className={`flex items-center gap-1.5 ${TILE_SIZES[size]} ${TILE_FONT}`} style={tileFont(longest.chars, longest.tiles.length, slot ? tiles.filter(tile => tile.target).length : 0)}>
-      {tiles.map((tile, i) => (tile.target && slot ? <React.Fragment key={i}>{slot}</React.Fragment> : (
-        <span key={i} className={`h-[1.9em] inline-flex items-center justify-center font-zh font-medium whitespace-nowrap px-[0.5em] rounded-[0.5em] ${tile.target ? TARGET : 'bg-ios-surface text-ios-label'}`}>{tile.text}</span>
-      )))}
+      {tiles.map((tile, i) => {
+        const block = tile.target && slot ? slot : (
+          <span className={`h-[1.9em] inline-flex items-center justify-center font-zh font-medium whitespace-nowrap px-[0.5em] rounded-[0.5em] ${tile.target ? TARGET : 'bg-ios-surface text-ios-label'}`}>{tile.text}</span>
+        );
+        return pinyin ? (
+          <span key={i} className="inline-flex flex-col items-center gap-1.5">
+            <span className="font-sans text-body leading-tight font-medium tracking-normal whitespace-nowrap text-ios-pinyin">{pinyin[i] || '\u00a0'}</span>
+            {block}
+          </span>
+        ) : <React.Fragment key={i}>{block}</React.Fragment>;
+      })}
     </span>
   );
   return (

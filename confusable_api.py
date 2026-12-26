@@ -105,7 +105,7 @@ def examples_without_answers(examples, questions, words=()):
 
 
 def register_confusable_apis(app, db, require_authentication, check_ownership, pair_due=None, pair_unlocked=None,
-                             schema_ready=None):
+                             schema_ready=None, for_beginner=None):
     """注册易混淆词相关的API端点。
 
     schema_ready() 为假时（启动时没能补齐辨析题需要的列和唯一索引），不带出辨析，作答接口返回 503。
@@ -114,6 +114,7 @@ def register_confusable_apis(app, db, require_authentication, check_ownership, p
     （论文 2.2.4：两个词分别掌握到一定程度后再对比学习）；不传时只要有词对就带出。
     pair_unlocked(user_id, word1_id, word2_id, word2_level) 判断这一对的辨析解锁了没有：没解锁时辨析题作答不入库
     （直接打开辨析页也能看到题，答了不能算过关，否则真到解锁时这一对就不再带出）；不传时不检查。
+    for_beginner() 说这位学习者在不在学一、二级，词对列表按它分；不传时都按不在。
     """
 
     def word_display(word_id, raw_pinyin, characters=None):
@@ -160,12 +161,17 @@ def register_confusable_apis(app, db, require_authentication, check_ownership, p
 
     @app.route('/api/confusable/pairs', methods=['GET'])
     def get_confusable_pairs():
-        """获取易混淆词对列表"""
+        """获取易混淆词对列表。一、二级和三、四级各有各的（有几对两边都有，讲法不同），只列学习者这一边的：
+        初学者先看到的不能是三、四级的词。一、二级按后学的那个词学到的先后排，一共四十来对，一次都给
+        （页面只取一次，按 limit 只给前 20 对的话，二级的看不到）；三、四级照旧"""
         try:
             # 一页最多 100 对（页面要 20 对）；每对要拼两个词的汉字、发音
             limit = max(1, min(request.args.get('limit', 10, type=int), 100))
             offset = max(0, request.args.get('offset', 0, type=int))
             difficulty = request.args.get('difficulty', type=int)
+            beginner = bool(for_beginner and for_beginner())
+            if beginner:
+                limit = 100
             
             sql = """
                 SELECT 
@@ -185,14 +191,15 @@ def register_confusable_apis(app, db, require_authentication, check_ownership, p
                 FROM confusable_pairs cp
                 JOIN word w1 ON cp.word1_id = w1.id
                 JOIN word w2 ON cp.word2_id = w2.id
+                WHERE (COALESCE(w1.hsk_level, 0) IN (1, 2)) = :beginner
             """
             
             if difficulty:
-                sql += " WHERE cp.difficulty_level = :difficulty"
+                sql += " AND cp.difficulty_level = :difficulty"
             
-            sql += " ORDER BY cp.difficulty_level, cp.id LIMIT :limit OFFSET :offset"
+            sql += f" ORDER BY {'w1.freq_rank, w2.freq_rank' if beginner else 'cp.difficulty_level'}, cp.id LIMIT :limit OFFSET :offset"
             
-            params = {'limit': limit, 'offset': offset}
+            params = {'limit': limit, 'offset': offset, 'beginner': beginner}
             if difficulty:
                 params['difficulty'] = difficulty
             
@@ -224,6 +231,8 @@ def register_confusable_apis(app, db, require_authentication, check_ownership, p
                 'total': len(pairs)
             })
             
+        except AuthBackendUnavailable:
+            raise
         except Exception as e:
             return _internal_error('confusable/pairs', e)
 

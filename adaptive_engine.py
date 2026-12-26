@@ -183,11 +183,11 @@ class AdaptiveRecommendationEngine:
 
     # 推荐新词时三档轮流的先后：学过的词数相同时先高频
     FREQ_TIERS = ('高频', '中频', '低频')
-    LEVELS = (3, 4)
+    LEVELS = (1, 2, 3, 4)
 
     @classmethod
     def user_level(cls, cursor, user_id: str) -> int:
-        """学习者选的等级（三级或四级）；没选过、没有档案时按四级"""
+        """学习者选的等级（一到四级）；没选过、没有档案时按四级"""
         cursor.execute("SELECT hsk_level FROM user_profile WHERE user_id = ?", (user_id,))
         row = cursor.fetchone()
         return row[0] if row and row[0] in cls.LEVELS else 4
@@ -196,10 +196,13 @@ class AdaptiveRecommendationEngine:
         """下一个要学的新词 (word_id, pinyin)，没有时返回 None。只选这个用户还没学过（没有进度）、
         出得了题（有单字和例句）的词；学过的词由复习日程安排，不再当新词推荐。顺序固定，刷新不会换词：
         1. 易混淆词：它的目标词已经学过、且不是今天才学的（论文 2.2.4：先分开学，排在目标词之后）；
-           只带比目标词低级的（四级词对里的一至三级词、三级词对里的一二级词），同级的按下一条轮到；
-        2. 学习者所选等级（user_profile.hsk_level，三级或四级，没选过按四级）的词按高、中、低频轮流
+           只带比目标词低级的（四级词对里的一至三级词、三级词对里的一二级词、二级词对里的一级词），同级的按下一条轮到。
+           一、二级和三、四级各带各的：换到三级以后，不再回头带以前学的二级词的搭档；
+        2. 学习者所选等级（user_profile.hsk_level，没选过按四级）的词。三、四级按高、中、低频轮流
            （论文 5.3.1：每次学习安排相当比例的三档词）：从学过的词最少的一档里取词频排名最靠前的；
-        3. 不在三级、四级词表里的其他词（论文词库里的低等级词），按 id；等目标词的易混淆词排在最后。"""
+           一、二级没有词频档位，按学习顺序（导入时写进 freq_rank：先常用的，把一个字带出的词排在一起）；
+        3. 三、四级学完以后：不在各级词表里的其他词（论文词库里的低等级词），按 id；等目标词的易混淆词排在最后。
+           一、二级学完就是学完了：那些词的例句是给三、四级写的，太难。"""
         level = self.user_level(cursor, user_id)
         unstudied = """NOT EXISTS (SELECT 1 FROM user_progress up WHERE up.word_id = w.id AND up.user_id = ?)
             AND EXISTS (SELECT 1 FROM example e WHERE e.word_id = w.id)
@@ -210,12 +213,22 @@ class AdaptiveRecommendationEngine:
             JOIN word target ON target.id = p.word1_id
             JOIN user_progress t ON t.word_id = p.word1_id AND t.user_id = ?
             WHERE p.word2_level < COALESCE(target.hsk_level, 4) AND date(t.first_studied) < date('now') AND {unstudied}
+                AND (COALESCE(target.hsk_level, 4) IN (1, 2)) = ?
             ORDER BY t.first_studied, p.id
             LIMIT 1
-        """, (user_id, user_id))
+        """, (user_id, user_id, level <= 2))
         row = cursor.fetchone()
         if row:
             return row
+
+        if level <= 2:
+            cursor.execute(f"""
+                SELECT w.id, w.pinyin FROM word w
+                WHERE w.hsk_level = ? AND {unstudied}
+                ORDER BY w.freq_rank, w.id
+                LIMIT 1
+            """, (level, user_id))
+            return cursor.fetchone()
 
         cursor.execute("""
             SELECT w.freq_tier, COUNT(up.word_id) FROM word w
@@ -238,7 +251,7 @@ class AdaptiveRecommendationEngine:
 
         cursor.execute(f"""
             SELECT w.id, w.pinyin FROM word w
-            WHERE w.freq_tier IS NULL AND {unstudied}
+            WHERE w.freq_tier IS NULL AND COALESCE(w.hsk_level, 0) NOT IN (1, 2) AND {unstudied}
             ORDER BY EXISTS (SELECT 1 FROM confusable_pairs p WHERE p.word2_id = w.id AND p.word2_level < 4), w.id
             LIMIT 1
         """, (user_id,))

@@ -2,13 +2,15 @@ import React, { useImperativeHandle, useRef } from 'react';
 import AudioPlayer from '@/components/AudioPlayer';
 import { FlameIcon } from '@/components/app/icons';
 import { fitGloss, Gloss, useGlossFit } from '@/components/exercise/Gloss';
-import { MarkedLine, OptionNote, wrongOption } from '@/components/exercise/OptionNote';
-import ZhText from '@/components/ZhText';
+import { MarkedLine, OptionNote, wrongOption, type WrongOption } from '@/components/exercise/OptionNote';
+import ZhText, { Phrases, Spoken, Unbroken } from '@/components/ZhText';
+import { leftSide } from '@/components/learning/CharacterParts';
 import { HandwritingThumb } from '@/components/learning/HandwritingPad';
 import ResultSheet from '@/components/learning/ResultSheet';
 import StrokeOrderAnimation from '@/components/learning/StrokeOrderAnimation';
 import type { WordData } from '@/hooks/useWordData';
-import { curly, definitionPlain } from '@/src/lib/definition';
+import { autoPlayOn } from '@/src/lib/autoPlay';
+import { curly, definitionPlain, keepReading } from '@/src/lib/definition';
 import { normaliseAnswer } from '@/src/lib/exercise/answers';
 import { answerPhrase, answerSentence, briefMeaning, isHanzi, type AnswerText, type FillMode } from '@/src/lib/exercise/questions';
 import type { Stroke } from '@/src/lib/handwriting';
@@ -18,20 +20,22 @@ import type { ExerciseQuestionPayload } from '@/src/lib/types';
 const PAIR = 'var(--pair)';
 
 /** 正确的那一条：中文、拼音、英文，右边是发音。lines 是英文最多几行（见 Gloss），整句的翻译不限 */
-const AnswerLine = ({ answer, lines, label, onPlay }: { answer: AnswerText; lines?: string; label: string; onPlay: () => void }) => (
+const AnswerLine = ({ answer, lines, label, onPlay, autoPlay = false, meaning = '' }: { answer: AnswerText; lines?: string; label: string; onPlay: () => void; autoPlay?: boolean; meaning?: string }) => (
   <div className="flex items-center gap-3">
     <div className="flex-1 min-w-0">
       {/* 整句比一条搭配长得多，字小一号 */}
-      <p className={`font-semibold text-balance ${Array.from(answer.text).length > 10 ? 'text-[20px] leading-snug' : 'text-[26px] short:text-[24px] leading-tight'}`} lang="zh-CN"><ZhText text={answer.text} /></p>
+      <p className={`font-semibold text-balance ${Array.from(answer.text).length > 10 ? 'text-[20px] leading-snug' : 'text-[26px] short:text-[24px] leading-tight'}`} lang="zh-CN">
+        {answer.pieces ? <Spoken text={answer.text}>{answer.pieces.map((piece, i) => <Unbroken key={i}>{piece}</Unbroken>)}</Spoken> : <ZhText text={answer.text} />}
+      </p>
       {answer.pinyin && <p className="mt-0.5 text-lead leading-snug font-medium tracking-normal text-ios-pinyin">{answer.pinyin}</p>}
       {answer.translation && (
-        <p className="text-body leading-snug text-tidy text-ios-label">
+        <p className={`text-body leading-snug text-tidy text-ios-label ${meaning}`}>
           {lines ? <Gloss text={answer.translation} className={lines} /> : curly(answer.translation)}
         </p>
       )}
     </div>
     <span className="inline-flex rounded-full bg-ios-surface">
-      <AudioPlayer text={answer.text} audioUrl={answer.audio} language="zh-CN" label={label} onPlay={onPlay} />
+      <AudioPlayer text={answer.text} audioUrl={answer.audio} language="zh-CN" label={label} onPlay={onPlay} autoPlay={autoPlay} />
     </span>
   </div>
 );
@@ -89,8 +93,16 @@ const AnswerSheet = React.forwardRef<HTMLDivElement, {
   /** 填字题交上去的那份答案：手写的笔迹，或者打的字 */
   fill?: { mode: FillMode; strokes: Stroke[]; text: string; hint: string | null };
   onPlay: (id: string) => void;
+  /** 补部件：缺的部件是什么意思、读音（字页上的那句讲解） */
+  about?: string;
+  /** 补部件：选错的那一项（照笔画画的，见 wrongPart） */
+  wrongOne?: WrongOption | null;
+  /** 连词成句：答案是整句，不是这个词 */
+  whole?: AnswerText;
+  /** 补部件、连词成句答对了就念出来 */
+  speak?: boolean;
   action: React.ReactNode;
-}>(({ question, wordLabel, word, definition, correct, retried, streak, comesBack, wrongPick, fill, onPlay, action }, ref) => {
+}>(({ question, wordLabel, word, definition, correct, retried, streak, comesBack, wrongPick, fill, onPlay, about, wrongOne, whole, speak = false, action }, ref) => {
   const meaning = definitionPlain(definition);
   // 顺带提一句这个词的意思时只写第一条：面板每高一行，上面的选项就可能被顶走
   const brief = briefMeaning(definition);
@@ -120,7 +132,7 @@ const AnswerSheet = React.forwardRef<HTMLDivElement, {
       text={brief}
     />
   );
-  const wrong = wrongOption(question, wrongPick);
+  const wrong = wrongOne ?? wrongOption(question, wrongPick);
   const sheetRef = useRef<HTMLDivElement>(null);
   useImperativeHandle(ref, () => sheetRef.current as HTMLDivElement);
   useGlossFit(sheetRef, fitSheet);
@@ -144,7 +156,7 @@ const AnswerSheet = React.forwardRef<HTMLDivElement, {
       action={action}
     >
       {/* 正确的那项在上面标成了绿色：读屏器念一遍是哪一项 */}
-      {!correct && (
+      {!correct && !whole && (
         <p className="sr-only">
           {fill ? 'The answer is ' : `Correct answer: ${String.fromCharCode(65 + question.options.indexOf(question.correctAnswer))}. `}
           <span lang={isHanzi(question.correctAnswer) ? 'zh-CN' : 'en'}>{question.correctAnswer}</span>
@@ -154,14 +166,27 @@ const AnswerSheet = React.forwardRef<HTMLDivElement, {
         {/* 搭配的英文题目里就有：矮屏上只写一行，这个词本身的意思也不写，少把选项顶上去 */}
         {phrase && <AnswerLine answer={phrase} lines={question.gloss ? '[--lines:3] short:[--lines:1]' : undefined} label="Play the phrase" onPlay={() => onPlay('answer-phrase')} />}
         {sentence && <AnswerLine answer={sentence} label="Play the sentence" onPlay={() => onPlay('answer-sentence')} />}
-        {question.type === 'definition' && (
+        {/* 补部件：词、拼音、意思都在上面的画板里，这里只说缺的那块管什么，和整个词的发音 */}
+        {about && (
+          <div className="flex items-center gap-3">
+            <p className="flex-1 min-w-0 text-body leading-snug text-tidy text-ios-label" data-about=""><Phrases text={keepReading(curly(about))} special={leftSide} /></p>
+            <span className="inline-flex rounded-full bg-ios-surface">
+              <AudioPlayer text={wordLabel} audioUrl={word?.audio || undefined} language="zh-CN" label="Play the word" onPlay={() => onPlay('answer-word')} autoPlay={speak && correct && autoPlayOn()} />
+            </span>
+          </div>
+        )}
+        {question.type === 'definition' && !about && (
           <AnswerLine
-            answer={{ text: wordLabel, pinyin: word?.pinyin ?? '', translation: meaning, audio: word?.audio || undefined }}
-            lines="[--lines:3] short:[--lines:2] flat:[--lines:1]"
-            label="Play the word"
-            onPlay={() => onPlay('answer-word')}
+            answer={whole ?? { text: wordLabel, pinyin: word?.pinyin ?? '', translation: meaning, audio: word?.audio || undefined }}
+            lines={whole ? undefined : '[--lines:3] short:[--lines:2] flat:[--lines:1]'}
+            label={whole ? 'Play the sentence' : 'Play the word'}
+            onPlay={() => onPlay(whole ? 'answer-sentence' : 'answer-word')}
+            autoPlay={speak && correct && autoPlayOn()}
+            // 连词成句的英文就在上面的画板里：矮屏上不再写一遍，地方留给排好的那一行
+            meaning={whole ? 'short:hidden' : ''}
           />
         )}
+        {whole?.another && <p className="text-note text-ios-secondary" data-another="">Your order is right too.</p>}
         {fill && (
           <>
             {!correct && fill.hint && <p className="text-body text-ios-secondary">{fill.hint}</p>}

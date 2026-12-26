@@ -16,7 +16,8 @@ export interface FillHint {
   initialOnly: boolean;
 }
 
-export const parseFillHint = (raw: string): FillHint => {
+/** full：括号里的一定是完整的拼音（一、二级）。轻声的「ma」「de」没有声调，自己分不出来是不是只给了声母 */
+export const parseFillHint = (raw: string, full = false): FillHint => {
   const question = raw.replace(HANZI_GAP, '$1');
   const match = question.match(HINT);
   if (!match) return { stem: question, hint: null, initialOnly: false };
@@ -24,7 +25,7 @@ export const parseFillHint = (raw: string): FillHint => {
   return {
     stem: question.replace(HINT, '( )'),
     hint,
-    initialOnly: !TONE.test(hint) && hint.length <= 2,
+    initialOnly: !full && !TONE.test(hint) && hint.length <= 2,
   };
 };
 

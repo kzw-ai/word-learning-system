@@ -596,6 +596,49 @@ class TestNewWordOrder:
         self.study(db_path, 40)
         assert self.next_word(engine) == 31, '同级的易混淆词（32）不提前，按档位轮流'
 
+    def test_beginner_levels_keep_to_their_own_words(self, engine, db_path):
+        """选了一、二级：按导入的先后学这一级的词，学完就是学完了，不接着推没有等级的旧词（例句是给三、四级写的）。
+        三、四级的学习者学完自己的，也推不到一、二级词"""
+        add_words(db_path, [(10, '高频', 1), (20, None, None), (21, None, None), (22, None, None), (23, None, None)])
+        conn = sqlite3.connect(db_path)
+        conn.executemany('UPDATE word SET hsk_level = ? WHERE id = ?', [(1, 21), (1, 20), (2, 22)])
+        conn.execute("INSERT INTO user_profile (user_id, hsk_level) VALUES ('u1', 1)")
+        conn.commit()
+        assert self.next_word(engine) == 20
+        self.study(db_path, 20)
+        assert self.next_word(engine) == 21
+        self.study(db_path, 21)
+        assert engine.get_next_recommendation('u1')['type'] == 'all_caught_up'
+        conn.execute('UPDATE user_profile SET hsk_level = 2')
+        conn.commit()
+        assert self.next_word(engine) == 22
+        conn.execute('UPDATE user_profile SET hsk_level = 4')
+        conn.commit()
+        conn.close()
+        for expected in (10, 23):
+            assert self.next_word(engine) == expected
+            self.study(db_path, expected)
+        assert engine.get_next_recommendation('u1')['type'] == 'all_caught_up'
+
+    def test_partners_stay_on_their_own_side(self, engine, db_path):
+        """二级词的搭档是一级词，跳过一级直接学二级的也要带出来；换到三、四级以后不再回头带，反过来也一样"""
+        add_words(db_path, [(10, '高频', 1), (11, '高频', 2), (20, None, None), (21, None, None), (22, None, None), (30, None, None)])
+        conn = sqlite3.connect(db_path)
+        conn.executemany('UPDATE word SET hsk_level = ?, freq_rank = ? WHERE id = ?', [(1, 1, 20), (2, 301, 21), (2, 302, 22)])
+        conn.executemany("INSERT INTO confusable_pairs (word1_id, word2_id, word2_level) VALUES (?, ?, ?)", [(21, 20, 1), (10, 30, 3)])
+        conn.execute("INSERT INTO user_profile (user_id, hsk_level) VALUES ('u1', 2)")
+        conn.commit()
+        self.study(db_path, 21, first_studied=datetime.utcnow() - timedelta(days=1))
+        self.study(db_path, 10, first_studied=datetime.utcnow() - timedelta(days=1))
+        assert self.next_word(engine) == 20, '二级词的搭档'
+        conn.execute('UPDATE user_profile SET hsk_level = 4')
+        conn.commit()
+        assert self.next_word(engine) == 30, '四级词的搭档，不是二级词的'
+        conn.execute('DELETE FROM confusable_pairs WHERE word1_id = 10')
+        conn.commit()
+        conn.close()
+        assert self.next_word(engine) == 11
+
     def test_untiered_words_come_after_the_hsk4_words(self, engine, db_path):
         add_words(db_path, [(3, None, None), (14, '低频', 5)])
         assert self.next_word(engine) == 14

@@ -20,7 +20,7 @@ import { todayReviewKey, useLearningSession, useNotStudyingPage } from '@/src/co
 import { useForegroundRefresh, type ShownDay } from '@/src/hooks/useForegroundRefresh';
 import { useAnswerKeys } from '@/src/hooks/useAnswerKeys';
 import { useCarriedClickGuard } from '@/src/hooks/useClickSettle';
-import { LEVEL_NOT_SAVED, LEVEL_OPTIONS, levelSaved, useHskLevel, type Level } from '@/src/hooks/useHskLevel';
+import { finishedTitle, LEVEL_LISTS, LEVEL_NOT_SAVED, levelNote, LEVEL_OPTIONS, levelSaved, startLevel, useHskLevel, type Level } from '@/src/hooks/useHskLevel';
 import { moduleRouteMap } from '@/src/hooks/useLearningNavigation';
 import { useRoundProgress } from '@/src/hooks/useRoundProgress';
 import { atPosition, atStudyStep, partwayWord, resumePosition, type UnfinishedWord } from '@/src/lib/resume';
@@ -37,6 +37,8 @@ const STEPS = ['Characters', 'Word', 'Phrases', 'Sentences', 'Practice'];
 
 /** 给新访客看的示例词（学习页上的真实内容） */
 const EXAMPLES: Record<Level, { chars: string; pinyin: string; meaning: string }> = {
+  1: { chars: '学生', pinyin: 'xuésheng', meaning: 'student' },
+  2: { chars: '打', pinyin: 'dǎ', meaning: 'to make (a phone call); to play (a ball game)' },
   3: { chars: '礼物', pinyin: 'lǐwù', meaning: 'gift; present' },
   4: { chars: '师傅', pinyin: 'shīfu', meaning: 'master; qualified worker' },
 };
@@ -281,12 +283,18 @@ const HomeBody = () => {
   const hasDue = openRound !== null || ((dueCount ?? 0) > 0 && !onlyCurrentDue);
   // firstWord：新用户页的「Start my first word」。到期列表还没回来或没取到时也直接去自评页（自评页会再查一遍，
   // 有到期的先提示复习），不送去复习页看「复习都做完了」
-  const handleStartLearning = async (firstWord = false) => {
+  // toLevel：一、二级学完了，换到下一级学新词
+  const handleStartLearning = async (firstWord = false, toLevel?: Level) => {
     const start = ++startRef.current;
+    if (toLevel) chooseLevel(toLevel);
     // 没存上：留在首页，提示已经显示出来
     if (!await levelSaved(userId)) return;
     // 等的时候开始了别的跳转、离开了首页，或者换了身份（别的标签页换了号）：不再跳
     if (startRef.current !== start || !isIdentityCurrent(userId)) return;
+    if (toLevel) {
+      router.push('/word-learning-entrance').catch(() => false);
+      return;
+    }
     // 没取到（或还在取）到期列表时先去复习页：那里会重新取，有到期的先复习，没有再学新词。
     // 还在取的时候不能按「没有到期」直接去学新词，那会跳过到期的复习。正在重取的、昨天取的（页面开着过了午夜）也一样
     // 学到一半的词（没有别的到期）直接接着学：重取的这一会儿不把人岔到复习页去
@@ -298,6 +306,8 @@ const HomeBody = () => {
     }
     router.push(!reviewFirst ? '/word-learning-entrance' : hasDue ? '/review' : '/today-review');
   };
+  // 没有别的要先做的，主按钮就是去下一级。正在重取到期的（dueStale）照旧先去复习页看一眼
+  const startsNextLevel = returning && !hasDue && !partway && !dueFailed && dueCount !== null && !dueStale;
   const startButton = useRef<HTMLButtonElement>(null);
   const nothing = useRef<HTMLButtonElement>(null);
   // 电脑上回车等于点主按钮（引导弹层开着时回车归它）
@@ -309,8 +319,15 @@ const HomeBody = () => {
   const example = EXAMPLES[level];
   // 这一级的词都学过了：不再说「该学个新词了」
   const levelDone = levelKnown && progress !== undefined && progress.words > 0 && progress.studied >= progress.words;
-  const otherLevel: Level = level === 3 ? 4 : 3;
+  // 学完了去哪一级：上一级；四级上面没有了，回三级
+  const otherLevel = (level === 4 ? 3 : level + 1) as Level;
   const other = stats?.levels?.[String(otherLevel)];
+
+  // 一、二级学完了、没有新词了：带到下一级，不让人点进「Learn a new word」却什么都没有。刚换了等级、统计还是旧的时不算
+  const finished = levelKnown && !partway && stats?.finishedLevel?.level === level ? stats.finishedLevel : null;
+  const toNextLevel = useCarriedClickGuard(() => {
+    if (finished) void handleStartLearning(false, finished.next);
+  });
 
   const progressLabel = progress && `Progress: ${progress.studied} of ${progress.words} HSK ${level} words studied`;
 
@@ -331,8 +348,9 @@ const HomeBody = () => {
       : hasDue ? `${dueCount} ${dueCount === 1 ? 'word' : 'words'} to review`
         : partway ? 'Pick up where you left off'
           : dueFailed || dueCount === null ? 'Welcome back'
-            : levelDone ? `You’ve studied every HSK\u00a0${level} word`
-              : 'Ready for a new word?';
+            : finished ? finishedTitle(finished)
+              : levelDone && (level > 2 || !nextWord) ? `You’ve studied every HSK\u00a0${level} word`
+                : 'Ready for a new word?';
   // 画板和主按钮都是复习：想先接着学那个词的从这里去
   const backToPartway = partway && !partwayDue ? (
     <button type="button" onClick={continueFromCard} aria-label={`Continue ${partway.word}`} className="inline-block whitespace-nowrap py-2.5 -my-2.5 rounded-lg font-semibold text-ios-tint hover:text-ios-tint-pressed focus:outline-none focus-visible:ring-2 focus-visible:ring-ios-tint">
@@ -353,8 +371,16 @@ const HomeBody = () => {
       )
         : dueCount === null ? 'Checking what’s due…'
           : hasDue ? (backToPartway ? <>Reviews first, then {backToPartway}.</>
-            : levelDone ? `You’ve studied every HSK\u00a0${level} word. Reviews keep them fresh.` : 'Reviews first, then a new word.')
-            : !partway && levelDone && other && other.studied < other.words
+            : finished ? (
+              <>
+                {finishedTitle(finished)}. Review these first, or{' '}
+                <button type="button" onClick={toNextLevel} className="inline-block whitespace-nowrap py-2.5 -my-2.5 rounded-lg font-semibold text-ios-tint hover:text-ios-tint-pressed focus:outline-none focus-visible:ring-2 focus-visible:ring-ios-tint">
+                  start HSK{'\u00a0'}{finished.next}
+                </button>.
+              </>
+            )
+            : levelDone && (level > 2 || !nextWord) ? `You’ve studied every HSK\u00a0${level} word. Reviews keep them fresh.` : 'Reviews first, then a new word.')
+            : !partway && !finished && levelDone && other && other.studied < other.words
               ? `${reviewsNow} ${nextLine} For more new words, switch to HSK\u00a0${otherLevel} in Settings.`
               // 一行放不下时从句子中间断开不好看：第二句整句换行
               : <><span className="inline-block">{reviewsNow}</span> {nextLine && <span className="inline-block">{nextLine}</span>}</>;
@@ -389,7 +415,7 @@ const HomeBody = () => {
       : nextWord && levelKnown ? wordOnly(nextWord.word, returning ? 'Up next' : 'Your first word')
         : waiting ? <Panel tone="brand" className={`${FACE} min-h-[186px] roomy:min-h-[216px] [@media(max-height:600px)]:min-h-[158px]`} aria-hidden="true" />
           : returning && lastFace ? <Panel tone="brand" className={FACE}><WordFace {...lastFace} caption="Last studied" /></Panel>
-            : levelKnown ? <Panel tone="brand" className={FACE}><WordFace word={example.chars} pinyin={example.pinyin} meaning={example.meaning} caption={<>A word from the HSK&nbsp;2.0 list</>} /></Panel>
+            : levelKnown ? <Panel tone="brand" className={FACE}><WordFace word={example.chars} pinyin={example.pinyin} meaning={example.meaning} caption={`A word from the ${LEVEL_LISTS[level]}`} /></Panel>
               // 学过、但还不知道是哪一级：不拿默认的四级冒充
               : null;
 
@@ -416,7 +442,7 @@ const HomeBody = () => {
             {/* 等级没存上时点开始会停在首页：原因写在按钮上面，不用往下滚才看得到 */}
             {levelError && <NoticeLine role="alert" className="mb-3">{LEVEL_NOT_SAVED}</NoticeLine>}
             {/* key：新手引导收起时算新出现的，连点 Get started 的第二下不会接着点中它 */}
-            <PrimaryButton key={showOnboarding ? 'covered' : 'open'} ref={startButton} onClick={() => handleStartLearning(!returning)}>
+            <PrimaryButton key={showOnboarding ? 'covered' : 'open'} ref={startButton} onClick={() => handleStartLearning(!returning, startsNextLevel ? finished?.next : undefined)}>
               {!returning
                 ? 'Start my first word'
                 : openRound ? 'Continue your review'
@@ -424,7 +450,7 @@ const HomeBody = () => {
                     // 到期的没取到、正在取的时候也一样：有学到一半的词就直接接着学，写的和去的是同一个地方
                     : partway ? <>Continue <Zh>{partway.word}</Zh></>
                       : dueFailed ? 'Go to today’s review'
-                        : dueCount === null ? 'Start studying' : 'Learn a new word'}
+                        : dueCount === null ? 'Start studying' : startsNextLevel && finished ? startLevel(finished) : 'Learn a new word'}
             </PrimaryButton>
             {/* 窗口不够高的电脑上，新人页先让五步学法露全 */}
             <div className={returning ? '' : 'hidden roomy:block'}><KeyHint><Key>Enter</Key> to {openRound || (returning && !hasDue && partway) ? 'continue' : 'start'}</KeyHint></div>
@@ -440,7 +466,12 @@ const HomeBody = () => {
               {returning
                 ? <div className="mt-5 short:mt-3 px-1 narrow:px-0"><Calendar today={today} studied={days.studied} next={days.next} label={weekLabel(days, today)} /></div>
                 // 第一次来的人先选等级，画板里的词跟着变
-                : <div className="mt-5 short:mt-3"><Segmented label="Your level" value={level} onChange={chooseLevel} options={LEVEL_OPTIONS} /></div>}
+                : (
+                  <div className="mt-5 short:mt-3">
+                    <Segmented label="Your level" value={level} onChange={chooseLevel} options={LEVEL_OPTIONS} />
+                    <p className="mt-2 short:mt-1.5 px-1 text-note short:leading-none text-ios-secondary">{levelNote(level, stats, statsFailed)}</p>
+                  </div>
+                )}
             </div>
             {wordPanel}
             {returning ? (progress && progressLabel && progress.words > 0 ? (

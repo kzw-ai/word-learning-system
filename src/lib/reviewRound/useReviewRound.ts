@@ -5,7 +5,7 @@ import type { ReviewRoundController } from './controller';
 
 /** 界面能做的事，用法见 controller.ts 里各个方法的说明 */
 export type RoundActions = Pick<ReviewRoundController,
-  'next' | 'check' | 'uncheck' | 'answer' | 'writeAgain' | 'cannotListen' | 'audioFailed' | 'nextRound' | 'takeOver' | 'hasUnsaved' | 'track'
+  'next' | 'check' | 'uncheck' | 'answer' | 'writeAgain' | 'cannotListen' | 'cannotAsk' | 'nextRound' | 'takeOver' | 'hasUnsaved' | 'track'
 > & { retry: ReviewRoundController['start'] };
 
 /**
@@ -29,8 +29,8 @@ export const useReviewRound = ({ ready, userId, words, exclude, showSummary }: R
       exclude: () => latest.current.exclude?.() ?? [], showSummary: latest.current.showSummary });
     const update = () => setView(round.getView());
     const stop = round.subscribe(update);
-    const { next, check, uncheck, answer, writeAgain, cannotListen, audioFailed, nextRound, takeOver, hasUnsaved, track, start } = round;
-    setActions({ next, check, uncheck, answer, writeAgain, cannotListen, audioFailed, nextRound, takeOver, hasUnsaved, track, retry: start });
+    const { next, check, uncheck, answer, writeAgain, cannotListen, cannotAsk, nextRound, takeOver, hasUnsaved, track, start } = round;
+    setActions({ next, check, uncheck, answer, writeAgain, cannotListen, cannotAsk, nextRound, takeOver, hasUnsaved, track, retry: start });
     void start();
     return () => {
       stop();

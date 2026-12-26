@@ -211,6 +211,14 @@
 .sheet-up { animation: sheet-up 0.28s cubic-bezier(0.2, 0.9, 0.3, 1); }
 .pop-in { animation: pop-in 0.36s cubic-bezier(0.2, 0.9, 0.3, 1) both; }
 
+/* 补部件、连词成句：选错时左右晃一下；补对的那几笔按笔顺写出来（stroke-write 沿中线画，stroke-done 写完换成完整的轮廓） */
+@keyframes shake { 0%, 100% { transform: none; } 20%, 60% { transform: translateX(-7px); } 40%, 80% { transform: translateX(7px); } }
+.shake { animation: shake 0.38s ease-in-out; }
+@keyframes stroke-write { from { stroke-dashoffset: 1; } to { stroke-dashoffset: 0; } }
+.stroke-write { stroke-dasharray: 1 2; animation: stroke-write linear both; }
+@keyframes stroke-done { from { opacity: 0; } to { opacity: 1; } }
+.stroke-done { animation: stroke-done 0.01s linear both; }
+
 /* 学习页翻页：从下一步翻过来时内容从右侧滑入，回到上一步时从左侧滑入（见 src/hooks/useSwipeNavigation.ts） */
 @keyframes learning-slide-from-right {
   from { opacity: 0; transform: translateX(32px); }
@@ -234,7 +242,10 @@
   .learning-slide-next,
   .learning-slide-previous,
   .sheet-up,
-  .pop-in {
+  .pop-in,
+  .shake,
+  .stroke-write,
+  .stroke-done {
     animation: none;
   }
 }

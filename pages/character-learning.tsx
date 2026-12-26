@@ -5,7 +5,7 @@ import { Zh } from '@/components/app/PageTitle';
 import { CharacterCards } from '@/components/learning/WordBlocks';
 import { useWordData } from "@/hooks/useWordData";
 import { useFollowingAway, useLearningSession, useStudyingMark } from "@/src/context/LearningSessionContext";
-import { hasNoPhrases, isSingleCharacter, useLearningNavigation } from "@/src/hooks/useLearningNavigation";
+import { hasCharacterNotes, hasNoCharacterPage, hasNoPhrases, isSingleCharacter, useLearningNavigation } from "@/src/hooks/useLearningNavigation";
 import { useSwipeNavigation } from "@/src/hooks/useSwipeNavigation";
 import NoWordNotice from "@/components/learning/NoWordNotice";
 import { useLearningContext } from "@/src/context/LearningContext";
@@ -18,14 +18,14 @@ export default function Component() {
   const { word, loading, error, refresh: reloadWord } = useWordData({
     initialWordId: learningSession.wordId ?? undefined,
   });
-  // 单字词跳过字页（字页和词页内容一样）。只看学习位置里的那个词：学习位置刚恢复成另一个词的那一帧，
+  // 单字词跳过字页（字页和词页内容一样；一、二级的字有部件和讲解，不跳）。只看学习位置里的那个词：学习位置刚恢复成另一个词的那一帧，
   // 取回的还是上一个词，不能按它判断
-  const singleChar = Boolean(word && word.id === learningSession.wordId && isSingleCharacter(word));
+  const noCharacterPage = Boolean(word && word.id === learningSession.wordId && hasNoCharacterPage(word));
   // 没有搭配的词跳过搭配页
   const noPhrases = hasNoPhrases(word);
   // 词显示出来了、就是学习位置里的那个（单字词要转去词页，不算在这里学）：登记「正在学」
-  useStudyingMark(word && word.id === learningSession.wordId && !singleChar ? word.id : null);
-  const { previous, next, exit, leave, goTo } = useLearningNavigation("character", { skipCharacter: singleChar, skipCollocation: noPhrases });
+  useStudyingMark(word && word.id === learningSession.wordId && !noCharacterPage ? word.id : null);
+  const { previous, next, exit, leave, goTo } = useLearningNavigation("character", { skipCharacter: noCharacterPage, skipCollocation: noPhrases });
   const { userId } = useLearningContext();
   const router = useRouter();
 
@@ -40,7 +40,7 @@ export default function Component() {
     recommendationId: learningSession.recommendationId ?? undefined,
     // 等服务器状态恢复完再建会话：档位与推荐可能来自另一台设备
     // 还要等词取到：取不到（出错）不建会话；单字词马上转去词页，不在字页多记一条极短的会话
-    ready: sessionHydrated && sessionRestored && Boolean(word) && word?.id === learningSession.wordId && !singleChar
+    ready: sessionHydrated && sessionRestored && Boolean(word) && word?.id === learningSession.wordId && !noCharacterPage
   });
   const { pageTracking, interactionTracking, trackEvent } = tracking;
 
@@ -55,9 +55,9 @@ export default function Component() {
   // 新进度随后到了会因为「比本地旧」被丢掉。没有学习词（页面显示的是兜底的默认词）不记
   // 这个词的数据取到了才知道是不是单字词：单字词转去词页，不记字页
   useEffect(() => {
-    if (!sessionHydrated || !serverStateLoaded || !learningSession.wordId || word?.id !== learningSession.wordId || singleChar) return;
+    if (!sessionHydrated || !serverStateLoaded || !learningSession.wordId || word?.id !== learningSession.wordId || noCharacterPage) return;
     updateLearningSession({ module: "character" });
-  }, [sessionHydrated, serverStateLoaded, learningSession.wordId, word?.id, singleChar, updateLearningSession]);
+  }, [sessionHydrated, serverStateLoaded, learningSession.wordId, word?.id, noCharacterPage, updateLearningSession]);
 
   // 只给学习位置里的那个词补写词形：换了身份或位置以后，旧请求取回的词、兜底的默认词都不能写进学习位置；
   // 没有汉字的占位词形（没有字表的词）也不写
@@ -75,9 +75,9 @@ export default function Component() {
   useEffect(() => {
     // 等服务器位置恢复完（取到、失败或超时）再判断：本地旧的是单字词时提前跳走，服务器随后恢复出另一台设备上
     // 正在学的多字词，字页就被跳过了（同 App 字页）
-    if (!singleChar || !sessionRestored || followingAway) return;
+    if (!noCharacterPage || !sessionRestored || followingAway) return;
     router.replace('/word-learning');
-  }, [singleChar, sessionRestored, followingAway, router]);
+  }, [noCharacterPage, sessionRestored, followingAway, router]);
 
   const handleNavigate = (direction: "previous" | "next") => {
     const target = direction === "previous" ? previous : next;
@@ -102,7 +102,7 @@ export default function Component() {
   };
 
   // 左滑 / → 下一步，右滑 / ← 上一步；词加载出来以后才能翻。单字词正要转去词页时也不翻（会打断那次跳转，多留一条历史）
-  useSwipeNavigation(handleNavigate, Boolean(word) && !singleChar);
+  useSwipeNavigation(handleNavigate, Boolean(word) && !noCharacterPage);
 
   // 电脑上按空格听第一个字
   const firstAudio = useRef<HTMLSpanElement>(null);
@@ -111,17 +111,18 @@ export default function Component() {
   if (sessionHydrated && sessionRestored && !learningSession.wordId) return <NoWordNotice />;
 
   // 单字词马上会转到词页：先显示加载中，不闪一下字页的内容
-  const status = !learningSession.wordId || loading || singleChar ? 'loading' : error || !word ? 'error' : 'ready';
+  const status = !learningSession.wordId || loading || noCharacterPage ? 'loading' : error || !word ? 'error' : 'ready';
 
   return (
     <LearningScreen
-      title={word && isRealWordForm(word.hanzi) ? <>Characters in <Zh>{word.hanzi}</Zh></> : 'Characters'}
-      sub={word?.characters?.length ? 'Watch how each one is written.' : undefined}
+      title={word && isRealWordForm(word.hanzi) ? <>{isSingleCharacter(word) ? 'The character' : 'Characters in'} <Zh>{word.hanzi}</Zh></> : 'Characters'}
+      // 带讲解的（一、二级）不放这一句：页面上不只是看笔顺，两个字的词也正好一屏放得下
+      sub={word?.characters?.length && !word.characters.some(hasCharacterNotes) ? 'Watch how each one is written.' : undefined}
       word={word}
       audio={firstAudio}
       module="character"
       entry={learningSession.entryModule}
-      skipCharacter={singleChar}
+      skipCharacter={noCharacterPage}
       skipCollocation={noPhrases}
       exitLabel={exit.label}
       onExit={handleExit}

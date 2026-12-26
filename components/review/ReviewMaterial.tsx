@@ -9,12 +9,12 @@ import { CharacterBreakdown, CharacterCards, CollocationList, DefinitionBlock, E
 import RoundNoteLine from '@/components/review/RoundNoteLine';
 import type { UseWordDataValue, WordData } from '@/hooks/useWordData';
 import { useAnswerKeys } from '@/src/hooks/useAnswerKeys';
-import { hasNoPhrases, isSingleCharacter } from '@/src/hooks/useLearningNavigation';
+import { hasNoCharacterPage, hasNoPhrases, isSingleCharacter } from '@/src/hooks/useLearningNavigation';
 import type { MaterialModule, RoundView } from '@/src/lib/reviewRound';
 
-/** 这个词没有那一页的（单字词没有字页，有的词没有搭配、例句），看别的页，同学习页的跳法 */
+/** 这个词没有那一页的（没有讲解的单字词没有字页，有的词没有搭配、例句），看别的页，同学习页的跳法 */
 const pageOf = (word: WordData, module: MaterialModule): MaterialModule => {
-  if (module === 'character' && isSingleCharacter(word)) return 'word';
+  if (module === 'character' && hasNoCharacterPage(word)) return 'word';
   const next = module === 'collocation' && hasNoPhrases(word) ? 'sentence' : module;
   return next === 'sentence' && !word.examples?.length ? 'word' : next;
 };

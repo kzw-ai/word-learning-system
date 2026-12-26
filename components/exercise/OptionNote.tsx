@@ -9,6 +9,10 @@ export interface WrongOption {
   word: string;
   meaning: string;
   byMeaning: boolean;
+  /** 补部件的选项：照笔画画的部件（有的部件字体里没有） */
+  drawn?: React.ReactNode;
+  /** meaning 是读音，不是意思 */
+  sound?: boolean;
 }
 
 /** 只说「不对」学不到东西，还要说选的是什么。没选错、素材里没有的为 null */
@@ -23,8 +27,8 @@ export const wrongOption = (question: ExerciseQuestionPayload, option: string | 
 const Hanzi = ({ children }: { children: string }) => <span className="font-zh font-medium text-ios-label" lang="zh-CN">{children}</span>;
 
 /** 「重要: important」；选的是意思时「重要 means “important”.」 */
-export const OptionNote = ({ option: { word, meaning, byMeaning } }: { option: WrongOption }) => (byMeaning
-  ? <span className="block"><Hanzi>{word}</Hanzi> means “{curly(meaning)}”.</span>
+export const OptionNote = ({ option: { word, meaning, byMeaning, drawn, sound } }: { option: WrongOption }) => (byMeaning
+  ? <span className="block">{drawn ?? <Hanzi>{word}</Hanzi>} {sound ? <>sounds like {meaning}.</> : <>means “{curly(meaning)}”.</>}</span>
   : <Gloss className="[--lines:2]" before={<><Hanzi>{word}</Hanzi>: </>} text={meaning} />);
 
 /** 结果面板里「哪个词是什么意思」的一行，行首的小勾小叉说清是对的那个还是选错的那个 */
