@@ -4,6 +4,7 @@ import HandwritingPad, { type PenHandle } from '@/components/HandwritingPad';
 import NoticeLine from '@/components/NoticeLine';
 import Text from '@/components/Text';
 import TouchFill from '@/components/TouchFill';
+import { useNoteUserActivity } from '@/context/LearningSessionContext';
 import { focusReader } from '@/hooks/useReaderFocus';
 import { noteTap, spotOf, useCarriedTap } from '@/lib/exercise/carriedTap';
 import type { FillMode } from '@/lib/exercise/questions';
@@ -19,6 +20,8 @@ import { caret, ios, MAX_SCALE, radius, textStyle, useScale, useScreenClass, zhF
 const ToolButton = ({ title, disabled = false, beside = false, onPress }: { title: string; disabled?: boolean; beside?: boolean; onPress: () => void }) => {
   const { narrow } = useScreenClass();
   const carried = useCarriedTap();
+  // 读屏器的点击不经过触摸事件：自己告诉学习位置「用户动了」
+  const noteUserActivity = useNoteUserActivity();
   return (
     <Pressable
       style={({ pressed }) => [styles.tool, narrow && styles.toolNarrow, beside && (narrow ? styles.toolBesideNarrow : styles.toolBeside), pressed && !disabled && styles.toolPressed]}
@@ -28,6 +31,7 @@ const ToolButton = ({ title, disabled = false, beside = false, onPress }: { titl
         const spot = spotOf(event);
         if (carried(spot)) return;
         noteTap(spot);
+        noteUserActivity();
         if (!disabled) hapticLight();
         onPress();
       }}

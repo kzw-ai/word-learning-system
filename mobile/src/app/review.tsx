@@ -19,9 +19,9 @@ import { preferredFillMode, rememberFillMode } from '@/lib/exercise/fillMode';
 import type { FillMode } from '@/lib/exercise/questions';
 import { addBackListener } from '@/lib/expiredPrompt';
 import { roundsOff, unfinishedRound, type ContrastLink } from '@/lib/reviewRound';
+import { emptyReview } from '@/lib/reviewRound/empty';
 import { noteReviewActivity } from '@/lib/reviewRound/page';
 import { useReviewRound } from '@/lib/reviewRound/useReviewRound';
-import { formatReviewTime, laterToday } from '@/lib/reviewTime';
 import type { ReviewItem } from '@/lib/types';
 import { warm } from '@/theme';
 
@@ -158,20 +158,10 @@ export default function Review() {
         );
 
       case 'empty': {
-        const done = reviewed.length > 0;
-        const later = laterToday(view.nextReviewAt);
-        const at = view.nextReviewAt ? formatReviewTime(view.nextReviewAt) : null;
-        // 时间刚到、还没重取的那一下是 now：和没有一样写
-        const next = at === 'now' ? null : at;
-        const nextLine = next ? `Your next review is ${next}.` : null;
-        if (view.note?.kind === 'elsewhere') {
-          return <Message done title="You already finished these on another device" onHome={goHome} onExit={exit}>{nextLine ?? 'Come back tomorrow, or learn a new word now.'}</Message>;
-        }
-        return (
-          <Message done={done && !later} title={!done ? (next && !later ? 'No reviews due today' : 'Nothing to review yet') : later ? 'Done for now' : 'Reviews done for today'} onHome={goHome} onExit={exit}>
-            {nextLine ?? (done ? 'Come back tomorrow, or learn a new word now.' : 'Words you learn come back here for review.')}
-          </Message>
-        );
+        const elsewhere = view.note?.kind === 'elsewhere';
+        // 都在别的设备上做完了的，也算今天复习过
+        const { title, line, badge } = emptyReview(view.nextReviewAt, elsewhere || reviewed.length > 0);
+        return <Message done={elsewhere || badge} title={elsewhere ? 'You already finished these on another device' : title} onHome={goHome} onExit={exit}>{line}</Message>;
       }
 
       case 'material':
