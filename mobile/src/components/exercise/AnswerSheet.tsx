@@ -1,6 +1,7 @@
 import { useLayoutEffect, useMemo, useRef, useState, type ComponentRef, type ReactNode, type RefObject } from 'react';
 import { StyleSheet, View } from 'react-native';
 import AudioPlayer from '@/components/AudioPlayer';
+import { Note } from '@/components/CharacterParts';
 import { HandwritingThumb } from '@/components/HandwritingPad';
 import Icon from '@/components/Icon';
 import ResultSheet, { ResultLine } from '@/components/ResultSheet';
@@ -11,7 +12,7 @@ import { Gloss, GlossFit } from '@/components/exercise/Gloss';
 import { MarkedLine, NOTE_LINE, OptionNote, spokenNote, wrongOption, type WrongOption } from '@/components/exercise/OptionNote';
 import type { WordData } from '@/hooks/useWordData';
 import { autoPlayOn } from '@/lib/autoPlay';
-import { curly, definitionPlain, definitionSenses, keepReading, splitMeanings } from '@/lib/definition';
+import { curly, definitionPlain, definitionSenses, splitMeanings } from '@/lib/definition';
 import { normaliseAnswer } from '@/lib/exercise/answers';
 import { answerPhrase, answerSentence, everyMeaning, firstSense, type AnswerText, type FillMode } from '@/lib/exercise/questions';
 import { isQuiet } from '@/lib/exercise/quiet';
@@ -19,7 +20,7 @@ import type { WroteInstead } from '@/lib/exercise/soundAlikes';
 import type { Stroke } from '@/lib/handwriting';
 import { latinWidth } from '@/lib/textWidth';
 import type { ExerciseQuestionPayload } from '@/lib/types';
-import { GUTTER, ios, proseText, radius, textStyle, tidyText, useScreenClass, useTextScale, zhFont } from '@/theme';
+import { GUTTER, ios, radius, textStyle, tidyText, useScreenClass, useTextScale, zhFont } from '@/theme';
 
 /** 面板和它上面那块（选项）之间至少留多少 */
 const CLEAR = 6;
@@ -195,7 +196,7 @@ export default function AnswerSheet({ question, wordLabel, word, definition, cor
           {/* 补部件：词、拼音、意思都在上面的画板里，这里只说缺的那块管什么，和整个词的发音 */}
           {about ? (
             <View style={styles.about}>
-              <Text style={styles.aboutText} {...proseText}>{keepReading(curly(about))}</Text>
+              <View style={styles.aboutText}><Note text={about} large /></View>
               <AudioPlayer text={wordLabel} audioUrl={word?.audio || undefined} language="zh-CN" variant="onSheet" label="Play the word" onPlay={() => onPlay?.('answer-word')} autoPlay={says} />
             </View>
           ) : null}
@@ -253,7 +254,7 @@ const styles = StyleSheet.create({
   wroteZh: { fontWeight: '500' },
   wrotePinyin: { color: ios.pinyin, fontWeight: '500' },
   about: { flexDirection: 'row', alignItems: 'center', gap: 12 },
-  aboutText: { ...textStyle.body, lineHeight: 24 + NOTE_LINE - textStyle.note.lineHeight, flex: 1, minWidth: 0 },
+  aboutText: { flex: 1, minWidth: 0 },
   note: { ...textStyle.note, lineHeight: NOTE_LINE, color: ios.secondary },
   noteWord: { color: ios.label, fontWeight: '500' },
   pair: { flexDirection: 'row', flexWrap: 'wrap', alignItems: 'flex-start', columnGap: 16, rowGap: 4 },

@@ -65,7 +65,7 @@ const HALF: [RegExp, number][] = [[/^[讠氵亻扌忄饣纟钅礻衤冫]$/, 0.4]
 const HAN_RUN = /([\u2e80-\u9fff\u2060]+)/;
 
 /** 一句讲解：英文里夹着汉字，汉字粗一档（同样是 400，黑体比英文细，同网页）、几个字的不拆到两行；最后两个词连着，最后一行不只剩一个「土.」 */
-function Note({ text, large }: { text: string; large: boolean }) {
+export function Note({ text, large }: { text: string; large: boolean }) {
   const type = large ? textStyle.body : textStyle.note;
   const size = type.fontSize * useTextScale(type.fontSize);
   const whole = curly(text);
