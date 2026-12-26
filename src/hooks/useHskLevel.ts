@@ -3,6 +3,7 @@ import { fetchJson, saveHskLevel } from '@/src/lib/apiClient';
 import { isIdentityCurrent } from '@/src/context/LearningContext';
 import { todayReviewKey } from '@/src/context/LearningSessionContext';
 import { shownDay, useForegroundRefresh, type FetchState } from '@/src/hooks/useForegroundRefresh';
+import { isGuestId, safeGetItem, safeSetItem } from '@/src/lib/guestIdentity';
 
 /**
  * 学几级的词，和这一级学了多少。首页（第一次来的人选等级、按等级显示进度）和设置页（随时换）共用：
@@ -19,13 +20,14 @@ export const LEVEL_OPTIONS: { value: Level; label: string }[] = [
   { value: 4, label: 'HSK 4' },
 ];
 
-/** 各级用的是哪一版词表：一、二级按 2025 年的新大纲（HSK 3.0），三、四级还是 2.0 的 */
-export const LEVEL_LISTS: Record<Level, string> = { 1: 'HSK\u00a03.0 list', 2: 'HSK\u00a03.0 list', 3: 'HSK\u00a02.0 list', 4: 'HSK\u00a02.0 list' };
-
-/** 选中的那一级有多少新词（词库里数的）、出自哪一版词表（新旧两版词表不同，备考的人要知道）。还没取到时空着，取不到就只写词表 */
+/**
+ * 选中的那一级有多少新词（词库里数的）、出自哪一版词表：一、二级按 2025 年的新大纲，三、四级还是 2012 年的，备考的人要知道。
+ * 不写 HSK 3.0、2.0：紧跟在「HSK 1」下面，会看成三级、二级。还没取到时空着，取不到就只写词表
+ */
 export const levelNote = (level: Level, stats: LevelStats | null, failed = false): string => {
   const words = stats?.levels[String(level)]?.words;
-  return words ? `${words} new words from the ${LEVEL_LISTS[level]}` : failed ? `Words from the ${LEVEL_LISTS[level]}` : '\u00a0';
+  const list = level <= 2 ? 'new\u00a0HSK\u00a0(2025)' : 'old\u00a0HSK\u00a0(2012)';
+  return words ? `${words}\u00a0words · ${list}` : failed ? list.replace(/^./, first => first.toUpperCase()) : '\u00a0';
 };
 
 export const LEVEL_NOT_SAVED = 'Couldn’t save your level. Check your connection and try again.';
@@ -52,6 +54,50 @@ export const finishedTitle = ({ level, words }: FinishedLevel): string => `You�
 export const startLevel = ({ next }: FinishedLevel): string => `Start HSK\u00a0${next}`;
 
 type Dashboard = { success: boolean; data: { overallProgress: LevelStats } };
+
+/**
+ * 这个浏览器上最后选的等级，和它存上服务器没有。新访客从一级学起是由网页存上去的（见 useStartLevel），服务器上没选过的按四级算：
+ * 断网没存上、没存完就关了页面，下次打开要照它补存，不然零基础的人学的是四级的词。
+ * 本机存储写不进去时只在这次打开期间记住
+ */
+export interface ChosenLevel {
+  userId: string;
+  level: Level;
+  saved: boolean;
+}
+const CHOSEN_KEY = 'learningSystem.chosenLevel';
+let chosenInMemory: ChosenLevel | null = null;
+
+const rememberChosen = (chosen: ChosenLevel) => {
+  const value = JSON.stringify(chosen);
+  safeSetItem(CHOSEN_KEY, value);
+  chosenInMemory = safeGetItem(CHOSEN_KEY) === value ? null : chosen;
+};
+
+export const chosenLevel = (): ChosenLevel | null => {
+  if (chosenInMemory) return chosenInMemory;
+  try {
+    const chosen = JSON.parse(safeGetItem(CHOSEN_KEY) ?? 'null') as ChosenLevel | null;
+    return chosen && [1, 2, 3, 4].includes(chosen.level) && typeof chosen.userId === 'string' ? chosen : null;
+  } catch {
+    return null;
+  }
+};
+
+/**
+ * 选过、服务器上却不是它的等级，要补存。只管一个词都没学过的人：学过的人以服务器上的为准，不拿本机以前的选择去改。
+ * 访客只在这个浏览器里，存过的也对一遍：注册以后等级并进了账号、访客名下清空了，退出登录时不变回四级。
+ * 账号存过的不管：可能在别的设备上改过
+ */
+const unsavedLevel = (userId: string, stats: LevelStats | null): Level | null => {
+  const chosen = chosenLevel();
+  if (!userId || !chosen || stats?.studiedWords !== 0 || (chosen.saved && !isGuestId(userId))) return null;
+  const onServer = levelSavesFor(userId).confirmed ?? stats.hskLevel;
+  if (chosen.level === onServer) return null;
+  if (chosen.userId === userId) return chosen.level;
+  // 还是访客时选的没存上就注册了：账号并过来的是空的，照当时选的补。账号自己选过的（不是四级）不动
+  return isGuestId(chosen.userId) && !isGuestId(userId) && onServer === 4 ? chosen.level : null;
+};
 
 /**
  * 等级的保存状态，按身份分开、整个应用运行期间都在（不跟着页面挂载）：离开再回来，新页面接着用旧页面
@@ -114,6 +160,7 @@ const saveLevel = (userId: string, next: Level, shownNow: Level) => {
   const saves = levelSavesFor(userId);
   if (!saves.latest) saves.shownBefore = shownNow;
   saves.chosen = next;
+  rememberChosen({ userId, level: next, saved: false });
   // 上一次的重读还没回来：以这次点的为准，不用等它
   saves.stopReadBack?.();
   const saving: Promise<void> = saves.chain.then(async () => {
@@ -159,6 +206,11 @@ const saveLevel = (userId: string, next: Level, shownNow: Level) => {
     saves.lastSaved = saved;
     if (!saved) saves.fallback = saves.shownBefore;
     saves.listeners.forEach(listener => listener(saved));
+    if (!saved) return;
+    // 这次存得慢，等的时候另一个标签页又选了别的，可能被这次盖掉了：以后选的为准，照它再存一遍
+    const chosen = chosenLevel();
+    if (chosen?.userId === userId && chosen.level !== next) saveLevel(userId, chosen.level, next);
+    else rememberChosen({ userId, level: next, saved: true });
   });
 };
 
@@ -206,8 +258,11 @@ export const useHskLevel = (userId: string, onSaved?: () => void) => {
   // 这一页取到了自己的统计（等级以服务器上的为准了）
   const statsLoadedHere = useRef(false);
   const savesHere = userId ? levelSavesFor(userId) : null;
-  // 等级：在存的以点的为准，否则是服务器上存的（没选过按四级）；还没取回时先按四级
-  const level = shownLevel(savesHere, stats?.hskLevel);
+  // 选过、还没存上的（以前那次断了网、没存完就关了页面）：照它显示，下面补存
+  const unsaved = unsavedLevel(userId, stats);
+  // 等级：在存的以点的为准，否则是服务器上存的（没选过按四级）；还没取回时先按这台设备上选过的，也没有就按四级
+  const chosenHere = stats ? null : chosenLevel();
+  const level = savesHere?.chosen ?? unsaved ?? shownLevel(savesHere, stats?.hskLevel ?? (chosenHere?.userId === userId ? chosenHere.level : undefined));
   // 知道是哪一级了。只是先记下点选的等级时 stats 里没有 studiedWords，不算取到：那次没存上的话，仍然不知道
   const levelKnown = stats?.studiedWords !== undefined || Boolean(savesHere && (savesHere.chosen || savesHere.confirmed !== undefined));
   const [levelError, setLevelError] = useState(false);
@@ -241,13 +296,24 @@ export const useHskLevel = (userId: string, onSaved?: () => void) => {
     if (!userId) return;
     // 点的就是显示着的等级：一般不用存（正在存的更不用）。但这一页还没取到自己的统计时，显示的可能是之前的页面留下的
     // （别的设备随后可能改过）；上次没存上（提示还在）时显示的可能也不准：学习者明确点了就照存
-    if (next === level && (levelSavesFor(userId).latest || (statsLoadedHere.current && !levelError))) return;
+    if (next === level && (levelSavesFor(userId).latest || (statsLoadedHere.current && !levelError))) {
+      // 不用存，但他确实选了这一级：记下来，新访客不再按没选过的算（见 useStartLevel）
+      if (!levelSavesFor(userId).latest) rememberChosen({ userId, level: next, saved: true });
+      levelSettled();
+      return;
+    }
     setLevelError(false);
     // 存不上时退回服务器上确认存着的等级（期间取回的统计留着）；还不知道服务器上是哪级时让之后取回的统计来定
     saveLevel(userId, next, level);
     setStats(s => s ?? { levels: {}, hskLevel: next });
     levelSettled();
   };
+
+  // 统计取回来、知道是没学过词的人了：补存一次。又没存上就等下次打开、重取，或者学习者点开始
+  useEffect(() => {
+    if (stats && unsaved && !levelSavesFor(userId).latest) saveLevel(userId, unsaved, stats.hskLevel);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [userId, stats]);
 
   useEffect(() => {
     if (!userId) return;
@@ -275,6 +341,9 @@ export const useHskLevel = (userId: string, onSaved?: () => void) => {
           if (saves.saved === savedBefore && readNo > saves.readAdopted) {
             saves.confirmed = loaded.hskLevel ?? null;
             saves.readAdopted = readNo;
+            // 存到服务器上了，只是回复没收到（关了页面、断了网）：不用再补
+            const chosen = chosenLevel();
+            if (!saves.latest && chosen?.userId === userId && chosen.level === loaded.hskLevel) rememberChosen({ ...chosen, saved: true });
           }
           statsLoadedHere.current = true;
           setStats(loaded);
@@ -290,5 +359,5 @@ export const useHskLevel = (userId: string, onSaved?: () => void) => {
     };
   }, [userId, statsRefresh, statsReload]);
 
-  return { level, levelKnown, levelError, chooseLevel, stats, statsFailed, reloadStats: () => setStatsReload(n => n + 1) };
+  return { level, levelKnown, levelError, levelUnsaved: unsaved !== null, chooseLevel, stats, statsFailed, reloadStats: () => setStatsReload(n => n + 1) };
 };

@@ -37,7 +37,7 @@ test('括号里的补充拆出来，去掉以后还通顺；整条都是括号�
   });
 });
 
-test('词性：缩写换成全称，一、二级直接写全称的也认出来，「measure word for …」是整句话不拆', () => {
+test('词性：缩写换成全称，一、二级直接写全称的也认出来；量词带冒号的拆开，「measure word for …」是整句话不拆', () => {
   const cases = {
     'aux. must | v. to need': [['modal verb', 'must'], ['verb', 'to need']],
     'modal verb can; may (it is allowed)': [['modal verb', 'can; may (it is allowed)']],
@@ -45,6 +45,11 @@ test('词性：缩写换成全称，一、二级直接写全称的也认出来�
     'suffix side': [['suffix', 'side']],
     'interj. hello (on the phone)': [['interjection', 'hello (on the phone)']],
     'measure word for people': [[null, 'measure word for people']],
+    'measure word: some; a few': [['measure word', 'some; a few']],
+    'measure word: minutes (how long something takes)': [['measure word', 'minutes (how long something takes)']],
+    'measure word: yuan (Chinese money) | measure word for a piece (of bread, meat)':
+      [['measure word', 'yuan (Chinese money)'], [null, 'measure word for a piece (of bread, meat)']],
+    'num. two (before a measure word)': [['number', 'two (before a measure word)']],
     'pron. you': [['pronoun', 'you']],
   };
   Object.entries(cases).forEach(([raw, senses]) => {

@@ -37,11 +37,23 @@ def wait_until(page, cond, limit=15000):
     return cond()
 
 
-def skip_intro(page):
+def chosen_level(page):
+    """这个浏览器上最后选的等级 {'userId', 'level', 'saved'}（见 src/hooks/useHskLevel.ts）；没选过时是 None"""
+    return json.loads(page.evaluate("localStorage.getItem('learningSystem.chosenLevel')") or 'null')
+
+
+def skip_intro(page, level=4):
+    """跳过新手引导。没说过自己会多少中文的新访客默认学一级：这些测试多半用三、四级的词，先答是四级的；level=None 时不答，直接跳过"""
     page.wait_for_timeout(1200)
     if page.get_by_role('button', name='Skip').is_visible():
+        answer = page.get_by_role('dialog').get_by_role('radio', name=f'HSK {level}')
+        if level and answer.count():
+            answer.click()
+            wait_until(page, lambda: (chosen_level(page) or {}).get('saved') is not False, 5000)
         page.get_by_role('button', name='Skip').click()
         page.wait_for_timeout(400)
+        # 有的测试随后直接改服务器上的等级：本机记的「选过几级」去掉，不然没学过词的访客会照它存回去
+        page.evaluate("localStorage.removeItem('learningSystem.chosenLevel')")
 
 
 def new_user():
@@ -120,12 +132,12 @@ def session_token(page):
     return page.evaluate("localStorage.getItem('session_token') || sessionStorage.getItem('session_token')")
 
 
-def guest_page(browser):
-    """新的访客：手机尺寸的新浏览器环境，打开首页、跳过新手引导"""
+def guest_page(browser, level=4):
+    """新的访客：手机尺寸的新浏览器环境，打开首页、跳过新手引导（level 同 skip_intro）"""
     ctx = browser.new_context(**MOBILE)
     page = ctx.new_page()
     page.goto(BASE + '/')
-    skip_intro(page)
+    skip_intro(page, level)
     return ctx, page, current_identity(page)
 
 

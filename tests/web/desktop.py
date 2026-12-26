@@ -341,7 +341,10 @@ def t_first_visit(browser):
     dialog.wait_for()
     page.wait_for_timeout(300)
     ok('first visit: the guide starts from its top on a short screen', dialog.get_by_role('button', name='Skip').bounding_box()['y'] >= 0)
+    dialog.get_by_role('radio', name='HSK 1').tap()
     dialog.get_by_role('button', name='Next').tap()
+    page.wait_for_timeout(300)
+    ok('first visit: every page of the guide starts from its top', dialog.get_by_role('button', name='Skip').bounding_box()['y'] >= 0)
     back = dialog.get_by_role('button', name='Back')
     back.scroll_into_view_if_needed()
     ok('first visit: the guide scrolls to its buttons', back.bounding_box()['y'] + back.bounding_box()['height'] <= 320)
@@ -379,7 +382,8 @@ def t_taps_do_not_carry_over(browser):
         return page.url.replace(BASE, '')
 
     page.goto(BASE + '/')
-    for _ in range(2):
+    page.get_by_role('dialog').get_by_role('radio', name='HSK 4').click()
+    for _ in range(3):
         page.get_by_role('button', name='Next', exact=True).click()
     ok('taps: tapping Get started twice stays on the home page', twice('Get started') == '/')
     skip_intro(page)
@@ -575,7 +579,7 @@ def t_home_level(browser):
     page.goto(BASE + '/')
     skip_intro(page)
     level = lambda n: page.get_by_role('radio', name=f'HSK {n}')
-    ok('home: HSK 4 is chosen at first', level(4).get_attribute('aria-checked') == 'true')
+    ok('home: the level answered in the intro is the one chosen', level(4).get_attribute('aria-checked') == 'true')
     wait_until(page, lambda: P.text(page, 'Your first word'), 5000)
     first = P.face(page)
     level(3).click()

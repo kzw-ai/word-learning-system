@@ -90,7 +90,7 @@ export const clearLocalLogin = () => {
  * 共用存储此刻代表的身份（只读，不生成访客 ID）：登录了是账号；开发期切换过的测试用户；否则本设备的访客 ID。
  * 读不出来时为 null。顺序同下面的 readInitialUserId
  */
-const storedIdentity = (): string | null => {
+export const storedIdentity = (): string | null => {
   const token = getLoginItem('session_token');
   const account = getLoginItem('user_id');
   if (token && account) return account;

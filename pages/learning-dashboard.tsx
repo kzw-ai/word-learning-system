@@ -38,11 +38,11 @@ const PLAN: Record<string, string> = {
 };
 const planLine = (module: string | null) => PLAN[module ?? ''] ?? '';
 
-/** 练习题的三种题型，叫法同学习页的步骤 */
-const QUESTIONS = [
+/** 练习题的三种题型，叫法同学习页的步骤。一、二级的字形题多半是选部件，不用动手写，叫 Characters（同小结） */
+const questionsAt = (level?: number) => [
   { type: 'definition', label: 'Meaning' },
   { type: 'collocation', label: 'Phrases' },
-  { type: 'fill_word', label: 'Writing' }
+  { type: 'fill_word', label: level !== undefined && level <= 2 ? 'Characters' : 'Writing' }
 ];
 
 const percent = (ratio: number) => `${(ratio * 100).toFixed(0)}%`;
@@ -351,7 +351,7 @@ const LearningDashboardBody = () => {
   // 掌握和正确率按学过的所有词算，学过的词数只算所选等级：别的等级学过的说一声，两边的数才对得上
   const studied = overall?.studiedWords ?? 0;
   const outsideLevel = Math.max(0, studied - levelStudied);
-  const questionTypes = QUESTIONS.flatMap(({ type, label }) => {
+  const questionTypes = questionsAt(overall?.hskLevel).flatMap(({ type, label }) => {
     const answers = dashboardData?.accuracyByType?.find(row => row.questionType === type);
     return answers && answers.totalAttempts > 0 ? [{ label, accuracy: answers.accuracy }] : [];
   });

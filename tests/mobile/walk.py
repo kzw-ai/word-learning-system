@@ -72,7 +72,10 @@ RIGHT_JS = """() => !!document.querySelector('[data-feedback="correct"]')"""
 # 页面滚到哪了：内容在 Screen 里自己滚，也看整页有没有跟着动
 SCROLLED_JS = """() => [document.scrollingElement, ...document.querySelectorAll('[data-screen-scroll]')].map(e => e.scrollTop)"""
 WORD_JS = """() => document.querySelector('[data-target-word]')?.textContent.trim() || ''"""
-ONBOARDING_JS = """() => { const b = [...document.querySelectorAll('button')]
+# 第一页问会多少中文，没答时 Next 点不了：答四级的（走查用的是四级的词）
+ONBOARDING_JS = """() => { const ask = [...document.querySelectorAll('[role="dialog"] [role="radio"]')].filter(b => getComputedStyle(b).visibility === 'visible');
+  if (ask.length && !ask.some(b => b.getAttribute('aria-checked') === 'true')) { ask[3].click(); return true; }
+  const b = [...document.querySelectorAll('button')]
   .find(b => ['Next', 'Get started'].includes(b.textContent.trim()));
   if (b) { b.click(); return true; } return false; }"""
 
@@ -141,7 +144,7 @@ class Walk:
         d.eval("() => { localStorage.clear(); sessionStorage.clear(); document.cookie = 'guest_id=; Max-Age=0; path=/'; }")
         d.goto('/')
         time.sleep(3)
-        for _ in range(4):
+        for _ in range(6):
             if not d.eval(ONBOARDING_JS):
                 break
             time.sleep(1)

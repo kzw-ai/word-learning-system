@@ -20,6 +20,8 @@ export interface WordCharacter {
   parts?: CharacterPart[];
   note?: string;
   family?: { part: string; meaning?: string; chars: { character: string; pinyin: string; definition: string }[] };
+  /** 以前学过的别的词里有这个字、读音也相同。只有一、二级的词带，没有这一项就当没学过 */
+  known?: boolean;
 }
 
 /** 单字词带出的词（水 → 水果） */

@@ -25,7 +25,7 @@ import type { WordResponse } from '@/src/lib/types';
 import { isRealWordForm } from '@/src/lib/wordForm';
 import { useAnswerKeys } from '@/src/hooks/useAnswerKeys';
 import { finishedTitle, LEVEL_NOT_SAVED, startLevel, useLevelUp, type FinishedLevel } from '@/src/hooks/useHskLevel';
-import { hasNoCharacterPage } from '@/src/hooks/useLearningNavigation';
+import { skipsCharacterPage } from '@/src/hooks/useLearningNavigation';
 
 const DEFAULT_WORD_ID = 1;
 // 有到期复习时选了「学新词」：当天不再问（记日期，和今日复习用同一个日期口径）
@@ -274,7 +274,7 @@ function EntranceBody() {
     let cancelled = false;
     const waited = setTimeout(() => setAskedWord(known => (known?.id === askedWordId ? known : { id: askedWordId, reading: null, hasPhrases: true })), READING_WAIT_MS);
     fetchWord(askedWordId)
-      .then((raw: WordResponse) => ({ id: askedWordId, reading: raw.ambiguousReading ? raw.pinyin : null, hasPhrases: (raw.collocations ?? []).length > 0, hasCharacterPage: !hasNoCharacterPage(raw) }))
+      .then((raw: WordResponse) => ({ id: askedWordId, reading: raw.ambiguousReading ? raw.pinyin : null, hasPhrases: (raw.collocations ?? []).length > 0, hasCharacterPage: !skipsCharacterPage(raw) }))
       .catch(() => ({ id: askedWordId, reading: null, hasPhrases: true }))
       .then(info => {
         if (!cancelled) setAskedWord(info);
@@ -669,8 +669,10 @@ function EntranceBody() {
     const resolvedWordId = targetWord?.id ?? DEFAULT_WORD_ID;
     const resolvedWord = targetWord?.word ?? DEFAULT_WORD_NAME;
     // 单字词（如「得」）拆不出字，字页和词页内容一样：选 A 的也从词页开始（档位仍记 A，复习次数不变）。
-    // 一、二级的单字词有字页；词的数据没取到时不知道有没有，照没有的走
-    const skipCharacters = Array.from(resolvedWord).length === 1 && !(askedInfo?.id === resolvedWordId && askedInfo.hasCharacterPage);
+    // 一、二级的单字词有字页，字全学过的词没有；词的数据没取到时不知道有没有，按几个字猜（猜错了字页自己会转到词页）
+    const skipCharacters = askedInfo?.id === resolvedWordId && askedInfo.hasCharacterPage !== undefined
+      ? !askedInfo.hasCharacterPage
+      : Array.from(resolvedWord).length === 1;
     const resolvedModule = skipCharacters && selectedLearning.module === 'character'
       ? resolveModuleRoute('word', '/word-learning', 'Word')
       : resolveModuleRoute(selectedLearning.module, selectedLearning.path, selectedLearning.label);
@@ -789,7 +791,9 @@ function EntranceBody() {
   // 选了以后从哪一步开始。没选时先说清为什么要问：不说的话，像是在考他。
   // 每一句在 320 宽的手机上都只占一行：选了以后变成两行的话，下面的选项会跳一下
   const startNote = {
-    A: !singleCharacter ? 'You’ll start with the characters.' : askedInfo?.hasCharacterPage ? 'You’ll start with the character.' : 'You’ll start with the word itself.',
+    // 几个字的词：字是不是都学过了要等词的数据，没到以前先不说，免得说了又改
+    A: singleCharacter ? (askedInfo?.hasCharacterPage ? 'You’ll start with the character.' : 'You’ll start with the word itself.')
+      : askedInfo === null ? undefined : askedInfo.hasCharacterPage === false ? 'You’ll start with the word itself.' : 'You’ll start with the characters.',
     B: 'You’ll start with the word itself.',
     C: askedInfo?.hasPhrases === false ? 'You’ll skip to example sentences.' : 'You’ll skip to phrases.',
     D: 'You’ll skip to example sentences.',

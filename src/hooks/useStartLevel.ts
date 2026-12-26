@@ -1,0 +1,46 @@
+import { useEffect } from 'react';
+import { onboardingSeen } from '@/components/Onboarding';
+import { chosenLevel, type Level, type useHskLevel } from '@/src/hooks/useHskLevel';
+import { isGuestId } from '@/src/lib/guestIdentity';
+
+/** 没说过自己的水平时从一级学起 */
+const DEFAULT_LEVEL: Level = 1;
+
+/** 在这台设备上选过（或默认过）等级。还是访客时选的，注册以后照样算 */
+const hasChosen = (userId: string): boolean => {
+  const chosen = chosenLevel();
+  return chosen !== null && (chosen.userId === userId || isGuestId(chosen.userId));
+};
+
+/**
+ * 新访客从几级学起（首页用）。服务器上没选过的一律按四级算，不能改（旧版 App 靠它）；零基础的人打开就点开始，学的会是四级的词。
+ * 所以由网页给一个词都没学过、也没说过自己水平的人存成一级：
+ * - 访客第一次打开就存；账号等他答了或跳过了再存（可能是在 App 上注册、还没开始学的，不能一打开就改）
+ * - 存不上的由 useHskLevel 记着，下次打开、点开始时再存
+ * - 学过词的、服务器上选过别的等级的都不动
+ * isNewLearner：统计、到期的词、学习位置都取到了，什么都没学过。provenNew：没全取到，但也看得出没学过
+ */
+export const useStartLevel = (userId: string, hsk: ReturnType<typeof useHskLevel>, { returning, isNewLearner, provenNew }: {
+  returning: boolean;
+  isNewLearner: boolean;
+  provenNew: boolean;
+}) => {
+  const { level: saved, levelKnown, levelUnsaved, chooseLevel, stats } = hsk;
+  const guest = isGuestId(userId);
+  const undecided = Boolean(userId) && !returning && (guest || isNewLearner) && (!levelKnown || saved === 4)
+    && !onboardingSeen() && !hasChosen(userId);
+  const level = undecided ? DEFAULT_LEVEL : saved;
+
+  useEffect(() => {
+    if (isNewLearner && undecided && guest) chooseLevel(DEFAULT_LEVEL);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [isNewLearner, stats]);
+
+  /** 关掉开头说明、点开始时：还没定的按一级存，没存上的再存一次。别的标签页这时可能已经选过了，重新看一遍 */
+  const settle = () => {
+    if (undecided && provenNew && !hasChosen(userId)) chooseLevel(DEFAULT_LEVEL);
+    else if (levelUnsaved) chooseLevel(level);
+  };
+
+  return { level, undecided, settle };
+};

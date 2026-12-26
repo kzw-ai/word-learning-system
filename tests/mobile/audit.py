@@ -326,7 +326,7 @@ class Audit(Walk):
         d.goto('/')
         time.sleep(3)
         self.capture('01-onboarding', '新手引导第 1 步')
-        for _ in range(4):
+        for _ in range(6):
             if not d.eval(ONBOARDING_JS):
                 break
             time.sleep(1)

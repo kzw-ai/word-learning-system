@@ -1,5 +1,5 @@
 import React, { useEffect, useRef, useState, type RefObject } from 'react';
-import { RotateCcw } from 'lucide-react';
+import { ChevronDown, RotateCcw } from 'lucide-react';
 import AudioPlayer from '@/components/AudioPlayer';
 import { cleanCollocation } from '@/components/CollocationText';
 import { Phrases, Spoken, Unbroken } from '@/components/ZhText';
@@ -50,6 +50,20 @@ const Senses = ({ definition, stacked = false, brief = false }: { definition: st
   </>
 );
 
+/** 叠字词（妈妈、谢谢）两个字一样：只讲一次，不把同一块重复放两遍。只管一、二级的，返回留下的字和它是第几个 */
+const onceEach = (characters: NonNullable<WordData['characters']>) => characters
+  .map((item, index) => ({ item, index }))
+  .filter(({ item, index }) => !hasCharacterNotes(item) || characters.findIndex(other => other.character === item.character && other.pinyin === item.pinyin) === index);
+
+/** 叠字词的第二个字读轻声的（māma），字上标的却是它本来的声调：说一句。看整词的拼音，最后一个音节没有声调就是 */
+const SecondIsLight = ({ word, className }: { word: WordData; className: string }) => {
+  const characters = word.characters ?? [];
+  if (characters.length !== 2 || onceEach(characters).length !== 1) return null;
+  const light = toneMarks(characters[1].pinyin).normalize('NFD').replace(/[\u0300\u0301\u0304\u030c]/g, '').normalize('NFC');
+  if (!word.pinyin.normalize('NFC').endsWith(light)) return null;
+  return <p className={`text-tidy text-ios-label ${className}`}>The second <Zh className="font-medium">{characters[1].character}</Zh> is said lightly: <span className="font-semibold tracking-normal">{light}</span>.</p>;
+};
+
 /** 从头再写一遍 */
 const WatchAgain = ({ onClick, className }: { onClick: () => void; className: string }) => (
   <button
@@ -64,39 +78,52 @@ const WatchAgain = ({ onClick, className }: { onClick: () => void; className: st
 /**
  * 字页：一个字一块画板，左边田字格写给你看，中间拼音、释义，右边发音（几块画板的喇叭在一条竖线上）。
  * 几个字依次写，写完一个再写下一个。换了词要从头播：用的地方给 key={word.id}。
- * 一、二级的字下面还有部件和一句讲解（CharacterParts）：田字格小一点，两个字的词在手机上不用滚；单字词一页就一个字，放大
+ * 一、二级的字下面还有部件和一句讲解（CharacterParts）：田字格小一点，两个字的词在手机上不用滚；单字词一页就一个字，放大。
+ * foldKnown：以前的词里学过的字（item.known）收成一行，点开才是整块。复习里答错了来看讲解的不收
  */
-export function CharacterCards({ word, audio }: { word: WordData; audio?: AudioRef }) {
+export function CharacterCards({ word, audio, foldKnown = false }: { word: WordData; audio?: AudioRef; foldKnown?: boolean }) {
   const characters = word.characters ?? [];
+  const cards = onceEach(characters);
   const [playUpTo, setPlayUpTo] = useState(0);
   const [round, setRound] = useState(0);
+  // 收起来的字里点开了哪几个。点开以后那一行没了：焦点交给换上来的整块，键盘和读屏接得上
+  const [opened, setOpened] = useState<number[]>([]);
+  const openedPanel = useRef<HTMLDivElement>(null);
+  useEffect(() => {
+    if (opened.length > 0) openedPanel.current?.focus({ preventScroll: true });
+  }, [opened]);
+  const isKnown = (i: number) => foldKnown && Boolean(characters[i].known);
+  // 没学过的几个字依次写；学过的不排进去，点开了马上写
+  const turn = (i: number) => cards.filter(({ index }) => index < i && !isKnown(index)).length;
   if (characters.length === 0) return <EmptyNote>No character breakdown for this word.</EmptyNote>;
   // 田字格的边长：屏幕剩下的高度几行平分（--chrome 是顶栏、标题、按钮占掉的；横屏一行两个字），画板四边留白一样宽；
   // 再给右边的文字和喇叭留出宽度（--text 含间距，词库里最长的单词放得下，不从中间断开）
   const noted = characters.some(hasCharacterNotes);
-  const single = characters.length === 1;
+  const single = cards.length === 1;
   const size = noted ? (single ? 'clamp(96px, calc(var(--column) - 2 * var(--pad) - var(--text)), 150px)' : '92px') : 'clamp(80px, min((var(--app-h) - var(--safe-t) - var(--safe-b) - var(--chrome)) / var(--rows) - 12px - 2 * var(--pad), var(--column) - 2 * var(--pad) - var(--text)), 168px)';
-  const rows = { '--portrait': characters.length, '--landscape': Math.ceil(characters.length / 2) } as React.CSSProperties;
+  const rows = { '--portrait': cards.length, '--landscape': Math.ceil(cards.length / 2) } as React.CSSProperties;
   return (
     <div className="flex-1 flex flex-col">
       <div className="[container-type:inline-size]">
         {/* --column 是画板的宽度；不认 cqw 的浏览器（iOS 15、2022 年以前的 Chrome）按最窄的手机算 */}
         <div
-          className={`flex flex-col flat:grid flat:grid-cols-2 gap-3 [--text:178px] narrow:[--text:174px] [--chrome:292px] short:[--chrome:272px] mouse:[--chrome:324px] flat:[--chrome:204px] [--rows:var(--portrait)] flat:[--rows:var(--landscape)] [--column:288px] supports-[width:1cqw]:[--column:100cqw] flat:supports-[width:1cqw]:[--column:calc(50cqw-6px)] narrow:[--pad:12px] ${characters.length > 2 ? '[--pad:12px]' : '[--pad:16px]'}`}
+          className={`flex flex-col flat:grid ${noted && single ? '' : 'flat:grid-cols-2'} gap-3 [--text:178px] narrow:[--text:174px] [--chrome:292px] short:[--chrome:272px] mouse:[--chrome:324px] flat:[--chrome:204px] [--rows:var(--portrait)] flat:[--rows:var(--landscape)] [--column:288px] supports-[width:1cqw]:[--column:100cqw] flat:supports-[width:1cqw]:[--column:calc(50cqw-6px)] narrow:[--pad:12px] ${characters.length > 2 ? '[--pad:12px]' : '[--pad:16px]'}`}
           style={rows}
         >
-          {characters.map((item, i) => {
+          {cards.map(({ item, index: i }) => {
+            const known = isKnown(i);
+            if (known && !opened.includes(i)) return <KnownCharacter key={i} item={item} index={i} audio={audio} onOpen={() => setOpened(before => [...before, i])} />;
             const character = (
               <>
                 <StrokeOrderAnimation
                   character={item.character}
                   size={size}
                   bare
-                  autoPlay={i <= playUpTo}
-                  onComplete={() => setPlayUpTo(prev => Math.max(prev, i + 1))}
+                  autoPlay={known || turn(i) <= playUpTo}
+                  onComplete={known ? undefined : () => setPlayUpTo(prev => Math.max(prev, turn(i) + 1))}
                   round={round}
                 />
-                <div className="flex-1 min-w-0 ml-3.5 mr-1.5 narrow:ml-3 narrow:mr-1">
+                <div className={`flex-1 min-w-0 ml-3.5 ${noted && single ? 'mr-3 narrow:ml-3' : 'mr-1.5 narrow:ml-3 narrow:mr-1'}`}>
                   <p className="text-[26px] narrow:text-[22px] leading-tight font-bold tracking-normal text-ios-label"><span className="sr-only" lang="zh-CN">{item.character}, </span>{toneMarks(item.pinyin)}</p>
                   {/* 十四个字母以上的单词（accomplishment）只有两个字的释义里有，小一号才放得下 */}
                   <p className={`mt-1 leading-snug text-tidy break-words text-ios-label ${/[a-z]{14}/i.test(item.definition) ? 'text-cap' : 'text-note'}`}><Senses definition={item.definition} stacked brief={noted} /></p>
@@ -105,14 +132,16 @@ export function CharacterCards({ word, audio }: { word: WordData; audio?: AudioR
               </>
             );
             return noted ? (
-              <Panel key={i} className={`p-[var(--pad)] flex flex-col ${single ? 'gap-4' : 'gap-2.5'}`}>
-                <div className="flex items-center">{character}</div>
-                {hasCharacterNotes(item) && <CharacterParts item={item} large={single} />}
+              <Panel key={i} {...(known ? { ref: opened[opened.length - 1] === i ? openedPanel : undefined, tabIndex: -1 } : {})} className={`p-[var(--pad)] flex flex-col outline-none ${single ? 'gap-4 flat:flex-row flat:items-start flat:gap-6' : 'gap-2.5'}`}>
+                {/* 横过来只有一个字时画板占满一行：左边字，右边讲解，不用滚 */}
+                <div className={`flex items-center ${single ? 'flat:flex-1 flat:min-w-0' : ''}`}>{character}</div>
+                {hasCharacterNotes(item) && (single ? <div className="flat:flex-1 flat:min-w-0"><CharacterParts item={item} large /></div> : <CharacterParts item={item} />)}
               </Panel>
             ) : <Panel key={i} className="p-[var(--pad)] flex items-center">{character}</Panel>;
           })}
         </div>
       </div>
+      <SecondIsLight word={word} className="mt-3 text-body" />
       <WatchAgain className={`${noted ? '' : 'mt-3'} self-center`} onClick={() => { setPlayUpTo(0); setRound(n => n + 1); }} />
     </div>
   );
@@ -122,6 +151,26 @@ const CharacterAudio = ({ item, index, audio, variant = 'soft' }: { item: NonNul
   <span ref={index === 0 ? audio : undefined} className="inline-flex">
     <AudioPlayer text={item.character} audioUrl={item.audio || undefined} language="zh-CN" variant={variant} label={`Play character ${index + 1}`} />
   </span>
+);
+
+/** 以前的词里学过的字：一行，字、这个词里的读音和意思、喇叭。点一下换成整块的讲解 */
+const KnownCharacter = ({ item, index, audio, onOpen }: { item: NonNullable<WordData['characters']>[number]; index: number; audio?: AudioRef; onOpen: () => void }) => (
+  <Panel className="flat:self-start pr-[var(--pad)] flex items-center" data-known-character={item.character}>
+    <button
+      type="button"
+      aria-expanded={false}
+      onClick={onOpen}
+      className="flex-1 min-w-0 min-h-[64px] pl-[var(--pad)] pr-2 py-2.5 flex items-center gap-3 rounded-panel text-left hover:bg-ios-fill active:bg-ios-fill focus:outline-none focus-visible:ring-2 focus-visible:ring-ios-tint"
+    >
+      <span lang="zh-CN" className="shrink-0 font-zh font-medium text-[34px] leading-none text-ios-label">{item.character}</span>
+      <span className="flex-1 min-w-0">
+        <span className="block text-body leading-snug font-semibold tracking-normal text-ios-label">{toneMarks(item.pinyin)}</span>
+        <span className="block text-note leading-snug text-tidy text-ios-label"><Senses definition={item.definition} /></span>
+      </span>
+      <ChevronDown size={20} strokeWidth={2.2} className="shrink-0 text-ios-secondary" aria-hidden="true" />
+    </button>
+    <CharacterAudio item={item} index={index} audio={audio} />
+  </Panel>
 );
 
 /** 露出这么多才算看得见 */
@@ -233,18 +282,20 @@ const LONG_PINYIN = /[^\s\d]{6}/;
 export function CharacterBreakdown({ word }: { word: WordData }) {
   const characters = word.characters ?? [];
   if (characters.length === 0) return null;
+  const tiles = onceEach(characters);
   const long = characters.some(item => LONG_PINYIN.test(toneMarks(item.pinyin)));
-  const place = characters.length % 2 === 1 ? ONE_A_ROW : long ? TWO_A_ROW_LONG : TWO_A_ROW;
+  const place = tiles.length % 2 === 1 ? ONE_A_ROW : long ? TWO_A_ROW_LONG : TWO_A_ROW;
   return (
     <section aria-label="Characters" className={`grid gap-2.5 ${place.grid}`}>
-      {characters.map((item, i) => (
+      {tiles.map(({ item, index: i }) => (
         <div key={i} className="min-w-0 rounded-tile bg-ios-bg pl-3.5 pr-2 py-2 grid grid-cols-[auto_1fr_auto] content-start items-center gap-x-2.5">
           <span className={`font-zh font-medium text-[30px] leading-none text-ios-label ${place.character}`} lang="zh-CN">{item.character}</span>
           <p className="min-w-0 text-body leading-snug font-semibold tracking-normal text-ios-label">{toneMarks(item.pinyin)}</p>
           <span className={`col-start-3 row-start-1 inline-flex ${place.audio}`}><CharacterAudio item={item} index={i} variant="plain" /></span>
-          <p className={`min-w-0 text-note leading-snug text-tidy break-words text-ios-label ${place.meaning}`}><Senses definition={item.definition} /></p>
+          <p className={`min-w-0 text-note leading-snug text-tidy break-words text-ios-label ${place.meaning}`}><Senses definition={item.definition} stacked={hasCharacterNotes(item)} /></p>
         </div>
       ))}
+      <SecondIsLight word={word} className="text-note" />
     </section>
   );
 }
@@ -253,13 +304,15 @@ export function CharacterBreakdown({ word }: { word: WordData }) {
 export function WordBuilds({ word }: { word: WordData }) {
   const builds = word.builds ?? [];
   if (builds.length === 0) return null;
+  // 两个字、三个字的混在一起时，拼音那一列也对齐：第一列都按最长的词留宽（一个字宽 1em）
+  const widest = Math.max(...builds.map(item => Array.from(item.hanzi).length));
   return (
     <section aria-label={`Words with ${word.hanzi}`}>
       <h2 className="text-lead font-bold text-ios-label">Words with <Zh>{word.hanzi}</Zh></h2>
       <Panel className="mt-2.5 px-4">
         {builds.map(item => (
           <div key={item.hanzi} className="py-3 flex items-center gap-4 border-t border-[#d9e0f0] first:border-t-0">
-            <p className="shrink-0 min-w-[56px] text-[26px] leading-none font-medium text-ios-label"><Zh className="text-[1em]">{item.hanzi}</Zh></p>
+            <p className="shrink-0 min-w-[56px] text-[26px] leading-none font-medium text-ios-label" style={{ width: `${widest}em` }}><Zh className="text-[1em]">{item.hanzi}</Zh></p>
             <div className="min-w-0">
               <p className="text-body leading-snug font-semibold tracking-normal text-ios-label">{item.pinyin}</p>
               <p className="text-note leading-snug text-tidy break-words text-ios-label"><Phrases text={curly(item.definition)} /></p>
