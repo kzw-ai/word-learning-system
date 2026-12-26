@@ -31,27 +31,52 @@ LEFT_OUT = {
     '下午': '只看得到椅子和光，看不出是下午',
     '饭': '画面是汤面，看不到米饭',
     '早饭': '白粥认不出是早饭，改用 Gemini 画的豆浆油条',
+    # 逐张检查以后撤的（2026-12-26，由没参与挑图的人看）
+    '早上': '拍的是日落，换成「早」那张日出的街道',
+    '晚': '意思是「迟」，路灯和月亮会记成「夜里」',
+    '日': '「25 December」加红彩带，第一眼是圣诞节',
+    '送': '捂着脸的人占了大半，礼物很小，换成 Gemini 给「谢谢」画的那张递礼物',
+    '好看': '背对着走路的人，像「走路」',
+    '漂亮': '第一眼是「花」，这批词里就有「花」',
+    '玩': '主体是虚的，小图认不出',
+    '票': '英国火车票，字和铁路标志都看得清',
+    '上午': '说成下午也成立',
+    '高': '换成「白天」那张，一座楼明显高出一大截',
+    '公司': '一间空会议室，会记成「开会」',
+    '间': '主体是餐桌，和「房间」分不开',
 }
+# 这张图其实更像另一个词：文件名 → 用在哪个词上
+MOVED = {'早': '早上', '白天': '高', '天': '晴', '晴': '天', '谢谢': '送'}
+# 同一个词前后两批都有的，用后面那张
+REPLACED = {('足球', '第一批')}
+# 只要其中一块：左、上、边长，按 384 见方算
+CROP = {'爸爸': (85, 20, 250)}
 # 照片上的小商标，抹掉：词 → 几块 (左, 上, 右, 下)，按 480 见方算
-SMUDGE = {'东西': [(278, 392, 303, 402), (276, 446, 306, 454), (360, 449, 391, 457), (318, 402, 358, 412), (318, 432, 358, 446)]}
+SMUDGE = {'足球': [(250, 352, 290, 384)], '东西': [(278, 392, 303, 402), (276, 446, 306, 454), (360, 449, 391, 457), (318, 402, 358, 412), (318, 432, 358, 446)]}
 
 
 def photographs():
     """选定的真实照片：(词, 文件, 来源, 作者, 许可)"""
     for folder in [SOURCE, *sorted((SOURCE / '第二批').glob('*'))]:
+        batch = '第一批' if folder == SOURCE else folder.name
         if (folder / '清单.csv').exists():
             with open(folder / '清单.csv', encoding='utf-8-sig') as f:
                 for row in csv.DictReader(f):
-                    if row['图片文件'] and row['词'] not in LEFT_OUT:
+                    word = row['词']
+                    # 挪到别的词上的，看的是挪过去那个词
+                    if row['图片文件'] and (word in MOVED or word not in LEFT_OUT) and (word, batch) not in REPLACED:
                         name = Path(row['图片文件']).name
-                        yield row['词'], folder / '图' / name, row['来源网页'], row['作者'], row['许可']
+                        yield MOVED.get(word, word), folder / '图' / name, row['来源网页'], row['作者'], row['许可']
 
 
 def packed(word, path):
     image = Image.open(path).convert('RGB')
     assert image.width == image.height, word
+    if path.stem in CROP:
+        left, top, side = (round(n * image.width / 384) for n in CROP[path.stem])
+        image = image.crop((left, top, left + side, top + side))
     for box in SMUDGE.get(word, []):
-        image.paste(image.crop(box).filter(ImageFilter.GaussianBlur(5)), box)
+        image.paste(image.crop(box).filter(ImageFilter.MedianFilter(21)), box)
     out = io.BytesIO()
     image.resize((SIDE, SIDE), Image.LANCZOS).save(out, 'WEBP', quality=78, method=6)
     return out.getvalue()
@@ -71,7 +96,7 @@ def main():
     for word, path, source, author, license_ in photographs():
         add(word, path, source=source, author=author, license=license_)
     for path in sorted((SOURCE / 'Gemini生成').glob('*.jpg')):
-        add(path.stem, path, ai='gemini-nano-banana-3')
+        add(MOVED.get(path.stem, path.stem), path, ai='gemini-nano-banana-3')
     kept = {photo['file'] for photo in photos.values()}
     assert len(kept) == len(photos), '两个词用了同一张图'
     for old in PHOTOS.glob('*.webp'):

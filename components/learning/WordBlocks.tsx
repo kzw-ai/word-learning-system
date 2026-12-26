@@ -249,7 +249,7 @@ export function WordHero({ word, audio }: { word: WordData; audio?: AudioRef }) 
 const SENSE_SIZES = ['text-[30px] leading-[1.15] font-bold tracking-[-0.015em] short:text-[25px]', 'text-headline', 'text-lead font-semibold', 'text-body font-medium'];
 /** narrow：旁边有照片。里面有断不开的长词（good‑looking）时小一号，不挤到照片上 */
 const senseSize = (text: string, first: boolean, narrow = false) => {
-  const long = narrow && loosen(text).split(' ').some(word => word.length > 12);
+  const long = narrow && /[^\s;]{12,}/.test(text);
   const step = long ? 1 : [40, 72, 110].findIndex(limit => text.length <= limit);
   return SENSE_SIZES[Math.min(SENSE_SIZES.length - 1, (step < 0 ? 3 : step) + (first ? 0 : 1))];
 };
@@ -257,7 +257,7 @@ const senseSize = (text: string, first: boolean, narrow = false) => {
 /** 词页的照片（一、二级能拍出来的词）：意思就在旁边写着，读屏器不念。取不到时整块不显示，意思占满一行 */
 const WordPhoto = ({ src, onMissing }: { src: string; onMissing: () => void }) => (
   // eslint-disable-next-line @next/next/no-img-element
-  <img src={src} alt="" width={128} height={128} onError={onMissing} className="shrink-0 w-[116px] h-[116px] roomy:w-32 roomy:h-32 [@media(max-width:374px)]:w-[100px] [@media(max-width:374px)]:h-[100px] rounded-tile bg-ios-bg object-cover" />
+  <img src={src} alt="" width={128} height={128} onError={onMissing} className="shrink-0 w-[116px] h-[116px] roomy:w-32 roomy:h-32 [@media(max-width:374px)]:w-[100px] [@media(max-width:374px)]:h-[100px] rounded-tile bg-ios-bg object-cover outline outline-1 -outline-offset-1 outline-black/[0.06]" />
 );
 
 /** 旁边有照片、栏窄的时候：先在分号后面换行，一条意思自己放不下一行才在词间断开（不断成「to rest; to / take a break」） */

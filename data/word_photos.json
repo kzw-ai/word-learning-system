@@ -72,12 +72,6 @@
    "author": "Chris Lawton chrislawton",
    "license": "CC0 1.0"
   },
-  "玩": {
-   "file": "14910e36b746.webp",
-   "source": "https://stocksnap.io/photo/wooden-toys-CCKX20IAFE",
-   "author": "Kristin Hardwick",
-   "license": "CC0 1.0"
-  },
   "菜": {
    "file": "63792576b11c.webp",
    "source": "https://commons.wikimedia.org/wiki/File:Stir_Fried_Watercress.jpg",
@@ -384,12 +378,6 @@
    "author": "Mike Petrucci mikepetrucci",
    "license": "CC0 1.0"
   },
-  "送": {
-   "file": "6fb8d161ac08.webp",
-   "source": "https://negativespace.co/woman-gift-surprise/",
-   "author": "Daria Shevtsova",
-   "license": "CC0 1.0"
-  },
   "楼": {
    "file": "47cf18c45e6a.webp",
    "source": "https://stocksnap.io/photo/apartment-building-VWKJCVGD8F",
@@ -406,12 +394,6 @@
    "file": "382e76c65047.webp",
    "source": "https://stocksnap.io/photo/white-flower-SG1MDQEXG7",
    "author": "Free Nature Stock",
-   "license": "CC0 1.0"
-  },
-  "高": {
-   "file": "9d1b61d660b5.webp",
-   "source": "https://stocksnap.io/photo/building-skyscraper-F0US5C4SBJ",
-   "author": "Sergei Gussev",
    "license": "CC0 1.0"
   },
   "门": {
@@ -436,12 +418,6 @@
    "file": "88bfc45dfec5.webp",
    "source": "https://stocksnap.io/photo/male-running-WVZKGKYMCR",
    "author": "Direct Media",
-   "license": "CC0 1.0"
-  },
-  "票": {
-   "file": "9fb55871ce92.webp",
-   "source": "https://commons.wikimedia.org/wiki/File:Train_ticket_-_from_Brighton_to_Portsmouth_%26_S_or_Harbour.jpg",
-   "author": "Andy Li",
    "license": "CC0 1.0"
   },
   "旅游": {
@@ -496,12 +472,6 @@
    "file": "23afd3d13439.webp",
    "source": "https://commons.wikimedia.org/wiki/File:SportsBall_(19389219923).jpg",
    "author": "Michael Pardo from Niagara, Canada",
-   "license": "CC0 1.0"
-  },
-  "足球": {
-   "file": "59195dc6192e.webp",
-   "source": "https://stocksnap.io/photo/boy-child-S8K0KB3BTZ",
-   "author": "Seth Doyle",
    "license": "CC0 1.0"
   },
   "路": {
@@ -618,7 +588,7 @@
    "author": "No machine-readable author provided. Heptagon assumed (based on copyright claims).",
    "license": "公共领域（PD-self）"
   },
-  "晴": {
+  "天": {
    "file": "b03ffeec7b43.webp",
    "source": "https://stocksnap.io/photo/lighthouse-sky-16EIOAO2QW",
    "author": "Matt Bango",
@@ -696,12 +666,6 @@
    "author": "Salvatore Ventura",
    "license": "CC0 1.0"
   },
-  "日": {
-   "file": "db2728e54fd9.webp",
-   "source": "https://stocksnap.io/photo/seasonal-backgrounds-QQA4QVER48",
-   "author": "Seacoast Sage",
-   "license": "CC0 1.0"
-  },
   "月": {
    "file": "49dda7e8a39a.webp",
    "source": "https://stocksnap.io/photo/date-january-UMIOY6CVUM",
@@ -714,7 +678,7 @@
    "author": "Aphiwat Chuangchoem",
    "license": "CC0 1.0"
   },
-  "天": {
+  "晴": {
    "file": "52ef5547108d.webp",
    "source": "https://stocksnap.io/photo/sky-clouds-T4VMNHJNY0",
    "author": "JJ Skys the Limit",
@@ -732,28 +696,16 @@
    "author": "Dennis S. Hurd",
    "license": "CC0 1.0"
   },
-  "晚": {
-   "file": "35897ad12e70.webp",
-   "source": "https://stocksnap.io/photo/streetlights-moon-CE9C78E3BA",
-   "author": "Skitter Photo",
-   "license": "CC0 1.0"
-  },
   "晚上": {
    "file": "f162ce5b3ab0.webp",
    "source": "https://stocksnap.io/photo/night-dark-H01L2BILXC",
    "author": "Joey Kyber",
    "license": "CC0 1.0"
   },
-  "早": {
+  "早上": {
    "file": "b43e376d081a.webp",
    "source": "https://stocksnap.io/photo/city-sunrise-IR3SGRN1CN",
    "author": "Lukáš Rychvalský",
-   "license": "CC0 1.0"
-  },
-  "早上": {
-   "file": "1efc6b64496a.webp",
-   "source": "https://stocksnap.io/photo/sunset-rocks-2KYMRQONQK",
-   "author": "Sergei Gussev",
    "license": "CC0 1.0"
   },
   "冷": {
@@ -774,12 +726,6 @@
    "author": "World Travel Adventures",
    "license": "CC0 1.0"
   },
-  "上午": {
-   "file": "5166527275c2.webp",
-   "source": "https://stocksnap.io/photo/architecture-building-OFWBQZJL0U",
-   "author": "Derek Torsani",
-   "license": "CC0 1.0"
-  },
   "中午": {
    "file": "da545725ed0a.webp",
    "source": "https://stocksnap.io/photo/coastal-cliffs-YFBSS21CAG",
@@ -798,7 +744,7 @@
    "author": "Wolfgangus Mozart",
    "license": "公共领域（PD-self）"
   },
-  "白天": {
+  "高": {
    "file": "8154f20c30b1.webp",
    "source": "https://stocksnap.io/photo/architecture-buildings-NFKNDS2U8T",
    "author": "Sebastien Gabriel",
@@ -832,12 +778,6 @@
    "file": "b2f96217c5fc.webp",
    "source": "https://commons.wikimedia.org/wiki/File:Brindle_cat_on_roof_(2020;_cropped_2025).jpg",
    "author": "Shaamunensu",
-   "license": "CC0 1.0"
-  },
-  "公司": {
-   "file": "e0c69b04c00d.webp",
-   "source": "https://stocksnap.io/photo/table-chairs-7OPWOSQFXS",
-   "author": "Benjamin Child",
    "license": "CC0 1.0"
   },
   "快": {
@@ -919,7 +859,7 @@
    "license": "CC0 1.0"
   },
   "东西": {
-   "file": "401c29dd96d2.webp",
+   "file": "f346b1d5f39d.webp",
    "source": "https://stocksnap.io/photo/glasses-camera-BNAAVL4TVK",
    "author": "Jess Watters",
    "license": "CC0 1.0"
@@ -934,18 +874,6 @@
    "file": "ae575a4b9600.webp",
    "source": "https://stocksnap.io/photo/pho-soup-PGXW3EOZVU",
    "author": "Lizette Carrasco",
-   "license": "CC0 1.0"
-  },
-  "好看": {
-   "file": "807d2418c18c.webp",
-   "source": "https://stocksnap.io/photo/woman-exploring-E6DU67ZQWH",
-   "author": "Matt Bango",
-   "license": "CC0 1.0"
-  },
-  "漂亮": {
-   "file": "0c48aa5cdf27.webp",
-   "source": "https://stocksnap.io/photo/pink-tulips-FQIXKWI9QU",
-   "author": "Bob Richards",
    "license": "CC0 1.0"
   },
   "歌": {
@@ -978,16 +906,16 @@
    "author": "energepic.com",
    "license": "CC0 1.0"
   },
-  "间": {
-   "file": "4328c3fe33d3.webp",
-   "source": "https://stocksnap.io/photo/interior-dining-LHKILYV8X0",
-   "author": "Kristin Hardwick",
-   "license": "CC0 1.0"
-  },
   "爱好": {
    "file": "9791e1d7902c.webp",
    "source": "https://stocksnap.io/photo/female-photographer-JMV8OP7OGI",
    "author": "Travel Adventures",
+   "license": "CC0 1.0"
+  },
+  "足球": {
+   "file": "6955e5edbad5.webp",
+   "source": "https://stocksnap.io/photo/soccer-ball-1Q2U0J72YG",
+   "author": "Michal Jarmoluk",
    "license": "CC0 1.0"
   },
   "三": {
@@ -1019,7 +947,7 @@
    "ai": "gemini-nano-banana-3"
   },
   "爸爸": {
-   "file": "07a143b68611.webp",
+   "file": "4b90618486cf.webp",
    "ai": "gemini-nano-banana-3"
   },
   "疼": {
@@ -1034,7 +962,7 @@
    "file": "346ee12315d7.webp",
    "ai": "gemini-nano-banana-3"
   },
-  "谢谢": {
+  "送": {
    "file": "5b936cf632fa.webp",
    "ai": "gemini-nano-banana-3"
   }

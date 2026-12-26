@@ -9,11 +9,15 @@ import re
 import sys
 import traceback
 
+from pathlib import Path
+
 from playwright.sync_api import sync_playwright
 
 from beginner_practice import IDS, check, draw, feedback, made_question, open_practice, option, practice, rows, shot, solve, watch_questions
 from helpers import BASE, ok, results, seed
 from practice_edges import fresh, practice_until
+
+ROOT = Path(__file__).resolve().parents[2]
 
 # 每一小句：自然排开多宽、那一段有多宽、现在占几行。标着拼音的句子里一个词一格，标点跟着前面的词
 CLAUSES = """() => [...document.querySelectorAll('main p[lang="zh-CN"]')].flatMap(p => {
@@ -134,6 +138,9 @@ PHOTO = """() => { const meaning = document.querySelector('section[aria-label="M
 def t_photo(browser):
     """词页的图：在意思右边，长单词不从中间断开、不压到图上；没有照片的词、三、四级的词没有；取不到时意思占满一行"""
     ctx, page, guest = fresh(browser)
+    # 「好看」现在没有图：给它配上，看断不开的 good‑looking 会不会压到图上
+    picture = json.loads((ROOT / 'data/word_photos.json').read_text(encoding='utf-8'))['photos']['苹果']['file']
+    page.route(re.compile(rf"/word/{IDS['好看']}$"), lambda route: (lambda reply: route.fulfill(response=reply, json={**reply.json(), 'photo': f'/word-photos/{picture}'}))(route.fetch()))
     for word in ('苹果', '休息', '超市', '好看'):
         for size in ((390, 844), (360, 740), (320, 568)):
             page.set_viewport_size({'width': size[0], 'height': size[1]})
