@@ -177,7 +177,8 @@ export default function AnswerSheet({ question, wordLabel, word, definition, cor
       <ResultSheet
         ref={sheetRef}
         correct={correct}
-        answer={whole?.text ?? question.correctAnswer}
+        // 整句自己带着句号，后面还要接一个
+        answer={whole ? whole.text.replace(/[。！？]$/, '') : question.correctAnswer}
         title={!correct ? 'Not quite' : retried ? 'That’s it!' : streak >= 3 ? 'Excellent!' : 'Correct'}
         badge={correct && !retried && streak >= 2 ? (
           <View style={styles.streak} accessible accessibilityLabel={`${streak} correct in a row`}>

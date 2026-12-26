@@ -537,7 +537,6 @@ export default function Exercise() {
     if (!current || !practice || isLocked() || finishingRef.current || followingAway) return;
     // 刚换了输入方式、屏幕还没画出来：这一下点的是换之前的，不能拿另一份草稿去判
     if (isFill && (modeNowRef.current ?? savedModeRef.current) !== fillMode) return;
-    if (asPart && writeInsteadRef.current) return;
     // 连点「Show me」、两下排在一起处理：已经在照着写了
     if (gaveUp && copyModeRef.current) return;
     // 点下去的这一刻是什么就交什么

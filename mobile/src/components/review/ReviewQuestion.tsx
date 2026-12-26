@@ -188,7 +188,6 @@ export default function ReviewQuestion({ view, actions, word, fillMode, onFillMo
     if (revealed || isLocked() || isExpiredPromptVisible()) return;
     // 刚换了输入方式、屏幕还没画出来：这一下点的是换之前的，不能拿另一份草稿去判
     if (isFill && writingRef.current !== writing) return;
-    if (asPart && latest().writeInstead) return;
     // 点下去的这一刻是什么就交什么
     const now = latest();
     const write = writing;
