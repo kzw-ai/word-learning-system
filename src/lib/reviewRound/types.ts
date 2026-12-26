@@ -23,8 +23,8 @@ export interface ExtraPayload {
   stem?: string;
   pinyin?: string | null;
   audio?: string;
-  /** meaning：听音选词，这个词的短释义（素材里没有的是 null）；word：看词选意思，这个意思是哪个词的 */
-  options: { text: string; audio?: string; meaning?: string | null; word?: string }[];
+  /** meaning：听音选词，这个词的短释义（素材里没有的是 null）；pinyin：它怎么读（拿不准的没有）；word：看词选意思，这个意思是哪个词的 */
+  options: { text: string; audio?: string; meaning?: string | null; pinyin?: string; word?: string }[];
   answer: string;
   /** 补部件、连词成句的内容 */
   part?: PartPuzzle;

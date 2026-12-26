@@ -1,10 +1,11 @@
 import React from 'react';
 import AudioPlayer from '@/components/AudioPlayer';
 import { Panel } from '@/components/app/Section';
+import { Phrases } from '@/components/ZhText';
 import PhraseStem, { fitsTiles } from '@/components/exercise/PhraseStem';
 import Stem, { FILLED } from '@/components/learning/Stem';
 import { RubyText } from '@/components/learning/WordBlocks';
-import { curly, definitionSenses } from '@/src/lib/definition';
+import { curly, definitionSenses, keepMeanings } from '@/src/lib/definition';
 import { parseFillHint } from '@/src/lib/fillHint';
 import { hasLongOptions, questionTitle, type AnswerText, type FillMode } from '@/src/lib/exercise/questions';
 import { stemWords, tilePinyin } from '@/src/lib/exercise/reading';
@@ -28,16 +29,23 @@ const Instruction = ({ children, className = '' }: { children: React.ReactNode; 
 const definitionSize = (length: number) => (length <= 40 ? 'text-[30px] short:text-[25px] leading-[1.2] font-bold tracking-[-0.03em]'
   : length <= 80 ? 'text-[24px] short:text-[21px] leading-[1.25] font-bold tracking-[-0.025em]' : 'text-[20px] short:text-[18px] leading-[1.35] font-semibold tracking-[-0.015em]');
 
-/** 释义题的题干：每条意思上面一行小字是词性 */
-const DefinitionStem = ({ definition }: { definition: string }) => {
-  const senses = definitionSenses(definition);
-  const size = definitionSize(definition.length);
+/** 释义最后的一句补充（「please (to ask politely)」）。很短的不算：to wait (for) 是一口气读的 */
+const ASIDE = /^([^()]*(?:\([^()]*\)[^()]*)*) (\([^()]{11,}\))$/;
+
+/** 释义题的题干：每条意思上面一行小字是词性。asideBelow：最后的补充另起一行、小一号，大字不断在括号中间（一、二级） */
+const DefinitionStem = ({ definition, asideBelow }: { definition: string; asideBelow: boolean }) => {
+  const senses = definitionSenses(definition).map(sense => {
+    const [, main, aside] = (asideBelow && ASIDE.exec(sense.text.replace(/\u00a0/g, ' '))) || [];
+    return main ? { ...sense, text: keepMeanings(main), aside } : { ...sense, aside: undefined };
+  });
+  const size = definitionSize(definition.length - senses.reduce((n, { aside }) => n + (aside ? aside.length + 1 : 0), 0));
   return (
     <span className="flex flex-col gap-2.5">
       {senses.map((sense, i) => (
         <span key={i} className="block">
           {sense.pos && <span className="block mb-1.5 short:mb-1 text-note font-medium text-ios-secondary">{sense.pos}</span>}
-          <span className={`block text-balance ${size}`}>{sense.text}</span>
+          <span className={`block text-balance ${size}`}>{asideBelow ? <Phrases text={sense.text} weight="" /> : sense.text}</span>
+          {sense.aside && <span className="block mt-1.5 text-[19px] short:text-[17px] leading-snug font-medium text-balance text-ios-secondary">{sense.aside}</span>}
         </span>
       ))}
     </span>
@@ -54,17 +62,22 @@ const RubyStem = ({ stem: { text, words }, missing, filled, tone, className }: {
   className: string;
 }) => {
   const whole = missing.length > 1;
+  // 空着和填上一样高：填上以后整句不往下挪
   const slot = (key: number) => (filled
-    ? <span key={key} className={`mx-[0.12em] rounded-[8px] inline-block text-center leading-[1.3] ${whole ? 'px-[0.3em]' : 'w-[1.2em]'} ${FILLED[tone]}`}>{filled}</span>
+    ? <span key={key} className={`mx-[0.12em] rounded-[8px] inline-block align-top h-[1.25em] text-center leading-[1.25] ${whole ? 'px-[0.3em]' : 'w-[1.2em]'} ${FILLED[tone]}`}>{filled}</span>
     : <span key={key} className={`mx-[0.12em] rounded-[8px] inline-block align-top h-[1.25em] border-2 border-dashed ${whole ? 'w-[2.4em] border-[#b3bac9]' : 'w-[1.2em] border-ios-tint bg-ios-tint-bg'}`} />);
-  const [before, after] = text.split(missing);
+  // 读屏器念整句，空位念 blank。叠字词（妈妈）缺两个字，念两次
+  const spoken = words.map((item, i) => (item.target
+    ? <React.Fragment key={i}>{item.zh.split(missing).map((piece, n) => <React.Fragment key={n}>{n > 0 && <span lang="en"> (blank) </span>}{piece}</React.Fragment>)}</React.Fragment>
+    : item.zh));
   return (
     <RubyText
       words={words}
-      // 读屏器念整句，空位念 blank
-      sentence={filled ? text : <>{before}<span lang="en"> (blank) </span>{after}</>}
+      sentence={filled ? text : <>{spoken}</>}
       className={className}
       gap="mb-2.5"
+      // 空位比一个字宽的那点，同 slot 里的宽度和左右留白
+      targetEms={whole ? 0.84 : 0.44 * words.reduce((n, item) => (item.target ? item.zh.split(missing).length - 1 : n), 0)}
       target={word => (whole ? slot(0) : Array.from(word).map((char, i) => (char === missing ? slot(i) : <React.Fragment key={i}>{char}</React.Fragment>)))}
     />
   );
@@ -76,7 +89,7 @@ const RUBY_SIZE = '[--pinyin:16px] text-[25px] short:text-[23px] narrow:text-[23
  * 揭晓（revealed）以后空位里放正确答案，答对答错都一样：错的只在选项上标红，学习者最后看到、听到的是对的那条。
  * 只管显示，选了什么、揭晓没有都由外面传进来。横过来的手机左右两栏：左边题干，右边作答
  */
-export default function QuestionCard({ question, word, mode, revealed, selected, copying = false, sentence, sentenceAudioRef, onPlaySentence, prompt, tall = false, children }: {
+export default function QuestionCard({ question, word, mode, revealed, selected, copying = false, tracing = false, sentence, sentenceAudioRef, onPlaySentence, prompt, tall = false, beginner = false, children }: {
   question: ExerciseQuestionPayload;
   /** 正在练的词。空位是词里的一个字时，折行不拆开这个词 */
   word: string;
@@ -87,7 +100,12 @@ export default function QuestionCard({ question, word, mode, revealed, selected,
   selected?: string;
   /** 填字题答错以后照着再写一遍：给出答案字 */
   copying?: boolean;
-  /** 填字题答完给整句的英文和发音。答题前不给，不然不用想就知道缺哪个字 */
+  /** 填字题：手写格里垫着字，照着描（一、二级第一次练习） */
+  tracing?: boolean;
+  /**
+   * 填字题整句的英文和发音，答完才给：不然不用想就知道缺哪个字。一、二级的英文答题前就给：拼音本来就写着，考的是字形，
+   * 句子里别的词又多半没学过，没有英文分不出 tā 是 他 还是 她
+   */
   sentence?: AnswerText | null;
   sentenceAudioRef?: React.Ref<HTMLDivElement>;
   onPlaySentence?: () => void;
@@ -95,9 +113,11 @@ export default function QuestionCard({ question, word, mode, revealed, selected,
   prompt?: { title: string; stem: React.ReactNode };
   /** 题干比别的选择题高（补部件：田字格下面还有拼音和意思），选项让出来一点 */
   tall?: boolean;
+  /** 一、二级的词 */
+  beginner?: boolean;
   children?: React.ReactNode;
 }) {
-  const title = prompt?.title ?? questionTitle(question.type, mode);
+  const title = prompt?.title ?? questionTitle(question.type, mode, tracing);
 
   if (question.type === 'fill_word') {
     const { stem, hint, initialOnly } = parseFillHint(question.question, question.reading !== undefined);
@@ -120,6 +140,9 @@ export default function QuestionCard({ question, word, mode, revealed, selected,
               >
                 <Stem text={stem} answer={revealed ? question.correctAnswer : null} word={word} oneChar />
               </p>
+            )}
+            {ruby && !revealed && sentence?.translation && (
+              <p className="mt-2 short:mt-1.5 text-body short:text-note leading-snug text-tidy text-ios-label" data-sentence-hint="">{curly(sentence.translation)}</p>
             )}
             {copying && !revealed ? (
               // 照着再写：答案字放在这里对照
@@ -162,7 +185,7 @@ export default function QuestionCard({ question, word, mode, revealed, selected,
       <Panel className={`shrink-0 flex flex-col justify-center ${isDefinition ? 'p-6 short:px-5 short:py-4' : 'p-5 short:py-4 gap-4 short:gap-3'} ${long ? 'min-h-[130px]' : isDefinition ? 'min-h-[170px] short:min-h-[130px] short:narrow:min-h-[100px]' : 'min-h-[190px] short:min-h-[150px]'} flat:min-h-0 flat:self-start`}>
         {/* 释义题的题干是英文释义，学习者自己读；不给朗读 */}
         {prompt || ruby ? <div data-stem="">{prompt?.stem ?? <RubyStem stem={ruby!} missing={question.correctAnswer} filled={filled} tone={tone} className={RUBY_SIZE} />}</div> : <p lang={isDefinition ? 'en' : 'zh-CN'} data-stem="" className={tiles || isDefinition ? '' : 'text-[24px] short:text-[22px] leading-[1.6] font-medium text-balance'}>
-          {isDefinition ? <DefinitionStem definition={question.question} />
+          {isDefinition ? <DefinitionStem definition={question.question} asideBelow={beginner} />
             : tiles ? <PhraseStem stem={question.question} options={question.options} filled={filled} tone={tone} pinyin={tilePinyin(question, word, revealed)} />
               : <Stem text={question.question} answer={filled} tone={tone} word={word} />}
         </p>}

@@ -34,8 +34,14 @@ export const useClickSettle = (shown: boolean) => {
   }), [settled]);
 };
 
-// 主次按钮、顶栏按钮、分组列表的行、标签栏上一次收下的点击（不分哪个按钮、哪个页面）。at：处理它的时刻；clickedAt：点下的时刻
-let lastClick = { at: -Infinity, clickedAt: -Infinity };
+// 主次按钮、顶栏按钮、分组列表的行、标签栏上一次收下的点击（不分哪个按钮、哪个页面）。at：处理它的时刻；clickedAt：点下的时刻；x、y：点在哪
+let lastClick = { at: -Infinity, clickedAt: -Infinity, x: 0, y: 0 };
+/** 连点两下落在同一处，手指会差几个像素 */
+const SAME_SPOT_PX = 24;
+/** 收下一次点击，记一笔。题目里的蓝字小按钮不拦点按，但要记：换出来的手写格不能把第二下当成一笔（useCarriedPress） */
+export const noteClick = (event: React.MouseEvent) => {
+  lastClick = { at: performance.now(), clickedAt: event.timeStamp, x: event.clientX, y: event.clientY };
+};
 
 /**
  * 各页的主次按钮都在屏幕底部同一处，返回都在左上角：换页很快时，连点两下的第二下落在新页的按钮上，那一页还没看到就过去了
@@ -57,7 +63,21 @@ export const useCarriedClickGuard = <E extends HTMLElement = HTMLButtonElement>(
       event.preventDefault();
       return;
     }
-    lastClick = { at: performance.now(), clickedAt: event.timeStamp };
+    noteClick(event);
     onClick?.(event);
   };
+};
+
+/**
+ * 手写格刚换上来（「Write it instead」就在它底下）：连点两下的第二下会点出一个墨点；手写格旁边的小按钮重排时也会点到挪过来的那个。
+ * 返回这一下是不是那第二下。只认同一处的：点完别处的按钮马上动笔写的，一笔都不能丢。
+ * 键盘按出来的点击不算：它们的坐标都是 0，而按钮换掉以后焦点就不在这里了，按两下回车落不到新的上面
+ */
+export const useCarriedPress = () => {
+  const mountedAt = useRef(Infinity);
+  useEffect(() => {
+    mountedAt.current = performance.now();
+  }, []);
+  return (event: React.MouseEvent) => !(event.type === 'click' && event.detail === 0) && mountedAt.current > lastClick.at && event.timeStamp - lastClick.clickedAt < CLICK_MS
+    && Math.hypot(event.clientX - lastClick.x, event.clientY - lastClick.y) <= SAME_SPOT_PX;
 };

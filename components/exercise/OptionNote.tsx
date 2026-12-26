@@ -9,6 +9,8 @@ export interface WrongOption {
   word: string;
   meaning: string;
   byMeaning: boolean;
+  /** 听音题：它怎么读。只差声调的，光写意思看不出错在哪 */
+  pinyin?: string;
   /** 补部件的选项：照笔画画的部件（有的部件字体里没有） */
   drawn?: React.ReactNode;
   /** meaning 是读音，不是意思 */
@@ -21,15 +23,15 @@ export const wrongOption = (question: ExerciseQuestionPayload, option: string | 
   const word = question.optionWord?.[option];
   if (word) return { word, meaning: option, byMeaning: true };
   const meaning = question.optionMeaning?.[option];
-  return meaning ? { word: option, meaning, byMeaning: false } : null;
+  return meaning ? { word: option, meaning, byMeaning: false, pinyin: question.optionPinyin?.[option] } : null;
 };
 
 const Hanzi = ({ children }: { children: string }) => <span className="font-zh font-medium text-ios-label" lang="zh-CN">{children}</span>;
 
-/** 「重要: important」；选的是意思时「重要 means “important”.」 */
-export const OptionNote = ({ option: { word, meaning, byMeaning, drawn, sound } }: { option: WrongOption }) => (byMeaning
+/** 「重要: important」，听音题「买 mǎi: to buy」；选的是意思时「重要 means “important”.」 */
+export const OptionNote = ({ option: { word, meaning, byMeaning, pinyin, drawn, sound } }: { option: WrongOption }) => (byMeaning
   ? <span className="block">{drawn ?? <Hanzi>{word}</Hanzi>} {sound ? <>sounds like {meaning}.</> : <>means “{curly(meaning)}”.</>}</span>
-  : <Gloss className="[--lines:2]" before={<><Hanzi>{word}</Hanzi>: </>} text={meaning} />);
+  : <Gloss className="[--lines:2]" before={<><Hanzi>{word}</Hanzi>{pinyin && <span className="font-medium text-ios-pinyin"> {pinyin}</span>}: </>} text={meaning} />);
 
 /** 结果面板里「哪个词是什么意思」的一行，行首的小勾小叉说清是对的那个还是选错的那个 */
 export const MarkedLine = ({ correct, children, className = '', ...props }: React.HTMLAttributes<HTMLDivElement> & { correct: boolean }) => (

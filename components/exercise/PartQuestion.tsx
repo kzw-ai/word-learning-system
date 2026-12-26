@@ -2,20 +2,14 @@ import React, { useEffect, useMemo } from 'react';
 import { TextButton } from '@/components/app/PillButton';
 import OptionGrid from '@/components/exercise/OptionGrid';
 import type { WrongOption } from '@/components/exercise/OptionNote';
-import PartStem, { glyphSide, PartGlyph, usePartData } from '@/components/exercise/PartStem';
+import PartStem, { glyphSide, PartGlyph, type PartData } from '@/components/exercise/PartStem';
 import QuestionCard from '@/components/exercise/QuestionCard';
 import { asPractice } from '@/src/lib/exercise/kinds';
 import { briefMeaning } from '@/src/lib/exercise/questions';
 import type { PartPuzzle, PracticeQuestion } from '@/src/lib/types';
 
-/** 结果面板里用的：选错的部件（wrongPart），笔画数据和题干是同一份 */
-export const usePartNotes = (puzzle: PartPuzzle | undefined) => {
-  const { data } = usePartData(puzzle);
-  return (picked: string | undefined): WrongOption | null => (puzzle ? wrongPart(puzzle, picked, data) : null);
-};
-
 /** 选错的部件是什么意思（或读什么），接在「再选一个」和结果面板里：「氵 means “water”.」 */
-const wrongPart = (puzzle: PartPuzzle, picked: string | undefined, data: ReturnType<typeof usePartData>['data']): WrongOption | null => {
+export const wrongPart = (puzzle: PartPuzzle, picked: string | undefined, data: PartData['data']): WrongOption | null => {
   const option = puzzle.options.find(({ part }) => part === picked);
   if (!option || option.part === puzzle.answer || !(option.meaning || option.pinyin)) return null;
   return {
@@ -29,10 +23,12 @@ const wrongPart = (puzzle: PartPuzzle, picked: string | undefined, data: ReturnT
 
 /**
  * 补部件：Which part is missing? 题干是整个词、缺一块的字，选项是四个部件。选错一次划掉再选。
- * 笔画数据取不到就画不出来，由外面换成别的题（onUnavailable）
+ * 笔画（parts，外面用 usePartData 取：它没到时外面的 Check、快捷键也不能用）没到时转圈、不能选；
+ * 取不到就画不出来，由外面换成别的题（onUnavailable）
  */
-export default function PartQuestion({ question, word, pinyin, definition, selected, eliminated, revealed, correct, onChoose, onUnavailable, onWriteInstead, gridRef, noticeRef, children }: {
+export default function PartQuestion({ question, parts: { data, failed }, word, pinyin, definition, selected, eliminated, revealed, correct, onChoose, onUnavailable, onWriteInstead, gridRef, noticeRef, children }: {
   question: PracticeQuestion & { part: PartPuzzle };
+  parts: PartData;
   word: string;
   pinyin: string;
   definition: string;
@@ -50,7 +46,6 @@ export default function PartQuestion({ question, word, pinyin, definition, selec
   children?: React.ReactNode;
 }) {
   const puzzle = question.part;
-  const { data, failed } = usePartData(puzzle);
   useEffect(() => {
     if (failed) onUnavailable();
     // eslint-disable-next-line react-hooks/exhaustive-deps
@@ -85,6 +80,7 @@ export default function PartQuestion({ question, word, pinyin, definition, selec
         onChoose={onChoose}
         gridRef={gridRef}
         noticeRef={noticeRef}
+        waiting={!data}
         // 笔画还没取到时空着，位置不变
         draw={part => {
           const option = optionOf(part);

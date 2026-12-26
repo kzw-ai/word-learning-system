@@ -1,4 +1,5 @@
 import React, { useEffect, useState } from 'react';
+import { Loader2 } from 'lucide-react';
 import { curly } from '@/src/lib/definition';
 import { partCharacters } from '@/src/lib/exercise/kinds';
 import { loadCharacterData, type CharacterData, type Point } from '@/src/lib/handwriting';
@@ -33,8 +34,29 @@ const useCharacterData = (characters: string[]): { data: StrokeData | null; fail
   return state.key === key ? state : { data: null, failed: false };
 };
 
-/** 题目要画的几个字 */
-export const usePartData = (puzzle: PartPuzzle | undefined) => useCharacterData(puzzle ? partCharacters(puzzle) : []);
+/** 笔画最多等多久，从这道题出来算。loadCharacterData 自己要 20 秒才放弃，对着空格子等太久 */
+const STROKES_WAIT_MS = 6000;
+export type PartData = { data: StrokeData | null; failed: boolean };
+
+/** 要画的几个字（空数组：不用画）的笔画。failed：取不到，或者等太久了 */
+export const useStrokes = (characters: string[]): PartData => {
+  const key = characters.join('');
+  const { data, failed } = useCharacterData(Array.from(key));
+  const waiting = key !== '' && !data && !failed;
+  // 记是哪一题等太久了：换成另一道补部件时重新等
+  const [late, setLate] = useState('');
+  useEffect(() => {
+    if (!waiting) return;
+    const timer = setTimeout(() => setLate(key), STROKES_WAIT_MS);
+    return () => {
+      clearTimeout(timer);
+      setLate('');
+    };
+  }, [waiting, key]);
+  return { data: key ? data : null, failed: failed || (waiting && late === key) };
+};
+/** 补部件的题要画的几个字。没到之前看不见部件，不能让人选、让人交 */
+export const usePartData = (puzzle: PartPuzzle | undefined): PartData => useStrokes(puzzle ? partCharacters(puzzle) : []);
 
 const Strokes = ({ data, strokes, ...props }: { data: CharacterData; strokes: number[] } & React.SVGProps<SVGGElement>) => (
   <g {...props}>{strokes.map(i => <path key={i} d={data.strokes[i]} />)}</g>
@@ -130,7 +152,7 @@ export default function PartStem({ word, pinyin, meaning, puzzle, data, picked, 
   pinyin: string;
   meaning: string;
   puzzle: PartPuzzle;
-  /** 笔画数据（usePartData），没取到时先空着格子 */
+  /** 笔画数据（usePartData），没取到时格子里转圈 */
   data: StrokeData | null;
   picked?: PartOption;
   revealed: boolean;
@@ -144,20 +166,22 @@ export default function PartStem({ word, pinyin, meaning, puzzle, data, picked, 
   const rest = target?.strokes.map((_, i) => i).filter(i => !puzzle.strokes.includes(i)) ?? [];
   return (
     <div className="flex flex-col items-center text-center">
+      <span role="status" className="sr-only">{!target && 'Loading the parts…'}</span>
       <span className="sr-only">One part of the character <span lang="zh-CN">{puzzle.char}</span> is missing{characters.length > 1 && <> in the word <span lang="zh-CN">{word}</span></>}.</span>
       <div key={missed} aria-hidden="true" lang="zh-CN" className={`flex justify-center gap-2 ${missed > 0 ? 'shake' : ''} ${CELLS[Math.min(characters.length, 4)]}`}>
         {characters.map((character, i) => (
           <span key={i} className="relative shrink-0 w-[var(--cell)] h-[var(--cell)]">
             {character === puzzle.char ? (
               <Tile>
-                <rect {...slotRect(puzzle.box)} {...SLOT[revealed ? 'right' : picked ? 'picked' : 'empty']} />
+                {target && <rect {...slotRect(puzzle.box)} {...SLOT[revealed ? 'right' : picked ? 'picked' : 'empty']} />}
                 {target && <Strokes data={target} strokes={rest} fill={INK} />}
                 {target && revealed && (animate ? <Written data={target} strokes={puzzle.strokes} /> : <Strokes data={target} strokes={puzzle.strokes} fill={INK} />)}
                 {data && picked && !revealed && (
-                  <g transform={intoBox(picked.box, puzzle.box)}><Strokes data={data[picked.char]} strokes={picked.strokes} fill={INK} fillOpacity="0.45" /></g>
+                  <g transform={intoBox(picked.box, puzzle.box)} opacity="0.45"><Strokes data={data[picked.char]} strokes={picked.strokes} fill={INK} /></g>
                 )}
               </Tile>
             ) : <Whole character={character} />}
+            {character === puzzle.char && !target && <Loader2 size={26} className="loading-late animate-spin absolute inset-0 m-auto text-ios-secondary" />}
           </span>
         ))}
       </div>

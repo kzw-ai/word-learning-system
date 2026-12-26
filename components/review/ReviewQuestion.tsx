@@ -9,7 +9,8 @@ import FillAnswer from '@/components/exercise/FillAnswer';
 import OptionGrid from '@/components/exercise/OptionGrid';
 import { wrongOption } from '@/components/exercise/OptionNote';
 import OrderCard from '@/components/exercise/OrderCard';
-import PartQuestion, { usePartNotes } from '@/components/exercise/PartQuestion';
+import PartQuestion, { wrongPart } from '@/components/exercise/PartQuestion';
+import { usePartData } from '@/components/exercise/PartStem';
 import PracticeNav from '@/components/exercise/PracticeNav';
 import QuestionCard from '@/components/exercise/QuestionCard';
 import { ListenStem, MeaningStem } from '@/components/review/ExtraStem';
@@ -17,12 +18,14 @@ import { noteText } from '@/components/review/RoundNoteLine';
 import type { WordData } from '@/hooks/useWordData';
 import { useAnswerKeys } from '@/src/hooks/useAnswerKeys';
 import { useClickSettle } from '@/src/hooks/useClickSettle';
-import { describeHandwriting, gradeTyped, gradeWritten, needsHanzi, writtenAnswerText } from '@/src/lib/exercise/answers';
+import { hasCharacterNotes } from '@/src/hooks/useLearningNavigation';
+import { describeHandwriting, gradeTyped, gradeWritten, needsHanzi, SHOWN_ANSWER, writtenAnswerText } from '@/src/lib/exercise/answers';
 import { hasMouse, isDesk, preferredFillMode, rememberFillMode } from '@/src/lib/exercise/fillMode';
-import { asksForPart, asPractice, choicesOf, isBeginnerQuestion } from '@/src/lib/exercise/kinds';
-import { orderText } from '@/src/lib/exercise/order';
+import { asksForPart, asPractice, choicesOf, fillPinyin, isBeginnerQuestion, prefetchWriting } from '@/src/lib/exercise/kinds';
+import { arrangedTiles, orderText, placeTile, takeLast, type Slot } from '@/src/lib/exercise/order';
 import { answerSentence, isHanzi, sentenceToSay, type FillMode } from '@/src/lib/exercise/questions';
-import { loadCharacterData, type Stroke } from '@/src/lib/handwriting';
+import type { WroteInstead } from '@/src/lib/exercise/soundAlikes';
+import type { Stroke } from '@/src/lib/handwriting';
 import type { RoundView } from '@/src/lib/reviewRound';
 import type { RoundActions } from '@/src/lib/reviewRound/useReviewRound';
 
@@ -33,24 +36,28 @@ interface Draft {
   /** 哪一步的哪道题 */
   step: string;
   selected: string;
-  /** 连词成句：排好的词块（options 里的第几块） */
-  placed: number[];
+  /** 连词成句：排好的词块（options 里的第几块），和中间拿走留下的空位 */
+  placed: Slot[];
   /** 选好以后又改了几次 */
   hesitations: number;
   text: string;
   strokes: Stroke[];
   /** 手写判错时说清楚差在哪 */
   hint: string | null;
+  /** 写成了读音相同的另一个字 */
+  instead: WroteInstead | null;
   /** 只打了拼音 */
   needHanzi: boolean;
-  /** 笔画数据取不到、判不了手写：这道题改成打字（不改记在本机的选择，下一题照旧手写） */
+  /** 只管这一道的作答方式，不改记在本机的选择：补部件改成手写，判不了手写改成打字。空：照本机记的 */
+  mode: FillMode | null;
+  /** 笔画数据取不到、判不了手写：说明为什么改成打字 */
   writeUnavailable: boolean;
-  /** 补部件的字形题，学习者自己改成了手写（只管这一道） */
+  /** 补部件的字形题改成了手写：学习者自己改的，或者部件画不出来（只管这一道） */
   writeInstead: boolean;
 }
 
 const emptyDraft = (step: string): Draft =>
-  ({ step, selected: '', placed: [], hesitations: 0, text: '', strokes: [], hint: null, needHanzi: false, writeUnavailable: false, writeInstead: false });
+  ({ step, selected: '', placed: [], hesitations: 0, text: '', strokes: [], hint: null, instead: null, needHanzi: false, mode: null, writeUnavailable: false, writeInstead: false });
 
 /** 滚的是 Screen 中间那一块，不是整页 */
 const scrollToTop = () => document.querySelector('[data-screen-scroll]')?.scrollTo(0, 0);
@@ -84,16 +91,17 @@ export default function ReviewQuestion({ view, actions, word, exitLabel, onExit,
   const ordering = question.order;
   const isFill = question.type === 'fill_word' && !asPart;
   const listening = question.type === 'listen';
+  const beginner = isBeginnerQuestion(question);
   // 这一次打开里自己选的；没选过按本机记的、按设备
   const [preferred, setPreferred] = useState<FillMode | null>(null);
-  const mode: FillMode = draft.writeUnavailable ? 'type' : preferred ?? preferredFillMode(isBeginnerQuestion(question));
+  const mode: FillMode = draft.mode ?? preferred ?? preferredFillMode(beginner);
   const writing = isFill && mode === 'write';
   const correct = result?.correct === true;
   // 揭晓以后以交上去的为准
   const selected = revealed && !isFill ? result?.answer ?? '' : draft.selected;
   const practice = asPractice(question, draft.writeInstead);
-  const wrote = orderText(draft.placed.map(i => question.options[i]));
-  const partNotes = usePartNotes(asPart ? question.part : undefined);
+  const wrote = orderText((ordering && arrangedTiles(draft.placed, question.options)) || []);
+  const parts = usePartData(asPart ? question.part : undefined);
   const info: WordData = word ?? { characters: [], collocations: [], examples: [], ...view.word, id: view.word.wordId, hanzi: view.word.word } as WordData;
   const sentence = isFill ? answerSentence(practice, word) : null;
 
@@ -121,8 +129,7 @@ export default function ReviewQuestion({ view, actions, word, exitLabel, onExit,
   useEffect(() => {
     scrollToTop();
     actions.track('question_display', 'review', { questionId: question.id, questionType: question.type, questionIndex: progress.at, totalQuestions: progress.total, repeat });
-    // 答案字的笔画数据先取着，点 Check 时不用等
-    if (isFill) loadCharacterData(question.correctAnswer).catch(() => undefined);
+    if (isFill) prefetchWriting(question);
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [step]);
   // 刚点的选项、按钮不在了，焦点交给结果面板、「再选一个」那句提示：不然有的浏览器收不到按键，读屏器也没有反应。
@@ -150,7 +157,8 @@ export default function ReviewQuestion({ view, actions, word, exitLabel, onExit,
     if (typing && isDesk() && hasMouse()) inputRef.current?.focus({ preventScroll: true });
   }, [typing, step, stage]);
 
-  const choosing = !isFill && !revealed;
+  // 部件还没画出来：不能选
+  const choosing = !isFill && !revealed && (!asPart || parts.data !== null);
   const choose = (option: string) => {
     if (draft.selected === option) return;
     if (draft.selected) actions.track('answer_change', 'option-change', { questionId: question.id, from: draft.selected, to: option, hesitationCount: draft.hesitations + 1 });
@@ -161,7 +169,7 @@ export default function ReviewQuestion({ view, actions, word, exitLabel, onExit,
   const chooseMode = (next: FillMode) => {
     setPreferred(next);
     rememberFillMode(next);
-    change({ writeUnavailable: false, needHanzi: false });
+    change({ mode: null, writeUnavailable: false, needHanzi: false });
   };
   // 自己点了 Type instead：直接进框里打字，手机上键盘也跟着出来（手机浏览器只认点按当下的聚焦，所以先同步渲染出输入框）
   const typeInstead = () => {
@@ -170,7 +178,7 @@ export default function ReviewQuestion({ view, actions, word, exitLabel, onExit,
   };
 
   const answered = isFill ? (writing ? draft.strokes.length > 0 : Boolean(draft.text.trim()))
-    : ordering ? draft.placed.length === question.options.length && !eliminated.includes(wrote) : Boolean(draft.selected);
+    : ordering ? wrote !== '' && !eliminated.includes(wrote) : Boolean(draft.selected);
   const submit = async () => {
     if (revealed || gradingRef.current) return;
     if (!answered) return;
@@ -189,22 +197,24 @@ export default function ReviewQuestion({ view, actions, word, exitLabel, onExit,
     let answer = ordering ? wrote : draft.selected;
     let isCorrect: boolean | undefined;
     let hint: string | null = null;
+    let instead: WroteInstead | null = null;
     if (writing) {
       const { key } = view;
       gradingRef.current = true;
       setGrading(true);
-      const graded = await gradeWritten(draft.strokes, question.correctAnswer, question.options, () => mountedRef.current && keyRef.current === key);
+      const graded = await gradeWritten(draft.strokes, question.correctAnswer, question.options, () => mountedRef.current && keyRef.current === key, fillPinyin(question));
       gradingRef.current = false;
       if (mountedRef.current) setGrading(false);
       if (graded.status === 'stale') return;
       if (graded.status === 'unavailable') {
         actions.uncheck(mark);
-        change({ writeUnavailable: true });
+        change({ mode: 'type', writeUnavailable: true });
         return;
       }
       answer = writtenAnswerText(graded);
       isCorrect = graded.result.correct;
       hint = isCorrect ? null : describeHandwriting(graded.result);
+      ({ instead } = graded);
     } else if (isFill) {
       answer = draft.text.trim();
       isCorrect = gradeTyped(answer, question.correctAnswer, question.options);
@@ -212,10 +222,27 @@ export default function ReviewQuestion({ view, actions, word, exitLabel, onExit,
     const outcome = actions.answer({ answer, correct: isCorrect, byPart: asPart, hesitations, mark });
     if (outcome === 'ignored') return;
     // 第一次选错：划掉以后重新选、重新数改了几次。连词成句排错的留在原处，自己改
-    change(outcome === 'again' ? { selected: '', hesitations: 0 } : { hint });
+    change(outcome === 'again' ? { selected: '', hesitations: 0 } : { hint, instead });
     actions.track('exercise_submit', 'submit-button', {
       questionId: question.id, questionType: question.type, isCorrect: outcome === 'right', responseTime: mark.seconds,
       hesitationCount: hesitations, selectedAnswer: answer, correctAnswer: question.correctAnswer, copy: stage === 'copy', repeat
+    });
+  };
+
+  /** 想不起来怎么写：按没写出来记一次错（一轮最后会再考），不看结果，直接照着写一遍 */
+  const showMe = () => {
+    if (revealed || gradingRef.current) return;
+    actions.track('button_click', 'show-me-button', { buttonText: 'Show me', questionId: question.id });
+    onNotice(null);
+    const mark = actions.check();
+    flushSync(() => {
+      if (actions.answer({ answer: SHOWN_ANSWER, correct: false, hesitations: draft.hesitations, mark }) === 'ignored') return;
+      change({ strokes: [], hint: null, instead: null, hesitations: 0 });
+      actions.writeAgain();
+    });
+    actions.track('exercise_submit', 'show-me-button', {
+      questionId: question.id, questionType: question.type, isCorrect: false, responseTime: mark.seconds,
+      hesitationCount: draft.hesitations, selectedAnswer: SHOWN_ANSWER, correctAnswer: question.correctAnswer, copy: false, repeat
     });
   };
 
@@ -226,7 +253,7 @@ export default function ReviewQuestion({ view, actions, word, exitLabel, onExit,
   const again = () => {
     actions.track('button_click', 'copy-again-button', { buttonText: writing ? 'Write it again' : 'Type it again', questionId: question.id });
     flushSync(() => {
-      change({ text: '', strokes: [], hint: null, needHanzi: false, hesitations: 0 });
+      change({ text: '', strokes: [], hint: null, instead: null, needHanzi: false, hesitations: 0 });
       actions.writeAgain();
     });
     // 再打一遍：直接进框里（手写时没有输入框，这句不起作用）
@@ -246,8 +273,10 @@ export default function ReviewQuestion({ view, actions, word, exitLabel, onExit,
   /** 笔画取不到，部件画不出来：字形题改成手写，单独的补部件题换一道 */
   const partFailed = () => {
     actions.track('part_failed', 'part-question', { questionId: question.id });
-    if (question.type === 'fill_word') change({ writeInstead: true });
-    else if (actions.cannotAsk()) onNotice('That question didn’t load, so here’s another one.');
+    if (question.type === 'fill_word') {
+      change({ writeInstead: true, mode: 'write', selected: '' });
+      onNotice('The parts didn’t load, so write it instead.');
+    } else if (actions.cannotAsk()) onNotice('That question didn’t load, so here’s another one.');
   };
 
   // Check 和答完以后的 Continue、Write it again 在底栏同一个位置
@@ -258,10 +287,10 @@ export default function ReviewQuestion({ view, actions, word, exitLabel, onExit,
     onChoose: index => {
       const option = choices[index];
       if (ordering) {
-        if (!draft.placed.includes(index)) change({ placed: [...draft.placed, index] });
+        change({ placed: placeTile(draft.placed, index) });
       } else if (option && !eliminated.includes(option)) choose(option);
     },
-    onBack: ordering && choosing ? () => change({ placed: draft.placed.slice(0, -1) }) : undefined,
+    onBack: ordering && choosing ? () => change({ placed: takeLast(draft.placed) }) : undefined,
     primary: primaryRef,
     // 看词选意思的选项是英文，部件、词块没有发音：答完按空格听结果面板里的那个（面板上第一个按钮）
     audio: revealed && !isFill && (asPart || ordering || !isHanzi(question.correctAnswer)) ? sheetRef : audioRef
@@ -307,10 +336,10 @@ export default function ReviewQuestion({ view, actions, word, exitLabel, onExit,
           streak={view.streak}
           comesBack={result.comesBack}
           wrongPick={isFill || ordering ? undefined : correct ? eliminated[0] : selected}
-          {...(asPart ? { about: question.part?.note, wrongOne: partNotes(correct ? eliminated[0] : selected) } : {})}
+          {...(asPart ? { about: question.part?.note, wrongOne: question.part && wrongPart(question.part, correct ? eliminated[0] : selected, parts.data) } : {})}
           whole={sentenceToSay(question, wrote)}
           speak={asPart || Boolean(ordering)}
-          fill={isFill ? { mode, strokes: draft.strokes, text: draft.text, hint: draft.hint } : undefined}
+          fill={isFill ? { mode, strokes: draft.strokes, text: draft.text, hint: draft.hint, instead: draft.instead } : undefined}
           onPlay={played}
           action={(
             <>
@@ -330,6 +359,7 @@ export default function ReviewQuestion({ view, actions, word, exitLabel, onExit,
         <PartQuestion
           key={step}
           question={{ ...question, part: question.part }}
+          parts={parts}
           word={view.word.word}
           pinyin={view.word.pinyin}
           definition={view.word.definition}
@@ -341,7 +371,7 @@ export default function ReviewQuestion({ view, actions, word, exitLabel, onExit,
           onUnavailable={partFailed}
           onWriteInstead={question.type === 'fill_word' ? () => {
             actions.track('button_click', 'write-instead-button', { buttonText: 'Write it instead', questionId: question.id });
-            change({ writeInstead: true, selected: '' });
+            change({ writeInstead: true, mode: 'write', selected: '' });
           } : undefined}
           gridRef={optionsRef}
           noticeRef={againRef}
@@ -358,6 +388,8 @@ export default function ReviewQuestion({ view, actions, word, exitLabel, onExit,
           wrongAnswer={eliminated[0]?.split(' ') ?? null}
           revealed={revealed}
           correct={correct}
+          checkRef={primaryRef}
+          lineRef={optionsRef}
         >
           {saidLine}
         </OrderCard>
@@ -368,6 +400,7 @@ export default function ReviewQuestion({ view, actions, word, exitLabel, onExit,
           mode={mode}
           revealed={revealed}
           selected={selected}
+          beginner={beginner || info.characters.some(hasCharacterNotes)}
           copying={stage === 'copy'}
           sentence={sentence}
           sentenceAudioRef={isFill ? audioRef : undefined}
@@ -409,6 +442,8 @@ export default function ReviewQuestion({ view, actions, word, exitLabel, onExit,
               needHanzi={draft.needHanzi}
               writeUnavailable={draft.writeUnavailable}
               inputRef={inputRef}
+              onShowMe={beginner && stage !== 'copy' ? showMe : undefined}
+              beginner={beginner}
             />
           )}
         </QuestionCard>

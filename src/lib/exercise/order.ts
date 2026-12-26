@@ -1,4 +1,4 @@
-// 连词成句：打乱、判对错、说得出从第几块起不对
+// 连词成句：打乱、判对错、说得出哪几块不在位置上，和学习者排到一半的那一行
 import type { OrderPuzzle, PracticeQuestion } from '@/src/lib/types';
 
 /** 作答记成一串字：词块之间一个空格 */
@@ -9,12 +9,40 @@ const accepted = ({ tiles, accept }: OrderPuzzle): string[][] => [tiles, ...acce
 
 export const isRightOrder = (puzzle: OrderPuzzle, answer: string): boolean => accepted(puzzle).some(tiles => orderText(tiles) === answer);
 
-/** 开头有几块是对的：和最像的那种顺序比 */
-export const rightSoFar = (puzzle: OrderPuzzle, tiles: string[]): number =>
-  Math.max(...accepted(puzzle).map(right => {
-    const wrong = tiles.findIndex((tile, i) => tile !== right[i]);
-    return wrong < 0 ? tiles.length : wrong;
-  }));
+/** 哪几个位置上的词块不对（从 0 起）：和最接近的那种顺序比，位置对的不算。两块放反了就只有这两块 */
+export const wrongPlaces = (puzzle: OrderPuzzle, tiles: string[]): number[] =>
+  accepted(puzzle).map(right => tiles.map((_, i) => i).filter(i => tiles[i] !== right[i])).reduce((best, wrong) => (wrong.length < best.length ? wrong : best));
+
+/** 排到一半的一行。每格是一块词块（选项里的第几块），或者从中间拿走以后留下的空位（gap：原来放的是哪一块，空位照它那么宽） */
+export type Slot = number | { gap: number };
+export const isTile = (slot: Slot): slot is number => typeof slot === 'number';
+
+const withoutLastGaps = (row: Slot[]): Slot[] => row.slice(0, row.reduce<number>((end, slot, i) => (isTile(slot) ? i + 1 : end), 0));
+/** 放上一块：先补最前面的空位，没有空位接在后面 */
+export const placeTile = (row: Slot[], tile: number): Slot[] => {
+  if (row.includes(tile)) return row;
+  const at = row.findIndex(slot => !isTile(slot));
+  return at < 0 ? [...row, tile] : row.map((slot, i) => (i === at ? tile : slot));
+};
+/** 拿回一块：原处留一个空位，别的不动；最后面的空位不留 */
+export const takeTile = (row: Slot[], tile: number): Slot[] => withoutLastGaps(row.map(slot => (slot === tile ? { gap: tile } : slot)));
+/** 退格键：拿回最后面那块 */
+export const takeLast = (row: Slot[]): Slot[] => withoutLastGaps(row.slice(0, -1));
+/** 排好的一整句，还缺几块、中间有空位时为 null */
+export const arrangedTiles = (row: Slot[], tiles: string[]): string[] | null =>
+  (row.length === tiles.length && row.every(isTile) ? row.map(i => tiles[i as number]) : null);
+
+/**
+ * 打乱的词块（tiles）上面各标什么拼音，一块一个。含要考的词的那块答完再标，和题干拼音的规矩一样，先空着；
+ * 和它一样的另一块（两个「他」）也空着。后端没给、对不上时为 undefined，都不标
+ */
+export const pinyinOnTiles = ({ tiles: right, tilePinyin, target }: OrderPuzzle, tiles: string[], revealed: boolean): string[] | undefined => {
+  if (!tilePinyin || tilePinyin.length !== right.length || tiles.length !== right.length) return undefined;
+  const left = right.map((_, i) => i);
+  const places = tiles.map(tile => left.splice(left.findIndex(i => right[i] === tile), 1)[0]);
+  if (places.some((place, i) => right[place] !== tiles[i])) return undefined;
+  return places.map(place => (!revealed && target !== undefined && right[place] === right[target] ? '' : tilePinyin[place]));
+};
 
 const orders = (count: number): number[][] =>
   Array.from({ length: count }, (_, i) => i).reduce<number[][]>(

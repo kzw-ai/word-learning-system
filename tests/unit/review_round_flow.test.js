@@ -346,6 +346,7 @@ test('不方便听：换成看词选意思，下一轮也不出听音题；放�
   await settle();
   asked.push(...await play(page, time));
   assert.ok(asked.every(id => !id.startsWith('listen')), `${asked}`);
+  assert.ok(!server.quietAsked[0] && server.quietAsked.at(-1), '说过以后取的轮告诉后端');
   assert.ok(server.records.every(r => !r.questionId.startsWith('listen')));
   assert.equal(new Set(server.records.filter(r => r.questionId.startsWith('meaning')).map(r => r.questionId)).size, 5, '没有看词选意思的那个词就不考');
 });

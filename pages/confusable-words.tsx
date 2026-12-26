@@ -167,6 +167,7 @@ const Sentence = ({ text, ring, className, icon, plain }: { text: string; ring?:
         sentence={text}
         className={className}
         gap="mb-2"
+        targetEms={ring ? 0.36 : 0}
         // 白底两边各探出一点，不占地方；蓝圈占着：后面跟着标点时别压在圈上
         target={word => <span className={`inline-block px-1 rounded-lg font-semibold ${ring && word === words[target] ? TARGET : '-mx-1 bg-ios-surface'}`}>{word}</span>}
       />
@@ -343,6 +344,8 @@ const RubyStem = ({ question, words, answer, children }: { question: ContrastQue
         // 矮屏上比练习页再小一点：题目、选项和结果面板要在一屏里
         className="[--pinyin:16px] text-[25px] narrow:text-[23px] short:text-[21px] narrow:[--pinyin:15px] short:[--pinyin:15px]"
         gap="mb-2.5 short:mb-1.5"
+        // 空位已经按宽的那个词定宽：标点一律贴着空位，不往回收，答完句子不动
+        targetEms={9}
         target={() => (
           <span className="mx-[0.12em] min-w-[2.4em] inline-grid justify-items-center align-top">
             {answer ? <span className={`${box} leading-[1.3] text-center ${FILLED.right}`}>{answer}</span> : <span className={`${box} h-[1.3em] border-2 border-dashed border-[#b3bac9]`} />}

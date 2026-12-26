@@ -103,7 +103,7 @@ exports.ORDER = {
  */
 exports.fakeServer = (time, words) => {
   const server = {
-    words, sessions: {}, records: [], ends: {}, events: [], log: [], online: true, enabled: true, override: null, extrasAsked: [],
+    words, sessions: {}, records: [], ends: {}, events: [], log: [], online: true, enabled: true, override: null, extrasAsked: [], quietAsked: [],
   };
   const questionsOf = id => {
     const list = type => Array.from({ length: NEED[type] }, (_, i) => ({
@@ -198,8 +198,9 @@ exports.fakeServer = (time, words) => {
       words: Object.keys(words).map(Number).filter(id => server.state(id).due <= time.real),
       nextReviewAt: '2026-12-28 20:00:00',
     })),
-    round: get((userId, ids, extras) => {
+    round: get((userId, ids, extras, quiet) => {
       server.extrasAsked.push(extras);
+      server.quietAsked.push(quiet);
       server.log.push(`round ${ids}`);
       return {
         enabled: server.enabled, version: 'v1', startedAt: new Date(time.real).toISOString(),
@@ -209,7 +210,7 @@ exports.fakeServer = (time, words) => {
           missedTypes: [], reviewsRemaining: 2, questions: questionsOf(id),
           extra: extras ? {
             preferred: words[id].beginner ?? (id % 2 ? 'listen' : 'meaning'),
-            listen: { id: `listen-${id}`, type: 'listen', audio: `a${id}`, options: [`词${id}`, 'x', 'y', 'z'].map(text => ({ text, audio: `${text}.mp3` })), answer: `词${id}` },
+            listen: { id: `listen-${id}`, type: 'listen', audio: `a${id}`, options: [`词${id}`, 'x', 'y', 'z'].map(text => ({ text, audio: `${text}.mp3`, ...(text === 'z' ? {} : { pinyin: `pīn ${text}` }) })), answer: `词${id}` },
             meaning: words[id].noMeaning ? null : { id: `meaning-${id}`, type: 'meaning', stem: `词${id}`, pinyin: null, options: ['word', 'b', 'c', 'd'].map(text => ({ text })), answer: 'word' },
             ...(words[id].beginner === 'part' ? { part: { id: `part-${id}`, type: 'part', stem: `词${id}`, options: exports.PART.options.map(({ part }) => ({ text: part })), answer: '氵', part: exports.PART } } : {}),
             ...(words[id].beginner === 'order' ? { order: { id: `order-${id}`, type: 'order', stem: exports.ORDER.translation, options: exports.ORDER.tiles.map(text => ({ text })), answer: exports.ORDER.tiles.join(' '), order: exports.ORDER } } : {}),
@@ -242,7 +243,8 @@ exports.fakeDevice = (load, { time, server, storage = exports.fakeStorage(), use
   const { AnswerOutbox } = load('src/lib/reviewRound/outbox');
   const { LocalStore } = load('src/lib/reviewRound/storage');
   let ids = 0;
-  const device = { storage, userId, current: userId, round: null };
+  // quiet：说过现在不方便听，这次打开网页期间练习页和复习共用（src/lib/exercise/quiet.ts）
+  const device = { storage, userId, current: userId, round: null, quiet: false };
   const shuffle = items => {
     const out = [...items];
     for (let i = out.length - 1; i > 0; i -= 1) {
@@ -279,6 +281,7 @@ exports.fakeDevice = (load, { time, server, storage = exports.fakeStorage(), use
         return page.unwatch;
       },
       deviceType: () => 'web', pageUrl: () => '/review', delay: time.delay,
+      isQuiet: () => device.quiet, goQuiet: () => { device.quiet = true; },
     });
     // 自己写的不通知自己（storage 事件只发给别的页面）
     ['set', 'remove'].forEach(name => {

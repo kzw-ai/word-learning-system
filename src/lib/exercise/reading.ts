@@ -13,9 +13,11 @@ export const stemWords = (question: ExerciseQuestionPayload, word: string, revea
   const text = cleanCollocation(completeSentence(stem, question.correctAnswer)).replace(/\s+/g, '');
   const words = rubyPinyin(text, question.reading);
   if (!words) return null;
-  // 搭配不是句子，开头不大写
-  const phrase = question.type === 'collocation' && words[0] ? [{ ...words[0], pinyin: words[0].pinyin.charAt(0).toLowerCase() + words[0].pinyin.slice(1) }, ...words.slice(1)] : words;
-  return { text, words: markTarget(phrase, word, '').map(item => (item.target && !revealed ? { ...item, pinyin: '' } : item)) };
+  // 搭配不是句子，开头不大写：照素材写的，中国、汉语、李先生 这样的专名本来就是大写（rubyPinyin 把句首都换成大写）
+  const [, first = ''] = /^\s*(?:[^\s/]*\/)?(\S)/.exec(question.reading) ?? [];
+  const phrase = question.type === 'collocation' && words[0] ? [{ ...words[0], pinyin: first + words[0].pinyin.slice(1) }, ...words.slice(1)] : words;
+  return { text, words: markTarget(phrase, word, '').map(item => (item.target && !revealed
+    ? { ...item, pinyin: '', ...(question.type === 'fill_word' ? { reserved: item.pinyin } : {}) } : item)) };
 };
 
 /** 搭配题的词块上面各标什么拼音，和 PhraseStem 拆出来的块一一对应；对不上时为 undefined，都不标 */

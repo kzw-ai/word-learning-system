@@ -4,7 +4,7 @@ import { FlameIcon } from '@/components/app/icons';
 import { fitGloss, Gloss, useGlossFit } from '@/components/exercise/Gloss';
 import { MarkedLine, OptionNote, wrongOption, type WrongOption } from '@/components/exercise/OptionNote';
 import ZhText, { Phrases, Spoken, Unbroken } from '@/components/ZhText';
-import { leftSide } from '@/components/learning/CharacterParts';
+import { halfPart } from '@/components/learning/CharacterParts';
 import { HandwritingThumb } from '@/components/learning/HandwritingPad';
 import ResultSheet from '@/components/learning/ResultSheet';
 import StrokeOrderAnimation from '@/components/learning/StrokeOrderAnimation';
@@ -12,6 +12,7 @@ import type { WordData } from '@/hooks/useWordData';
 import { autoPlayOn } from '@/src/lib/autoPlay';
 import { curly, definitionPlain, keepReading } from '@/src/lib/definition';
 import { normaliseAnswer } from '@/src/lib/exercise/answers';
+import type { WroteInstead } from '@/src/lib/exercise/soundAlikes';
 import { answerPhrase, answerSentence, briefMeaning, isHanzi, type AnswerText, type FillMode } from '@/src/lib/exercise/questions';
 import type { Stroke } from '@/src/lib/handwriting';
 import type { ExerciseQuestionPayload } from '@/src/lib/types';
@@ -20,7 +21,7 @@ import type { ExerciseQuestionPayload } from '@/src/lib/types';
 const PAIR = 'var(--pair)';
 
 /** 正确的那一条：中文、拼音、英文，右边是发音。lines 是英文最多几行（见 Gloss），整句的翻译不限 */
-const AnswerLine = ({ answer, lines, label, onPlay, autoPlay = false, meaning = '' }: { answer: AnswerText; lines?: string; label: string; onPlay: () => void; autoPlay?: boolean; meaning?: string }) => (
+const AnswerLine = ({ answer, lines, label, onPlay, autoPlay = false }: { answer: AnswerText; lines?: string; label: string; onPlay: () => void; autoPlay?: boolean }) => (
   <div className="flex items-center gap-3">
     <div className="flex-1 min-w-0">
       {/* 整句比一条搭配长得多，字小一号 */}
@@ -29,7 +30,7 @@ const AnswerLine = ({ answer, lines, label, onPlay, autoPlay = false, meaning = 
       </p>
       {answer.pinyin && <p className="mt-0.5 text-lead leading-snug font-medium tracking-normal text-ios-pinyin">{answer.pinyin}</p>}
       {answer.translation && (
-        <p className={`text-body leading-snug text-tidy text-ios-label ${meaning}`}>
+        <p className="text-body leading-snug text-tidy text-ios-label">
           {lines ? <Gloss text={answer.translation} className={lines} /> : curly(answer.translation)}
         </p>
       )}
@@ -39,6 +40,17 @@ const AnswerLine = ({ answer, lines, label, onPlay, autoPlay = false, meaning = 
     </span>
   </div>
 );
+
+/** 「You wrote 她 tā “she”. This one is 他 “he”.」：写成了同音的另一个字。虚字的意思是一句说明，本来就在括号里，不加引号 */
+const WroteAnother = ({ wrote, answer }: WroteInstead) => {
+  const meaning = (text: string) => (text.startsWith('(') ? text : `“${text}”`).replace(/ /g, '\u00a0');
+  const hanzi = (char: string) => <span className="font-zh font-medium" lang="zh-CN">{char}</span>;
+  return (
+    <p className="text-body text-tidy text-ios-label" data-wrote-instead="">
+      You wrote {hanzi(wrote.char)}{'\u00a0'}<span className="font-medium text-ios-pinyin">{wrote.pinyin}</span> {meaning(wrote.meaning)}. This one is {hanzi(answer.char)}{'\u00a0'}{meaning(answer.meaning)}.
+    </p>
+  );
+};
 
 /**
  * 面板高了，上面的选项可能放不下：先收起「一轮末尾还会考」（data-comes-back），几处英文意思再写短一点，
@@ -91,7 +103,7 @@ const AnswerSheet = React.forwardRef<HTMLDivElement, {
   /** 选择题里选错的那一项（第二次才选对的，是第一次选的）：说一句它是什么意思 */
   wrongPick?: string;
   /** 填字题交上去的那份答案：手写的笔迹，或者打的字 */
-  fill?: { mode: FillMode; strokes: Stroke[]; text: string; hint: string | null };
+  fill?: { mode: FillMode; strokes: Stroke[]; text: string; hint: string | null; instead?: WroteInstead | null };
   onPlay: (id: string) => void;
   /** 补部件：缺的部件是什么意思、读音（字页上的那句讲解） */
   about?: string;
@@ -169,7 +181,7 @@ const AnswerSheet = React.forwardRef<HTMLDivElement, {
         {/* 补部件：词、拼音、意思都在上面的画板里，这里只说缺的那块管什么，和整个词的发音 */}
         {about && (
           <div className="flex items-center gap-3">
-            <p className="flex-1 min-w-0 text-body leading-snug text-tidy text-ios-label" data-about=""><Phrases text={keepReading(curly(about))} special={leftSide} /></p>
+            <p className="flex-1 min-w-0 text-body leading-snug text-tidy text-ios-label" data-about=""><Phrases text={keepReading(curly(about))} special={halfPart} /></p>
             <span className="inline-flex rounded-full bg-ios-surface">
               <AudioPlayer text={wordLabel} audioUrl={word?.audio || undefined} language="zh-CN" label="Play the word" onPlay={() => onPlay('answer-word')} autoPlay={speak && correct && autoPlayOn()} />
             </span>
@@ -177,19 +189,18 @@ const AnswerSheet = React.forwardRef<HTMLDivElement, {
         )}
         {question.type === 'definition' && !about && (
           <AnswerLine
-            answer={whole ?? { text: wordLabel, pinyin: word?.pinyin ?? '', translation: meaning, audio: word?.audio || undefined }}
+            // 连词成句的英文就在上面的画板里，不再写一遍：地方留给排好的那几行
+            answer={whole ? { ...whole, translation: '' } : { text: wordLabel, pinyin: word?.pinyin ?? '', translation: meaning, audio: word?.audio || undefined }}
             lines={whole ? undefined : '[--lines:3] short:[--lines:2] flat:[--lines:1]'}
             label={whole ? 'Play the sentence' : 'Play the word'}
             onPlay={() => onPlay(whole ? 'answer-sentence' : 'answer-word')}
             autoPlay={speak && correct && autoPlayOn()}
-            // 连词成句的英文就在上面的画板里：矮屏上不再写一遍，地方留给排好的那一行
-            meaning={whole ? 'short:hidden' : ''}
           />
         )}
         {whole?.another && <p className="text-note text-ios-secondary" data-another="">Your order is right too.</p>}
         {fill && (
           <>
-            {!correct && fill.hint && <p className="text-body text-ios-secondary">{fill.hint}</p>}
+            {!correct && (fill.instead ? <WroteAnother {...fill.instead} /> : fill.hint && <p className="text-body text-ios-secondary">{fill.hint}</p>)}
             {/* 另一种也对的写法（options），对错都告诉学习者 */}
             {question.options.length > 0 && <p className="text-body text-ios-secondary">Also accepted: <span lang="zh-CN">{question.options.join('、')}</span></p>}
             <div className="[--pair:88px] narrow:[--pair:72px] flat:[--pair:68px] flex flex-wrap items-start gap-x-4 gap-y-1">
