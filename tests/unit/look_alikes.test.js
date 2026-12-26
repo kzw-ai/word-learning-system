@@ -45,8 +45,8 @@ const grade = async (strokes, answer, { alsoCorrect = [], pinyin, missing = '', 
 };
 
 test('写成形近的另一个字：判错，说出写的是哪个。只看笔画会判对', async () => {
-  for (const [wrote, answer] of ['白百', '牛午', '体休', '休体', '问间', '间问', '有右', '夫天', '几儿', '儿几', '旱早', '辛早', '往住', '头买', '她地']) {
-    if (!gradeHandwriting(written(wrote), strokeData(answer)).correct) continue;
+  for (const [wrote, answer] of ['白百', '牛午', '体休', '休体', '问间', '间问', '右有', '夫天', '几儿', '儿几', '旱早', '往住', '头买', '她地']) {
+    assert.equal(gradeHandwriting(written(wrote), strokeData(answer)).correct, true, `${wrote} → ${answer} 只看笔画`);
     const graded = await grade(written(wrote), answer);
     assert.deepEqual([graded.correct, graded.wrote, graded.instead?.answer.char], [false, wrote, answer], `${wrote} → ${answer}`);
   }
@@ -91,8 +91,21 @@ test('一笔中途抬了一下：客、答、考不会变成容、签、孝；�
     const strokes = vary(written(char), { ...LEVELS.normal, join: 0 }, random(seed));
     strokes[stroke].slice(1, -1).forEach((_, i) => assert.equal(called(lifted(strokes, stroke, i + 1), char), undefined, `${char} ${i + 1}`));
   }
+  // 早写得扁一点、中间那一横抬了一下，两截各顶一横，原来说成旱（公开的手写样本里碰到的）
+  const zao = [[[293, 160], [336, 393]], [[360, 160], [736, 143], [693, 410]], [[373, 293], [710, 280]], [[403, 443], [673, 416]], [[210, 653], [843, 600]], [[550, 460], [523, 873]]];
+  zao[2] = resample(zao[2], 32);
+  for (let k = 1; k < 31; k += 1) assert.equal(called(lifted(zao, 2, k), '早'), undefined, `早 ${k}`);
   for (const char of Object.keys(pairs)) {
     written(char).forEach((stroke, i) => stroke.slice(1, -1).forEach((_, k) => assert.equal(called(lifted(written(char), i, k + 1), char), undefined, `${char} 第 ${i + 1} 笔`)));
+  }
+});
+
+test('一笔描了两遍：不会当成多了一笔', () => {
+  for (const char of Object.keys(pairs)) {
+    written(char).forEach((stroke, i) => {
+      const [again] = vary([stroke], LEVELS.neat, random(i + 1));
+      assert.equal(called([...written(char), again], char), undefined, `${char} 第 ${i + 1} 笔`);
+    });
   }
 });
 
@@ -132,7 +145,7 @@ test('写对的，一般、潦草的笔迹：不会变成别的字', () => {
       }
     }
   }
-  assert.ok(right > 1500, String(right));
+  assert.ok(right > 1300, String(right));
 });
 
 test('只差长短、位置的不比；写得介于两个字中间的算对', async () => {

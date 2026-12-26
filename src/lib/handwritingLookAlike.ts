@@ -19,13 +19,21 @@ export interface Limits {
   loose: number;
   /** 缺的一笔：两笔连着写，要比只写了一笔差这么多才算没有连写 */
   join: number;
+  /** 多一笔、少一笔的：当成多了、少了别的一笔，最多贴合这么多还算数 */
+  tie: number;
   /** 笔画一样多：不一样的几笔，离另一个字至少近这么多，并且不到离答案的几成 */
   closer: number;
   ratio: number;
 }
-const LIMITS: Limits = { place: 0.08, loose: 0.5, join: 0.015, closer: 0.05, ratio: 0.5 };
+const LIMITS: Limits = { place: 0.08, loose: 0.5, join: 0.015, tie: 0.008, closer: 0.05, ratio: 0.5 };
 /** 接着上一笔的末尾起笔，中间断开不到这么远：同一笔中途抬了一下 */
 const TOUCHING = 0.12;
+/** 比这还短的，分不清是写的一笔还是滑了一下 */
+const SHORT = 0.13;
+/** 两个字的标准写法叠在一起，同一笔最多差这么远 */
+const SAME = 0.12;
+/** 笔迹和另一个字平均差这么远以内，才说是写了它：再远可能是第三个字 */
+const FITS = 0.07;
 /** 离标准的笔画这么近，算是它的笔迹 */
 const NEAR = 0.08;
 
@@ -102,7 +110,7 @@ const complete = (matches: StrokeMatch[], drawn: number, standard: number) => {
 const realStroke = (drawn: Stroke[], u: number, standard: Stroke, limits: Limits): boolean => {
   const stroke = drawn[u];
   const ratio = lengthOf(stroke) / (lengthOf(standard) || 1);
-  if (ratio < 0.6 || ratio > 1.7) return false;
+  if (ratio < 0.6 || ratio > 1.7 || lengthOf(stroke) < SHORT) return false;
   const [before, after] = [drawn[u - 1], drawn[u + 1]];
   if (before && dist(before[before.length - 1], stroke[0]) <= TOUCHING) return false;
   if (after && dist(stroke[stroke.length - 1], after[0]) <= TOUCHING) return false;
@@ -146,8 +154,19 @@ export const wroteOther = (strokes: Stroke[], answer: CharacterData, other: Char
   const onTheirs = layOver(asTheirs);
 
   if (extra >= 0) {
-    const rest = normalise(without(drawn, single[extra]));
-    return complete(matchStrokes(rest, mine), rest.length, mine.length) && realStroke(drawn, single[extra], theirs[extra].map(onTheirs.place), limits);
+    /** 这几笔正好就是答案时，平均差多少；不是答案为 Infinity */
+    const asAnswer = (rest: Stroke[]): number => {
+      const found = matchStrokes(normalise(rest), mine);
+      return complete(found, rest.length, mine.length) ? judgeMatches(found, mine.length, rest.length).meanCost : Infinity;
+    };
+    const u = single[extra];
+    const cost = asAnswer(without(drawn, u));
+    if (cost === Infinity || !realStroke(drawn, u, theirs[extra].map(onTheirs.place), limits)) return false;
+    // 多的得正好是这一笔：当成多了别的一笔更贴合（误碰的、描了两遍的），或者接着写的两截并成一笔就是答案，都不算
+    return !drawn.some((stroke, i) => i !== u && (
+      asAnswer(without(drawn, i)) < cost - limits.tie
+      || (i > 0 && dist(drawn[i - 1][drawn[i - 1].length - 1], stroke[0]) <= TOUCHING && asAnswer([...drawn.slice(0, i - 1), [...drawn[i - 1], ...stroke], ...drawn.slice(i + 1)]) < Infinity)
+    ));
   }
   if (missing >= 0) {
     // 有一段笔迹没有着落：缺的那一笔可能和别的连着写了
@@ -167,13 +186,13 @@ export const wroteOther = (strokes: Stroke[], answer: CharacterData, other: Char
     return mine.every((_, i) => {
       if (i === missing) return true;
       const rest = without(mine, i);
-      return layOver(pairUp(inks, rest).map((m, t) => pairOf(rest[m], inks[t]))).gap > onMine.gap - 0.008;
+      return layOver(pairUp(inks, rest).map((m, t) => pairOf(rest[m], inks[t]))).gap > onMine.gap - limits.tie;
     });
   }
   // 笔画一样多：两个字的标准写法各自尽量贴到笔迹上，不一样的那几笔还是明显更像另一个字
   const off = (pairs: Pair[], place: Place) => mean(changed.map(i => gapOf(pairs[i].model.map(place), pairs[i].ink)));
   const [toMine, toTheirs] = [off(asMine, onMine.place), off(asTheirs, onTheirs.place)];
-  return onTheirs.gap < onMine.gap && toMine - toTheirs > limits.closer && toTheirs < toMine * limits.ratio;
+  return onTheirs.gap < Math.min(onMine.gap, FITS) && toMine - toTheirs > limits.closer && toTheirs < toMine * limits.ratio;
 };
 
 /** 两个字的标准写法差在哪一笔（几笔），给生成名单用。差得不止这些（两笔以上、别的笔画也对不上）时为 null */
@@ -188,12 +207,15 @@ export const differenceOf = (answer: CharacterData, other: CharacterData): Diffe
   }
   if (Math.abs(more) > 1) return null;
   const [long, short] = more === 1 ? [theirs, mine] : [mine, theirs];
-  let best: { at: number; cost: number } | null = null;
+  let best: { at: number; gap: number; worst: number } | null = null;
   for (let at = 0; at < long.length; at += 1) {
-    const rest = normalise(without(long, at));
-    const matches = matchStrokes(rest, short);
-    const cost = judgeMatches(matches, short.length, rest.length).meanCost;
-    if (complete(matches, rest.length, short.length) && (!best || cost < best.cost)) best = { at, cost };
+    const rest = without(long, at);
+    if (!complete(matchStrokes(normalise(rest), short), rest.length, short.length)) continue;
+    const pairs = pairUp(rest, short).map((m, i) => pairOf(short[m], rest[i]));
+    const { place, gap } = layOver(pairs);
+    if (!best || gap < best.gap) best = { at, gap, worst: Math.max(...pairs.map(({ model, ink }) => gapOf(model.map(place), ink))) };
   }
-  return best && { kind: more === 1 ? 'more' : 'fewer', at: best.at };
+  // 别的笔画也得一笔一笔对得上，不然只是笔画多少差不多，不是形近
+  if (!best || best.worst > SAME || lengthOf(long[best.at]) < SHORT) return null;
+  return { kind: more === 1 ? 'more' : 'fewer', at: best.at };
 };

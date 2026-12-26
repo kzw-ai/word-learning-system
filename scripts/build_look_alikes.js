@@ -1,6 +1,6 @@
 // 算出手写题的形近字名单 src/lib/exercise/lookAlikes.json：写进去会被判成答案的别的字（百 ← 白、午 ← 牛），和答案差在哪一笔。
 // 判对以后再看是不是写成了它们，见 src/lib/exercise/lookAlikes.ts、src/lib/handwritingLookAlike.ts。
-// 用法：node --no-warnings scripts/build_look_alikes.js <词库副本.db>     （只读，约六分钟）
+// 用法：node --no-warnings scripts/build_look_alikes.js <词库副本.db>     （只读，约八分钟）
 // 什么时候重跑：词表加了字、改了 src/lib/handwriting.ts 或 handwritingLookAlike.ts。跑完再跑 tests/handwriting/eval_grading.js。
 //
 // pairs：答案 → 形近字，越容易混的越靠前。「体+7」多它的第 7 笔，「白-1」少答案的第 1 笔，「牛~4」笔画一样多、第 4 笔不一样。收的条件：
@@ -27,7 +27,7 @@ const MANY_READINGS = '发为好重都大要觉和地得只空教便行应着调
 
 const ACCEPTED = 0.3;
 const CAUGHT = 0.4;
-const LOOSER = { place: 0.1, loose: 0.6, join: 0.005, closer: 0.04, ratio: 0.6 };
+const LOOSER = { place: 0.1, loose: 0.6, join: 0.005, tie: 0.012, closer: 0.04, ratio: 0.6 };
 const SEEDS = [11, 12, 13, 14];
 
 /** 一份答案字的形近字：[{ answer, char, rate, difference, caught, alarms }]，rate 写它会判成答案的比例 */
@@ -98,8 +98,8 @@ const write = (dbFile, found) => {
   const counts = Object.values(pairs).map(alike => alike.split(' ').length);
   console.log(`要写的字 ${vocabulary(dbFile).answers.size} 个，有形近字的 ${counts.length} 个，共 ${counts.reduce((a, b) => a + b, 0)} 对，一个字最多 ${Math.max(...counts)} 个`);
   const list = (title, items, more = () => '') => console.log(`${title} ${items.length} 对：${items.map(item => `${item.char}→${item.answer}${more(item)}`).join(' ')}`);
-  list('差得不止一笔，不收的', found.filter(({ difference }) => !difference));
-  list('写成它也认不出几成，不收的', found.filter(({ difference, caught }) => difference && caught < CAUGHT), ({ caught }) => `（${Math.round(caught * 100)}%）`);
+  list('差得不止一笔、别的笔画也对不上的，不收的', found.filter(({ difference }) => !difference));
+  list('写成它也认不出几成（0% 是标准写法都认不出），不收的', found.filter(({ difference, caught }) => difference && caught < CAUGHT), ({ caught }) => `（${Math.round(caught * 100)}%）`);
   list('会冤枉写对的，不收的', found.filter(item => item.caught >= CAUGHT && !quiet(item)), ({ alarms }) => `（${Object.entries(alarms).map(([kind, count]) => `${kind} ${count}`).join('、')}）`);
   const missing = used.filter(char => !characters[char] && !MANY_READINGS.includes(char));
   if (missing.length > 0) console.log(`还没有拼音和意思的 ${missing.length} 个：${missing.join('')}`);
