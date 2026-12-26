@@ -475,7 +475,8 @@ export default function WordLearningEntrance() {
           <View style={plain && styles.center}>
             {/* 学完是成就：暖橙色图标 */}
             <Icon name="done" size={48} color={warm.icon} />
-            <PageTitle style={styles.doneTitle} sub={nextReview ? `Your next review is ${nextReview}.` : finished ? `HSK\u00a0${finished.next} is next.` : 'There are no new words to learn right now.'}>
+            {/* 学完一级的标题有两行：图标居中时字也居中 */}
+            <PageTitle center={plain && finished !== null} style={styles.doneTitle} sub={nextReview ? `Your next review is ${nextReview}.` : finished ? `HSK\u00a0${finished.next} is next.` : 'There are no new words to learn right now.'}>
               {finished ? finishedTitle(finished) : 'You’re all caught up'}
             </PageTitle>
             {!plain && (
@@ -522,7 +523,10 @@ export default function WordLearningEntrance() {
           </View>
         }
       >
-        <PageTitle ref={heading} sub="Pick up where you left off, or start this word over.">{withZh(`You’re partway through ${resume.word}`)}</PageTitle>
+        <PageTitle ref={heading} sub="Pick up where you left off, or start this word over.">
+          {/* 「一」自己先换行：断在它前面的话，垫的底会切成两截 */}
+          {resume.word === '一' ? withZh('You’re partway\nthrough 一') : `You’re partway through ${resume.word}`}
+        </PageTitle>
         <WordPanel>
           <WordTiles word={resume.word} max={short ? 88 : 128} />
           <Text style={styles.onBrand}>Next: {STEP_NAMES[resume.module]}</Text>
