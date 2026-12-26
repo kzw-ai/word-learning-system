@@ -7393,6 +7393,9 @@ class TestReviewRound(_RoundCase):
         # 当天到期的词太多时前端带 extras=0：只有论文三种题
         plain = self._round(anon_client, learner, '水平', '得', extras=0)['data']
         assert [item['extra'] for item in plain] == [None, None]
+        # 说了现在不方便听（quiet=1）：三、四级的词也不出听音题，看词选意思照出
+        quiet = [item['extra'] for item in self._round(anon_client, learner, '水平', '得', quiet=1)['data']]
+        assert [extra['listen'] for extra in quiet] == [None, None] and quiet[0]['meaning'] and quiet[0]['preferred'] == 'meaning'
         assert [[q['id'] for q in item['questions']] for item in plain] == \
             [[q['id'] for q in item['questions']] for item in reply['data'][:2]]
 
