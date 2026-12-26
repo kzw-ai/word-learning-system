@@ -33,7 +33,8 @@ jest.mock('@/components/Screen', () => ({ __esModule: true, default: function Sc
 } }));
 jest.mock('react-native-reanimated', () => ({ __esModule: true, default: { View: 'View' }, useSharedValue: value => ({ value }), useAnimatedStyle: run => run(), withTiming: value => value }));
 jest.mock('react-native-safe-area-context', () => ({ useSafeAreaInsets: () => ({ bottom: 0 }), SafeAreaView: 'View', initialWindowMetrics: null }));
-jest.mock('expo-router', () => ({ router: { replace: jest.fn() }, useFocusEffect: () => undefined, useLocalSearchParams: () => ({ pair: '1', from: 'exercise' }) }));
+const mockParams = { pair: '1', from: 'exercise' };
+jest.mock('expo-router', () => ({ router: { replace: jest.fn() }, useFocusEffect: () => undefined, useLocalSearchParams: () => mockParams }));
 jest.mock('expo-crypto', () => ({ randomUUID: () => 'id' }));
 jest.mock('@/hooks/useTimeTracking', () => ({ useTimeTracking: () => ({ trackEvent: () => undefined }) }));
 jest.mock('@/hooks/useTapSettle', () => ({ useTapSettle: () => run => run, useCarriedTapGuard: () => run => run }));
@@ -57,7 +58,10 @@ const React = require('react');
 const { createRoot } = require('test-renderer');
 
 globalThis.IS_REACT_ACT_ENVIRONMENT = true;
-beforeEach(() => Object.assign(mockWindow, { width: 390, height: 844, fontScale: 1 }));
+beforeEach(() => {
+  Object.assign(mockWindow, { width: 390, height: 844, fontScale: 1 });
+  mockParams.from = 'exercise';
+});
 
 const compile = (file, load = require) => {
   const filename = path.resolve(__dirname, file);
@@ -180,6 +184,19 @@ describe.each([['编译前', () => Page], ['编译后', Compiled]])('%s', (_name
     await React.act(async () => { jest.runAllTimers(); });
     jest.useRealTimers();
     expect(mockScroll.to).toEqual([420 + 72 + 16 - 200]);
+  });
+
+  test('只有这一对、没有底栏：结果写在题目下面，不升面板，也不滚', async () => {
+    mockParams.from = undefined;
+    const page = await open(NEW);
+    jest.useFakeTimers();
+    await React.act(async () => { mockScroll.props.onLayout({ nativeEvent: { layout: { height: 200 } } }); });
+    mockScroll.to = [];
+    await page.choose(0, '从');
+    await React.act(async () => { jest.runAllTimers(); });
+    jest.useRealTimers();
+    expect([page.sheet(), mockScroll.to]).toEqual([undefined, []]);
+    expect(plain(textOf(page.box))).toMatch(/CorrectI run in the park\. It’s nice\.It happens there\./);
   });
 
   test('三、四级没有拼音：例句、常见错误、题干、规则都是原来的画法', async () => {

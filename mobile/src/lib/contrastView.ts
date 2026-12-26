@@ -43,10 +43,10 @@ export const joinStem = (words: RubyWord[], answer: string, size: StemSize): Rub
   const at = words.findIndex(word => word.target);
   const release = (...loose: number[]) => words.map((word, i) => (loose.includes(i) ? { ...word, joined: false } : word));
   const tries = [words, release(at + 1), release(at, at + 1)];
-  // 字宽是估的，差个百分之几：留一点，免得伸进画板的留白
-  const fits = (run: RubyWord[]) => runWidth(run, answer, size) <= size.room * 0.96;
-  const held = (list: RubyWord[]) => keepParticles(list, fits).find(run => run.some(word => word.target)) ?? [];
-  const best = tries.find(list => fits(held(list))) ?? tries[2];
+  // 「的、了、过」跟不跟前一个词要和 RubySentence 判断得一样，不然填上以后会换行
+  const held = (list: RubyWord[]) => keepParticles(list, run => runWidth(run, answer, size) <= size.room).find(run => run.some(word => word.target)) ?? [];
+  // 字宽是估的，差个百分之几：硬连着的留一点，免得伸进画板的留白
+  const best = tries.find(list => runWidth(held(list), answer, size) <= size.room * 0.96) ?? tries[2];
   const run = held(best);
   const from = run.findIndex(word => word.target);
   // 「过、了、的」填上以后带着轻声的拼音，本来就跟着前一个词：没填时也要跟着

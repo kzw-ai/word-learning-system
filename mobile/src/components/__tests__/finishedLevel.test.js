@@ -78,7 +78,7 @@ const compile = name => {
   return lib.exports.default;
 };
 const textOf = node => (typeof node === 'string' ? node : typeof node?.text === 'string' ? node.text : (node?.children ?? []).map(textOf).join(''));
-const plain = text => (text ?? '').replace(/\u00a0/g, ' ');
+const plain = text => (text ?? '').replace(/\u00a0/g, ' ').replace(/\u2060/g, '');
 
 const overview = more => ({ overallProgress: { totalWords: 1397, hskLevel: 1, levels: { 1: { words: 300, studied: 300 } }, studiedWords: 300, masteredWords: 0, averageMastery: 0, ...more }, todayStats: {}, dueReviews: 0, dueWordIds: [], accuracyByType: [{ questionType: 'fill_word', accuracy: 0.5, totalAttempts: 2 }] });
 const FINISHED = { level: 1, words: 300, next: 2 };
@@ -198,6 +198,20 @@ describe.each([['编译前', name => require(PAGES[name]).default], ['编译后'
       const page = await open('entrance');
       expect(page.text()).toMatch(/You’ve learned all 300 HSK 1 words1 word is due for review today\./);
       expect(page.footer()).toEqual(['Review 1 word', 'Start HSK 2']);
+    });
+
+    test('学完一级、没有下次复习：图标居中，两行的标题也居中；三、四级的照旧', async () => {
+      const centered = page => page.box.queryAll(node => node.props.accessibilityRole === 'header').map(node => [node.props.style].flat(Infinity).some(style => style?.textAlign === 'center'));
+      Object.assign(mockState, { recommendations: [DONE] });
+      expect(centered(await open('entrance'))).toEqual([true]);
+      Object.assign(mockState, { asked: 0, recommendations: [{ ...DONE, finishedLevel: undefined }] });
+      expect(centered(await open('entrance'))).toEqual([false]);
+    });
+
+    test.each([['一', 'You’re partway\nthrough \u2009一\u2009'], ['一下', 'You’re partway through 一下']])('学到一半的「%s」：标题不在垫着底的「一」前面断开', async (word, title) => {
+      mockState.recommendations = [{ type: 'new_learning', word_id: 7, word, unfinished: { wordId: 7, word, module: 'word' } }];
+      const page = await open('entrance');
+      expect(plain(textOf(page.box.queryAll(node => node.props.accessibilityRole === 'header')[0]))).toBe(title);
     });
 
     test('三、四级学完了照旧', async () => {
