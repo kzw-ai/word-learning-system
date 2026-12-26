@@ -5,26 +5,35 @@ import NoticeLine from '@/components/NoticeLine';
 import Text from '@/components/Text';
 import TouchFill from '@/components/TouchFill';
 import { focusReader } from '@/hooks/useReaderFocus';
+import { noteTap, spotOf, useCarriedTap } from '@/lib/exercise/carriedTap';
 import type { FillMode } from '@/lib/exercise/questions';
 import type { Stroke } from '@/lib/handwriting';
 import { hapticLight } from '@/lib/haptics';
-import { caret, ios, MAX_SCALE, radius, textStyle, useScreenClass, zhFont } from '@/theme';
+import { caret, ios, MAX_SCALE, radius, textStyle, useScale, useScreenClass, zhFont } from '@/theme';
 
-/** 画板里的小按钮（撤销、清空、换输入方式）：白色小胶囊。disabled 只管样子和读屏器，点按照样交给 onPress 当场判断（同 PrimaryButton 的 decides） */
-const ToolButton = ({ title, disabled = false, onPress }: { title: string; disabled?: boolean; onPress: () => void }) => {
+/**
+ * 画板里的小按钮（撤销、清空、换输入方式）：白色小胶囊。disabled 只管样子和读屏器，点按照样交给 onPress 当场判断（同 PrimaryButton 的 decides）。
+ * beside：矮屏上在手写格右边竖着排，窄一点，字可以折成两行。
+ * 刚换上来的不收同一处连点的第二下：点了「Show me」它就没了，别的按钮挪到它的位置，连点两下会变成打字
+ */
+const ToolButton = ({ title, disabled = false, beside = false, onPress }: { title: string; disabled?: boolean; beside?: boolean; onPress: () => void }) => {
   const { narrow } = useScreenClass();
+  const carried = useCarriedTap();
   return (
     <Pressable
-      style={({ pressed }) => [styles.tool, narrow && styles.toolNarrow, pressed && !disabled && styles.toolPressed]}
+      style={({ pressed }) => [styles.tool, narrow && styles.toolNarrow, beside && (narrow ? styles.toolBesideNarrow : styles.toolBeside), pressed && !disabled && styles.toolPressed]}
       accessibilityRole="button"
       accessibilityState={{ disabled }}
-      onPress={() => {
+      onPress={event => {
+        const spot = spotOf(event);
+        if (carried(spot)) return;
+        noteTap(spot);
         if (!disabled) hapticLight();
         onPress();
       }}
     >
       <TouchFill />
-      <Text style={[styles.toolText, disabled && styles.toolTextOff]} maxFontSizeMultiplier={MAX_SCALE.button}>{title}</Text>
+      <Text style={[styles.toolText, beside && (narrow ? styles.toolTextNarrow : styles.toolTextBeside), disabled && styles.toolTextOff]} maxFontSizeMultiplier={MAX_SCALE.button}>{title}</Text>
     </Pressable>
   );
 };
@@ -55,6 +64,17 @@ interface FillAnswerProps {
   autoFocus: boolean;
   onFocusChange: (focused: boolean) => void;
   inputRef?: Ref<ComponentRef<typeof TextInput>>;
+  /** 照着描：垫在手写格里的字 */
+  trace?: string[] | null;
+  /** 一、二级默写时：想不起来，按没写出来算，接着照着写一遍 */
+  onShowMe?: () => void;
+  /**
+   * 一、二级：打了拼音时顺带说可以手写，初学者多半没装中文输入法，打不出来。写字题上面多一行英文、下面多一个「Show me」，
+   * 矮屏上小按钮排到手写格右边，才都看得见
+   */
+  beginner?: boolean;
+  /** 手写格和小按钮整块：矮屏上出题时滚到它露全（见 useShowWhole） */
+  ref?: Ref<ComponentRef<typeof View>>;
 }
 
 /** 打字的框。换成手写时整个拆掉，「光标在不在里面」跟着清掉 */
@@ -102,8 +122,10 @@ function TypeField({ text, onText, onSubmit, locked, autoFocus, onFocusChange, i
  * 填字题的作答区（同网页 FillAnswer），放在题目画板里：手写格（撤销、清空），或者打字的输入框，两种随时能换。
  * 写了什么、打了什么由外面拿着；locked 是正在判分，这时不能再改：结果面板显示的笔迹、输入方式要和判的那份一致
  */
-export default function FillAnswer({ mode, strokes, onStrokes, onWritingChange, text, onText, onSubmit, onTypeInstead, onWriteInstead, locked, isLocked, acceptsPen, needHanzi, writeUnavailable, autoFocus, onFocusChange, inputRef }: FillAnswerProps) {
-  const { short } = useScreenClass();
+export default function FillAnswer({ mode, strokes, onStrokes, onWritingChange, text, onText, onSubmit, onTypeInstead, onWriteInstead, locked, isLocked, acceptsPen, needHanzi, writeUnavailable, autoFocus, onFocusChange, inputRef, trace, onShowMe, beginner = false, ref }: FillAnswerProps) {
+  const { short, narrow } = useScreenClass();
+  // 系统字号调大时右边那一栏放不下这几个字，照旧排在下面
+  const beside = useScale() <= 1.2 && beginner && short;
   const pen = useRef<PenHandle>(null);
   const area = useRef<ComponentRef<typeof View>>(null);
   // 点 Write instead 换成手写以后按钮没了，读屏焦点会跳到左上角的关闭：移到手写格上。改成打字的不用管，光标进了输入框
@@ -126,13 +148,20 @@ export default function FillAnswer({ mode, strokes, onStrokes, onWritingChange, 
       pen.current?.discard();
       onStrokes(() => []);
     };
+    // 正写着一笔时点了它：那一笔不要了，抬手时不会落到下一张干净的格子上
+    const showMe = onShowMe && (() => {
+      pen.current?.discard();
+      onShowMe();
+    });
     return (
-      <View style={[styles.area, short && styles.areaShort]}>
-        <HandwritingPad ref={pen} area={area} strokes={strokes} onChange={onStrokes} disabled={locked} accepts={acceptsPen} onWritingChange={onWritingChange} />
-        <View style={styles.tools}>
-          <ToolButton title="Undo" disabled={empty} onPress={unlessLocked(undo)} />
-          <ToolButton title="Clear" disabled={empty} onPress={unlessLocked(clear)} />
-          <ToolButton title="Type instead" disabled={locked} onPress={unlessLocked(onTypeInstead)} />
+      <View ref={ref} collapsable={false} style={[styles.area, short && styles.areaShort, beside && styles.areaBeside]}>
+        <HandwritingPad ref={pen} area={area} strokes={strokes} onChange={onStrokes} disabled={locked} accepts={acceptsPen} onWritingChange={onWritingChange} trace={trace} beside={beside} />
+        {/* 有没有「Show me」换一组新的：挪到它位置上的那个是刚换上来的 */}
+        <View key={onShowMe ? 'recall' : 'copy'} style={beside ? [styles.toolsBeside, narrow && styles.toolsBesideNarrow] : [styles.tools, Boolean(onShowMe) && styles.toolsPaired]}>
+          <ToolButton beside={beside} title="Undo" disabled={empty} onPress={unlessLocked(undo)} />
+          <ToolButton beside={beside} title="Clear" disabled={empty} onPress={unlessLocked(clear)} />
+          <ToolButton beside={beside} title="Type instead" disabled={locked} onPress={unlessLocked(onTypeInstead)} />
+          {showMe && <ToolButton beside={beside} title="Show me" disabled={locked} onPress={unlessLocked(showMe)} />}
         </View>
       </View>
     );
@@ -140,7 +169,8 @@ export default function FillAnswer({ mode, strokes, onStrokes, onWritingChange, 
   return (
     <View style={[styles.area, styles.areaType, short && styles.areaTypeShort]}>
       <TypeField text={text} onText={value => { if (!isLocked()) onText(value); }} onSubmit={onSubmit} locked={locked} autoFocus={autoFocus} onFocusChange={onFocusChange} inputRef={inputRef} />
-      {needHanzi && <NoticeLine>Type a Chinese character, not pinyin.</NoticeLine>}
+      {/* 句子里的「write it instead」不做成能点的：嵌在字里的安卓读屏器选不中，下面就是那个按钮 */}
+      {needHanzi && <NoticeLine>{beginner && !writeUnavailable ? 'Type a Chinese character, not pinyin, or write it instead.' : 'Type a Chinese character, not pinyin.'}</NoticeLine>}
       {writeUnavailable && <NoticeLine>Couldn’t check handwriting right now. Type the character instead.</NoticeLine>}
       <ToolButton title="Write instead" disabled={locked} onPress={unlessLocked(onWriteInstead)} />
     </View>
@@ -152,11 +182,21 @@ const styles = StyleSheet.create({
   areaShort: { paddingTop: 12 },
   areaType: { paddingTop: 24 },
   areaTypeShort: { paddingTop: 16 },
+  // 格子在左、小按钮竖着排在右边
+  areaBeside: { flexDirection: 'row', gap: 8 },
+  toolsBeside: { flex: 1, minWidth: 0, gap: 8 },
+  toolsBesideNarrow: { gap: 4 },
+  // 四个小按钮：两个一行
+  toolsPaired: { maxWidth: 260 },
   tools: { flexDirection: 'row', flexWrap: 'wrap', justifyContent: 'center', gap: 8 },
   tool: { minHeight: 44, paddingHorizontal: 16, borderRadius: 22, backgroundColor: ios.surface, alignItems: 'center', justifyContent: 'center' },
   toolNarrow: { paddingHorizontal: 10 },
+  toolBeside: { paddingHorizontal: 4 },
+  toolBesideNarrow: { paddingHorizontal: 2 },
   toolPressed: { backgroundColor: ios.fill },
   toolText: { ...textStyle.note, fontWeight: '600' },
+  toolTextBeside: { lineHeight: 17, textAlign: 'center' },
+  toolTextNarrow: { fontSize: 13, lineHeight: 15, textAlign: 'center' },
   // 还没落笔时点不动，字变灰
   toolTextOff: { color: ios.tertiary },
   field: { width: '100%', maxWidth: 272 },

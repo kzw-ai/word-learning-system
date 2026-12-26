@@ -40,7 +40,7 @@ const tightText = (width: number) => (width >= 390 ? { fontSize: 26, lineHeight:
  * tight：有三个字的词，方块里的字小一号、勾叉小一点贴着角，答完喇叭、勾叉不压在字上。
  * 每两块之间留 12（厚底边画在外面，不占位置）。用在单选里；onPress 里只管记下选了什么，触感、「用户动了」这里已经做了
  */
-export default function OptionTile({ children, state = 'idle', long = false, tight = false, minHeight, selected = state === 'picked', disabled = false, trailing, markRoom = false, onPress, style, faceStyle, textStyle: ownText, ...props }: Omit<PressableProps, 'children' | 'onPress' | 'disabled' | 'style'> & {
+export default function OptionTile({ children, state = 'idle', long = false, tight = false, minHeight, selected = state === 'picked', disabled = false, trailing, markRoom = false, onPress, style, faceStyle, textStyle: ownText, drawn, ...props }: Omit<PressableProps, 'children' | 'onPress' | 'disabled' | 'style'> & {
   children: string;
   state?: OptionState;
   long?: boolean;
@@ -58,6 +58,8 @@ export default function OptionTile({ children, state = 'idle', long = false, tig
   /** 白底那一块、里面的字另外写样式：自评的五个选项是整句话，字小、上下留白少 */
   faceStyle?: StyleProp<ViewStyle>;
   textStyle?: StyleProp<TextStyle>;
+  /** 照笔画画出来的（补部件），画它不写字：还没画好是 null，空着 */
+  drawn?: ReactNode;
 }) {
   const { short, width } = useScreenClass();
   const noteUserActivity = useNoteUserActivity();
@@ -85,7 +87,7 @@ export default function OptionTile({ children, state = 'idle', long = false, tig
         <>
           {state === 'idle' && <View style={styles.edge} />}
           <View style={[styles.face, long ? styles.long : styles.tile, { minHeight: height }, long && markRoom && !marked && { paddingRight: LONG_END + LONG_GAP + MARK * scale }, faceStyle, LOOK[state], live && pressed && styles.down]}>
-            <Text
+            {drawn !== undefined ? drawn : <Text
               {...(long && !zh ? tidyText : null)}
               style={[
                 long ? styles.longText : styles.tileText,
@@ -97,7 +99,7 @@ export default function OptionTile({ children, state = 'idle', long = false, tig
               ]}
             >
               {children}
-            </Text>
+            </Text>}
             {trailing}
             {marked && (
               <Animated.View entering={ZoomIn.springify()} style={long ? styles.markLong : tight ? styles.markTight : styles.mark}>

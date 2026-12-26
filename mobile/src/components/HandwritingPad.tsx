@@ -1,18 +1,24 @@
 // 源文件：components/learning/HandwritingPad.tsx（网页版，canvas + PointerEvent）。
 // RN 版：react-native-svg + 原生手势采集，坐标仍按 240 见方记录（判分见 handwriting.ts）。
 import React, { useCallback, useEffect, useImperativeHandle, useRef, useState, type ComponentRef, type Ref } from 'react';
-import { StyleSheet, View, type LayoutChangeEvent } from 'react-native';
+import { ActivityIndicator, StyleSheet, View, type LayoutChangeEvent } from 'react-native';
 import { Gesture, GestureDetector } from 'react-native-gesture-handler';
 import Text from '@/components/Text';
-import Svg, { Circle, Line, Path } from 'react-native-svg';
+import Svg, { Circle, G, Line, Path } from 'react-native-svg';
+import { useCarriedTap } from '@/lib/exercise/carriedTap';
+import { IN_PAD } from '@/lib/exercise/glyph';
 import type { Point, Stroke } from '@/lib/handwriting';
 import { GUTTER, ios, radius, textStyle, useScreenClass } from '@/theme';
 
 // 笔画坐标的范围：不管格子显示多大，都按 240 见方记录
 const SIZE = 240;
 const LINE_WIDTH = 9;
+/** 手指点一下会滑开一点点，在这个范围里算点了一下，不算写了一笔（只用来认连点的第二下） */
+const DOT = 12;
 // 田字格虚线两头各留一截，不碰到边（同笔顺动画、WordTiles）
 const EDGE = 22;
+// 垫着描的字：同字页上别的部件的浅灰
+const TRACE = '#d5dbec';
 
 const Grid = ({ width }: { width: number }) => (
   <>
@@ -46,17 +52,25 @@ interface HandwritingPadProps {
   ref?: Ref<PenHandle>;
   /** 手写格自己，读屏焦点移过去用 */
   area?: Ref<ComponentRef<typeof View>>;
+  /** 照着描：垫在格子里的浅灰的字（hanzi-writer 的笔画轮廓）。空的：还没取到，转圈 */
+  trace?: string[] | null;
+  /** 矮屏上小按钮排在格子右边：格子定死大小，给它们留出宽度 */
+  beside?: boolean;
 }
 
 const strokePath = (stroke: Stroke) =>
   stroke.map(([x, y], i) => `${i === 0 ? 'M' : 'L'}${x.toFixed(1)} ${y.toFixed(1)}`).join(' ');
 
-export default function HandwritingPad({ strokes, onChange, disabled = false, accepts, onWritingChange, ref, area }: HandwritingPadProps) {
+export default function HandwritingPad({ strokes, onChange, disabled = false, accepts, onWritingChange, ref, area, trace, beside = false }: HandwritingPadProps) {
   const [currentStroke, setCurrentStroke] = useState<Stroke | null>(null);
   const currentStrokeRef = useRef<Stroke | null>(null);
   const acceptsRef = useRef(accepts);
   acceptsRef.current = accepts;
   const sizeRef = useRef(SIZE);
+  const carried = useCarriedTap();
+  const carriedRef = useRef(carried);
+  carriedRef.current = carried;
+  const suspectRef = useRef(false);
   const onWritingChangeRef = useRef(onWritingChange);
   onWritingChangeRef.current = onWritingChange;
 
@@ -73,7 +87,10 @@ export default function HandwritingPad({ strokes, onChange, disabled = false, ac
   const finishStroke = useCallback(
     (stroke: Stroke | null) => {
       currentStrokeRef.current = null;
-      if (stroke && stroke.length > 0) onChange(strokes => [...strokes, stroke]);
+      // 点「Write it instead」换上手写格，同一处连点的第二下：留下的只是一个墨点，不算一笔。接着写开了的照算
+      const dot = suspectRef.current && stroke?.every(([x, y]) => Math.hypot(x - stroke[0][0], y - stroke[0][1]) < DOT);
+      suspectRef.current = false;
+      if (stroke && stroke.length > 0 && !dot) onChange(strokes => [...strokes, stroke]);
       setCurrentStroke(null);
     },
     [onChange]
@@ -135,8 +152,10 @@ export default function HandwritingPad({ strokes, onChange, disabled = false, ac
       .maxPointers(1)
       .shouldCancelWhenOutside(false)
       .runOnJS(true)
-      .onBegin(({ x, y }) => {
-        if (acceptsRef.current()) pen.down(x, y);
+      .onBegin(({ x, y, absoluteX, absoluteY }) => {
+        if (!acceptsRef.current()) return;
+        suspectRef.current = carriedRef.current({ x: absoluteX, y: absoluteY });
+        pen.down(x, y);
       })
       .onUpdate(({ x, y }) => pen.move(x, y))
       .onFinalize(({ x, y }, lifted) => {
@@ -160,10 +179,11 @@ export default function HandwritingPad({ strokes, onChange, disabled = false, ac
       collapsable={false}
       accessible
       // 读屏开着时划动是换焦点，写不了字：告诉学习者可以改成打字
-      accessibilityLabel="Handwriting area: write the missing character here, or use “Type instead” below"
+      accessibilityLabel={`Handwriting area: ${trace ? 'trace the character' : 'write the missing character here'}, or use “Type instead” ${beside ? 'next to it' : 'below'}`}
     >
       <Svg width="100%" height="100%" viewBox={`0 0 ${SIZE} ${SIZE}`} pointerEvents="none">
         <Grid width={1.8} />
+        {trace && trace.length > 0 && <G transform={IN_PAD}>{trace.map((path, i) => <Path key={i} d={path} fill={TRACE} />)}</G>}
         {allStrokes.map((stroke, i) =>
           stroke.length === 1 ? (
             <Circle key={i} cx={stroke[0][0]} cy={stroke[0][1]} r={4.5} fill={ios.label} />
@@ -181,15 +201,16 @@ export default function HandwritingPad({ strokes, onChange, disabled = false, ac
         )}
       </Svg>
       {/* 放在格线上面、带底色：虚线不从字中间穿过 */}
-      {allStrokes.length === 0 && !disabled && (
+      {allStrokes.length === 0 && !disabled && !trace && (
         <Text style={styles.placeholder} pointerEvents="none">
           Write here
         </Text>
       )}
+      {trace?.length === 0 && <View style={styles.waiting}><ActivityIndicator color={ios.secondary} /></View>}
     </View>
   );
   return (
-    <View style={[styles.room, { height: smallest, maxHeight: largest }]}>
+    <View style={beside ? { width: smallest, height: smallest } : [styles.room, { height: smallest, maxHeight: largest }]}>
       <GestureDetector gesture={writing}>{pad}</GestureDetector>
     </View>
   );
@@ -243,6 +264,7 @@ const styles = StyleSheet.create({
     paddingHorizontal: 10,
     paddingVertical: 4,
   },
+  waiting: { ...StyleSheet.absoluteFill, alignItems: 'center', justifyContent: 'center', pointerEvents: 'none' },
   thumb: {
     borderRadius: radius.tile,
     borderWidth: 2,

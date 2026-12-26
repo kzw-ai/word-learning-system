@@ -19,7 +19,13 @@ export const fitsTiles = (stem: string, options: string[], answer: string, word:
  * 搭配题的题干：一块一块的词，空位是虚线框，选中的词直接填进去，揭晓以后填正确的词（同学习页的搭配卡、同网页 PhraseStem）。
  * 字号按最长的选项算，选哪一项都不变；空位的宽窄也不变，看不出缺的是几个字
  */
-export default function PhraseStem({ stem, options, slot }: { stem: string; options: string[]; slot: Slot }) {
+export default function PhraseStem({ stem, options, slot, pinyin }: {
+  stem: string;
+  options: string[];
+  slot: Slot;
+  /** 一、二级：每一块上面的拼音（tilePinyin） */
+  pinyin?: string[];
+}) {
   const hold = HOLD.repeat(slotChars(options));
-  return <PhraseTiles text={stem.replace(BLANK, ` ${hold} `)} target={hold} slot={slot} />;
+  return <PhraseTiles text={stem.replace(BLANK, ` ${hold} `)} target={hold} slot={slot} pinyin={pinyin} />;
 }
