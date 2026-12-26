@@ -9,7 +9,7 @@ import Icon from '@/components/Icon';
 import Panel from '@/components/Panel';
 import PhraseTiles from '@/components/PhraseTiles';
 import RubySentence from '@/components/RubySentence';
-import { loosen, Senses, spokenSenses, StackedSenses } from '@/components/Senses';
+import { Senses, spokenSenses, StackedSenses } from '@/components/Senses';
 import StrokeOrderAnimation from '@/components/StrokeOrderAnimation';
 import Text from '@/components/Text';
 import WatchAgain from '@/components/WatchAgain';
@@ -23,7 +23,7 @@ import type { WordData } from '@/hooks/useWordData';
 import { buildApiUrl } from '@/lib/apiClient';
 import { autoPlayOn } from '@/lib/autoPlay';
 import { longestWord } from '@/lib/balanceText';
-import { curly, definitionSenses, splitLastAside, splitMeanings } from '@/lib/definition';
+import { curly, definitionSenses, loosen, splitLastAside, splitMeanings } from '@/lib/definition';
 import { besidePhoto, lineEms, notedCard, photoSize } from '@/lib/partsLayout';
 import { pinyinLine, toneMarks } from '@/lib/pinyinLine';
 import { markTarget, rubyPinyin } from '@/lib/rubyPinyin';
@@ -74,14 +74,21 @@ export function WordHero({ word, ref }: { word: WordData; ref?: Ref<ComponentRef
 
 // 释义的字号：短的 30，长的降档，最长的（「被」一百六十多个字母）用正文，不排成一堵黑墙
 const SENSE_LIMITS = [40, 72, 110];
-const senseSize = (text: string, first: boolean) => {
-  const step = SENSE_LIMITS.findIndex(limit => text.length <= limit);
+/** narrow：旁边有照片。里面有断不开的长词（good‑looking）时小一号，不挤到照片上 */
+const senseSize = (text: string, first: boolean, narrow = false) => {
+  const long = narrow && /[^\s;]{12,}/.test(text);
+  const step = long ? 1 : SENSE_LIMITS.findIndex(limit => text.length <= limit);
   return Math.min(SENSE_LIMITS.length, (step < 0 ? SENSE_LIMITS.length : step) + (first ? 0 : 1));
 };
 
 /** 词页的照片（一、二级能拍出来的词）：意思就在旁边写着，读屏器不念。取不到时整块不显示，意思占满一行。存在本机，取过的断网也有 */
 function WordPhoto({ path, size, onMissing }: { path: string; size: number; onMissing: () => void }) {
-  return <Image source={{ uri: buildApiUrl(path) }} style={[styles.photo, { width: size, height: size }]} contentFit="cover" onError={onMissing} accessible={false} />;
+  return (
+    <View>
+      <Image source={{ uri: buildApiUrl(path) }} style={[styles.photo, { width: size, height: size }]} contentFit="cover" onError={onMissing} accessible={false} />
+      <View style={styles.photoEdge} pointerEvents="none" />
+    </View>
+  );
 }
 
 /**
@@ -105,7 +112,7 @@ export function DefinitionBlock({ definition, characters, photo }: { definition:
     const size = i === 0 && short ? styles.senseShort.fontSize : fontSize;
     return { size: size * Math.min(scale, textLimit(size)), weight: Number(fontWeight) };
   });
-  const fits = senses.map((sense, i) => (shown && !big ? besidePhoto(loosen(sense.main), width - GUTTER * 2 - PHOTO_GAP - side, typed, senseSize(sense.main, i === 0)) : null));
+  const fits = senses.map((sense, i) => (shown && !big ? besidePhoto(loosen(sense.main), width - GUTTER * 2 - PHOTO_GAP - side, typed, senseSize(sense.main, i === 0, true)) : null));
   const beside = shown !== null && fits.every(fit => fit !== null);
   const text = (
     <View style={[beside && styles.flex, { gap: short ? 10 : 14 }]}>
@@ -248,6 +255,8 @@ const styles = {
     besidePhoto: { flexDirection: 'row', alignItems: 'flex-start', gap: PHOTO_GAP },
     abovePhoto: { gap: PHOTO_GAP },
     photo: { borderRadius: radius.tile, backgroundColor: ios.bg },
+    // 照片里面一圈很淡的边：白底的照片和白页面分得开
+    photoEdge: { ...StyleSheet.absoluteFill, borderRadius: radius.tile, borderWidth: 1, borderColor: 'rgba(0, 0, 0, 0.06)' },
     // 几条意思一条一块，放得下的接着上一条往下排
     meanings: { flexDirection: 'row', flexWrap: 'wrap' },
     second: { fontWeight: '500' },

@@ -202,6 +202,26 @@ describe('词页', () => {
     expect(texts()).toEqual(['verb', 'to rest; to take a break']);
   });
 
+  test('照片里面有一圈很淡的边，不挡点按，照片没了它也没了', async () => {
+    const page = await definition({ definition: 'n. rice', characters: [NI], photo: '/word-photos/a.webp' });
+    const edges = () => page.box.queryAll(node => style(node)?.borderColor === 'rgba(0, 0, 0, 0.06)');
+    expect(edges().map(node => [style(node).position, style(node).borderWidth, node.props.pointerEvents])).toEqual([['absolute', 1, 'none']]);
+    expect(style(edges()[0]).borderRadius).toBe(style(page.all('Photo')[0]).borderRadius);
+    await page.act(() => page.all('Photo')[0].props.onError());
+    expect(edges()).toEqual([]);
+  });
+
+  test('旁边有照片时，断不开的长词（good-looking）小一号，宽屏上也是；没有照片照旧最大', async () => {
+    const size = async photo => {
+      const page = await definition({ definition: 'adj. good-looking; nice to look at', characters: [NI], photo });
+      return style(page.all('Text').find(node => textOf(node).startsWith('good'))).fontSize;
+    };
+    for (const width of [360, 390, 430]) {
+      Object.assign(mockWindow, { width });
+      expect([await size('/word-photos/a.webp'), await size(undefined)]).toEqual([22, 30]);
+    }
+  });
+
   test('系统字号调到最大：照片在意思下面', async () => {
     Object.assign(mockWindow, { fontScale: 2.5 });
     const page = await definition({ definition: 'n. restaurant', characters: [NI], photo: '/word-photos/a.webp' });

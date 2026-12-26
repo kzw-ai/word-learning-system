@@ -1,4 +1,4 @@
-import { curly, definitionParts, definitionPlain, definitionSenses, keepMeanings, splitAsides, splitLastAside, splitMeanings, tidyDefinition } from '../definition';
+import { curly, definitionParts, definitionPlain, definitionSenses, keepMeanings, loosen, splitAsides, splitLastAside, splitMeanings, tidyDefinition } from '../definition';
 
 describe('tidyDefinition', () => {
   it('去掉量词、反义词，繁简并列只留简体', () => {
@@ -37,6 +37,13 @@ describe('释义按词性拆开', () => {
     expect(keepMeanings('to need to; must')).toBe('to\u00a0need\u00a0to; must');
     const long = 'to be on very good terms with someone';
     expect(keepMeanings(long)).toBe(long);
+  });
+
+  it('窄栏里：十二个字母以内的意思连着，再长的可以在词间折行', () => {
+    const text = 'to\u00a0rest; to\u00a0take\u00a0a\u00a0break; apple\u00a0(only\u00a0in\u00a0苹果)';
+    expect(loosen(text)).toBe('to\u00a0rest; to take a break; apple (only in 苹果)');
+    // 汉字算两个字母宽
+    expect(loosen('in\u00a0a\u00a0苹果树上')).toBe('in a 苹果树上');
   });
 });
 

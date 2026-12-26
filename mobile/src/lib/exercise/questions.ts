@@ -1,7 +1,7 @@
 // 网页版 src/lib/exercise/questions.ts 的移植，改动两边要一起改
 import { cleanCollocation } from '@/components/CollocationText';
 import type { WordData } from '@/hooks/useWordData';
-import { definitionSenses } from '@/lib/definition';
+import { definitionSenses, loosen } from '@/lib/definition';
 import { isRightOrder, orderText } from '@/lib/exercise/order';
 import { completeSentence, parseFillHint } from '@/lib/fillHint';
 import { pinyinLine } from '@/lib/pinyinLine';
@@ -95,7 +95,6 @@ export const firstSense = (definition: string, narrow = false): string => {
   const text = definitionSenses(definition)[0]?.text ?? '';
   return narrow ? loosen(text) : text;
 };
-const loosen = (text: string) => text.split('; ').map(meaning => (meaning.length > 12 ? meaning.replace(/\u00a0/g, ' ') : meaning)).join('; ');
 
 /** 每个词性的意思各一条，放在窄栏里（同 firstSense 的 narrow） */
 export const everyMeaning = (definition: string): string[] => definitionSenses(definition).map(({ text }) => loosen(text));
