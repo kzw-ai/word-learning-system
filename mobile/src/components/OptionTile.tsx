@@ -30,16 +30,21 @@ const MARK_SCALE = 1.3;
 const LONG_END = 14;
 const LONG_GAP = 10;
 
+/** 三个字的词：390 宽 26，360 宽 23，更窄 20（同网页） */
+const tightText = (width: number) => (width >= 390 ? { fontSize: 26, lineHeight: 34 } : width >= 360 ? { fontSize: 23, lineHeight: 30 } : { fontSize: 20, lineHeight: 26 });
+
 /**
  * 一个选项（同网页 OptionTile）：白底、描边、厚底边，和浅灰的题干分得开，一看就能按；按下沉三个点，底边消失。
  * 选中蓝圈，答对绿圈加勾，答错红圈加叉（不只靠颜色分）。
  * 默认是两列的大方块，中文黑体大字；long：选项是英文意思或四个字以上的中文时用一列的长条，字小一号。
+ * tight：有三个字的词，方块里的字小一号、勾叉小一点贴着角，答完喇叭、勾叉不压在字上。
  * 每两块之间留 12（厚底边画在外面，不占位置）。用在单选里；onPress 里只管记下选了什么，触感、「用户动了」这里已经做了
  */
-export default function OptionTile({ children, state = 'idle', long = false, minHeight, selected = state === 'picked', disabled = false, trailing, markRoom = false, onPress, style, faceStyle, textStyle: ownText, ...props }: Omit<PressableProps, 'children' | 'onPress' | 'disabled' | 'style'> & {
+export default function OptionTile({ children, state = 'idle', long = false, tight = false, minHeight, selected = state === 'picked', disabled = false, trailing, markRoom = false, onPress, style, faceStyle, textStyle: ownText, ...props }: Omit<PressableProps, 'children' | 'onPress' | 'disabled' | 'style'> & {
   children: string;
   state?: OptionState;
   long?: boolean;
+  tight?: boolean;
   /** 方块最小多高，不传按屏幕高矮定 */
   minHeight?: number;
   selected?: boolean;
@@ -54,7 +59,7 @@ export default function OptionTile({ children, state = 'idle', long = false, min
   faceStyle?: StyleProp<ViewStyle>;
   textStyle?: StyleProp<TextStyle>;
 }) {
-  const { short } = useScreenClass();
+  const { short, width } = useScreenClass();
   const noteUserActivity = useNoteUserActivity();
   const marked = state === 'right' || state === 'wrong' || state === 'tried';
   const zh = hasHanzi(children);
@@ -85,6 +90,7 @@ export default function OptionTile({ children, state = 'idle', long = false, min
               style={[
                 long ? styles.longText : styles.tileText,
                 zh && (long ? styles.zhLong : short ? styles.zhTileShort : styles.zhTile),
+                zh && tight && !long && tightText(width),
                 ownText,
                 state === 'tried' && styles.tried,
                 state === 'dimmed' && styles.dimmed,
@@ -94,8 +100,8 @@ export default function OptionTile({ children, state = 'idle', long = false, min
             </Text>
             {trailing}
             {marked && (
-              <Animated.View entering={ZoomIn.springify()} style={long ? styles.markLong : styles.mark}>
-                <Icon name={state === 'right' ? 'correct' : 'wrong'} size={MARK} maxScale={MARK_SCALE} color={state === 'right' ? ios.green : ios.red} />
+              <Animated.View entering={ZoomIn.springify()} style={long ? styles.markLong : tight ? styles.markTight : styles.mark}>
+                <Icon name={state === 'right' ? 'correct' : 'wrong'} size={tight && !long ? 20 : MARK} maxScale={MARK_SCALE} color={state === 'right' ? ios.green : ios.red} />
               </Animated.View>
             )}
           </View>
@@ -119,5 +125,6 @@ const styles = StyleSheet.create({
   tried: { color: ios.secondary },
   dimmed: { color: ios.tertiary },
   mark: { position: 'absolute', top: 8, right: 8 },
+  markTight: { position: 'absolute', top: 4, right: 4 },
   markLong: { marginLeft: 'auto' },
 });

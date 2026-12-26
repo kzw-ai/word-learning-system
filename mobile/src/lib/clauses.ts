@@ -1,5 +1,6 @@
 // 中文句子按小句断行（网页 components/ZhText.tsx 的 Clause、useClauses、Clauses，和 WordBlocks.tsx 的 RubyText）。
 // 网页排出来再量，RN 里各块的宽度先量好（或算出来）再决定怎么分：这里只管怎么分，画的在 RubySentence、ZhFlow
+import { glue, keepWords } from './zhText';
 
 /** 一小句后面的标点。顿号不算：「苹果、香蕉」是一口气读的 */
 export const CLAUSE_END = /[，。！？；：…][”’》）]?$/;
@@ -28,6 +29,20 @@ export const blockWidth = (widths: number[], gap: number): number =>
 export const clauseBlocks = <T>(clauses: T[][], widthOf: (piece: T) => number, room: number, gap: number): T[][] =>
   clauses.flatMap(pieces =>
     (clauses.length > 1 && blockWidth(pieces.map(widthOf), gap) <= room ? [pieces] : pieces.map(piece => [piece])));
+
+/**
+ * 写在一个 Text 里的中文（小结里的句子、搭配页的例子；没标拼音的）：一行放得下的小句整段粘住，只在标点后面换行；
+ * 放不下的照常按词折（见 zhText 的 keepWords）。room、size：有多宽可以用、现在的字号（已经跟着系统字号变过）。只用来显示
+ */
+export const keepClauses = (text: string, room: number, size: number, segmentedPinyin?: string | null): string => {
+  const words = keepWords(text, segmentedPinyin);
+  const clauses = splitClauses(words);
+  if (clauses.length < 2) return words;
+  return clauses.map(clause => {
+    const plain = clause.replace(/\u2060/g, '');
+    return Array.from(plain).length * size <= room ? glue(plain) : clause;
+  }).join('');
+};
 
 /** 问号、叹号右边空着大半格，后面的引号往回收：「你见过雪吗？”」。返回标点和要往回收的引号（没有时为空） */
 export const closeQuote = (marks: string): [marks: string, quote: string] => {

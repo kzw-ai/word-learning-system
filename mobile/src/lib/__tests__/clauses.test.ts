@@ -1,4 +1,4 @@
-import { blockWidth, CLAUSE_END, clauseBlocks, closeQuote, groupClauses, splitClauses } from '../clauses';
+import { blockWidth, CLAUSE_END, clauseBlocks, closeQuote, groupClauses, keepClauses, splitClauses } from '../clauses';
 
 const words = (text: string) => text.split(' ').map(zh => ({ zh }));
 /** 每个词自己一块，一个字 10 宽 */
@@ -37,6 +37,15 @@ describe('中文句子按小句断行', () => {
     expect(blockWidth([], 6)).toBe(0);
     expect(clauseBlocks([['a', 'b'], ['c']], () => 10, 25, 6)).toEqual([['a'], ['b'], ['c']]);
     expect(clauseBlocks([['a', 'b'], ['c']], () => 10, 26, 6)).toEqual([['a', 'b'], ['c']]);
+  });
+
+  it('写在一个 Text 里的句子：放得下的小句粘住，只在标点后面换行；放不下的只粘住词', () => {
+    const shown = (text: string, room: number, pinyin?: string) => keepClauses(text, room, 20, pinyin).replace(/\u2060/g, '-');
+    expect(shown('他病了，没来。', 200)).toBe('他-病-了-，没-来-。');
+    expect(shown('今天很冷，多穿点儿。', 100, '今天/jīntiān 很/hěn 冷/lěng ， 多/duō 穿/chuān 点儿/diǎnr 。')).toBe('今-天-很-冷-，多-穿-点-儿-。');
+    expect(shown('今天很冷，多穿点儿。', 90, '今天/jīntiān 很/hěn 冷/lěng ， 多/duō 穿/chuān 点儿/diǎnr 。')).toBe('今-天很冷，多穿点-儿。');
+    // 只有一小句的不粘
+    expect(shown('我没去。', 200)).toBe('我没去。');
   });
 
   it('问号、叹号后面的引号往回收', () => {
