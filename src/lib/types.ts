@@ -60,6 +60,8 @@ export interface WordResponse {
   characters: WordCharacter[];
   /** 带出的词，只有一、二级的单字词有（data/word_builds.json） */
   builds?: WordBuild[];
+  /** 照片（/word-photos/<指纹>.webp，正方形），只有一、二级能拍出来的词有（data/word_photos.json） */
+  photo?: string;
 }
 
 export interface WordSummary {

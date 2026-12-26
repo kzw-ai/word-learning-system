@@ -194,13 +194,13 @@ const HomeBody = () => {
   // 网站数据被浏览器禁用时不自动弹开头说明：看没看过记不住，每次打开都会弹，还会和「Your progress may not be kept」叠在一起
   const introduces = isNewLearner && !onboardingSeen() && isGuestIdPersisted();
   useEffect(() => {
-    if (introduces) {
+    // 认出是新用户的那一刻弹。他正看着自己点开的说明时，等他关掉再问，不把正看的那页换掉
+    if (introduces && !showOnboarding) {
       setShowOnboarding(true);
       setAutoOpened(true);
     }
-    // 只在认出是新用户的那一刻弹
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [isNewLearner]);
+  }, [isNewLearner, showOnboarding]);
   // 自动弹出后才发现有学习记录（服务器状态稍后才合并进来）：收起，不记为看过
   useEffect(() => {
     if (autoOpened && session.wordId) {
