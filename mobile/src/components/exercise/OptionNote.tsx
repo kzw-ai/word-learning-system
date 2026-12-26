@@ -48,7 +48,7 @@ export function OptionNote({ option, style }: { option: WrongOption; style?: Sty
     return (
       <View style={styles.drawn}>
         <View style={[styles.glyph, { height: NOTE_LINE * scale }]}>{option.drawn(textStyle.note.fontSize * 1.1 * scale)}</View>
-        <Text style={[styles.note, styles.text, style]}>{saysOf(option)}</Text>
+        <Text style={[styles.note, styles.text, style]} accessibilityLabel={spokenNote(option)}>{saysOf(option)}</Text>
       </View>
     );
   }

@@ -15,7 +15,7 @@ import RoundNoteLine from '@/components/review/RoundNoteLine';
 import Screen from '@/components/Screen';
 import SecondaryButton from '@/components/SecondaryButton';
 import Text from '@/components/Text';
-import { withZh } from '@/components/Zh';
+import { withZh, ZhWord } from '@/components/Zh';
 import { useReaderFocus } from '@/hooks/useReaderFocus';
 import { useTapSettle } from '@/hooks/useTapSettle';
 import { firstSense } from '@/lib/exercise/questions';
@@ -84,7 +84,7 @@ function WordRow({ word, reviewed, dated, first }: { word: WordSummary; reviewed
       </View>
       <View style={styles.flex}>
         <View style={styles.wordHead}>
-          <Text style={[styles.wordZh, narrow && styles.wordZhNarrow]} accessibilityLanguage="zh-CN">{word.word}</Text>
+          <ZhWord style={[styles.wordZh, narrow && styles.wordZhNarrow]}>{word.word}</ZhWord>
           <Text style={styles.wordNote}>{dated ? when && asLabel(when) : missedNote}</Text>
         </View>
         <Gloss

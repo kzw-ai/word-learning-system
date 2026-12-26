@@ -64,7 +64,7 @@ export default function PrimaryButton({
       {loading ? (
         <ActivityIndicator color={onBrand ? ios.tint : ios.surface} />
       ) : (
-        <Text style={[styles.text, onBrand ? !off && styles.textBrand : off && styles.textOff]} maxFontSizeMultiplier={MAX_SCALE.button}>{withZh(title)}</Text>
+        <Text style={[styles.text, onBrand ? !off && styles.textBrand : off && styles.textOff]} maxFontSizeMultiplier={MAX_SCALE.button}>{withZh(title, !onBrand && !off)}</Text>
       )}
     </Pressable>
   );

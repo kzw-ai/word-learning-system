@@ -1,6 +1,7 @@
-import { Children, type ComponentRef, type ReactNode, type Ref } from 'react';
+import { Children, isValidElement, type ComponentRef, type ReactNode, type Ref } from 'react';
 import { Platform, StyleSheet, View, type StyleProp, type ViewStyle } from 'react-native';
 import Text from './Text';
+import Zh from './Zh';
 import { glue } from '@/lib/zhText';
 import { hasHanzi, ios, textStyle, tidyText, useBigText, useScreenClass } from '@/theme';
 
@@ -16,7 +17,7 @@ export default function PageTitle({ children, sub, center = false, style, ref }:
   // 系统字号调得很大时，标题里的词（「Phrases with 高速公路」）不拆到两行
   const big = useBigText();
   const words = big && typeof children === 'string' ? children.replace(/[\u3400-\u9fff]{2,6}/g, glue) : null;
-  const mixed = Platform.OS === 'android' && Children.toArray(children).some(child => typeof child === 'string' && hasHanzi(child));
+  const mixed = Platform.OS === 'android' && Children.toArray(children).some(child => (typeof child === 'string' ? hasHanzi(child) : isValidElement(child) && child.type === Zh));
   return (
     <View style={style}>
       <Text

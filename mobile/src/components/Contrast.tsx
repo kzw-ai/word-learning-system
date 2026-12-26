@@ -333,7 +333,8 @@ export function WordPanels({ words, target, firstWord }: { words: ConfusableWord
   const letters = Math.max(...words.map(({ pinyin }) => pinyin.length));
   // 意思里最长的一个单词（recommendation）：比一栏还宽时整段小一点，不从单词中间断开
   const longest = Math.max(...words.flatMap(({ definition }) => (definition ?? '').split(/[\s/]+/)).map(piece => piece.length));
-  const hanziSize = Math.min(36 * hanziScale, (inner - 46) / chars);
+  // 46 是喇叭，再空出 8：三个字的词不贴着它
+  const hanziSize = Math.min(36 * hanziScale, (inner - 46 - 8) / chars);
   const pinyinSize = Math.min(19 * pinyinScale, inner / (letters * 0.62));
   const senseSize = Math.max(14 * scale, Math.min((narrow ? 15 : 17) * scale, inner / (longest * 0.59)));
   const pinyin = [styles.panelPinyin, { fontSize: pinyinSize, lineHeight: Math.round(19 * 1.4 * Math.max(1, pinyinSize / 19)) }];

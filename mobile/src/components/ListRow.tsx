@@ -3,7 +3,7 @@ import { Pressable, StyleSheet, View, type StyleProp, type TextStyle } from 'rea
 import Icon, { type IconName } from './Icon';
 import Panel from './Panel';
 import Text from './Text';
-import { withZh } from './Zh';
+import { withZh, ZhWord } from './Zh';
 import { ios, textStyle, useBigText } from '@/theme';
 import { useCarriedTapGuard } from '@/hooks/useTapSettle';
 
@@ -47,7 +47,11 @@ export default function ListRow({
   // 连点的第二下会落到下一页的按钮上：行也要记（同主次按钮）
   const guard = useCarriedTapGuard();
   // 大一号的汉字少放大一点，四个字的词不从中间断开
-  const name = <Text style={[styles.label, !big && styles.grow, labelStyle, destructive && styles.destructive, disabled && styles.disabled]} maxFontSizeMultiplier={labelStyle ? 1.2 : undefined}>{withZh(label)}</Text>;
+  const limit = labelStyle ? 1.2 : undefined;
+  // 只有一个「一」的（复习的词单）：圆角淡底跟着字走，后面的空处另外撑开
+  const name = label === '一'
+    ? <View style={[styles.one, !big && styles.grow]}><ZhWord style={[styles.label, labelStyle]} maxFontSizeMultiplier={limit}>{label}</ZhWord></View>
+    : <Text style={[styles.label, !big && styles.grow, labelStyle, destructive && styles.destructive, disabled && styles.disabled]} maxFontSizeMultiplier={limit}>{withZh(label)}</Text>;
   const note = detail ? <Text style={[styles.detail, big && styles.detailBelow]}>{detail}</Text> : null;
   return (
     <Pressable
@@ -69,6 +73,7 @@ export default function ListRow({
 }
 
 const styles = StyleSheet.create({
+  one: { flexDirection: 'row' },
   card: { overflow: 'hidden' },
   row: { flexDirection: 'row', alignItems: 'center', gap: 14, paddingLeft: 16 },
   pressed: { backgroundColor: ios.fill },
