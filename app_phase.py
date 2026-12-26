@@ -1436,6 +1436,17 @@ def home():
         ]
     })
 
+# HSK 3.0 的一、二级词（scripts/import_hsk12.py 导入，word.hsk_level 是 1、2）。有些词三、四级也有（要、得、可以……），
+# 在 word 表里各是一行，内容不同：按汉字找词、从词库里挑词的地方都要分清是哪一边的
+BEGINNER_LEVELS = (1, 2)
+
+
+def words_on_side(beginner):
+    """（查 Word 用的条件）一、二级的词；beginner 为假时是三、四级和没有等级的词"""
+    inside = func.coalesce(Word.hsk_level, 0).in_(BEGINNER_LEVELS)
+    return inside if beginner else ~inside
+
+
 # 单字词里另有一个常用读音的（得 děi / de，还 huán / hái）：自评页只给字的话，学习者会按更熟的那个读音自评，
 # 说「会用」，接着第一题就错，入口和复习次数从这里就定错了。这些字自评时带上拼音
 AMBIGUOUS_READINGS = frozenset('得还地为过长发差教种角当干倒行重转假空脏省场')
@@ -2412,7 +2423,7 @@ def word_exercise_set(word, review_types, question_limit=EXERCISE_QUESTION_LIMIT
         # 答案，会把四选一退化成二三选一，损害测量效度。
         words_with_chars = db.session.query(Character.word_id).distinct()
         random_candidates = (
-            Word.query.filter(Word.id != word.id, Word.id.in_(words_with_chars))
+            Word.query.filter(Word.id != word.id, Word.id.in_(words_with_chars), words_on_side(word.hsk_level in BEGINNER_LEVELS))
             .order_by(db.func.random())
             .limit(desired_option_count * 2)
             .all()
@@ -3307,7 +3318,7 @@ def review_rounds_enabled():
 
 
 def review_lexicon():
-    """词库索引（review_round.Lexicon），隔 REVIEW_LEXICON_SECONDS 或加了新词（最大词号变了）才重读"""
+    """三、四级（和论文词库）的词库索引（review_round.Lexicon），隔 REVIEW_LEXICON_SECONDS 或加了新词（最大词号变了）才重读"""
     key = db.session.query(func.max(Word.id)).scalar()
     cached = _review_lexicon_cache
     if cached['key'] == key and time.monotonic() - cached['read_at'] < REVIEW_LEXICON_SECONDS:
@@ -3317,7 +3328,7 @@ def review_lexicon():
         hanzi[word_id] = hanzi.get(word_id, '') + character
     lexicon = review_round.Lexicon(
         [(word_id, hanzi[word_id], *rest) for word_id, *rest in db.session.query(
-            Word.id, Word.pinyin, Word.definition, Word.audio, Word.hsk_level) if word_id in hanzi],
+            Word.id, Word.pinyin, Word.definition, Word.audio, Word.hsk_level).filter(words_on_side(False)) if word_id in hanzi],
         db.session.query(ConfusablePair.word1_id, ConfusablePair.word2_id).all())
     cached.update(key=key, read_at=time.monotonic(), lexicon=lexicon)
     return lexicon
@@ -3653,7 +3664,7 @@ def get_simple_recommendation(user_id, context):
         Word.query.filter(Word.id.in_(has_materials), Word.id.in_(has_chars), ~Word.id.in_(studied),
                           Word.hsk_level == user_hsk_level(user_id))
         .order_by(Word.freq_rank, Word.id).first()
-        or Word.query.filter(Word.id.in_(has_materials), Word.id.in_(has_chars), ~Word.id.in_(studied)).order_by(Word.id).first()
+        or Word.query.filter(Word.id.in_(has_materials), Word.id.in_(has_chars), ~Word.id.in_(studied), words_on_side(False)).order_by(Word.id).first()
         or Word.query.filter(Word.id.in_(has_materials), Word.id.in_(has_chars)).order_by(Word.id).first()
         or Word.query.filter(Word.id.in_(has_chars)).order_by(Word.id).first()
     )
@@ -3849,11 +3860,8 @@ def generate_dashboard_data(user_id, time_range, tz_offset_minutes=0):
         
         due_word_ids = [row[0] for row in cursor.fetchall()]
         
-        # 整体进度
-        cursor.execute("""
-            SELECT COUNT(*) FROM word
-        """)
-        total_words = cursor.fetchone()[0]
+        # 整体进度。总词数只数学习者这一边的
+        total_words = Word.query.filter(words_on_side(user_hsk_level(user_id) in BEGINNER_LEVELS)).count()
 
         # 首页的进度条和等级切换：三级、四级词（有等级的词，见 data/hsk3_frequency_tiers.csv、hsk4_frequency_tiers.csv）
         # 各一共几个、学过几个。一二级的易混淆词不算在里面
