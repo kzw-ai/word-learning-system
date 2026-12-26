@@ -23,7 +23,7 @@ import { isIdentityCurrent, useLearningContext } from '@/src/context/LearningCon
 import useTimeTracking from '@/hooks/useTimeTracking';
 import { alignPhrases, ellipsis, findWords, pairRuby, parseMistake, splitPoint, splitReason, stemRuby, type Example, type Mistake } from '@/src/lib/contrastLayout';
 import { parseExamples, splitDifference, type MarkedLine } from '@/src/lib/contrastText';
-import { definitionSenses } from '@/src/lib/definition';
+import { curly, definitionSenses } from '@/src/lib/definition';
 import { canGoBackInApp } from '@/src/lib/inAppHistory';
 import { splitWords } from '@/src/lib/zhText';
 import { activeNow } from '@/src/lib/activeClock';
@@ -68,6 +68,8 @@ interface ContrastQuestion {
   explanation?: string;
   /** 一、二级：题干填好以后的拼音行 */
   reading?: string;
+  /** 一、二级：整句的英文，答完才显示（先给的话，多半看英文就知道选哪个） */
+  translation?: string;
   // 后端按题干、选项、答案算出的版本号；作答时带回去，题目改过时后端返回 409
   version: string;
 }
@@ -583,6 +585,7 @@ function ContrastQuiz({ pair, locked, sheetFor, sheetSlot, actions, onResult, on
   /** 答完一道题以后的说明：为什么用这个词、没存上时怎么办 */
   const outcome = (i: number) => (
     <>
+      {questions[i].translation && <p className="text-note text-tidy text-ios-secondary" data-quiz-translation="">{curly(questions[i].translation ?? '')}</p>}
       {questions[i].explanation && <p className="whitespace-pre-line text-body text-tidy"><Explained text={questions[i].explanation ?? ''} /></p>}
       {saved[i] === 'switched' && (
         <QuizNotice

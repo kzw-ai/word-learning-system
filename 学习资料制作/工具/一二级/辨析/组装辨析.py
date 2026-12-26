@@ -2,7 +2,7 @@
 （四份要一起重做：选项的先后是连着排的，单独重做一份会变。有词表里没有的词时改用 学习资料制作/.venv/bin/python。）
 
 例句、常见错误、小测题干的拼音由 辨析拼音.py 配，看出来的错登记在 辨析/拼音改正.json。素材比三、四级多三样：
-- readings：{例句或常见错误里的句子: 拼音行}；questions 每题的 reading：题干填好以后的拼音行。
+- readings：{例句或常见错误里的句子: 拼音行}；questions 每题的 reading：题干填好以后的拼音行，translation：整句的英文（初稿里每题的第四项），答完才显示。
 - word1_reading、word2_reading：这一对讲的用法和词条读音不一样时，这个词在这一对里的拼音、录音、释义，取自初稿的 say1、say2
   （「过/了」讲的是动词后面的「过」，读轻声 guo，不是词条的 guò）。"""
 import csv, json, random, re, sys
@@ -61,7 +61,8 @@ def build(p, bad):
     if len(p['questions']) != 4 or sorted(q[1] for q in p['questions']) != sorted([a, a, b, b]): say('4 questions, 2 for each word')
     everything = han(''.join(chinese))
     out = []
-    for stem, right, why in p['questions']:
+    for stem, right, why, english in p['questions']:
+        if not english: say('no English', stem)
         if stem.count(' ( ) ') + stem.startswith('( ) ') != 1: say('stem needs one blank', stem)
         full = han(stem.replace('( )', right))
         chinese.append(full)
@@ -69,7 +70,7 @@ def build(p, bad):
         for half in re.split('[，。？！：]', re.sub(r'\s', '', stem.replace('( )', right))):
             if len(half) >= 4 and (a in half or b in half) and half in everything: say('the answer is shown above', half)
         options = [a, b]; R.shuffle(options)
-        out.append(dict(question_type='confusable', stem=stem.strip(), options=options, correct_answer=right, explanation=why))
+        out.append(dict(question_type='confusable', stem=stem.strip(), options=options, correct_answer=right, explanation=why, translation=english))
     for t in chinese:
         for piece in re.split('[，。？！：… ]', t):
             if piece and not fits(han(piece)): say('above level', piece)

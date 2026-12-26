@@ -248,7 +248,7 @@ def build(d, bad, warn):
         tiles, accept = tiles.split(), [a.split() for a in accept]
         if ''.join(tiles) != d['ex'][k][0] or not 3 <= len(tiles) <= 6:
             say('order tiles', tiles)
-        if any(sorted(a) != sorted(tiles) or a == tiles for a in accept) or len(accept) > 3:
+        if any(sorted(a) != sorted(tiles) or a == tiles for a in accept) or len(accept) > 5:
             say('order accept', accept)
         if 1 + len(accept) == math.factorial(len(tiles) - 1):
             say('every order is right, nothing to test', tiles)

@@ -684,6 +684,25 @@ class TestNewWordOrder:
         self.set_level(db_path, 1)
         assert self.next_word(engine) == 21
 
+    def test_partner_of_a_word_learned_on_the_other_side(self, engine, db_path):
+        """目标词（10）是在二级学的（20）：换到三级也算学过，它的搭档（12）第二天就该带出来，不等按词频轮到。今天才学的不带"""
+        add_words(db_path, [(10, '高频', 1), (11, '高频', 2), (12, '低频', 9)])
+        self.both_sides(db_path, [(20, 2, 10, '帮忙', 'bāngmáng', 'bāngmáng')], level=3)
+        conn = sqlite3.connect(db_path)
+        conn.execute('UPDATE word SET hsk_level = 3')
+        conn.execute('UPDATE word SET hsk_level = 2 WHERE id IN (20, 12)')
+        conn.execute('UPDATE word SET hsk_level = NULL, freq_tier = NULL WHERE id = 12')
+        conn.execute("INSERT INTO confusable_pairs (word1_id, word2_id, word2_level) VALUES (10, 12, 2)")
+        conn.commit()
+        conn.close()
+        self.study(db_path, 20, first_studied=datetime.utcnow() - timedelta(days=1))
+        assert self.next_word(engine) == 12
+        conn = sqlite3.connect(db_path)
+        conn.execute("UPDATE user_progress SET first_studied = datetime('now')")
+        conn.commit()
+        conn.close()
+        assert self.next_word(engine) == 11
+
     def test_words_learned_elsewhere_do_not_upset_the_turns(self, engine, db_path):
         """在一、二级学过的多是高频词：不算进「各档学过几个」，不然刚换到三级要先连学一串中低频的"""
         add_words(db_path, [(10, '高频', 1), (11, '高频', 2), (12, '高频', 3), (13, '中频', 4), (14, '低频', 5)])

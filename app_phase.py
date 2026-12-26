@@ -3474,8 +3474,11 @@ def unfinished_word(user_id, steps=None):
     首页说的「先复习，再回到这个词」会回不去。
     返回回到原处要用的：停在哪一步、这一轮从哪一步进来的、自评档位、照哪条推荐开始的。
     steps：已经取好的 recently_opened_steps（到期列表和别的词一起预取，见 prefetch_review_inputs）"""
-    for word_id, opened in (recently_opened_steps(user_id) if steps is None else steps).items():
-        if first_round_done(user_id, word_id):
+    opened_steps = recently_opened_steps(user_id) if steps is None else steps
+    # 打开过这一行、没练过，后来在另一边学了同一个词（same_words.py）：推荐新词时会跳过它，也别叫人接着学
+    elsewhere = words_learned_elsewhere(user_id) if opened_steps else set()
+    for word_id, opened in opened_steps.items():
+        if word_id in elsewhere or first_round_done(user_id, word_id):
             continue
         hanzi = get_word_hanzi(word_id)
         if not hanzi:
