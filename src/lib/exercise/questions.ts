@@ -1,6 +1,6 @@
 import { cleanCollocation } from '@/components/CollocationText';
 import type { WordData } from '@/hooks/useWordData';
-import { definitionSenses } from '@/src/lib/definition';
+import { definitionSenses, loosen } from '@/src/lib/definition';
 import { isRightOrder, orderText } from '@/src/lib/exercise/order';
 import { completeSentence, parseFillHint } from '@/src/lib/fillHint';
 import { pinyinLine } from '@/src/lib/pinyinLine';
@@ -89,7 +89,6 @@ export const briefMeaning = (definition: string, narrow = false): string => {
   const text = definitionSenses(definition)[0]?.text ?? '';
   return narrow ? loosen(text) : text;
 };
-const loosen = (text: string) => text.split('; ').map(meaning => (meaning.length > 12 ? meaning.replace(/\u00a0/g, ' ') : meaning)).join('; ');
 
 /** 每个词性的意思各一条，放在窄栏里（同 briefMeaning 的 narrow） */
 export const everyMeaning = (definition: string): string[] => definitionSenses(definition).map(({ text }) => loosen(text));

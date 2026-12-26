@@ -7959,6 +7959,32 @@ class TestBeginnerLevels:
         finally:
             conn.close()
 
+    # ---- 照片 ----
+
+    def test_photo_only_for_beginner_words(self, client, imp, tmp_path, monkeypatch):
+        """能拍出来的一、二级词带照片地址；没有照片的词、三、四级里同样写法的词都不带这一项"""
+        import json
+        import app_phase as mod
+        photos = tmp_path / 'word_photos.json'
+        photos.write_text(json.dumps({'photos': {'发生': {'file': 'aaaaaaaaaaaa.webp'}}}), encoding='utf-8')
+        monkeypatch.setattr(mod, 'WORD_PHOTOS_MANIFEST', str(photos))
+        monkeypatch.setattr(mod, '_word_photos_cache', {'mtime': None, 'photos': {}})
+        old_id = self._ids(imp, beginner=False)['发生']
+        imp.import_words(imp.db, {'batch': '试', 'words': [self._word('壬水', order=2), self._word('发生', order=1)]})
+        ids = self._ids(imp)
+        photo = lambda word_id: client.get(f'/word/{word_id}').get_json().get('photo', 'none')
+        assert [photo(ids['发生']), photo(ids['壬水']), photo(old_id)] == ['/word-photos/aaaaaaaaaaaa.webp', 'none', 'none']
+        photos.unlink()
+        assert photo(ids['发生']) == 'none', '清单不在时照常能用'
+
+    def test_photos_in_the_repository(self):
+        """清单里的照片都在，文件夹里没有多的；每张都记了来源、作者和许可"""
+        import json
+        photos = json.loads((PROJECT_ROOT / 'data/word_photos.json').read_text(encoding='utf-8'))['photos']
+        assert len(photos) > 100
+        assert sorted(photo['file'] for photo in photos.values()) == sorted(path.name for path in (PROJECT_ROOT / 'public/word-photos').iterdir())
+        assert all(photo['source'].startswith('http') and photo['author'] and ('CC0' in photo['license'] or '公共领域' in photo['license']) for photo in photos.values())
+
     # ---- 导入 ----
 
     def test_same_word_at_both_levels_is_two_rows(self, app, imp):

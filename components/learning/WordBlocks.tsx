@@ -12,7 +12,7 @@ import WordTiles from '@/components/learning/WordTiles';
 import type { WordData } from '@/hooks/useWordData';
 import { hasCharacterNotes } from '@/src/hooks/useLearningNavigation';
 import { autoPlayOn } from '@/src/lib/autoPlay';
-import { curly, definitionSenses, splitLastAside } from '@/src/lib/definition';
+import { curly, definitionSenses, loosen, splitLastAside } from '@/src/lib/definition';
 import { loadCharacterData } from '@/src/lib/handwriting';
 import { pinyinLine, toneMarks } from '@/src/lib/pinyinLine';
 import { keepParticles, markTarget, rubyPinyin, splitMarks, type RubyWord } from '@/src/lib/rubyPinyin';
@@ -28,10 +28,6 @@ type AudioRef = RefObject<HTMLSpanElement>;
 const EmptyNote = ({ children }: { children: React.ReactNode }) => (
   <p className="text-body text-ios-secondary">{children}</p>
 );
-
-// 窄栏里只有十二个字母以内的意思整条不拆开（definition.ts 粘的是十八个以内）：再长的一行放不下，会从单词或括号中间断开
-const loosen = (text: string) =>
-  text.split('; ').map(meaning => (meaning.replace(/[\u3400-\u9fff]/g, 'xx').length > 12 ? meaning.replace(/\u00a0/g, ' ') : meaning)).join('; ');
 
 /**
  * 一个字的释义，放在一百多像素宽的窄栏里。stacked：词性单独占一行；默认写在它那几条意思前面，排成一段。
@@ -256,23 +252,34 @@ const senseSize = (text: string, first: boolean) => {
   return SENSE_SIZES[Math.min(SENSE_SIZES.length - 1, (step < 0 ? 3 : step) + (first ? 0 : 1))];
 };
 
+/** 词页的照片（一、二级能拍出来的词）：意思就在旁边写着，读屏器不念。取不到时整块不显示，意思占满一行 */
+const WordPhoto = ({ src, onMissing }: { src: string; onMissing: () => void }) => (
+  // eslint-disable-next-line @next/next/no-img-element
+  <img src={src} alt="" width={128} height={128} onError={onMissing} className="shrink-0 w-[116px] h-[116px] roomy:w-32 roomy:h-32 [@media(max-width:374px)]:w-[100px] [@media(max-width:374px)]:h-[100px] rounded-tile bg-ios-bg object-cover" />
+);
+
 /**
  * 释义：素材里多个词性用「 | 」隔开（「n. science | adj. scientific」），一个词性一段，第一段最大。
  * 一、二级的最后那句补充另起一行、小一号，和练习的题干一样
  */
 export function DefinitionBlock({ word }: { word: WordData }) {
+  const [missing, setMissing] = useState<string | null>(null);
+  const photo = word.photo && word.photo !== missing ? word.photo : null;
   const beginner = word.characters?.some(hasCharacterNotes);
   const senses = definitionSenses(word.definition).map(({ pos, text }) => ({ pos, ...(beginner ? splitLastAside(text) : { main: text, aside: null }) }));
   return (
-    <section aria-label="Meaning" className="flex flex-col gap-3.5 short:gap-2.5">
+    <section aria-label="Meaning" className="flex items-start gap-4">
+      <div className="flex-1 min-w-0 flex flex-col gap-3.5 short:gap-2.5">
       {senses.length === 0 && <EmptyNote>No definition yet.</EmptyNote>}
       {senses.map((sense, i) => (
         <div key={i}>
           {sense.pos && <p className="text-note font-semibold text-ios-secondary">{sense.pos}</p>}
-          <p className={`mt-0.5 text-tidy break-words text-ios-label ${senseSize(sense.main, i === 0)}`}><Phrases text={sense.main} weight="" /></p>
+          <p className={`mt-0.5 text-tidy break-words text-ios-label ${senseSize(sense.main, i === 0)}`}><Phrases text={photo ? loosen(sense.main) : sense.main} weight="" /></p>
           {sense.aside && <p className="mt-1 text-body text-tidy text-ios-secondary"><Phrases text={sense.aside} /></p>}
         </div>
       ))}
+      </div>
+      {photo && <WordPhoto src={photo} onMissing={() => setMissing(photo)} />}
     </section>
   );
 }

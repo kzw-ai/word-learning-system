@@ -288,7 +288,7 @@ Issues and pull requests are welcome. React components are function components w
 
 ## 📄 License
 
-[MIT](./LICENSE). The character stroke data used for handwriting grading comes from [hanzi-writer-data](https://github.com/chanind/hanzi-writer-data) and is distributed under the Arphic Public License.
+[MIT](./LICENSE). The character stroke data used for handwriting grading comes from [hanzi-writer-data](https://github.com/chanind/hanzi-writer-data) and is distributed under the Arphic Public License. The photos on HSK 1 and 2 word pages are CC0 or public domain; each one's source and author are listed in `data/word_photos.json`.
 
 ---
 

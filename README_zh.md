@@ -278,7 +278,7 @@ docs/                  开发文档、测试文档、截图
 
 ## 📄 许可证
 
-[MIT](./LICENSE)。手写判分用的汉字笔画数据来自 [hanzi-writer-data](https://github.com/chanind/hanzi-writer-data)，按 Arphic Public License 分发。
+[MIT](./LICENSE)。手写判分用的汉字笔画数据来自 [hanzi-writer-data](https://github.com/chanind/hanzi-writer-data)，按 Arphic Public License 分发。一、二级词页上的照片都是 CC0 或公共领域的，每张的来源和作者记在 `data/word_photos.json`。
 
 ---
 

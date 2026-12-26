@@ -123,6 +123,37 @@ def t_summary(browser):
     ctx.close()
 
 
+PHOTO = """() => { const meaning = document.querySelector('section[aria-label="Meaning"]'), photo = meaning.querySelector('img'), text = meaning.firstElementChild;
+  const broken = [], walk = document.createTreeWalker(text, NodeFilter.SHOW_TEXT);
+  while (walk.nextNode()) for (const word of walk.currentNode.textContent.matchAll(/[A-Za-z]+/g)) { const r = document.createRange(); r.setStart(walk.currentNode, word.index); r.setEnd(walk.currentNode, word.index + word[0].length);
+    if (new Set([...r.getClientRects()].map(b => Math.round(b.top))).size > 1) broken.push(word[0]); }
+  const t = text.getBoundingClientRect(), p = photo?.getBoundingClientRect();
+  return { shown: Boolean(photo?.naturalWidth), beside: Boolean(p) && p.left >= t.right && p.right <= innerWidth - 12, wide: Math.round(t.width), broken }; }"""
+
+
+def t_photo(browser):
+    """词页的照片：在意思右边，长单词不从中间断开；没有照片的词、三、四级的词没有；取不到时意思占满一行"""
+    ctx, page, guest = fresh(browser)
+    for word in ('苹果', '休息', '超市'):
+        for size in ((390, 844), (360, 740), (320, 568)):
+            page.set_viewport_size({'width': size[0], 'height': size[1]})
+            open_page(page, guest, 'word', IDS[word], word)
+            now = page.evaluate(PHOTO)
+            ok(f'photo: {word} at {size[0]} {now}', now['shown'] and now['beside'] and not now['broken'])
+        shot(page, f'photo-{word}', 200)
+    page.set_viewport_size({'width': 390, 'height': 844})
+    old = rows("SELECT w.id FROM word w WHERE w.hsk_level = 4 ORDER BY w.id LIMIT 1")[0][0]
+    for name, word_id in (('因为', IDS['因为']), ('HSK 4', old)):
+        open_page(page, guest, 'word', word_id, name if word_id != old else '词')
+        now = page.evaluate(PHOTO)
+        ok(f'photo: none for {name}', not now['shown'] and now['wide'] == 350)
+    page.route('**/word-photos/**', lambda route: route.fulfill(status=404, body=''))
+    open_page(page, guest, 'word', IDS['猫'], '猫')
+    now = page.evaluate(PHOTO)
+    ok(f'photo: missing, the meaning takes the whole line {now}', not now['shown'] and not now['beside'] and now['wide'] == 350)
+    ctx.close()
+
+
 def t_definition(browser):
     """释义题：最后的补充另起一行、小一号；短的不拆。三、四级照旧"""
     ctx, page, guest = fresh(browser)
@@ -180,7 +211,7 @@ def t_shade(browser):
     ctx.close()
 
 
-TESTS = {'clauses': t_clauses, 'parts': t_parts, 'order result': t_order_result, 'summary': t_summary, 'definition': t_definition, 'reveal': t_reveal, 'shade': t_shade}
+TESTS = {'clauses': t_clauses, 'parts': t_parts, 'order result': t_order_result, 'summary': t_summary, 'definition': t_definition, 'photo': t_photo, 'reveal': t_reveal, 'shade': t_shade}
 
 if __name__ == '__main__':
     wanted = [a for a in sys.argv[1:] if not a.startswith('--')]
