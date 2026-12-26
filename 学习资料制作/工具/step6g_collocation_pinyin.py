@@ -1,9 +1,10 @@
 """第 6g 步　搭配的拼音（学习页「Common phrases」每条搭配下面的拼音行，2026-12-25），见 制作流程.md。
 
 用法：学习资料制作/.venv/bin/python 学习资料制作/工具/step6g_collocation_pinyin.py [--db 路径]
-        从库里（默认 words_extended.db；本地库比服务器旧时，用跑过启动初始化的副本）所有搭配生成拼音，
+        从库里（默认 words_extended.db；本地库比服务器旧时，用跑过启动初始化的副本）论文词库、三级、四级的所有搭配生成拼音，
         写到 data/learning_materials/搭配拼音.json（{去掉注释和空格的搭配: 拼音行}），单词接口按清单给每条搭配带上拼音。
         清单不提交，部署时连同批次素材复制到服务器；换了清单不用重启后端。
+        一、二级的搭配也在这份清单里，拼音由 工具/一二级/搭配拼音.py 生成：这里不重做，清单里已有的原样留着。
 
 拼音行和例句的写法一样（「改变/gǎibiàn 不/bu 了/liǎo」），由 pinyinLine 显示。读音依次取自：词条的拼音、READING、
 例句拼音行里这个词最常用的读音、pypinyin；最后按 pinyin_style.tidy_line 统一写法。同一个字在搭配里读另一个音的登记在 FIXES。
@@ -93,7 +94,7 @@ def pinyin_line(text, entries, examples):
 def example_readings(conn):
     """例句拼音行里每个词的读音和次数"""
     out = collections.defaultdict(collections.Counter)
-    for (line,) in conn.execute('SELECT pinyin FROM example'):
+    for (line,) in conn.execute(f'SELECT example.pinyin FROM example JOIN word ON word.id = word_id WHERE {common.NOT_BEGINNER}'):
         for token in (line or '').split():
             word, _, py = token.rpartition('/')
             if word:
@@ -104,7 +105,8 @@ def example_readings(conn):
 def main(db=THESIS_DB):
     conn = sqlite3.connect(f'file:{db}?mode=ro', uri=True)
     entries, examples = word_pinyin(conn), example_readings(conn)
-    texts = [t for (t,) in conn.execute('SELECT collocation FROM collocation ORDER BY word_id, id')]
+    texts = [t for (t,) in conn.execute(f'''SELECT collocation FROM collocation JOIN word ON word.id = word_id
+                                            WHERE {common.NOT_BEGINNER} ORDER BY word_id, collocation.id''')]
     conn.close()
     old = json.loads(MANIFEST.read_text(encoding='utf-8'))['collocations'] if MANIFEST.exists() else {}
     manifest = {}
@@ -117,8 +119,10 @@ def main(db=THESIS_DB):
             raise SystemExit(f'「{key}」有两种读法，要在 FIXES 里定一个：{manifest[key]} ／ {line}')
         if old.get(key) != line:
             print(('改  ' if key in old else '新  ') + line + (f'　← 看一眼：{"、".join(doubtful)}' if doubtful else ''))
-    common.write_json(MANIFEST, {'collocations': manifest})
-    print(f'{len(manifest)} 条搭配 → {MANIFEST}')
+    # 不是这里生成的：一、二级的（也可能是换掉的旧搭配，留着没有人用，不碍事）
+    others = {key: line for key, line in old.items() if key not in manifest}
+    common.write_json(MANIFEST, {'collocations': {**manifest, **others}})
+    print(f'{len(manifest)} 条搭配 → {MANIFEST}' + (f'；清单里另外 {len(others)} 条原样留着' if others else ''))
 
 
 if __name__ == '__main__':

@@ -4468,7 +4468,7 @@ class TestThesisReviewPlan:
         fields = ('id', 'collocation', 'translation', 'audio', 'word_id')
         with app.app_context():
             kept = [{f: getattr(c, f) for f in fields} for c in mod.Collocation.query.all()]
-            assert mod.study_module(1, 'collocation') == 'collocation'
+            assert mod.study_module(learner, 1, 'collocation') == 'collocation'
             mod.Collocation.query.delete()
             mod.UserProgress.query.filter_by(user_id=learner, word_id=1).update(
                 {'next_review_suggested': mod.datetime.utcnow() - mod.timedelta(hours=1)})
@@ -4476,7 +4476,7 @@ class TestThesisReviewPlan:
         try:
             with app.app_context():
                 assert mod.review_entry_module(learner, 1) == 'sentence'
-                assert mod.study_module(1, 'word') == 'word' and mod.study_module(None, 'collocation') == 'collocation'
+                assert mod.study_module(learner, 1, 'word') == 'word' and mod.study_module(learner, None, 'collocation') == 'collocation'
             due = anon_client.get(f'/api/review/user/{learner}/due', headers=guest_headers(learner)).get_json()['data']
             assert next(r for r in due if r['word_id'] == 1)['recommended_module'] == 'sentence'
             with app.app_context():
@@ -7897,7 +7897,7 @@ class TestBeginnerLevels:
         for name, attr, manifest, cache in (('character_parts', 'CHARACTER_PARTS', 'CHARACTER_PARTS_MANIFEST', '_character_parts_cache'),
                                             ('word_builds', 'WORD_BUILDS', 'WORD_BUILDS_MANIFEST', '_word_builds_cache'),
                                             ('word_questions', 'WORD_QUESTIONS', 'WORD_QUESTIONS_MANIFEST', '_word_questions_cache'),
-                                            ('part_strokes', 'PART_STROKES', None, None)):
+                                            ('part_strokes', 'PART_STROKES', None, None), ('part_meanings', 'PART_MEANINGS', None, None)):
             path = tmp_path / f'{name}.json'
             monkeypatch.setattr(import_hsk12, attr, path)
             if manifest:
@@ -7909,9 +7909,10 @@ class TestBeginnerLevels:
             monkeypatch.setattr(mod, name, str(tmp_path / f'{name}.json'))
             monkeypatch.setattr(mod, cache, {'mtime': None, key: {}})
         exceptions = tmp_path / 'beginner_questions.json'
-        exceptions.write_text(json.dumps({'version': 'pytest-b', 'noMeaning': ['吗'], 'meaningConflicts': []}), encoding='utf-8')
+        exceptions.write_text(json.dumps({'version': 'pytest-b', 'noMeaning': ['吗'], 'meaningConflicts': [], 'listenConflicts': [['书', '水']]}), encoding='utf-8')
         monkeypatch.setattr(mod, 'BEGINNER_QUESTIONS_PATH', str(exceptions))
         monkeypatch.setitem(mod._review_lexicon_cache, 'key', None)
+        monkeypatch.setitem(mod._beginner_extras_cache, 'key', None)
         g = self._glyph
         left, right = (60, 260), (400, 900)
         glyphs = {'讠': g((2, 0, 900)), '忄': g((3, 0, 900)), '日': g((4, 0, 900)), '氵': g((3, 100, 900)), '青': g((8, 0, 900)),
@@ -7919,7 +7920,10 @@ class TestBeginnerLevels:
                   '国': g((8, 100, 900), tall=True), '囗': g((3, 0, 900)), '玉': g((5, 0, 900)), '学': g((8, 0, 900)), '子': g((3, 0, 900))}
         monkeypatch.setattr(import_hsk12, 'stroke_data', glyphs.get)
         import_hsk12.db = app.config['SQLALCHEMY_DATABASE_URI'].replace('sqlite:///', '')
+        import same_words
+        same_words._cache.clear()  # 删掉的测试词，词号会再用
         yield import_hsk12
+        same_words._cache.clear()
         conn = sqlite3.connect(import_hsk12.db)
         ids = [(i,) for (i,) in conn.execute("SELECT ref_id FROM hsk4_batch_owner WHERE kind = 'word' AND batch LIKE 'HSK12 %'")]
         conn.executemany('DELETE FROM confusable_exercise_records WHERE pair_id IN (SELECT id FROM confusable_pairs WHERE word1_id = ?)', ids)
@@ -7933,6 +7937,7 @@ class TestBeginnerLevels:
         conn.commit()
         conn.close()
         monkeypatch.setitem(mod._review_lexicon_cache, 'key', None)
+        monkeypatch.setitem(mod._beginner_extras_cache, 'key', None)
 
     def _ids(self, imp, beginner=True):
         import sqlite3
@@ -7974,7 +7979,42 @@ class TestBeginnerLevels:
         assert self._ids(imp) == ids
         assert self._rows(imp, 'SELECT sentence FROM example WHERE word_id = ?', ids['壬水']) == [('新的壬水。',)]
         assert self._rows(imp, 'SELECT hsk_level, freq_rank, freq_tier FROM word WHERE id = ?', ids['壬水']) == [(2, 302, None)]
+        # 旧版后端在导入后的库上启动过，会照三、四级的词表写上档位：重新导入要清掉，不然三级的学习者会被推荐到它
+        with app.app_context():
+            import app_phase as mod
+            word = mod.db.session.get(mod.Word, ids['壬水'])
+            word.freq_tier, word.hsk_level, word.freq_rank = '高频', 3, 5
+            mod.db.session.commit()
+        imp.import_words(imp.db, material)
+        assert self._rows(imp, 'SELECT hsk_level, freq_rank, freq_tier FROM word WHERE id = ?', ids['壬水']) == [(2, 302, None)]
         assert everything() == before
+
+    def test_a_failed_import_leaves_nothing_behind(self, imp):
+        """做到一半出错（这里是第二个词的字缺释义）：词、字、归属整个撤回，不留半个词"""
+        everything = lambda: [self._rows(imp, f'SELECT * FROM {table} ORDER BY 1, 2') for table in ('word', 'character', 'example', 'exercise_item', 'hsk4_batch_owner')]
+        before = everything()
+        broken = self._word('癸亥', order=2)
+        del broken['characters'][1]['definition']
+        with pytest.raises(KeyError):
+            imp.import_words(imp.db, {'batch': '试', 'words': [self._word('壬水'), broken]})
+        assert everything() == before
+
+    def test_importing_again_keeps_what_learners_did(self, app, anon_client, imp):
+        """有人学过以后再导一遍（内容、级别、批次都改过）：词号不变，进度、会话、作答一条不动，做过的题还是那道题"""
+        words = [self._lesson(w, i + 1, 'x', f'n. {w}') for i, w in enumerate(('去', '说', '水', '请'))]
+        imp.import_words(imp.db, {'batch': '试', 'words': words})
+        ids, learner = self._ids(imp), _learner('b12keep')
+        self._practise(anon_client, learner, 's-b12keep', ids['水'], can='')
+        everything = lambda: [self._rows(imp, sql, learner) for sql in (
+            'SELECT * FROM user_progress WHERE user_id = ?', 'SELECT * FROM learning_session WHERE user_id = ?',
+            'SELECT * FROM exercise_record WHERE session_id IN (SELECT session_id FROM learning_session WHERE user_id = ?) ORDER BY id')]
+        before, questions = everything(), [q['id'] for q in self._set(anon_client, ids['水'])]
+        assert all(before)
+        words[2] = {**words[2], 'definition': 'n. water (to drink)', 'hsk_level': 2, 'order': 301, 'examples': [{'sentence': '喝水。', 'pinyin': 'x', 'translation': 'x'}]}
+        counts = imp.import_words(imp.db, {'batch': '二', 'words': [*words, self._word('壬水', order=5)]})
+        assert (counts['added'], counts['synced'], counts['items_added'], counts['items_removed']) == (1, 4, 1, 0)
+        assert {hanzi: word for hanzi, word in self._ids(imp).items() if hanzi != '壬水'} == ids
+        assert everything() == before and [q['id'] for q in self._set(anon_client, ids['水'])] == questions
 
     def test_order_can_come_from_the_word_list(self, imp, tmp_path):
         word = self._word('壬水')
@@ -8054,6 +8094,35 @@ class TestBeginnerLevels:
         assert drawn == {'氵': ('清', [0, 1, 2], 'water'), '讠': ('请', [0, 1], 'speech'), '忄': ('情', [0, 1, 2], 'heart'), '日': ('晴', [0, 1, 2, 3], 'sun')}
         assert part['box'] == [60, 91, 260, 809]
 
+    def test_what_a_part_means_on_its_own(self, imp):
+        """选错以后说的「X means …」：手写的优先（清单里的意思是照某一个字讲的），照哪个字画也算；正确的那个照这个字自己的讲解"""
+        import json
+        characters = self._characters(imp)
+        ask = lambda **changes: {o['part']: (o['char'], o.get('meaning'), o.get('pinyin')) for o in imp.word_questions(
+            {'请': {'glyph': {'char': '请', 'mode': 'part'}, 'part': {**self.PART, **changes}}}, characters)['请']['part']['options']}
+        write = lambda **written: imp.PART_MEANINGS.write_text(json.dumps(written), encoding='utf-8')
+        assert ask()['日'] == ('晴', 'sun', None), '没有手写的，照清单里别的字的讲解'
+        write(meaning={'日': 'day', '讠': 'wrong'}, inside={'氵': {'清': 'drops of water'}}, pinyin={'忄': 'xīn'})
+        assert ask() == {'氵': ('清', 'drops of water', None), '讠': ('请', 'speech', None), '忄': ('情', None, 'xīn'), '日': ('晴', 'day', None)}
+        # 照别的字画的，不用那一条；从清单里数意思时也不把它算进来
+        write(meaning={}, inside={'日': {'晴': 'the sun in the sky'}}, pinyin={})
+        characters['明'] = {'parts': [{'part': '日', 'meaning': 'light', 'role': 'meaning', 'strokes': [0, 1, 2, 3]}]}
+        glyphs = imp.PartGlyphs(characters)
+        assert (glyphs.about('日', '晴'), glyphs.about('日', '明')) == ({'meaning': 'the sun in the sky'}, {'meaning': 'light'})
+        assert glyphs.about('𠃓', '场') == {}, '哪里都没有说法的不带，选错了只说不对'
+
+    def test_a_part_that_looks_different_in_one_character_is_drawn_from_another(self, imp, monkeypatch):
+        """「木」当干扰项时不照「条」画（那里写成朩），哪怕位置最合适；「条」自己缺这一块时照样用它的"""
+        assert imp.DRAWN_DIFFERENTLY == {'木': '条'}
+        monkeypatch.setattr(imp, 'DRAWN_DIFFERENTLY', {'日': '晴'})
+        characters = {**self._characters(imp), '明': {'parts': [{'part': '日', 'meaning': 'sun', 'role': 'meaning', 'strokes': [0, 1, 2, 3]}]}}
+        glyph = imp.stroke_data
+        monkeypatch.setattr(imp, 'stroke_data', lambda c: self._glyph((4, 60, 300)) if c == '明' else glyph(c))
+        assert imp.PartGlyphs(characters).option('日', (60, 91, 260, 809))['char'] == '明'
+        own = {'char': '晴', 'missing': 0, 'answer': '日', 'options': ['日', '讠', '忄', '氵']}
+        question, _ = imp.part_question(imp.PartGlyphs(characters), characters, own)
+        assert next(o for o in question['options'] if o['part'] == '日')['char'] == '晴'
+
     def test_questions_that_cannot_be_drawn_fall_back_to_writing(self, imp, capsys):
         characters = self._characters(imp)
         make = lambda **changes: imp.word_questions({'请': {'glyph': {'char': '请', 'mode': 'part'}, 'part': {**self.PART, **changes}}}, characters)['请']
@@ -8072,6 +8141,29 @@ class TestBeginnerLevels:
         for bad in ({'sentence': '请坐，喝茶吧。'}, {'tiles': ['请坐，', '喝水吧。']}, {'tiles': ['请 坐，', '喝水', '吧。'], 'sentence': '请 坐，喝水吧。'},
                     {'accept': [['坐，', '请', '喝水']]}):
             assert imp.order_question({**self.ORDER, **bad})[0] is None, bad
+
+    LINE = '请/qǐng 坐/zuò ， 喝/hē 水/shuǐ 吧/ba 。'
+
+    def test_tiles_get_their_pinyin(self, imp, capsys):
+        """词块上标的拼音从例句校对过的拼音行里按字对出来，另写要考的词在第几块；对不上的说出来，题照出"""
+        def order(word='请', tiles=None, line=self.LINE):
+            question = {**self.ORDER, **({'tiles': tiles, 'sentence': ''.join(tiles)} if tiles else {})}
+            made = imp.word_questions({word: {'glyph': {'char': word[0], 'mode': 'write'}, 'order': question}}, {},
+                                      {(word, question['sentence']): line})[word]['order']
+            assert {key: made[key] for key in question} == question
+            return made.get('tilePinyin'), made.get('target'), capsys.readouterr().err
+        assert order() == (['qǐng', 'zuò', 'hē shuǐ', 'ba'], 0, ''), '标点不带，一块里两个词空格连起来'
+        assert order('水')[:2] == (['qǐng', 'zuò', 'hē shuǐ', 'ba'], 2)
+        assert order('汉语', ['我', '在中国', '学', '“汉语”。'], '我/wǒ 在/zài 中国/Zhōngguó 学/xué “ 汉语/Hànyǔ ” 。') == (
+            ['wǒ', 'zài Zhōngguó', 'xué', 'Hànyǔ'], 3, ''), '专名大写、句首小写，照拼音行'
+        for changes, problem in (({'line': ''}, '没有拼音行'), ({'line': self.LINE.replace('水', '茶')}, '对不上'),
+                                 ({'line': self.LINE.replace('坐/zuò ， 喝/hē', '坐喝/zuòhē')}, '对不上'),
+                                 ({'line': self.LINE.replace('水/shuǐ 吧/ba', '水吧/shuǐba')}, '从一个词中间断开'),
+                                 ({'line': self.LINE.replace('水/shuǐ', '水')}, '有词没有拼音'), ({'line': self.LINE.replace('坐/zuò', '坐/')}, '有词没有拼音'),
+                                 ({'word': '吗'}, '要考的词在 0 个词块里'),
+                                 ({'tiles': ['请', '坐，', '请', '喝水。'], 'line': '请/qǐng 坐/zuò ， 请/qǐng 喝/hē 水/shuǐ 。'}, '要考的词在 2 个词块里')):
+            reading, target, said = order(**changes)
+            assert (reading, target) == (None, None) and problem in said and '连词成句标不了拼音' in said, (changes, said)
 
     def test_missing_pinyin_is_reported(self, imp, tmp_path, monkeypatch):
         """搭配换了、拼音清单没跟着重跑：页面上只是少一行，导入时要说出来"""
@@ -8093,7 +8185,8 @@ class TestBeginnerLevels:
     def test_several_files_in_one_run(self, imp, tmp_path, capsys):
         """命令行：几份素材一起导，词对里的词可以在后面那份里；再跑一遍什么都不变"""
         import json
-        files = {'一.json': {'batch': '一', 'words': [self._word('壬水', order=2)], 'confusable_pairs': [self.PAIR]},
+        please = {**self._word('请', order=3), 'examples': [{'sentence': self.ORDER['sentence'], 'pinyin': self.LINE, 'translation': 'x'}]}
+        files = {'一.json': {'batch': '一', 'words': [self._word('壬水', order=2), please], 'confusable_pairs': [self.PAIR]},
                  '二.json': {'batch': '二', 'words': [self._word('发生', order=1)]}, '部件.json': self.PARTS,
                  '题.json': {'请': {'glyph': {'char': '请', 'mode': 'part'}, 'part': self.PART, 'order': self.ORDER}}}
         for name, data in files.items():
@@ -8104,17 +8197,38 @@ class TestBeginnerLevels:
         assert '易混淆词对：新增 1，更新 0' in capsys.readouterr().out
         questions = json.loads(imp.WORD_QUESTIONS.read_text(encoding='utf-8'))
         assert set(questions['words']['请']) == {'glyph', 'part', 'order'}
+        assert questions['words']['请']['order']['tilePinyin'] == ['qǐng', 'zuò', 'hē shuǐ', 'ba'], '拼音行取自素材里的例句'
         everything = lambda: [self._rows(imp, f'SELECT * FROM {table} ORDER BY id') for table in ('word', 'example', 'confusable_pairs')]
         before = everything()
         assert imp.main(command) == 0 and everything() == before
-        assert '易混淆词对：新增 0，更新 0' in capsys.readouterr().out
+        printed = capsys.readouterr().out
+        assert '易混淆词对：新增 0，更新 0' in printed and '这次素材里没有' not in printed
+        # 素材里删掉的词和词对：不去删库里的，说出来
+        everything_kept = everything()
+        (tmp_path / '一.json').write_text(json.dumps({'batch': '一', 'words': [self._word('癸', order=2), please]}), encoding='utf-8')
+        assert imp.main(command) == 0
+        printed = capsys.readouterr().out
+        assert '这次素材里没有的一、二级词 1 个' in printed and printed.split('一、二级词 1 个')[1].splitlines()[0].endswith('：壬水')
+        assert '这次素材里没有的一、二级易混淆词对 1 个' in printed and '壬水/发生' in printed
+        assert everything()[2] == everything_kept[2] and '壬水' in self._ids(imp)
+
+    def test_manifests_are_where_the_server_reads_them(self):
+        """导入脚本写到哪，接口就从哪读。题目清单里有教材原句，要在不提交的素材文件夹里"""
+        import app_phase as mod
+        sys.path.insert(0, str(PROJECT_ROOT / 'scripts'))
+        import import_hsk12  # pyrefly: ignore  # 运行时动态路径
+        for name in ('CHARACTER_PARTS', 'WORD_BUILDS', 'WORD_QUESTIONS'):
+            assert getattr(import_hsk12, name) == Path(getattr(mod, f'{name}_MANIFEST')), name
+        ignored = (PROJECT_ROOT / '.gitignore').read_text(encoding='utf-8').splitlines()
+        assert f'/{import_hsk12.WORD_QUESTIONS.parent.relative_to(PROJECT_ROOT)}/' in ignored
 
     # ---- 单词接口、推荐 ----
 
     def test_word_api_adds_notes_only_to_beginner_words(self, app, client, imp):
         """部件和带出的词只附加在一、二级词上；清单里没有的字、三四级的词（哪怕字在清单里）接口和以前一样"""
         import app_phase as mod
-        plain = {'character', 'pinyin', 'definition', 'audio'}
+        old_fields = {'character', 'pinyin', 'definition', 'audio'}
+        plain = old_fields | {'known'}
         build = {'hanzi': '请问', 'pinyin': 'qǐngwèn', 'definition': 'may I ask'}
         words = [self._word('请', builds=[build]), self._word('癸亥', order=2), self._word('发生', order=3)]
         imp.import_words(imp.db, {'batch': '试', 'words': words})
@@ -8131,11 +8245,90 @@ class TestBeginnerLevels:
         assert set(hai) == plain and 'builds' not in fetch(ids['癸亥'])
         assert fetch(ids['发生'])['builds'] == [build]
         old = fetch(self._ids(imp, beginner=False)['发生'])
-        assert 'builds' not in old and all(set(c) == plain for c in old['characters'])
+        assert 'builds' not in old and all(set(c) == old_fields for c in old['characters'])
         with app.app_context():
             mod.db.session.get(mod.Word, ids['请']).hsk_level = 3
             mod.db.session.commit()
-        assert 'builds' not in fetch(ids['请']) and set(fetch(ids['请'])['characters'][0]) == plain
+        assert 'builds' not in fetch(ids['请']) and set(fetch(ids['请'])['characters'][0]) == old_fields
+
+    def test_characters_learned_in_other_words(self, app, anon_client, imp, monkeypatch):
+        """字页只细讲没学过的字：每个字说明以前学的别的词里有没有它（读音也相同）。字全学过的词从词页开始"""
+        import app_phase as mod
+        def word(hanzi, order, *readings, level=1):
+            made = self._word(hanzi, level, order)
+            return {**made, 'characters': [{'character': c, 'pinyin': p, 'definition': 'x'} for c, p in zip(hanzi, readings)]}
+        imp.import_words(imp.db, {'batch': '试', 'words': [
+            word('你', 1, 'nǐ'), word('好', 2, 'hǎo'), word('你好', 3, 'nǐ', 'hǎo'), word('爱好', 4, 'ài', 'hào'), word('爱', 5, 'ài'),
+            word('里面', 6, 'lǐ', 'miàn'), word('里', 7, 'lǐ')]})
+        imp.update_manifest(imp.CHARACTER_PARTS, 'characters', {c: {'note': 'x'} for c in '你好爱里面'})
+        ids, learner = self._ids(imp), _learner('b12known')
+        with app.app_context():
+            noodles = mod.Word(pinyin='miànbāo', definition='x', hsk_level=3)
+            mod.db.session.add(noodles)
+            mod.db.session.flush()
+            level3 = noodles.id
+            same = mod.Word(pinyin='nǐ', definition='x', hsk_level=4)
+            mod.db.session.add(same)
+            mod.db.session.flush()
+            level4 = same.id
+            mod.db.session.add_all([mod.Character(character=c, pinyin=p, definition='x', audio='', word_id=w)
+                                    for c, p, w in (('面', 'mian4', level3), ('包', 'bao1', level3), ('你', 'nǐ', level4))])
+            mod.db.session.commit()
+        def known(hanzi, headers=None):
+            characters = anon_client.get(f'/word/{ids[hanzi]}', headers=guest_headers(learner) if headers is None else headers).get_json()['characters']
+            return [c['known'] for c in characters]
+        def learned(word_id, day, who=learner):
+            with app.app_context():
+                mod.db.session.add(mod.UserProgress(user_id=who, word_id=word_id, first_studied=mod.datetime(2026, 1, day)))
+                mod.db.session.commit()
+        start = lambda hanzi, module, n: anon_client.post('/api/learning/session/start', headers=guest_headers(learner), json={
+            'sessionId': f's-b12known-{n}', 'wordId': ids[hanzi], 'sessionType': 'learning', 'moduleType': module, 'startTime': '2026-01-01T10:00:00', 'initialLevel': 'A'})
+        def module(word_id):
+            with app.app_context():
+                return mod.study_module(learner, word_id, 'character')
+        try:
+            learned(ids['你好'], 1, _learner('b12someone'))
+            assert known('你好') == [False, False] and module(ids['你好']) == 'character', '别人学过的不算'
+            learned(ids['你'], 2)
+            assert known('你好') == [True, False] and module(ids['你好']) == 'character', '还有一个字没学过'
+            assert known('你') == [False], '正在学的这个词自己不算'
+            learned(ids['好'], 3)
+            assert known('你好') == [True, True] and module(ids['你好']) == 'word'
+            assert known('爱好') == [False, False], '好 hǎo 学过，hào 没有'
+            assert known('你好', {}) == [False, False], '没带身份：都当没学过'
+            assert known('你好', guest_headers(_learner('b12nobody'))) == [False, False]
+            # 首页、推荐里写的从哪一步开始
+            assert anon_client.put(f'/api/users/{learner}/hsk-level', json={'level': 1}, headers=guest_headers(learner)).status_code == 200
+            assert start('你好', 'character', 1).status_code == 200
+            due = anon_client.get(f'/api/review/user/{learner}/due', headers=guest_headers(learner)).get_json()
+            assert (due['unfinished']['wordId'], due['unfinished']['module'], due['unfinished']['entryModule']) == (ids['你好'], 'word', 'word')
+            assert start('爱好', 'character', 2).status_code == 200
+            due = anon_client.get(f'/api/review/user/{learner}/due', headers=guest_headers(learner)).get_json()
+            assert (due['unfinished']['wordId'], due['unfinished']['module'], due['unfinished']['entryModule']) == (ids['爱好'], 'character', 'character')
+            advice = lambda: anon_client.get(f'/api/adaptive/recommendation/{learner}', query_string={'context': '{"vks_level": "A"}'}, headers=guest_headers(learner)).get_json()['data']
+            assert (advice()['word_id'], advice()['recommended_module']) == (ids['爱好'], 'character')
+            # 学完「你好」回头看「你」：是在「你」里先学的，照样细讲
+            learned(ids['你好'], 4)
+            assert known('你') == known('好') == [False] and known('你好') == [True, True]
+            # 三级学过的字也算，那边的拼音写成 mian4
+            assert known('里面') == [False, False]
+            learned(level3, 5)
+            assert known('里面') == [False, True]
+            assert all('known' not in c for c in anon_client.get(f'/word/{level3}', headers=guest_headers(learner)).get_json()['characters'])
+            learned(ids['里'], 6)
+            assert module(ids['里面']) == 'word' and module(level3) == module(level4) == 'character', '三、四级的照旧，哪怕字都学过'
+            import auth
+            def locked(self, token):
+                raise __import__('sqlite3').OperationalError('database is locked')
+            monkeypatch.setattr(auth.AuthManager, 'validate_session', locked)
+            assert known('你好', {'X-Session-Token': 'x'}) == [False, False], '认不出是谁：词照样看得到'
+        finally:
+            with app.app_context():
+                for word_id in (level3, level4):
+                    mod.UserProgress.query.filter_by(word_id=word_id).delete()
+                    mod.Character.query.filter_by(word_id=word_id).delete()
+                    mod.db.session.delete(mod.db.session.get(mod.Word, word_id))
+                mod.db.session.commit()
 
     def test_levels_do_not_mix_when_the_engine_is_off(self, app, imp):
         """推荐引擎用不了时的简化推荐：一级的学习者先学一级词，按学习顺序；三、四级的学完了也不会推一、二级词"""
@@ -8151,6 +8344,12 @@ class TestBeginnerLevels:
             mod.db.session.commit()
             try:
                 assert mod.get_simple_recommendation(learner, {})['word_id'] == ids['癸']
+                done = [mod.UserProgress(user_id=learner, word_id=ids[w]) for w in ('癸', '壬水')]
+                progress += done
+                mod.db.session.add_all(done)
+                mod.db.session.commit()
+                finished = mod.get_simple_recommendation(learner, {})
+                assert (finished['type'], finished['word_id']) == ('all_caught_up', None), '一级学完了：不接着推二级和没有等级的旧词'
                 for level in (3, 4):
                     profile.hsk_level = level
                     mod.db.session.commit()
@@ -8176,7 +8375,8 @@ class TestBeginnerLevels:
         write = {'glyph': {'char': '请', 'mode': 'part'}, 'part': self.PART, 'order': self.ORDER}
         questions = {'请': write, '水': {'glyph': {'char': '水', 'mode': 'write'}, 'part': {**self.PART}, 'order': self.ORDER},
                      '吗': {'glyph': {'char': '吗', 'mode': 'write'}, 'order': self.ORDER}}
-        imp.update_manifest(imp.WORD_QUESTIONS, 'words', imp.word_questions(questions, self._characters(imp)))
+        lines = {(word, self.ORDER['sentence']): self.LINE for word in questions}
+        imp.update_manifest(imp.WORD_QUESTIONS, 'words', imp.word_questions(questions, self._characters(imp), lines))
         (tmp_path / 'COLLOCATION_PINYIN_MANIFEST.json').write_text(json.dumps({'collocations': {'请坐': '请/qǐng 坐/zuò'}}), encoding='utf-8')
         return self._ids(imp)
 
@@ -8210,7 +8410,32 @@ class TestBeginnerLevels:
         order = self._set(anon_client, lessons['吗'], can=self.CAN)[2]
         assert (order['id'], order['question'], order['options']) == (f"order-{lessons['吗']}", self.ORDER['translation'], self.ORDER['tiles'])
         assert order['order']['sentence'] == self.ORDER['sentence'] and order['order']['pinyin'] == '', '这个词的例句里没有这一句：没有拼音，照样能做'
+        assert 'tilePinyin' not in order['order'] and 'target' not in order['order'], '句子里没有要考的词，词块拼音没标上'
         assert 'part' not in self._set(anon_client, lessons['水'], can=self.CAN)[-1], '平时手写的字，第一次练习里手写'
+
+    def test_listening_shows_how_each_option_is_read(self, anon_client, lessons):
+        """选错了要说得出错在读音：每个选项带上在自己这边的拼音。补部件题的题面要整词的拼音（词条接口出错时），和题一起给"""
+        listen = self._set(anon_client, lessons['请'], can=self.CAN)[0]
+        spelled = dict(zip(('去', '七', '水', '说', '书', '吗', '妈', '请'), ('qù', 'qī', 'shuǐ', 'shuō', 'shū', 'ma', 'mā', 'qǐng')))
+        assert listen['optionPinyin'] == {word: spelled[word] for word in listen['options']}
+        fetch = lambda word_id: anon_client.get(f'/api/learning/word/{word_id}/exercises').get_json()['data']
+        assert fetch(lessons['请'])['pinyin'] == 'qǐng' and 'pinyin' not in fetch(1), '三、四级的接口不变'
+        others = {o for _ in range(40) for o in self._set(anon_client, lessons['书'], can='listen')[0]['options']}
+        assert '水' not in others and '说' in others, '手写的「听着分不开」的不同题'
+
+    def test_quiet_leaves_out_the_listening_question(self, app, anon_client, lessons):
+        """说了现在不方便听（quiet=1）：第一次练习不出听音；复习里另加的题在其余几种里轮，不会每次都等听音。不带的照旧"""
+        types = lambda word, **params: [q['type'] for q in self._set(anon_client, lessons[word], can=self.CAN, **params)]
+        assert types('请', quiet='1') == ['definition', 'collocation', 'fill_word'] and types('吗', quiet='1') == ['definition', 'order', 'fill_word']
+        assert types('请', quiet='0')[0] == types('请')[0] == 'listen'
+        learner = _learner('b12quiet')
+        self._practise(anon_client, learner, 's-b12q-1', lessons['水'], kinds={'definition', 'collocation', 'fill_word'})
+        assert [self._review(anon_client, learner, lessons['水'], n, quiet='1') for n in range(4)] == ['meaning', 'part', 'order', 'meaning']
+        _wait_until_due(learner)
+        for can in ('part,order', ''):
+            item, = self._round(anon_client, learner, lessons['水'], can=can, quiet='1')
+            assert item['extra']['listen'] is None
+        assert self._round(anon_client, learner, lessons['水'], can='part,order')[0]['extra']['preferred'] == 'listen', '又方便听了'
 
     def test_part_options_change_places(self, anon_client, lessons):
         seen = {''.join(o['part'] for o in self._set(anon_client, lessons['请'], can='part')[-1]['part']['options']) for _ in range(20)}
@@ -8300,16 +8525,34 @@ class TestBeginnerLevels:
         assert '书' not in options('妈')
         assert not options('书') & (set(lessons) - {'书'} - set(self._ids(imp, beginner=False)))
 
+    def test_no_question_list(self, app, anon_client, lessons, tmp_path, monkeypatch, capsys):
+        """题目清单没跟着素材复制过来：字形题都手写、不出另加的两种题，别的照常；启动时说出来"""
+        import app_phase as mod
+        check = lambda: (mod.check_word_questions(), capsys.readouterr().err)[1]
+        capsys.readouterr()
+        with app.app_context():
+            assert check() == ''
+            monkeypatch.setattr(mod, 'WORD_QUESTIONS_MANIFEST', str(tmp_path / '没有.json'))
+            assert '8 个一、二级的词' in check()
+            mod.initialize_database()
+            assert '没有.json' in capsys.readouterr().err, '启动时查'
+            monkeypatch.setattr(mod, 'BEGINNER_LEVELS', (7,))
+            assert check() == '', '库里没有一、二级的词'
+            monkeypatch.setattr(mod, 'BEGINNER_LEVELS', (1, 2))
+        assert [q['type'] for q in self._set(anon_client, lessons['请'], can=self.CAN)] == ['listen', 'definition', 'collocation', 'fill_word']
+        assert [q['type'] for q in self._set(anon_client, lessons['吗'], can=self.CAN)] == ['listen', 'definition', 'fill_word']
+        assert all('part' not in q for q in self._set(anon_client, lessons['请'], can=self.CAN))
+
     # ---- 混合复习 ----
 
     def _round(self, client, learner, *word_ids, **params):
         reply = client.get(f'/api/review/user/{learner}/round', query_string={'words': ','.join(map(str, word_ids)), **params}, headers=guest_headers(learner)).get_json()
         return reply['data']
 
-    def _review(self, client, learner, word_id, n, kind=None, correct=True, can='part,order'):
+    def _review(self, client, learner, word_id, n, kind=None, correct=True, can='part,order', **params):
         """到期、复习一次，新题答 correct。返回这次出的新题"""
         _wait_until_due(learner)
-        item, = self._round(client, learner, word_id, can=can)
+        item, = self._round(client, learner, word_id, can=can, **params)
         session_id = f's-{learner}-{word_id}-{n}'
         client.post('/api/learning/session/start', json={'sessionId': session_id, 'wordId': word_id, 'sessionType': 'exercise', 'moduleType': 'exercise',
                     'startTime': '2026-01-01T10:00:00'}, headers=guest_headers(learner))
@@ -8348,7 +8591,37 @@ class TestBeginnerLevels:
         self._review(anon_client, learner, lessons['请'], 1)
         _wait_until_due(learner)
         item, = self._round(anon_client, learner, lessons['请'], can='part,order')
-        assert item['extra']['preferred'] == 'order' and item['extra']['order']['order']['pinyin'].startswith('请/qǐng')
+        order = item['extra']['order']['order']
+        assert item['extra']['preferred'] == 'order' and order['pinyin'] == self.LINE, 'pinyin 是整句的'
+        assert (order['tiles'], order['tilePinyin'], order['target']) == (self.ORDER['tiles'], ['qǐng', 'zuò', 'hē shuǐ', 'ba'], 0)
+
+    def test_order_waits_until_most_of_the_sentence_is_known(self, app, anon_client, imp, lessons, twin):
+        """句子里别的一、二级词，没学过的超过一个就只能猜：复习里不出连词成句，轮到别的题。第一次练习刚看过那句话，照出"""
+        line = '自己/zìjǐ 去/qù 说/shuō ， 水/shuǐ 在/zài 这儿/zhèr 。'
+        order = {'sentence': '自己去说，水在这儿。', 'translation': 'x', 'tiles': ['自己', '去说，', '水', '在这儿。'], 'accept': []}
+        please = {**self._lesson('水', 3, 'shuǐ', 'n. water'), 'examples': [{'sentence': order['sentence'], 'pinyin': line, 'translation': 'x', 'audio': ''}]}
+        silent = {**self._lesson('吗', 6, 'ma', 'part. used at the end of a question', no_collocation=True), 'examples': please['examples']}
+        imp.import_words(imp.db, {'batch': '再试', 'words': [please, silent]})
+        ids = self._ids(imp)
+        imp.update_manifest(imp.WORD_QUESTIONS, 'words', imp.word_questions(
+            {word: {'glyph': {'char': word, 'mode': 'write'}, 'order': order} for word in ('水', '吗')}, {}, {('水', order['sentence']): line}))
+        learner = _learner('b12toonew')
+        assert 'order' in self._practise(anon_client, learner, 's-b12n-0', ids['吗']), '第一次练习照出'
+        self._practise(anon_client, learner, 's-b12n-1', ids['水'])
+        assert [self._review(anon_client, learner, ids['水'], n) for n in range(4)] == ['meaning', 'listen', 'meaning', 'listen'], '自己、去、说都没学过'
+        def offered():
+            _wait_until_due(learner)
+            item, = self._round(anon_client, learner, ids['水'], can='part,order')
+            return item['extra']['preferred']
+        _practised(learner, ids['去'])
+        assert offered() != 'order', '还有两个'
+        _practised(learner, twin['自己3'])
+        assert offered() == 'order', '「自己」在三级学过也算；还剩一个，这儿、在不在词表里不管'
+        with app.app_context():
+            import app_phase as mod
+            question = mod.order_payload(mod.db.session.get(mod.Word, ids['水']), '水')
+            assert mod.order_words_known(question, '水', mod.beginner_extras()[0], {'去', '自己'}), '要考的词自己不算没学过'
+            assert not mod.order_words_known(question, '水', mod.beginner_extras()[0], {'去', '水'}), '自己、说'
 
     def test_older_apps_only_get_what_they_know(self, app, anon_client, lessons):
         learner = _learner('b12oldapp')
@@ -8417,9 +8690,155 @@ class TestBeginnerLevels:
         assert reply.get_json() == {'success': True, 'recorded': False, 'reason': 'QUESTION_CHANGED'}
         with app.app_context():
             assert mod.review_lexicon().by_word['发生'] is not None and not set(mod.review_lexicon().by_id) & set(lessons.values())
-            assert set(mod.lexicons()['beginner'][0].by_id) == set(lessons.values())
+            assert set(mod.beginner_extras()[0].by_id) == set(lessons.values())
+
+    def test_both_sides_in_one_round(self, app, anon_client, imp, lessons, monkeypatch):
+        """换过等级的人，一轮里会有两边的词，包括同一个词的两行：各考各的，新题的选项各用自己那边的"""
+        import app_phase as mod
+        words = [self._lesson('发生', 20, 'fāshēng', 'v. to happen (beginner)')]
+        imp.import_words(imp.db, {'batch': '试', 'words': words})
+        mine, old = self._ids(imp)['发生'], self._ids(imp, beginner=False)['发生']
+        learner = _learner('b12mixed')
+        for i, word_id in enumerate((lessons['水'], mine, old)):
+            self._practise(anon_client, learner, f's-b12m-{i}', word_id)
+        _wait_until_due(learner)
+        theirs = {'preferred': 'meaning', 'listen': None, 'meaning': {'id': f'meaning-{old}'}}
+        asked = []
+        monkeypatch.setattr(mod, 'standard_extras', lambda user, items, materials, quiet: asked.extend(i['wordId'] for i in items) or {old: theirs})
+        items = self._round(anon_client, learner, lessons['水'], mine, old, can='part,order')
+        assert [(item['wordId'], item['word']) for item in items] == [(lessons['水'], '水'), (mine, '发生'), (old, '发生')]
+        assert items[1]['definition'] == 'v. to happen (beginner)' != items[2]['definition']
+        assert set(items[0]['extra']) == set(mod.review_round.BEGINNER_QUESTION_TYPES) | {'preferred'}
+        assert asked == [old] and items[2]['extra'] == theirs, '三、四级的词走原来那一套'
+        assert {o['word'] for o in items[0]['extra']['meaning']['options']} <= {*lessons, '发生'}
+        assert all('reading' in q for q in items[1]['questions'] if q['type'] != 'definition') and all('reading' not in q for q in items[2]['questions'])
+
+    # ---- 两边的同一个词 ----
+
+    @pytest.fixture
+    def twin(self, app, imp):
+        """三级的两个词、一级里的同一个词，和一对三级的辨析。返回 {名字: 词号}"""
+        import app_phase as mod
+        with app.app_context():
+            made = {}
+            for name, hanzi, pinyin in (('自己3', '自己', 'zìjǐ'), ('还3', '还', 'huán'), ('别人3', '别人', 'biérén')):
+                word = mod.Word(pinyin=pinyin, definition='x', hsk_level=3, freq_rank=len(made) + 1, freq_tier='高频')
+                mod.db.session.add(word)
+                mod.db.session.flush()
+                made[name] = word.id
+                mod.db.session.add_all([mod.Character(character=c, pinyin='x', definition='x', audio='', word_id=word.id) for c in hanzi])
+                mod.db.session.add_all([mod.Example(sentence=f'{hanzi}。', pinyin='x', translation='x', audio='', word_id=word.id),
+                                        mod.ExerciseItem(word_id=word.id, question_type='definition', stem=name, options_json='["甲"]', correct_answer=hanzi, source_deck='pytest-twin', source_slide=1)])
+            pair = mod.ConfusablePair(word1_id=made['别人3'], word2_id=made['自己3'], reason='r', difference='d', examples='e', tips='t', difficulty_level=1, questions='[]', word2_level=2)
+            mod.db.session.add(pair)
+            mod.db.session.commit()
+            made_pair = pair.id
+        imp.import_words(imp.db, {'batch': '试', 'words': [self._word('自己', order=1, pinyin='zì jǐ'), self._word('还', order=2, pinyin='hái')]})
+        ids = self._ids(imp)
+        yield {**made, '自己': ids['自己'], '还': ids['还']}
+        with app.app_context():
+            mod.db.session.delete(mod.db.session.get(mod.ConfusablePair, made_pair))
+            for word_id in made.values():
+                for model in (mod.Character, mod.Example, mod.ExerciseItem, mod.UserProgress, mod.LearningSession):
+                    model.query.filter_by(word_id=word_id).delete()
+                mod.db.session.delete(mod.db.session.get(mod.Word, word_id))
+            mod.db.session.commit()
+
+    def test_a_word_learned_on_either_side_counts_once(self, app, anon_client, twin):
+        """「学了几个」：在一级学过「自己」，三级也算学过（推荐会跳过它，不算的话三级永远学不完）；读音不同的「还」不算。复习仍各归各的"""
+        import app_phase as mod
+        def studied(learner):
+            data = anon_client.get(f'/api/analytics/user/{learner}/dashboard', headers=guest_headers(learner)).get_json()['data']['overallProgress']
+            return {level: count['studied'] for level, count in data['levels'].items()}, data['studiedWords']
+        up, down, both = _learner('b12up'), _learner('b12down'), _learner('b12both')
+        _practised(up, twin['自己'], twin['还'])
+        assert studied(up) == ({'1': 2, '2': 0, '3': 1, '4': 0}, 2)
+        _practised(down, twin['自己3'], twin['还3'])
+        assert studied(down) == ({'1': 1, '2': 0, '3': 2, '4': 0}, 2)
+        _practised(both, twin['自己'], twin['自己3'])
+        assert studied(both) == ({'1': 1, '2': 0, '3': 1, '4': 0}, 2), '两边都学过的不重复算'
+        # 三级剩下的新词里没有「自己」，学完就到头
+        put = lambda level: anon_client.put(f'/api/users/{up}/hsk-level', json={'level': level}, headers=guest_headers(up))
+        put(3)
+        advice = lambda: anon_client.get(f'/api/review/user/{up}/due?next=1', headers=guest_headers(up)).get_json()
+        assert advice()['nextWord']['wordId'] == twin['还3']
+        with app.app_context():
+            assert mod.get_simple_recommendation(up, {})['word_id'] == twin['还3'], '引擎用不了时也一样'
+            total = mod.Word.query.filter_by(hsk_level=3).count()
+            others = [w for (w,) in mod.db.session.query(mod.Word.id).filter(mod.Word.hsk_level == 3) if w != twin['自己3']]
+        _practised(up, *others)
+        assert studied(up)[0]['3'] == total
+        assert [review['word_id'] for review in advice()['data']] == [], '没到期的不出来；学过的行才有日程'
+
+    def test_contrast_accepts_practice_on_either_side(self, app, twin, monkeypatch):
+        """辨析「别人/自己」：在一级学过的「自己」和三级的「自己」是一个词，练过哪一行都解锁"""
+        import app_phase as mod
+        ready = set()
+        monkeypatch.setattr(mod, 'word_ready_for_contrast', lambda user, word_id, is_target: (word_id, is_target) in ready)
+        unlocked = lambda: mod.confusable_pair_unlocked('u', twin['别人3'], twin['自己3'], 2)
+        with app.app_context():
+            ready.add((twin['别人3'], True))
+            assert not unlocked()
+            ready.add((twin['自己'], False))
+            assert unlocked()
+            ready.discard((twin['自己'], False))
+            ready.add((twin['自己3'], False))
+            assert unlocked()
 
     # ---- 辨析 ----
+
+    def test_pairs_of_a_lower_level_partner_unlock_with_the_target(self, app, imp, monkeypatch):
+        """直接从二级开始的人不会另去学一级的搭档：二级的目标词学过就解锁。同一级的两个词仍要都学过；三、四级的照旧"""
+        import app_phase as mod
+        imp.import_words(imp.db, {'batch': '试', 'words': [self._word('壬水', 2, 301), self._word('癸亥', 2, 302), self._word('癸', 1, 1)]})
+        ids, ready = self._ids(imp), set()
+        monkeypatch.setattr(mod, 'word_ready_for_contrast', lambda user, word_id, is_target: (word_id, is_target) in ready)
+        unlocked = lambda partner, level: mod.confusable_pair_unlocked('u', ids['壬水'], ids[partner], level)
+        with app.app_context():
+            assert not unlocked('癸', 1)
+            ready.add((ids['壬水'], True))
+            assert unlocked('癸', 1) and not unlocked('癸亥', 2)
+            ready.add((ids['癸亥'], True))
+            assert unlocked('癸亥', 2)
+            old = self._ids(imp, beginner=False)['发生']
+            ready.add((old, True))
+            assert not mod.confusable_pair_unlocked('u', old, ids['癸'], 1), '三、四级目标词的搭档仍要学过、复习过一次'
+
+    def test_half_learned_words_of_another_level_are_not_offered(self, app, anon_client, imp):
+        """四级的学习者打开过没有等级的旧词，换到一级：不再接着推它（例句是给四级写的）；换回来还在"""
+        import app_phase as mod
+        imp.import_words(imp.db, {'batch': '试', 'words': [self._word('壬水', order=1), self._word('癸亥', 2, 301)]})
+        ids, learner = self._ids(imp), _learner('b12half')
+        with app.app_context():
+            old = mod.Word(pinyin='de', definition='x')
+            mod.db.session.add(old)
+            mod.db.session.flush()
+            old_id = old.id
+            mod.db.session.add_all([mod.Character(character='的', pinyin='de', definition='x', audio='', word_id=old_id), mod.Example(sentence='的。', pinyin='x', translation='x', audio='', word_id=old_id),
+                                    mod.ExerciseItem(word_id=old_id, question_type='definition', stem='x', options_json='["甲"]', correct_answer='的', source_deck='pytest-half', source_slide=1)])
+            mod.db.session.commit()
+        put = lambda level: anon_client.put(f'/api/users/{learner}/hsk-level', json={'level': level}, headers=guest_headers(learner))
+        opened = lambda word_id, n: anon_client.post('/api/learning/session/start', headers=guest_headers(learner), json={
+            'sessionId': f's-b12half-{n}', 'wordId': word_id, 'sessionType': 'learning', 'moduleType': 'word', 'startTime': '2026-01-01T10:00:00'})
+        def due(current):
+            reply = anon_client.get(f'/api/review/user/{learner}/due?next=1&current={current}', headers=guest_headers(learner)).get_json()
+            return reply['unfinished'] and reply['unfinished']['wordId'], reply['current']['practiced']
+        try:
+            put(4)
+            assert opened(old_id, 1).status_code == 200 and due(old_id) == (old_id, False)
+            put(1)
+            assert due(old_id) == (None, True)
+            assert opened(ids['壬水'], 2).status_code == 200 and due(ids['壬水']) == (ids['壬水'], False)
+            put(2)
+            assert due(ids['壬水']) == (None, True), '一级学到一半的，换到二级也不算'
+            put(4)
+            assert due(old_id) == (old_id, False)
+        finally:
+            with app.app_context():
+                for model in (mod.LearningSession, mod.Character, mod.Example, mod.ExerciseItem, mod.UserProgress):
+                    model.query.filter_by(word_id=old_id).delete()
+                mod.db.session.delete(mod.db.session.get(mod.Word, old_id))
+                mod.db.session.commit()
 
     def test_pair_list_follows_the_level(self, app, anon_client, imp):
         """辨析的词对：在学一、二级的只看一、二级的，按后学的那个词的先后；三、四级的、没登录的只看原来那些"""

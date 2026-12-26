@@ -401,3 +401,18 @@ def test_answer_in_definition_stem_is_reported():
     phrase = {'question_type': 'collocation', 'stem': '( ) 中心', 'correct_answer': '购物'}
     notes = s7.answer_in_stem([shown, fine, phrase])
     assert len(notes) == 1 and '购物' in notes[0]
+
+
+def test_planning_new_batches_ignores_beginner_words(tmp_path, monkeypatch):
+    """排新批次时跳过词库里已有材料的词：一、二级的同一个词是另一行、另一份材料，不算已有"""
+    import sqlite3
+    import plan_batches  # pyrefly: ignore
+    path = tmp_path / 'words.db'
+    conn = sqlite3.connect(path)
+    conn.executescript("""CREATE TABLE word (id INTEGER PRIMARY KEY, hsk_level INTEGER);
+        CREATE TABLE character (id INTEGER PRIMARY KEY, character TEXT, word_id INTEGER);
+        INSERT INTO word VALUES (1, NULL), (2, 4), (3, 1);
+        INSERT INTO character (character, word_id) VALUES ('发', 1), ('生', 1), ('得', 2), ('要', 3);""")
+    conn.close()
+    monkeypatch.setattr(plan_batches, 'DB', path)
+    assert plan_batches.db_words() == {'发生', '得'}

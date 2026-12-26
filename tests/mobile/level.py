@@ -30,11 +30,11 @@ class LevelWalk(Walk):
         d.eval("() => { localStorage.clear(); sessionStorage.clear(); document.cookie = 'guest_id=; Max-Age=0; path=/'; }")
         d.goto('/')
         time.sleep(3)
-        for _ in range(4):
+        for _ in range(6):
             if not d.eval(ONBOARDING_JS):
                 break
             time.sleep(1)
-        self.check('new visitor sees HSK 4 by default', d.eval(H1_JS) == 'Learn HSK 4 words', d.eval(H1_JS))
+        self.check('new visitor who answered HSK 4 sees it on the home page', d.eval(H1_JS) == 'Learn HSK 4 words', d.eval(H1_JS))
         self.shot('l1-new-hsk4')
 
         self.tap('text', r'^HSK 3$', 1.5)

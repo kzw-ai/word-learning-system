@@ -543,8 +543,8 @@ def t_keyboard(browser):
 
 
 def made_question(word):
-    """一个词的连词成句、单独的补部件（data/word_questions.json），做成练习接口里的样子。练习里平时轮不到最长的那几个"""
-    with open(os.path.join(HANZI_DATA, '..', '..', 'data', 'word_questions.json'), encoding='utf-8') as f:
+    """一个词的连词成句、单独的补部件（data/learning_materials/hsk12/词的题目.json），做成练习接口里的样子。练习里平时轮不到最长的那几个"""
+    with open(os.path.join(HANZI_DATA, '..', '..', 'data', 'learning_materials', 'hsk12', '词的题目.json'), encoding='utf-8') as f:
         made = json.load(f)['words'][word]
     order, part = made['order'], made.get('part')
     pinyin = rows('SELECT pinyin FROM example WHERE word_id = ? AND sentence = ?', IDS[word], order['sentence'])[0][0]

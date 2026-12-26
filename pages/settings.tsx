@@ -64,7 +64,7 @@ const SettingsBody = () => {
                     Try again
                   </button>
                 </NoticeLine>
-              ) : <p className="text-note text-balance text-ios-secondary">{levelKnown ? levelNote(level, stats, statsFailed) : '\u00a0'}</p>}
+              ) : <p className="mb-2.5 text-note text-balance text-ios-secondary">{levelKnown ? levelNote(level, stats, statsFailed) : '\u00a0'}</p>}
             <FormSwitch panel id="auto-play" label="Play words automatically" checked={autoPlay} onChange={on => { setAutoPlay(on); setAutoPlayShown(on); }} />
           </Section>
 

@@ -81,8 +81,9 @@ const posName = (abbreviations: string): string =>
 
 const POS = /^([a-z]{1,6}\.(?:\s*[/;]\s*[a-z]{1,6}\.)*)\s+([\s\S]+)$/;
 
-// 一、二级的释义里直接写全称的（「modal verb can」）。「measure word for people」是整句话，不拆
-const POS_IN_FULL = /^(modal verb|phrase|suffix|prefix)\s+([\s\S]+)$/;
+// 一、二级的释义里直接写全称的（「modal verb can」）。量词分两种：自己有意思的后面是冒号（「measure word: years old」），拆开；
+// 「measure word for people」说的是数什么，是整句话，不拆
+const POS_IN_FULL = /^(modal verb|phrase|suffix|prefix|measure word(?=:)):?\s+([\s\S]+)$/;
 
 /** 每一段拆成词性（noun、modal verb，兼类的「verb / adjective」）和释义；没写词性的 pos 是空 */
 export const definitionSenses = (raw: string | null | undefined): { pos: string | null; text: string }[] =>

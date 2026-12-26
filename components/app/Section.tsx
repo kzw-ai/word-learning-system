@@ -8,9 +8,10 @@ const TONES = { plain: 'bg-ios-bg', brand: 'bg-ios-tint text-white' };
  * 画板：白页面上的一块底，托住这一页的主角（大字、日历、题干）或一组列表。没有边框和阴影，高度跟着内容走，不留一大块空的。
  * tone brand：深蓝实底，一屏最多一块，只给正在学的词（里面的汉字放在白色田字格上，见 WordTiles）和今天要复习几个；里面的字用白色
  */
-export const Panel = ({ children, tone = 'plain', className = '', ...props }: React.HTMLAttributes<HTMLDivElement> & { tone?: keyof typeof TONES }) => (
-  <div {...props} className={`${TONES[tone]} rounded-panel ${className}`}>{children}</div>
-);
+export const Panel = React.forwardRef<HTMLDivElement, React.HTMLAttributes<HTMLDivElement> & { tone?: keyof typeof TONES }>(({ children, tone = 'plain', className = '', ...props }, ref) => (
+  <div ref={ref} {...props} className={`${TONES[tone]} rounded-panel ${className}`}>{children}</div>
+));
+Panel.displayName = 'Panel';
 
 /** 分组：小标题下面跟内容。action 放标题右边（蓝字，能点） */
 export function Section({ title, action, className = '', children }: { title: string; action?: React.ReactNode; className?: string; children: React.ReactNode }) {

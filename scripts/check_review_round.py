@@ -1,10 +1,14 @@
 #!/usr/bin/env python3
 """
-混合复习的两种新题逐词核对：给词库里每个词模拟几种学习者（只学过 1、4、30 个词），经真实接口各取几次一轮的题，
-核对选项规则，统计哪些词出不了、同一轮两道题的选项重复多少、取一轮要多久，以及两种不看题就能猜中的情况：
-听音题三个干扰项开头都不像答案，选意思只有答案的词性对得上（占比高了只提醒，不算违反规则）。
+混合复习的两种新题（听音选词、看词选意思）逐词核对：给词库里每个词模拟几种学习者，经真实接口各取几次一轮的题，核对选项规则。
 
-换了素材文件（data/review_questions.json）或词库以后跑一遍。规则在这里另写一份，不用 review_round.py 里的判断，
+三、四级（和论文词库）的词，素材在 data/review_questions.json：只学过 1、4、30 个词的学习者。另外统计哪些词出不了、
+同一轮两道题的选项重复多少、取一轮要多久，以及两种不看题就能猜中的情况：听音题三个干扰项开头都不像答案，
+选意思只有答案的词性对得上（占比高了只提醒，不算违反规则）。
+一、二级的词（库里导入过才查），例外写在 data/beginner_questions.json：刚学完 4 个、按顺序学到这里、随便学过 40 个的学习者。
+查写到的词都在库里、每个词出得了题、该挡的一对没有同题、干扰项的级别不比答案高、连词成句的词块拼音和例句的拼音行对得上。
+
+换了素材文件、一、二级词的释义或词库以后跑一遍。规则在这里另写一份，不用 review_round.py 里的判断，
 不然两边错得一样就查不出来。词库先复制到临时目录，不改原库。
 
 用法: python3 scripts/check_review_round.py <词库副本.db> [--times 3] [--seed 1]
@@ -198,6 +202,118 @@ class Rules:
         return problems
 
 
+class BeginnerRules:
+    """一、二级的选项规则，同样另写一份。words：汉字 → (拼音, 释义, 录音, 等级)"""
+
+    def __init__(self, data, words, confusable):
+        self.words, self.no_meaning = words, set(data['noMeaning'])
+        self.meaning_bad = {frozenset(pair) for pair in data['meaningConflicts']} | confusable
+        self.listen_bad = {frozenset(pair) for pair in data['listenConflicts']}
+        named = self.no_meaning | {word for key in ('meaningConflicts', 'listenConflicts') for pair in data[key] for word in pair}
+        self.unknown = sorted(named - words.keys())
+
+    def check(self, word, question):
+        kind = question['type']
+        names = [option['word' if kind == 'meaning' else 'text'] for option in question['options']]
+        problems = []
+        if len(names) != 4 or len(set(names)) != 4 or len({option['text'] for option in question['options']}) != 4 or word not in names:
+            problems.append('选项不是四个不同的、含答案的')
+        if set(names) - self.words.keys():
+            return [*problems, f'选项不是一、二级的词 {set(names) - self.words.keys()}']
+        problems += [f'级别比答案高 {name}' for name in names if self.words[name][3] > self.words[word][3]]
+        bad = self.meaning_bad if kind == 'meaning' else self.listen_bad
+        problems += [f'不能同题 {a} {b}' for a, b in combinations(names, 2) if frozenset((a, b)) in bad]
+        if kind == 'meaning':
+            problems += [f'不该考意思 {name}' for name in names if name in self.no_meaning]
+            problems += [f'有相同的意思 {a["text"]!r} {b["text"]!r}' for a, b in combinations(question['options'], 2)
+                         if Rules.fragments(a['text']) & Rules.fragments(b['text'])]
+            return problems
+        if question['answer'] != word or question['audio'] != self.words[word][2]:
+            problems.append('答案或录音不对')
+        for option in question['options']:
+            if (option['audio'], option.get('pinyin')) != (self.words[option['text']][2], self.words[option['text']][0]):
+                problems.append(f'录音或拼音不是词库自己的 {option["text"]}')
+        tone_only = 0
+        for a, b in combinations(names, 2):
+            if Rules.sounds(self.words[a][0]) & Rules.sounds(self.words[b][0]):
+                problems.append(f'同音 {a} {b}')
+            elif Rules.sounds(self.words[a][0], tones=False) & Rules.sounds(self.words[b][0], tones=False):
+                tone_only += 1
+                if word not in (a, b):
+                    problems.append(f'两个干扰项只差声调 {a} {b}')
+        return problems + (['只差声调的不止一对'] if tone_only > 1 else []) + [f'字数不同 {name}' for name in names if len(name) != len(word)]
+
+
+def check_order(word, order, pinyin_line):
+    """连词成句的词块拼音：和词块一一对应，去掉空格连起来就是例句的拼音行；target 那块里有要考的词。返回违反了哪几条"""
+    problems, readings = [], order.get('tilePinyin') or []
+    if len(readings) != len(order['tiles']) or not all(readings):
+        problems.append('词块拼音和词块不是一一对应')
+    elif re.sub(r'\s', '', ''.join(readings)) != ''.join(token.partition('/')[2] for token in pinyin_line.split()):
+        problems.append('词块拼音和例句的拼音行不一样')
+    if type(order.get('target')) is not int or not 0 <= order['target'] < len(order['tiles']) or word not in order['tiles'][order['target']]:
+        problems.append('target 那块里没有要考的词')
+    return problems
+
+
+def check_beginner(mod, client, times):
+    """一、二级那份。返回违反规则的 Counter；库里没有一、二级的词时为空"""
+    problems = Counter()
+    with mod.app.app_context():
+        rows = mod.Word.query.filter(mod.words_on_side(True)).order_by(mod.Word.hsk_level, mod.Word.freq_rank).all()
+        if not rows:
+            print('\n库里没有一、二级的词，不查那一份')
+            return problems
+        hanzi = {w.id: mod.get_word_hanzi(w.id) for w in rows}
+        words = {hanzi[w.id]: (w.pinyin, w.definition, w.audio or '', w.hsk_level) for w in rows}
+        confusable = {frozenset((hanzi[p.word1_id], hanzi[p.word2_id])) for p in mod.ConfusablePair.query.all() if p.word1_id in hanzi and p.word2_id in hanzi}
+        with open(mod.BEGINNER_QUESTIONS_PATH, encoding='utf-8') as f:
+            data = json.load(f)
+        rules = BeginnerRules(data, words, confusable)
+        orders = {hanzi[w.id]: mod.order_payload(w, hanzi[w.id]) for w in rows}
+        for word, question in orders.items():
+            for problem in check_order(word, question['order'], question['order']['pinyin']) if question else ():
+                problems[f'一、二级 order {word}：{problem}'] += 1
+        if rules.unknown:
+            problems[f'{os.path.basename(mod.BEGINNER_QUESTIONS_PATH)} 里写的词库里没有：{"、".join(rules.unknown)}'] += 1
+        order, learners = list(hanzi), []
+        for start in range(0, len(order), 4):
+            chunk = order[start:start + 4]
+            for n, learned in enumerate(([], order[max(0, start - 60):start], random.sample(order, min(40, len(order))))):
+                user = f'guest_beginner{n}x{start:05d}x'
+                add_learner(mod, user, list(dict.fromkeys([*chunk, *learned])))
+                learners.append((user, chunk))
+        mod.db.session.commit()
+    print(f'\n一、二级：词 {len(words)} 个，连词成句 {sum(map(bool, orders.values()))} 道，例外 {data["version"]}，学习者 {len(learners)} 个，每轮取 {times} 次')
+    made, asked = {'listen': Counter(), 'meaning': Counter()}, Counter()
+    for user, chunk in learners:
+        fetch = lambda extra: client.get(f'/api/review/user/{user}/round?words={",".join(map(str, chunk))}{extra}', headers={'X-Guest-Id': user}).get_json()['data']
+        for _ in range(times):
+            items = fetch('')
+            if [item['wordId'] for item in items] != chunk:
+                problems[f'一、二级少了词 {chunk}'] += 1
+            for item in items:
+                word, extra = item['word'], item['extra'] or {}
+                asked[word] += 1
+                for kind in made:
+                    if extra.get(kind):
+                        made[kind][word] += 1
+                        for problem in rules.check(word, extra[kind]):
+                            problems[f'一、二级 {kind} {word}：{problem}'] += 1
+        for item in fetch('&quiet=1&can=part,order'):
+            if (item['extra'] or {}).get('listen'):
+                problems[f'一、二级 {item["word"]}：说了不方便听还出听音'] += 1
+    for kind, counts in made.items():
+        missing = [word for word in asked if not counts[word]]
+        print(f'  {kind}：{len(counts)} 个词出得了，{len(missing)} 个出不了：{"、".join(missing)}')
+        if kind == 'meaning' and set(missing) != rules.no_meaning & asked.keys():
+            problems[f'一、二级考不了意思的和 noMeaning 对不上：{"、".join(sorted(set(missing) ^ rules.no_meaning))}'] += 1
+    for word in asked:
+        if not any(counts[word] for counts in made.values()):
+            problems[f'一、二级 {word}：一道也出不了'] += 1
+    return problems
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     parser.add_argument('db')
@@ -212,12 +328,15 @@ def main():
             data = json.load(f)
         client = mod.app.test_client()
         with mod.app.app_context():
-            hanzi = {w.id: mod.get_word_hanzi(w.id) for w in mod.Word.query.all()}
-            words = {hanzi[w.id]: (w.pinyin, w.definition, w.audio or '') for w in mod.Word.query.all() if hanzi[w.id]}
-            confusable = {frozenset((hanzi[p.word1_id], hanzi[p.word2_id])) for p in mod.ConfusablePair.query.all()}
+            # 一、二级的词另查（check_beginner）：和三、四级的同一个词各是一行，素材、规则都不同
+            rows = mod.Word.query.filter(mod.words_on_side(False)).all()
+            hanzi = {w.id: mod.get_word_hanzi(w.id) for w in rows}
+            words = {hanzi[w.id]: (w.pinyin, w.definition, w.audio or '') for w in rows if hanzi[w.id]}
+            confusable = {frozenset((hanzi[p.word1_id], hanzi[p.word2_id])) for p in mod.ConfusablePair.query.all() if p.word1_id in hanzi and p.word2_id in hanzi}
             first_sounds = {}
             for char in mod.Character.query.order_by(mod.Character.id):
-                first_sounds.setdefault(hanzi[char.word_id], char.pinyin)
+                if char.word_id in hanzi:
+                    first_sounds.setdefault(hanzi[char.word_id], char.pinyin)
             learners = []
             for size in SIZES:
                 order = [w for w in hanzi if hanzi[w]]
@@ -291,6 +410,7 @@ def main():
         seconds.sort()
         print(f'\n取一轮（4 个词）：中位数 {statistics.median(seconds) * 1000:.0f} 毫秒，'
               f'95% 在 {seconds[int(len(seconds) * .95)] * 1000:.0f} 毫秒以内，最慢 {seconds[-1] * 1000:.0f} 毫秒（{len(seconds)} 次）')
+        problems += check_beginner(mod, client, args.times)
         print(f'\n违反规则：{sum(problems.values())} 处')
         for problem, count in problems.most_common(40):
             print(f'  {problem}（{count} 次）')

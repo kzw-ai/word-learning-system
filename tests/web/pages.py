@@ -286,7 +286,7 @@ def t_home_level_unknown_no_last_word(browser):
     answers['now'] = stats_body(0)
     page.reload()
     ok('home: an example from the list when the server names no next word',
-       wait_until(page, lambda: text(page, 'A word from the HSK\u00a02.0 list') and face(page) == '师傅'))
+       wait_until(page, lambda: text(page, 'A word from HSK\u00a04') and face(page) == '师傅'))
     ctx.close()
 
 
@@ -300,14 +300,15 @@ def t_home_intro_large_text(browser):
         page.goto(BASE + '/')
         page.get_by_role('button', name='Skip').wait_for()
         page.evaluate('size => { document.documentElement.style.fontSize = size; }', size)
+        page.get_by_role('dialog').get_by_role('radio', name='HSK 1').click()   # 零基础的多一页声调
         inside = []
-        for step in range(3):
+        for step in range(5):
             page.wait_for_timeout(200)
             box = page.locator('#onboarding-body').bounding_box()
             inside.append(box['x'] >= 0 and box['x'] + box['width'] <= width)
-            if step < 2:
+            if step < 4:
                 page.get_by_role('button', name='Next').click()
-        ok(f'home: the intro stays on a {width}px screen with {size} text', inside == [True] * 3)
+        ok(f'home: the intro stays on a {width}px screen with {size} text', inside == [True] * 5)
         ctx.close()
 
 

@@ -2,7 +2,7 @@
 /**
  * E2E 学习旅程测试：像学习者那样一步步点，走两段主流程
  *   A. 第一次来：首页 → 自评（没见过）→ 字、词、搭配、例句 → 练习 → 小结 → 看板。
- *      四级（默认）、三级（先换等级）各走一遍：四级的第一个词是单字词，没有「字」这一页，三级的走全五步
+ *      开头说明里答四级、三级各走一遍：四级的第一个词是单字词，没有「字」这一页，三级的走全五步
  *   B. 练完带出易混淆词：练习 → 辨析（看对比、做小测）→ 看板
  * 每一步都核对：到了哪一页、是不是同一个词。哪一步不对就停，退出码非 0。
  *
@@ -91,17 +91,19 @@ async function practice(page, word) {
   throw new Error('练习一直做不完');
 }
 
+/** 新手引导先问会多少中文：答的就是从几级学起，不答按一级 */
+async function answerLevel(page, level) {
+  const answer = await page.waitForFunction((t) => [...document.querySelectorAll('[role="dialog"] [role="radio"]')].find((b) => b.innerText.includes(t)), { timeout: 10000 }, `HSK ${level}`);
+  await answer.asElement().click();
+  await sleep(2500); // 存等级、按新等级取第一个词
+  await press(page, 'Skip');
+}
+
 async function firstWord(browser, errors, level) {
   console.log(`\n== A. 第一次来：学完第一个词（HSK ${level}）==`);
   const { context, page } = await newVisitor(browser, errors);
   await page.goto(BASE + '/', { waitUntil: 'networkidle2' });
-  await press(page, 'Skip'); // 新手引导
-  if (level !== 4) {
-    await sleep(650);
-    const radio = await page.evaluateHandle((t) => [...document.querySelectorAll('[role="radio"]')].find((b) => b.innerText.trim().startsWith(t)), `HSK ${level}`);
-    await radio.asElement().click();
-    await sleep(2500); // 存等级、按新等级取第一个词
-  }
+  await answerLevel(page, level);
   check('标题写着所选的等级', (await pageText(page)).replace(/\u00a0/g, ' ').includes(`Learn HSK ${level} words`));
   // 首页画板上「Your first word」就是接下来要自评的那个词
   const offered = await page.waitForFunction(() => {
@@ -149,7 +151,7 @@ async function contrast(browser, errors) {
   console.log('\n== B. 练完带出易混淆词 ==');
   const { context, page } = await newVisitor(browser, errors);
   await page.goto(BASE + '/', { waitUntil: 'networkidle2' });
-  await press(page, 'Skip');
+  await answerLevel(page, 4); // 一、二级的练习有别的题型，这里走四级的
   const pair = await page.evaluate(async () => {
     const { pairs } = await (await fetch('/api/confusable/pairs?limit=20')).json();
     return pairs.find((p) => p.word1.hanzi && p.word2.hanzi && p.questions?.length > 1);

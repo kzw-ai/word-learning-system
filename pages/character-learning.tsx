@@ -5,7 +5,7 @@ import { Zh } from '@/components/app/PageTitle';
 import { CharacterCards } from '@/components/learning/WordBlocks';
 import { useWordData } from "@/hooks/useWordData";
 import { useFollowingAway, useLearningSession, useStudyingMark } from "@/src/context/LearningSessionContext";
-import { hasCharacterNotes, hasNoCharacterPage, hasNoPhrases, isSingleCharacter, useLearningNavigation } from "@/src/hooks/useLearningNavigation";
+import { hasCharacterNotes, hasNoPhrases, isSingleCharacter, skipsCharacterPage, useLearningNavigation } from "@/src/hooks/useLearningNavigation";
 import { useSwipeNavigation } from "@/src/hooks/useSwipeNavigation";
 import NoWordNotice from "@/components/learning/NoWordNotice";
 import { useLearningContext } from "@/src/context/LearningContext";
@@ -18,9 +18,9 @@ export default function Component() {
   const { word, loading, error, refresh: reloadWord } = useWordData({
     initialWordId: learningSession.wordId ?? undefined,
   });
-  // 单字词跳过字页（字页和词页内容一样；一、二级的字有部件和讲解，不跳）。只看学习位置里的那个词：学习位置刚恢复成另一个词的那一帧，
+  // 单字词跳过字页（字页和词页内容一样；一、二级的字有部件和讲解，不跳），字全学过的词也跳过。只看学习位置里的那个词：学习位置刚恢复成另一个词的那一帧，
   // 取回的还是上一个词，不能按它判断
-  const noCharacterPage = Boolean(word && word.id === learningSession.wordId && hasNoCharacterPage(word));
+  const noCharacterPage = Boolean(word && word.id === learningSession.wordId && skipsCharacterPage(word));
   // 没有搭配的词跳过搭配页
   const noPhrases = hasNoPhrases(word);
   // 词显示出来了、就是学习位置里的那个（单字词要转去词页，不算在这里学）：登记「正在学」
@@ -67,7 +67,7 @@ export default function Component() {
     }
   }, [serverStateLoaded, word, learningSession.wordId, updateLearningSession]);
 
-  // 单字词没有可拆的字，字页和词页内容一样：直接转到词页（入口页已经这样分流，这里接住推荐、复习等其他入口）。
+  // 单字词没有可拆的字，字页和词页内容一样；字全在以前的词里学过的，不再讲一遍：直接转到词页（入口页已经这样分流，这里接住推荐、复习等其他入口）。
   // 只跳不记：词页取到词的数据后自己记上 word，并把这一轮的入口从字页改成词页（进度条不显示被跳过的字页）。
   // 在这里先记的话，词页没打开成功时学习位置也已经变了
   // 服务器位置刚并进来、正要把这一页带去另一步时不跳：两次跳转会互相抢，可能停在词页而不是服务器记的那一步
@@ -110,14 +110,26 @@ export default function Component() {
   // 学习位置恢复完还是空的：没有要学的词，回首页选，不拿 1 号词顶上（同 App）
   if (sessionHydrated && sessionRestored && !learningSession.wordId) return <NoWordNotice />;
 
+  // 学过的字收成一行（见 CharacterCards）：说一句为什么，点开能看
+  const characters = word?.characters ?? [];
+  const known = characters.filter((item, i) => item.known && characters.findIndex(other => other.character === item.character) === i);
+  // 叠字词（妈妈）只有一块画板
+  const oneRepeated = characters.length > 1 && characters.some(hasCharacterNotes) && characters.every(item => item.character === characters[0].character);
+
   // 单字词马上会转到词页：先显示加载中，不闪一下字页的内容
   const status = !learningSession.wordId || loading || noCharacterPage ? 'loading' : error || !word ? 'error' : 'ready';
 
   return (
     <LearningScreen
-      title={word && isRealWordForm(word.hanzi) ? <>{isSingleCharacter(word) ? 'The character' : 'Characters in'} <Zh>{word.hanzi}</Zh></> : 'Characters'}
+      title={word && isRealWordForm(word.hanzi) ? <>{isSingleCharacter(word) ? 'The character' : oneRepeated ? 'The character in' : 'Characters in'} <Zh>{word.hanzi}</Zh></> : 'Characters'}
       // 带讲解的（一、二级）不放这一句：页面上不只是看笔顺，两个字的词也正好一屏放得下
-      sub={word?.characters?.length && !word.characters.some(hasCharacterNotes) ? 'Watch how each one is written.' : undefined}
+      sub={word?.characters?.length && !word.characters.some(hasCharacterNotes) ? 'Watch how each one is written.'
+        : known.length === 0 ? undefined : (
+          <>
+            <span className="inline-block">You already know {known.map((item, i) => <React.Fragment key={i}>{i > 0 && (i === known.length - 1 ? ' and ' : ', ')}<Zh className="font-medium">{item.character}</Zh></React.Fragment>)}.</span>{' '}
+            <span className="inline-block">Tap {known.length > 1 ? 'one' : 'it'} to look again.</span>
+          </>
+        )}
       word={word}
       audio={firstAudio}
       module="character"
@@ -133,7 +145,7 @@ export default function Component() {
       errorTitle="Couldn’t load the characters"
       onRetry={reloadWord}
     >
-      {word && <CharacterCards key={word.id} word={word} audio={firstAudio} />}
+      {word && <CharacterCards key={word.id} word={word} audio={firstAudio} foldKnown />}
     </LearningScreen>
   );
 }

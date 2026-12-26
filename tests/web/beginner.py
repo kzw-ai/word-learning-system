@@ -1,4 +1,5 @@
-"""一、二级词的浏览器回归：字页的部件讲解、单字词恢复字页、词页的带出的词、选等级。用法、前置准备见 tests/README.md「网页浏览器回归」；
+"""一、二级词的浏览器回归：字页的部件讲解、单字词恢复字页、词页的带出的词、选等级；新访客先说自己会多少中文、默认学一级，
+声调入门，量词和变调的小字说明，学过的字收成一行。用法、前置准备见 tests/README.md「网页浏览器回归」；
 后端的数据库副本里要先导入一、二级的素材（scripts/import_hsk12.py，带上 --parts 和 --extras）。
 
   python3 tests/web/beginner.py            # 全部
@@ -18,7 +19,8 @@ from playwright.sync_api import sync_playwright
 
 from beginner_practice import expected_kinds, go_on, solve
 from review_round import serve_audio
-from helpers import BASE, MOBILE, current_identity, guest_page, guest_state, local, ok, results, seed, skip_intro, wait_until
+from helpers import (BASE, MOBILE, PASSWORD, chosen_level, current_identity, guest_page, guest_state, local, login, new_user, ok, open_settings,
+                     put_state, register, results, seed, sign_out, sign_up_in_page, skip_intro, wait_until)
 
 API = os.environ.get('WEB_API', 'http://127.0.0.1:5004').rstrip('/')
 DB = os.environ.get('WEB_DB', '/tmp/webtests.db')
@@ -74,6 +76,10 @@ def shot(page, name):
         os.makedirs(SHOTS, exist_ok=True)
         page.wait_for_timeout(300)
         page.screenshot(path=f'{SHOTS}/{name}.png')
+
+
+def plain_text(page):
+    return page.locator('main').inner_text().replace('\u00a0', ' ')
 
 
 def main_button(page, name='Continue'):
@@ -270,14 +276,23 @@ def t_levels(browser):
     ctx, page, guest = guest_page(browser)
     radios = page.get_by_role('radiogroup', name='Your level').get_by_role('radio')
     ok('levels: four on the home page', [r.strip() for r in radios.all_inner_texts()] == ['HSK 1', 'HSK 2', 'HSK 3', 'HSK 4'])
-    ok('levels: HSK 4 unless chosen', page.get_by_role('radio', name='HSK 4').get_attribute('aria-checked') == 'true')
     first = {level: rows('SELECT id FROM word WHERE hsk_level = ? ORDER BY freq_rank, id LIMIT 1', level)[0][0] for level in (1, 2)}
     for level in (1, 2):
         page.get_by_role('radio', name=f'HSK {level}').click()
         word = get(f'/word/{first[level]}')['hanzi']
+        # 一级的第一个词「一」单独看像一道横线：把前三个词一起摆出来
+        face, caption = ('一二三', 'Your first words') if level == 1 else (word, 'Your first word')
         ok(f'levels: HSK {level} starts with one of its own words', wait_until(
-            page, lambda: 'Your first word' in page.locator('main').inner_text() and word in page.locator('main').inner_text(), 8000))
-        ok(f'levels: HSK {level} says which word list it is', 'from the HSK\u00a03.0 list' in page.locator('main').inner_text())
+            page, lambda: re.search(f'{caption}(?!s)', plain_text(page)) and word in face and face in page.locator('main').inner_text(), 8000))
+        words = rows('SELECT COUNT(*) FROM word WHERE hsk_level = ?', level)[0][0]
+        ok(f'levels: HSK {level} says how many words, from which list', f'{words} words · new HSK (2025)' in plain_text(page))
+    for level in (3, 4):
+        page.get_by_role('radio', name=f'HSK {level}').click()
+        words = rows('SELECT COUNT(*) FROM word WHERE hsk_level = ?', level)[0][0]
+        ok(f'levels: HSK {level} says it the same way', wait_until(page, lambda: f'{words} words · old HSK (2012)' in plain_text(page), 5000))
+    ok('levels: never "3.0" or "2.0"', '3.0' not in plain_text(page) and '2.0' not in plain_text(page))
+    page.get_by_role('radio', name='HSK 2').click()
+    page.wait_for_timeout(800)
     page.goto(BASE + '/settings')
     ok('levels: settings shows the one chosen', wait_until(
         page, lambda: page.get_by_role('radio', name='HSK 2').get_attribute('aria-checked') == 'true', 8000))
@@ -290,7 +305,545 @@ def t_levels(browser):
     ctx.close()
 
 
-TESTS = {'walk': t_walk, 'back and resume': t_back_and_resume, 'parts': t_parts, 'levels': t_levels}
+
+
+# ---------- 新访客先说自己会多少中文，默认学一级 ----------
+
+ASK = 'How much Chinese do you know?'
+
+
+def saved_level(user):
+    """服务器上存的等级；没选过、没有档案时是 None"""
+    found = rows('SELECT hsk_level FROM user_profile WHERE user_id = ?', user)
+    return found[0][0] if found else None
+
+
+def asked(page):
+    return page.get_by_role('dialog', name=ASK)
+
+
+def answer(page, level):
+    asked(page).get_by_role('radio', name=f'HSK {level}').click()
+
+
+def dots(page):
+    return page.get_by_role('dialog').get_by_role('img', name=re.compile(r'^\d of \d$')).get_attribute('aria-label')
+
+
+def first_visit(browser, **kwargs):
+    ctx = browser.new_context(**(kwargs or MOBILE))
+    page = ctx.new_page()
+    page.set_default_timeout(15000)
+    return ctx, page
+
+
+def shown_level(page):
+    return page.get_by_role('radiogroup', name='Your level').locator('[aria-checked="true"]').inner_text().strip()
+
+
+def learned(user, *words, days=3):
+    """直接写进库：这个人学过这几个一、二级词"""
+    con = sqlite3.connect(DB, timeout=10)
+    for i, word_id in enumerate(words):
+        con.execute("INSERT INTO user_progress (user_id, word_id, mastery_level, review_count, next_review_suggested, last_studied, first_studied, created_at) "
+                    "VALUES (?, ?, 0.8, 3, datetime('now', '+5 days'), datetime('now', ?), datetime('now', ?), datetime('now', ?))",
+                    (user, word_id, *[f'-{days * 1440 - i} minutes'] * 3))
+    con.commit()
+    con.close()
+
+
+def t_ask(browser):
+    """第一次来先问会多少中文：选了就存、首页跟着变；说是新手的多看一页声调；不答直接跳过的按一级"""
+    ctx, page = first_visit(browser)
+    heard, spoken = [], []
+    page.on('request', lambda r: '/api/audio/' in r.url and heard.append(r.url.rsplit('/', 1)[1]))
+    page.expose_function('spokeAloud', lambda text: spoken.append(text))
+    page.add_init_script("if (window.speechSynthesis) speechSynthesis.speak = u => window.spokeAloud(u.text)")
+    page.goto(BASE + '/')
+    asked(page).wait_for()
+    guest = current_identity(page)
+    ok('ask: HSK 1 is saved as soon as a new visitor opens the page', wait_until(page, lambda: saved_level(guest) == 1, 8000))
+    options = [o.replace('\u00a0', ' ') for o in asked(page).get_by_role('radio').all_inner_texts()]
+    count = {level: n for level, n in rows('SELECT hsk_level, COUNT(*) FROM word GROUP BY 1')}
+    ok('ask: four answers, each with its level and how many words', len(options) == 4
+       and all(f'HSK {i} · {count[i]} words' in text for i, text in enumerate(options, 1)) and options[0].startswith('I’m new to Chinese'))
+    ok('ask: nothing is chosen for them, and Next waits', asked(page).locator('[aria-checked="true"]').count() == 0
+       and page.get_by_role('button', name='Next').is_disabled())
+    shot(page, 'ask-1')
+    answer(page, 3)
+    ok('ask: the home page behind follows the answer', wait_until(page, lambda: shown_level(page) == 'HSK 3' and saved_level(guest) == 3, 8000))
+    page.get_by_role('button', name='Next').click()
+    ok('ask: HSK 3 goes straight to how it works', 'quick' in page.get_by_role('dialog').get_by_role('heading').inner_text() and dots(page) == '2 of 4')
+    page.wait_for_timeout(600)
+    page.get_by_role('button', name='Back').click()
+    ok('ask: the answer is kept on the way back', asked(page).get_by_role('radio', name='HSK 3').get_attribute('aria-checked') == 'true')
+    answer(page, 1)
+    ok('ask: answering again saves the new one', wait_until(page, lambda: saved_level(guest) == 1, 8000) and dots(page) == '1 of 5')
+    page.wait_for_timeout(600)
+    page.get_by_role('button', name='Next').click()
+    tones = page.get_by_role('dialog', name='The tone changes the word')
+    ok('tones: someone new to Chinese sees the four tones next', tones.get_by_role('listitem').count() == 4
+       and [t for t in ('mā', 'má', 'mǎ', 'mà') if t in tones.inner_text()] == ['mā', 'má', 'mǎ', 'mà'])
+    shot(page, 'ask-2-tones')
+    for tone in ('mā', 'má', 'mǎ', 'mà'):
+        before = len(heard)
+        tones.get_by_role('button', name=f'Play {tone}').click()
+        wait_until(page, lambda: len(heard) > before, 5000)
+        page.wait_for_timeout(900)
+    ok('tones: each one plays its own recording, not a computer voice', len(set(heard)) == 4 and not spoken)
+    for _ in range(3):
+        page.get_by_role('button', name='Next').click()
+        page.wait_for_timeout(300)
+    page.get_by_role('button', name='Get started').click()
+    ok('ask: then the first three words, which read as numbers', wait_until(
+        page, lambda: 'Your first words' in plain_text(page) and '一二三' in page.locator('main').inner_text(), 8000))
+    shot(page, 'ask-3-home')
+    page.add_init_script("""window.levelsSeen = new Set(); new MutationObserver(() => {
+        const on = document.querySelector('main [role="radiogroup"] [aria-checked="true"]'); if (on) window.levelsSeen.add(on.innerText.trim()); })
+        .observe(document, { childList: true, subtree: true, attributes: true })""")
+    page.reload()
+    page.wait_for_timeout(2000)
+    ok('ask: only once', page.get_by_role('dialog').count() == 0 and shown_level(page) == 'HSK 1')
+    ok('ask: and no other level flashes by while the page loads', page.evaluate('[...window.levelsSeen]') == ['HSK 1'])
+    page.get_by_role('button', name='Start my first word').click()
+    page.locator('[data-target-word]').wait_for()
+    ok('ask: and starts with 一', page.locator('[data-target-word]').inner_text() == '一')
+    ctx.close()
+
+    ctx, page = first_visit(browser)
+    page.goto(BASE + '/')
+    asked(page).wait_for()
+    guest = current_identity(page)
+    page.wait_for_timeout(700)
+    page.get_by_role('button', name='Skip').click()
+    ok('ask: Skip without an answer is HSK 1', wait_until(page, lambda: saved_level(guest) == 1, 8000) and shown_level(page) == 'HSK 1')
+    ctx.close()
+
+    ctx, page = first_visit(browser, viewport={'width': 1440, 'height': 900})
+    page.goto(BASE + '/')
+    asked(page).wait_for()
+    guest = current_identity(page)
+    page.wait_for_timeout(700)
+    page.keyboard.press('Enter')
+    ok('ask: Enter does nothing before an answer', asked(page).count() == 1)
+    page.keyboard.press('2')
+    page.keyboard.press('Enter')
+    ok('ask: on a computer 2, then Enter', wait_until(page, lambda: saved_level(guest) == 2, 8000) and dots(page) == '2 of 4')
+    page.wait_for_timeout(600)
+    page.get_by_role('button', name='Back').click()
+    asked(page).get_by_role('radio', name='HSK 4').click()
+    page.keyboard.press('Enter')
+    ok('ask: Enter after a mouse click goes on too', dots(page) == '2 of 4')
+    ctx.close()
+
+
+def t_start_level(browser):
+    """默认的一级和选的等级存得住：断网、没存完就关、网慢时抢着点开始、两个标签页；学过词的老用户一概不动"""
+    # 断网：没存上时说一声、不让按四级开始；恢复以后自己补存
+    ctx, page = first_visit(browser)
+    page.route('**/hsk-level', lambda route: route.abort())
+    page.goto(BASE + '/')
+    asked(page).wait_for()
+    guest = current_identity(page)
+    answer(page, 1)
+    page.wait_for_timeout(700)
+    page.get_by_role('button', name='Skip').click()
+    ok('start level: says when it could not be saved', wait_until(
+        page, lambda: page.get_by_role('alert').filter(has_text='Couldn’t save your level').count() == 1, 20000))
+    ok('start level: and still shows the answer', shown_level(page) == 'HSK 1' and saved_level(guest) is None)
+    shot(page, 'start-unsaved')
+    page.wait_for_timeout(600)
+    page.get_by_role('button', name='Start my first word').click()
+    page.wait_for_timeout(3000)
+    ok('start level: does not start with an HSK 4 word instead', path_of(page) == '/')
+    page.unroute('**/hsk-level')
+    page.get_by_role('button', name='Start my first word').click()
+    page.locator('[data-target-word]').wait_for()
+    ok('start level: starting again once online saves it first', saved_level(guest) == 1 and page.locator('[data-target-word]').inner_text() == '一')
+    ctx.close()
+
+    # 没存完就关了页面：下次打开补存
+    ctx, page = first_visit(browser)
+    page.route('**/hsk-level', lambda route: None)
+    page.goto(BASE + '/')
+    asked(page).wait_for()
+    guest = current_identity(page)
+    answer(page, 2)
+    page.wait_for_timeout(700)
+    page.get_by_role('button', name='Skip').click()
+    page.close()
+    page = ctx.new_page()
+    page.goto(BASE + '/')
+    ok('start level: an answer cut off by closing the page is saved next time', wait_until(page, lambda: saved_level(guest) == 2, 10000)
+       and wait_until(page, lambda: shown_level(page) == 'HSK 2' and '一起' in page.locator('main').inner_text(), 8000)
+       and page.get_by_role('dialog').count() == 0 and chosen_level(page)['saved'])
+    ctx.close()
+
+    # 网慢、手快：还不知道是不是新来的就点了开始，等知道了先问他
+    ctx, page = first_visit(browser)
+    held = []
+    page.route(re.compile('/dashboard|/due'), lambda route: held.append(route))
+    page.goto(BASE + '/')
+    page.get_by_role('button', name='Start my first word').click()
+    page.wait_for_timeout(1500)
+    ok('start level: a quick tap on a slow network waits', path_of(page) == '/' and page.get_by_role('dialog').count() == 0
+       and page.locator('button[aria-busy="true"]').count() == 1)
+    page.unroute(re.compile('/dashboard|/due'))   # 扣住的请求随着放行
+    ok('start level: then asks first', wait_until(page, lambda: asked(page).count() == 1, 8000) and path_of(page) == '/')
+    ctx.close()
+
+    # 统计取不到（服务器出错）：没有学习位置、没有到期的，照样按一级开始
+    ctx, page = first_visit(browser)
+    page.route('**/dashboard*', lambda route: route.fulfill(status=500, body='{}'))
+    page.goto(BASE + '/')
+    page.wait_for_timeout(2500)
+    guest = current_identity(page)
+    page.get_by_role('button', name='Start my first word').click()
+    page.locator('[data-target-word]').wait_for()
+    ok('start level: still HSK 1 when the numbers can’t be loaded', saved_level(guest) == 1 and page.locator('[data-target-word]').inner_text() == '一')
+    ctx.close()
+
+    # 两个标签页：一个选了四级，另一个后来跳过，不改回一级；慢的那次默认值到得晚，也不盖掉选的
+    ctx, one = first_visit(browser)
+    one.goto(BASE + '/')
+    asked(one).wait_for()
+    guest = current_identity(one)
+    wait_until(one, lambda: saved_level(guest) == 1, 8000)
+    two = ctx.new_page()
+    two.goto(BASE + '/')
+    asked(two).wait_for()
+    answer(one, 4)
+    wait_until(one, lambda: saved_level(guest) == 4, 8000)
+    two.wait_for_timeout(700)
+    two.get_by_role('button', name='Skip').click()
+    two.wait_for_timeout(1500)
+    ok('two tabs: skipping in one keeps the answer given in the other', saved_level(guest) == 4)
+    ctx.close()
+    ctx, one = first_visit(browser)
+    two = ctx.new_page()
+    slow = []
+    two.route('**/hsk-level', lambda route: slow.append(route))
+    two.goto(BASE + '/')
+    asked(two).wait_for()
+    wait_until(two, lambda: slow, 8000)
+    guest = current_identity(two)
+    one.goto(BASE + '/')
+    asked(one).wait_for()
+    answer(one, 3)
+    ok('two tabs: the answer is saved', wait_until(one, lambda: saved_level(guest) == 3, 8000))
+    puts = []
+    two.on('request', lambda r: r.method == 'PUT' and r.url.endswith('/hsk-level') and puts.append(r.post_data))
+    two.unroute('**/hsk-level')   # 扣住的那次随着放行，把 3 盖成 1
+    ok('two tabs: a slower default from the other tab does not undo it', wait_until(two, lambda: puts, 8000) and '3' in puts[0]
+       and wait_until(two, lambda: saved_level(guest) == 3 and shown_level(two) == 'HSK 3', 8000))
+    ctx.close()
+
+    # 学过词、没选过等级的老访客：照旧按四级，不问，也不往服务器上写
+    ctx, page = first_visit(browser)
+    old = 'guest_' + new_user().replace('_', 'x') + 'QA' * 8
+    four = rows('SELECT id FROM word WHERE hsk_level = 4 ORDER BY id LIMIT 1')[0][0]
+    learned(old, four)
+    page.add_init_script(f"localStorage.setItem('learningSystem.guestId', '{old}')")
+    page.goto(BASE + '/')
+    ok('old learner: still HSK 4', wait_until(page, lambda: page.get_by_label('1 of 600 HSK 4 words studied').count() > 0, 10000))
+    page.wait_for_timeout(1500)
+    ok('old learner: not asked, nothing written', page.get_by_role('dialog').count() == 0 and saved_level(old) is None)
+    open_settings(page)
+    ok('old learner: HSK 4 in settings', wait_until(page, lambda: shown_level(page) == 'HSK 4', 5000) and saved_level(old) is None)
+    ctx.close()
+
+
+def t_start_level_accounts(browser):
+    """登录、注册：访客选的跟着并进新账号；别的设备上的老账号不被这台设备的默认值改掉"""
+    ctx, page = first_visit(browser)
+    page.goto(BASE + '/')
+    asked(page).wait_for()
+    answer(page, 3)
+    guest = current_identity(page)
+    wait_until(page, lambda: saved_level(guest) == 3, 8000)
+    page.wait_for_timeout(600)
+    page.get_by_role('button', name='Skip').click()
+    page.goto(BASE + '/register')
+    sign_up_in_page(page, new_user())
+    account = current_identity(page)
+    page.goto(BASE + '/')
+    ok('sign up: the account keeps the level answered as a guest', wait_until(page, lambda: shown_level(page) == 'HSK 3', 8000)
+       and account != guest and saved_level(account) == 3)
+    page.wait_for_timeout(1500)
+    ok('sign up: not asked again', page.get_by_role('dialog').count() == 0)
+    sign_out(page)
+    page.goto(BASE + '/')
+    ok('sign out: back as the guest, still at that level', wait_until(page, lambda: shown_level(page) == 'HSK 3' and saved_level(guest) == 3, 8000))
+    ctx.close()
+
+    ctx, page = first_visit(browser)
+    page.route('**/hsk-level', lambda route: route.abort())
+    page.goto(BASE + '/')
+    asked(page).wait_for()
+    answer(page, 2)
+    page.wait_for_timeout(700)
+    page.get_by_role('button', name='Skip').click()
+    page.wait_for_timeout(1000)
+    page.goto(BASE + '/register')
+    sign_up_in_page(page, new_user())
+    account = current_identity(page)
+    page.unroute('**/hsk-level')
+    page.goto(BASE + '/')
+    ok('sign up: an answer that was never saved goes to the account', wait_until(page, lambda: saved_level(account) == 2 and shown_level(page) == 'HSK 2', 10000))
+    ctx.close()
+
+    # 老账号：学过词、没选过等级。新设备上访客已经默认一级，登录以后还是四级
+    user = new_user()
+    ctx, page = first_visit(browser)
+    r = page.request.post(BASE + '/api/auth/register', data={'username': user, 'password': PASSWORD})
+    ctx.close()
+    ctx, page = first_visit(browser)
+    page.goto(BASE + '/')
+    asked(page).wait_for()
+    page.wait_for_timeout(700)
+    page.get_by_role('button', name='Skip').click()
+    wait_until(page, lambda: saved_level(current_identity(page)) == 1, 8000)
+    login(page, user, True)
+    account = current_identity(page)
+    learned(account, rows('SELECT id FROM word WHERE hsk_level = 4 ORDER BY id LIMIT 1')[0][0])
+    page.goto(BASE + '/')
+    ok('sign in: an old account without a level stays on HSK 4', r.ok and wait_until(
+        page, lambda: page.get_by_label('1 of 600 HSK 4 words studied').count() > 0, 10000) and saved_level(account) is None)
+    ctx.close()
+
+    # 一个词都没学过的账号，在新设备上直接登录：问他；没答以前不动服务器（可能是在 App 上刚注册的），跳过才按一级；自己选过的跳过也不动
+    for chosen, after in ((None, 1), (3, 3)):
+        user = new_user()
+        ctx, page = first_visit(browser)
+        page.request.post(BASE + '/api/auth/register', data={'username': user, 'password': PASSWORD})
+        login(page, user, True)
+        account = current_identity(page)
+        if chosen:
+            con = sqlite3.connect(DB, timeout=10)
+            con.execute('UPDATE user_profile SET hsk_level = ? WHERE user_id = ?', (chosen, account))
+            con.commit()
+            con.close()
+        page.goto(BASE + '/')
+        asked(page).wait_for()
+        page.wait_for_timeout(1500)
+        ok(f'sign in: a new account (level {chosen}) is asked, nothing written yet', saved_level(account) == chosen)
+        page.get_by_role('button', name='Skip').click()
+        page.wait_for_timeout(1500)
+        ok(f'sign in: after Skip it is HSK {after}', saved_level(account) == after and shown_level(page) == f'HSK {after}')
+        ctx.close()
+    user = new_user()
+    ctx, page = first_visit(browser)
+    page.request.post(BASE + '/api/auth/register', data={'username': user, 'password': PASSWORD})
+    login(page, user, True)
+    page.goto(BASE + '/')
+    answer(page, 4)
+    page.wait_for_timeout(600)
+    ok('sign in: a new account can answer HSK 4', shown_level(page) == 'HSK 4')
+    page.get_by_role('button', name='Skip').click()
+    page.wait_for_timeout(1500)
+    ok('sign in: and stays there after Skip', shown_level(page) == 'HSK 4' and saved_level(current_identity(page)) in (None, 4))
+    ctx.close()
+
+
+def t_how_it_works(browser):
+    """从首页、设置页再打开说明：不再问水平，最后一页是声调；几级的人都一样"""
+    ctx, page, _ = guest_page(browser, level=3)
+    for where, opened in (('home', 'How it works'), ('settings', 'How it works')):
+        if where == 'settings':
+            open_settings(page)
+        page.get_by_role('button', name=opened).click()
+        titles = []
+        for i in range(4):
+            page.wait_for_timeout(700)
+            titles.append(page.get_by_role('dialog').get_by_role('heading').inner_text())
+            page.get_by_role('button', name='Next' if i < 3 else 'Get started').click()
+        ok(f'how it works ({where}): three steps, then the tones, no question', ASK not in titles and titles[3] == 'The tone changes the word'
+           and page.get_by_role('dialog').count() == 0)
+        page.wait_for_timeout(700)
+    ok('how it works: the level is left alone', saved_level(current_identity(page)) == 3)
+    ctx.close()
+
+
+def t_word_notes(browser):
+    """词页释义下面的小字：量词是什么，「一」「不」怎么变调。只给一、二级的词"""
+    words = beginner_words()
+    ctx, page, guest = guest_page(browser)
+
+    def open_word(word_id, hanzi):
+        seed(page, guest, word_id, hanzi, 'word', when='2031-01-01T00:00:00.000Z', extra={'entryModule': 'word'})
+        page.goto(BASE + PATHS['word'])
+        arrive(page, 'word')
+        note = page.locator('[data-word-note]')
+        return note.inner_text().replace('\u00a0', ' ') if note.count() else None
+    measure = [w for w in words.values() if 'measure word' in w['definition']]
+    ok('notes: every measure word says what that is', len(measure) >= 15 and all(
+        'between a number and a noun' in (open_word(w['id'], w['hanzi']) or '') for w in measure))
+    one = open_word(words['岁']['id'], '岁')
+    meaning = page.get_by_role('region', name='Meaning').inner_text()
+    ok('notes: a measure word with a meaning of its own shows it like any other word', [line for line in meaning.split('\n') if line] == ['measure word', 'years\u00a0old'] and one)
+    ok('notes: 一 says when it is yí and yì', all(part in (open_word(words['一']['id'], '一') or '') for part in ('yī', 'yí gè', 'yì tiān')))
+    shot(page, 'note-一')
+    ok('notes: 不 says when it is bú', 'bú qù' in (open_word(words['不']['id'], '不') or ''))
+    ok('notes: other words have none', open_word(words['学生']['id'], '学生') is None)
+    plain = rows("""SELECT w.id, group_concat(c.character, '') FROM word w JOIN character c ON c.word_id = w.id
+                    WHERE COALESCE(w.hsk_level, 0) NOT IN (1, 2) AND (w.definition LIKE 'm.%' OR w.pinyin = 'bù') GROUP BY w.id LIMIT 3""")
+    ok('notes: nor do HSK 3 and 4 words', len(plain) == 3 and all(open_word(*w) is None for w in plain))
+    ctx.close()
+
+
+# ---------- 学过的字 ----------
+
+def drawn(page, character):
+    """笔顺动画里这个字写出来了几笔：黑色的那层，还没轮到它时整层是透明的"""
+    return page.evaluate("""(c) => { const svg = document.querySelector(`[aria-label="How to write ${c}"] svg`);
+        return svg ? [...svg.querySelectorAll('path[stroke^="rgba(14,20,51"]')].filter(p => getComputedStyle(p).opacity > 0.5
+          && getComputedStyle(p.parentElement).opacity > 0.5 && p.style.strokeDashoffset === '0').length : 0; }""", character)
+
+
+def t_known(browser):
+    """以前的词里学过的字：收成一行，点开才是整块；全学过的词跳过汉字页，步骤条、自评页那句话、前进后退都跟上"""
+    words = beginner_words()
+    ctx, page, guest = guest_page(browser, level=1)
+    learned(guest, words['你']['id'], words['好']['id'])
+
+    # 全学过：从词页开始
+    word = words['你好']
+    note = self_check(page, guest, word)
+    ok('known 你好: self-check says it starts with the word', note == 'You’ll start with the word itself.')
+    arrive(page, 'word')
+    ok('known 你好: goes straight to the word page', path_of(page) == PATHS['word'] and local(page, guest)['entryModule'] == 'word')
+    ok('known 你好: Characters is left out on the step bar', step_states(page)['character'] == 'skipped'
+       and page.get_by_role('button', name=re.compile('^Characters')).count() == 0 and page.get_by_text('We skipped').count() == 0)
+    ok('known 你好: nothing about how to write two characters at once', 'How to write it' not in page.locator('main').inner_text())
+    page.keyboard.press('ArrowLeft')
+    page.wait_for_timeout(1000)
+    ok('known 你好: no step before the word page', path_of(page) == PATHS['word'] and page.locator('button').first.get_attribute('aria-label') == 'Back to home')
+    main_button(page)
+    arrive(page, 'collocation' if word['collocations'] else 'sentence')
+    ok('known 你好: still left out on the next step', step_states(page)['character'] == 'skipped'
+       and page.get_by_role('button', name=re.compile('^Characters')).count() == 0)
+    page.keyboard.press('ArrowLeft')
+    arrive(page, 'word')
+    page.goto(BASE + PATHS['character'])
+    arrive(page, 'word')
+    ok('known 你好: the character page passes on to the word page', path_of(page) == PATHS['word'])
+
+    # 学过一个：那个收成一行，没学过的照旧整块、马上写给他看
+    word = words['你们']
+    ok('known 你们: self-check still starts with the characters', self_check(page, guest, word) == 'You’ll start with the characters.')
+    arrive(page, 'character')
+    row = page.locator('[data-known-character="你"]')
+    text = plain_text(page)
+    ok('known 你们: 你 is one line with its reading and meaning', row.count() == 1 and 'nǐ' in row.inner_text() and 'you' in row.inner_text()
+       and row.bounding_box()['height'] < 90 and '尔' not in text)
+    ok('known 你们: 们 is explained as before', page.locator('[data-known-character]').count() == 1
+       and next(c for c in word['characters'] if c['character'] == '们')['note'][:12] in re.sub(r'\s+', ' ', text))
+    ok('known 你们: says why', 'You already know 你. Tap it to look again.' in re.sub(r'\s+', ' ', text))
+    ok('known 你们: 们 is written without waiting for 你', wait_until(page, lambda: drawn(page, '们') >= 5, 12000))
+    ok('known 你们: 你 still has its speaker', row.get_by_role('button', name='Play character 1').count() == 1)
+    shot(page, 'known-你们')
+    row.locator('button').first.click()
+    ok('known 你们: a tap opens the whole explanation', wait_until(page, lambda: page.locator('[data-known-character]').count() == 0, 3000)
+       and '尔' in plain_text(page) and wait_until(page, lambda: drawn(page, '你') >= 7, 12000))
+    ok('known 你们: focus moves to it', page.evaluate("document.activeElement.textContent.includes('nǐ')"))
+    ok('known 你们: still on the character page', path_of(page) == PATHS['character'] and step_states(page)['character'] == 'current')
+    shot(page, 'known-你们-open')
+
+    # 单字词的字以前学过：没有汉字页，词页上放怎么写
+    learned(guest, words['学生']['id'])
+    single = next(w for w in ('学', '生') if w in words)
+    self_check(page, guest, words[single])
+    arrive(page, 'word')
+    ok(f'known {single}: a single character learned in another word goes to the word page, with how to write it',
+       step_states(page)['character'] == 'skipped' and 'How to write it' in page.locator('main').inner_text())
+
+    # 都没学过的：和以前一样
+    self_check(page, guest, words['电影'])
+    arrive(page, 'character')
+    ok('known: nothing is folded when both are new', page.locator('[data-known-character]').count() == 0 and 'already know' not in plain_text(page))
+    ctx.close()
+
+
+def t_known_other_person(browser):
+    """换了人：上一个人学过哪些字，不能拿来给下一个人看（取过的词留在内存里，按身份分开）"""
+    words = beginner_words()
+    word = words['你们']
+    ctx, page, guest = guest_page(browser, level=1)
+    user = new_user()
+    register(page, user)
+    login(page, user, True)
+    page.request.put(f'{BASE}/api/users/{guest}/hsk-level', headers={'X-Guest-Id': guest}, data={'level': 1})   # 注册时并走了
+    account = current_identity(page)
+    learned(account, words['你']['id'])
+    for owner, headers in ((account, None), (guest, 'guest')):
+        if headers:
+            put_state(page, owner, word['id'], word['hanzi'], 'character')
+        page.evaluate("(a) => localStorage.setItem('learningSession:' + a[0], JSON.stringify(a[1]))", [owner, {
+            'wordId': word['id'], 'word': word['hanzi'], 'module': 'character', 'entryModule': 'character', 'lastUpdated': '2031-01-01T00:00:00.000Z'}])
+    page.goto(BASE + PATHS['character'])
+    arrive(page, 'character')
+    ok('other person: the account has 你 folded', page.locator('[data-known-character="你"]').count() == 1)
+    page.get_by_role('button', name='Back to home').click()
+    page.wait_for_url(BASE + '/')
+    page.wait_for_timeout(700)
+    open_settings(page)
+    page.get_by_role('button', name='Sign out').click()
+    wait_until(page, lambda: current_identity(page) == guest, 10000)
+    page.wait_for_timeout(700)
+    held = []
+    page.route(re.compile(r'/word/\d+$'), lambda route: held.append(route))
+    page.get_by_role('navigation', name='Main').get_by_role('link', name='Learn').click()
+    button = page.get_by_role('button', name='Continue 你们', exact=True).last
+    button.wait_for(timeout=15000)
+    page.wait_for_timeout(700)
+    button.click()
+    page.wait_for_url('**' + PATHS['character'], timeout=15000)
+    wait_until(page, lambda: held, 8000)
+    page.wait_for_timeout(500)
+    ok('other person: the guest is not shown the account’s page while the word loads', page.locator('[data-known-character]').count() == 0)
+    page.unroute(re.compile(r'/word/\d+$'))
+    arrive(page, 'character')
+    ok('other person: then both characters in full', page.locator('[data-known-character]').count() == 0
+       and page.get_by_role('list', name='Parts').count() == 2)
+    ctx.close()
+
+
+def t_repeated(browser):
+    """叠字词（妈妈）：一样的字只讲一次，第二个字读轻声的说一句"""
+    words = beginner_words()
+    ctx, page, guest = guest_page(browser, level=1)
+    twice = [w for w in words.values() if len(w['characters']) == 2 and w['characters'][0]['character'] == w['characters'][1]['character']]
+    ok('repeated: the list has some', len(twice) >= 8)
+    for word in twice:
+        char = word['characters'][0]['character']
+        light = {'māma': 'ma', 'bàba': 'ba', 'xièxie': 'xie', 'gēge': 'ge', 'dìdi': 'di', 'jiějie': 'jie', 'mèimei': 'mei', 'yéye': 'ye', 'nǎinai': 'nai'}[word['pinyin']]
+        for step in ('character', 'word'):
+            seed(page, guest, word['id'], word['hanzi'], step, when='2031-01-01T00:00:00.000Z', extra={'entryModule': 'character'})
+            page.goto(BASE + PATHS[step])
+            arrive(page, step)
+            once = page.get_by_role('list', name='Parts').count() <= 1 if step == 'character' else page.get_by_role('region', name='Characters').locator('button').count() == 1
+            ok(f"repeated {word['hanzi']}: one {char} on the {step} page, and how the second is said", once and f'The second {char} is said lightly: {light}.' in plain_text(page))
+        shot(page, f"repeated-{word['hanzi']}")
+    ctx.close()
+
+
+def t_finished_home(browser):
+    """学完一级的首页：徽章，画板里是二级的第一个词"""
+    first = rows('SELECT id FROM word WHERE hsk_level = 2 ORDER BY freq_rank LIMIT 1')[0][0]
+    ctx, page, guest = guest_page(browser, level=1)
+    learned(guest, *[word_id for (word_id,) in rows('SELECT id FROM word WHERE hsk_level = 1')])
+    page.goto(BASE + '/')
+    page.get_by_role('button', name='Start HSK\u00a02').wait_for()
+    text = plain_text(page)
+    ok('finished: the first HSK 2 word is next', 'First word in HSK 2' in text and get(f'/word/{first}')['hanzi'] in text and 'HSK list' not in text)
+    ok('finished: with the badge', page.locator('main svg.text-ios-warm').count() == 1)
+    shot(page, 'finished-home')
+    ctx.close()
+
+
+TESTS = {'walk': t_walk, 'back and resume': t_back_and_resume, 'parts': t_parts, 'levels': t_levels, 'ask': t_ask, 'start level': t_start_level,
+         'accounts': t_start_level_accounts, 'how it works': t_how_it_works, 'notes': t_word_notes, 'known': t_known, 'other person': t_known_other_person,
+         'repeated': t_repeated, 'finished': t_finished_home}
 
 if __name__ == '__main__':
     wanted = [a for a in sys.argv[1:] if not a.startswith('--')]

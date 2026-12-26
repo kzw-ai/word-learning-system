@@ -20,6 +20,8 @@ import xlrd
 W = pathlib.Path(__file__).resolve().parents[1]          # 学习资料制作/
 SRC = W / '1_源数据'
 LEVEL_NAMES = '一二三四五六'
+# 查库时用：不要一、二级的词（scripts/import_hsk12.py 导入，和三、四级的同一个词各是一行）。它们另有一套脚本和清单，在 工具/一二级/
+NOT_BEGINNER = 'COALESCE(word.hsk_level, 0) NOT IN (1, 2)'
 
 # ---------- 目标等级 ----------
 # 默认做四级词。环境变量 HSK_LEVEL=3 做三级词（作者 2026-11-12）：中间结果和审核文件放在「三级」子文件夹，

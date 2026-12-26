@@ -60,12 +60,19 @@ export const hasCharacterNotes = (character: { parts?: unknown[]; note?: string 
 export const hasNoCharacterPage = (word?: { characters?: { parts?: unknown[]; note?: string }[] } | null) =>
   isSingleCharacter(word) && !word?.characters?.some(hasCharacterNotes);
 
+/**
+ * 学习时跳过字页的：上面那些，和每个字都在以前的词里学过的（一、二级，学了「你」「好」再学「你好」）。
+ * 复习时答错了要看讲解的（ReviewMaterial）不按这个，照旧整页给他看
+ */
+export const skipsCharacterPage = (word?: { characters?: { parts?: unknown[]; note?: string; known?: boolean }[] } | null) =>
+  hasNoCharacterPage(word) || Boolean(word?.characters?.length && word.characters.every(character => character.known));
+
 /** 没有搭配的词（一百多个，多是连词、副词）：搭配页是空的，跳过，从词页直接到例句页。词还没取到时不算 */
 export const hasNoPhrases = (word?: { collocations?: unknown[] } | null) =>
   Boolean(word) && (word?.collocations?.length ?? 0) === 0;
 
 export interface NavigationOptions {
-  /** 跳过字页（没有讲解的单字词，见 hasNoCharacterPage） */
+  /** 跳过字页（没有讲解的单字词、字全学过的词，见 skipsCharacterPage） */
   skipCharacter?: boolean;
   /** 跳过搭配页（没有搭配的词） */
   skipCollocation?: boolean;

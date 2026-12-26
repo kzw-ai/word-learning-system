@@ -3,9 +3,10 @@ import LearningScreen from '@/components/app/LearningScreen';
 import { CharacterBreakdown, DefinitionBlock, HowToWrite, WordBuilds, WordHero } from '@/components/learning/WordBlocks';
 import { useWordData } from '@/hooks/useWordData';
 import { useLearningSession, useStudyingMark } from '@/src/context/LearningSessionContext';
-import { hasNoCharacterPage, hasNoPhrases, isSingleCharacter, useLearningNavigation } from '@/src/hooks/useLearningNavigation';
+import { hasNoPhrases, isSingleCharacter, skipsCharacterPage, useLearningNavigation } from '@/src/hooks/useLearningNavigation';
 import { useSwipeNavigation } from '@/src/hooks/useSwipeNavigation';
 import NoWordNotice from '@/components/learning/NoWordNotice';
+import WordNote from '@/components/learning/WordNote';
 import { useLearningContext } from '@/src/context/LearningContext';
 import { useComprehensiveTracking } from '@/hooks/useTimeTracking';
 import { isRealWordForm } from '@/src/lib/wordForm';
@@ -16,10 +17,10 @@ export default function Component() {
   const { word, loading, error, refresh: reloadWord } = useWordData({ initialWordId: learningSession.wordId ?? undefined });
   // 词显示出来了、就是学习位置里的那个：登记「正在学」（服务器位置重试才到、又是另一个词时不打断）
   useStudyingMark(word && word.id === learningSession.wordId ? word.id : null);
-  // 单字词跳过字页（字页和词页内容一样；一、二级的字有讲解，不跳）。词还没取到、取不到（或还是上一个词）时先按学习位置
+  // 单字词跳过字页（字页和词页内容一样；一、二级的字有讲解，不跳），字全学过的词也跳过。词还没取到、取不到（或还是上一个词）时先按学习位置
   // 里的词形判断：不然取不到词时步骤条上的「Characters」能点，会去没有内容的字页。这一轮记着是从字页开始的，就是有字页
   const noCharacterPage = word && word.id === learningSession.wordId
-    ? hasNoCharacterPage(word)
+    ? skipsCharacterPage(word)
     : Array.from(learningSession.word ?? '').length === 1 && learningSession.entryModule !== 'character';
   // 没有搭配的词跳过搭配页
   const noPhrases = hasNoPhrases(word);
@@ -52,7 +53,7 @@ export default function Component() {
   // 页面上的词也要就是学习位置里的那个：学习位置刚换了词、新词还在加载（或加载失败）时，用户并没有看到它的这一步
   useEffect(() => {
     if (!sessionHydrated || !serverStateLoaded || !learningSession.wordId || word?.id !== learningSession.wordId) return;
-    // 单字词从字页转过来的：这一轮本来从字页开始，改记为从词页开始（进度条不显示被跳过的字页）
+    // 单字词、字全学过的词从字页转过来的：这一轮本来从字页开始，改记为从词页开始（进度条不显示被跳过的字页）
     const fixEntry = noCharacterPage && learningSession.entryModule === 'character';
     updateLearningSession({ module: 'word', ...(fixEntry ? { entryModule: 'word' } : {}) });
   }, [sessionHydrated, serverStateLoaded, learningSession.wordId, word?.id, noCharacterPage, learningSession.entryModule, updateLearningSession]);
@@ -120,8 +121,9 @@ export default function Component() {
           <WordHero word={word} audio={heroAudio} />
           <div className="flex flex-col gap-5 short:gap-4">
             <DefinitionBlock word={word} />
+            <WordNote word={word} />
             {/* 单字词拆不出字，又跳过了字页：在这里看怎么写。有字页的（一、二级）已经在那里看过 */}
-            {hasNoCharacterPage(word) && <HowToWrite key={word.id} character={word.hanzi} />}
+            {isSingleCharacter(word) && skipsCharacterPage(word) && <HowToWrite key={word.id} character={word.hanzi} />}
             {isSingleCharacter(word) ? <WordBuilds word={word} /> : <CharacterBreakdown word={word} />}
           </div>
         </div>
