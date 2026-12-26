@@ -1,6 +1,6 @@
 // 算出手写题的形近字名单 src/lib/exercise/lookAlikes.json：写进去会被判成答案的别的字（百 ← 白、午 ← 牛），和答案差在哪一笔。
 // 判对以后再看是不是写成了它们，见 src/lib/exercise/lookAlikes.ts、src/lib/handwritingLookAlike.ts。
-// 用法：node --no-warnings scripts/build_look_alikes.js <词库副本.db>     （只读，约五分钟）
+// 用法：node --no-warnings scripts/build_look_alikes.js <词库副本.db>     （只读，五到八分钟）
 // 什么时候重跑：词表加了字、改了 src/lib/handwriting.ts 或 handwritingLookAlike.ts。跑完再跑 tests/handwriting/eval_grading.js。
 //
 // pairs：答案 → 形近字，越容易混的越靠前。「体+7」多它的第 7 笔，「白-1」少答案的第 1 笔，「牛~4」笔画一样多、第 4 笔不一样。收的条件：

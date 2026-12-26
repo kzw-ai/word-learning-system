@@ -26,7 +26,7 @@
 | 脚本名 | 功能 | 说明 |
 |--------|------|------|
 | `check_review_round.py` | 核对混合复习的新题 | 换了复习题素材、一、二级的释义或词库以后跑：逐词经真实接口取题，查选项规则、连词成句的词块拼音；三、四级和一、二级各查一份，一两分钟，不改原库 |
-| `build_look_alikes.js` | 算手写题的形近字名单 | 写进去会被判成答案的别的字，生成 `src/lib/exercise/lookAlikes.json`。词表加了字、改了手写判分以后重跑（只读词库副本，约两分钟），再用 `tests/handwriting/eval_grading.js` 看写对的、写成别的字的两个比例，用法见文件开头 |
+| `build_look_alikes.js` | 算手写题的形近字名单 | 写进去会被判成答案的别的字，生成 `src/lib/exercise/lookAlikes.json`。词表加了字、改了手写判分以后重跑（只读词库副本，五到八分钟），再用 `tests/handwriting/eval_grading.js` 看写对的、写成别的字的两个比例，用法见文件开头 |
 | `pdf_to_md.py` | PDF转Markdown | 将PDF文件转换为Markdown |
 | `pdf_to_md_advanced.py` | PDF转Markdown（高级版） | 带更多选项的PDF转换 |
 
