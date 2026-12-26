@@ -1,6 +1,8 @@
-import { wroteLookAlike } from '@/src/lib/exercise/lookAlikes';
-import { wroteInstead, type WroteInstead } from '@/src/lib/exercise/soundAlikes';
+import { fillPinyin } from '@/src/lib/exercise/kinds';
+import { prefetchLookAlikes, wroteLookAlike } from '@/src/lib/exercise/lookAlikes';
+import { prefetchSoundAlikes, wroteInstead, type WroteInstead } from '@/src/lib/exercise/soundAlikes';
 import { gradeHandwriting, loadCharacterData, type HandwritingResult, type Stroke } from '@/src/lib/handwriting';
+import type { PracticeQuestion } from '@/src/lib/types';
 
 /** 一次作答的编号：重传沿用同一个，服务器据此认出重复，不多记一条 */
 export const newAttemptId = (): string =>
@@ -37,6 +39,17 @@ export const gradeTyped = (typed: string, correctAnswer: string, alsoCorrect: st
 
 /** 「Show me」：没写出来，按答错记，作答里写这个 */
 export const SHOWN_ANSWER = '[show me]';
+
+/**
+ * 填字题一出来就预先取笔画，点 Check 时不用等：答案字的，形近字的（见 lookAlikes.ts），和一、二级里同音的几个字的（写错时要比，见 soundAlikes.ts）。
+ * 不放在 kinds.ts：那个文件每个页面都要加载，两份字表不小
+ */
+export const prefetchWriting = (question: PracticeQuestion): void => {
+  loadCharacterData(question.correctAnswer).catch(() => undefined);
+  prefetchLookAlikes(question.correctAnswer);
+  const pinyin = fillPinyin(question);
+  if (pinyin) prefetchSoundAlikes(question.correctAnswer, pinyin);
+};
 
 /** stale：等笔画数据的时候题目换了、离开了页面，结果作废；unavailable：笔画数据取不到，判不了 */
 export type WrittenGrade =

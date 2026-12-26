@@ -108,7 +108,7 @@ test('题目一出来就先取形近字的笔画，三、四级也取', async ()
     return new Response('{}');
   };
   try {
-    loader()('src/lib/exercise/kinds').prefetchWriting({ id: 'sentence-1-1', type: 'fill_word', question: '时 (  )', options: [], correctAnswer: '间' });
+    loader()('src/lib/exercise/answers').prefetchWriting({ id: 'sentence-1-1', type: 'fill_word', question: '时 (  )', options: [], correctAnswer: '间' });
   } finally {
     globalThis.fetch = real;
   }
