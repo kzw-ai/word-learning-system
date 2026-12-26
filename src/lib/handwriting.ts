@@ -155,6 +155,27 @@ export const gradeHandwriting = (drawn: Stroke[], data: CharacterData): Handwrit
   return { correct, expected, matched, extra, meanCost };
 };
 
+// 写成了形近字的判据，取值用模拟笔迹量出来的（tests/handwriting/eval_grading.js），以外框边长为 1：
+// 没配上的笔画一样多时，平均偏差至少差这么多才算。标准写法两两相差 0.05 到 0.1，写得潦草时会晃 0.02 左右
+const CLEARLY_CLOSER = 0.025;
+// 答案漏了一笔、剩下的正好是另一个字时，和那个字的平均偏差在这以内才算。再宽，两笔连得潦草、没认出来的也会算成漏了一笔
+const CLOSE_FIT = 0.08;
+
+/** 没配上的笔画：漏写的和多写的 */
+const unmatched = ({ expected, matched, extra }: HandwritingResult) => expected - matched + extra;
+
+/**
+ * 判对的笔迹（own：和答案字比的结果）其实是形近的另一个字（other：和那个字比的结果）：百写成白、午写成牛。
+ * 那个字也判得上，并且没配上的笔画更少、偏差也不更大；一样多时，偏差要明显小。拿不准的算写对
+ */
+export const writtenAsOther = (own: HandwritingResult, other: HandwritingResult): boolean => {
+  if (!other.correct) return false;
+  const fewer = unmatched(own) - unmatched(other);
+  if (fewer === 0) return own.meanCost - other.meanCost > CLEARLY_CLOSER;
+  const leftOut = own.matched < own.expected && other.meanCost <= CLOSE_FIT;
+  return fewer > 0 && (leftOut || other.meanCost <= own.meanCost);
+};
+
 const cache = new Map<string, Promise<CharacterData>>();
 
 /** 按字取笔画数据（构建时复制到 public/hanzi-data/，见 scripts/copy_hanzi_data.js） */

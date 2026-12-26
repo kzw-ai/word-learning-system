@@ -1,55 +1,84 @@
-// 手写判分（src/lib/handwriting.ts）的评估：用标准笔画模拟真人书写——每一笔随机转一点、缩放一点、挪一点、
-// 加点抖动，起笔离上一笔收笔近时一定概率连成一笔（连笔）——量两个数：
-//   写对的字判对的比例（越高越好）、写成形近字也判对的比例（越低越好；「己/已」「未/末」这类本来就分不开）。
-// 用法：node tests/handwriting/eval_grading.js [旧版 handwriting.ts 的路径，对比用]
-//   环境变量：N 每个字写几遍（默认 15）；JOIN 连笔概率（默认 0.5）；ROT/SC/SH/NO 旋转度数、缩放、平移、抖动；SHOW=1 列出误判的字对
-// 2026-10-31 加连笔处理时的结果（N=15, JOIN=0.5，随机抽样，各次差一两个百分点）：改前判对约 40%、形近字误判约 23%；改后判对约 98%、形近字误判约 38%
-const ts = require('typescript');
-const fs = require('fs');
-const path = require('path');
-const ROOT = path.resolve(__dirname, '../..');
-const load_module = (file) => {
-  const out = ts.transpileModule(fs.readFileSync(file, 'utf8'), { compilerOptions: { module: ts.ModuleKind.CommonJS, target: ts.ScriptTarget.ES2019 } }).outputText;
-  const m = { exports: {} };
-  new Function('module', 'exports', 'require', out)(m, m.exports, require);
-  return m.exports;
-};
-const VERSIONS = { current: load_module(path.join(ROOT, 'src/lib/handwriting.ts')) };
-if (process.argv[2]) VERSIONS.compare = load_module(process.argv[2]);
+// 手写判分准不准：用模拟的笔迹（见 simulate.js）把词库里要写的字全写一遍，一、二级和三、四级分开量两个数：
+//   写对的判对（越高越好），写成别的字也判对（越低越好；别的字：四个等级教的字里，标准写法会被判成答案的）。
+//   每个数写成「只看笔画（src/lib/handwriting.ts） → 判对以后再和形近字比（src/lib/exercise/lookAlikes.ts）」。
+// 用法：node --no-warnings tests/handwriting/eval_grading.js <词库副本.db>     （只读）
+//   环境变量：N 每个字写几遍（默认 40）；SEED 换一批笔迹；SHOW=1 列出改判的字
+// 改了判分、CLEARLY_CLOSER 或形近字名单以后跑：写对的判对最多降 0.3 个百分点。
+//
+// 2026-10-31 加连笔处理：写对的判对约 40% → 98%。
+const { isMainThread, parentPort, workerData } = require('worker_threads');
+const { LEVELS, inThreads, random, strokeData, vary, vocabulary, warp } = require('./simulate');
+const { loader } = require('../unit/load_ts');
 
-const DATA = path.join(ROOT, 'public/hanzi-data');
-const load = ch => { try { return JSON.parse(fs.readFileSync(`${DATA}/${ch}.json`)); } catch { return null; } };
-let seed = 7; const rand = () => (seed = (seed * 16807) % 2147483647) / 2147483647;
-const gauss = () => Math.sqrt(-2 * Math.log(rand() + 1e-12)) * Math.cos(2 * Math.PI * rand());
-const LEVEL = { rot: +(process.env.ROT || 8), scale: +(process.env.SC || 0.15), shift: +(process.env.SH || 40), noise: +(process.env.NO || 8), join: +(process.env.JOIN || 0.5) };
-function vary(strokes) {
-  const out = strokes.map(s => {
-    const cx = s.reduce((a, p) => a + p[0], 0) / s.length, cy = s.reduce((a, p) => a + p[1], 0) / s.length;
-    const r = (rand() * 2 - 1) * LEVEL.rot * Math.PI / 180, k = 1 + (rand() * 2 - 1) * LEVEL.scale;
-    const dx = (rand() * 2 - 1) * LEVEL.shift, dy = (rand() * 2 - 1) * LEVEL.shift;
-    return s.map(([x, y]) => {
-      const X = (x - cx) * k, Y = (y - cy) * k;
-      return [cx + X * Math.cos(r) - Y * Math.sin(r) + dx + gauss() * LEVEL.noise, cy + X * Math.sin(r) + Y * Math.cos(r) + dy + gauss() * LEVEL.noise];
+const KINDS = ['neat', 'normal', 'sloppy', 'warp'];
+const NAMES = { neat: '工整', normal: '一般', sloppy: '潦草', warp: '一般，整个字也歪' };
+
+const measure = ({ dbFile, times, seed, part, parts }) => {
+  const load = loader();
+  const { gradeHandwriting, targetStrokes, writtenAsOther } = load('src/lib/handwriting');
+  const { lookAlikes } = load('src/lib/exercise/lookAlikes');
+  const { answers, chars } = vocabulary(dbFile);
+  const strokesOf = new Map([...new Set([...chars, ...answers.keys()])].filter(strokeData).map(char => [char, targetStrokes(strokeData(char))]));
+  const write = (char, kind, rand) => {
+    const strokes = strokesOf.get(char);
+    return kind === 'warp' ? vary(warp(strokes, rand), LEVELS.normal, rand) : vary(strokes, LEVELS[kind], rand);
+  };
+  const rows = [];
+  for (const answer of [...answers.keys()].filter((_, i) => i % parts === part)) {
+    if (!strokesOf.has(answer)) continue;
+    const data = strokeData(answer);
+    const levels = [...answers.get(answer)];
+    const others = lookAlikes(answer);
+    const try_ = char => KINDS.forEach(kind => {
+      const rand = random(seed * 7919 + char.codePointAt(0) * 31 + answer.codePointAt(0));
+      let before = 0;
+      let after = 0;
+      for (let i = 0; i < times; i += 1) {
+        const strokes = write(char, kind, rand);
+        const own = gradeHandwriting(strokes, data);
+        if (!own.correct) continue;
+        before += 1;
+        if (!others.some(other => writtenAsOther(own, gradeHandwriting(strokes, strokeData(other))))) after += 1;
+      }
+      rows.push({ answer, char, kind, levels, before, after });
     });
-  });
-  // natural joins: next stroke starts near where this one ended
-  const joined = [out[0]];
-  for (let i = 1; i < out.length; i++) {
-    const prev = joined[joined.length - 1], e = prev[prev.length - 1], st = out[i][0];
-    if (Math.hypot(e[0] - st[0], e[1] - st[1]) < 300 && rand() < LEVEL.join) joined[joined.length - 1] = [...prev, ...out[i]];
-    else joined.push(out[i]);
+    try_(answer);
+    for (const [char, strokes] of strokesOf) if (char !== answer && Math.abs(strokes.length - data.medians.length) <= 2 && gradeHandwriting(strokes, data).correct) try_(char);
   }
-  return joined;
-}
-const words = '学父傅师很租脏页象印羽球点优习字写觉家宝冬安定实客室害寒容宿完察富寄宣守官宜宫密寸对导封将尊'.split('');
-const confusable = ['大太','太大','人入','入人','己已','已己','日目','目日','王玉','玉王','土士','士土','未末','末未','天夫','夫天','白百','百白','自目','目自','田由','由田','午牛','牛午','千干','干千','刀力','力刀','买卖','卖买','师帅','帅师','很根','根很','租组','组租','傅博','父文','文父','页贝','贝页','优忧','忧优','点店','木本','本木','乌鸟','鸟乌','今令','令今','住往','往住','问间','间问','清请','请清','休体','体休','找我','我找','早旱','旱早','儿几','几儿','厂广','广厂','王主','主王','学字','字学','学觉','觉学','宝实','实宝','完元','安字','字安'];
-const N = +(process.env.N || 15);
-for (const [file, hw] of Object.entries(VERSIONS)) {
-  let ok = 0, tot = 0, fp = 0, fpt = 0; const fpPairs = {};
-  for (const ch of words) { const d = load(ch); if (!d) continue; const s = hw.targetStrokes(d);
-    for (let i = 0; i < N; i++) { tot++; if (hw.gradeHandwriting(vary(s), d).correct) ok++; } }
-  for (const [a, b] of confusable) { const da = load(a), db = load(b); if (!da || !db) continue; const s = hw.targetStrokes(da);
-    for (let i = 0; i < N; i++) { fpt++; if (hw.gradeHandwriting(vary(s), db).correct) { fp++; fpPairs[a + '→' + b] = (fpPairs[a + '→' + b] || 0) + 1; } } }
-  console.log(`${file}: right char accepted ${ok}/${tot} (${(100 * ok / tot).toFixed(0)}%) | wrong similar char accepted ${fp}/${fpt} (${(100 * fp / fpt).toFixed(0)}%)`);
-  if (process.env.SHOW) console.log(Object.entries(fpPairs).sort((a, b) => b[1] - a[1]).map(([k, v]) => k + v).join(' '));
+  return rows;
+};
+
+if (!isMainThread) {
+  parentPort.postMessage(measure(workerData));
+} else {
+  const [dbFile] = process.argv.slice(2);
+  if (!dbFile) {
+    console.error('用法：node --no-warnings tests/handwriting/eval_grading.js <词库副本.db>');
+    process.exit(2);
+  }
+  const times = Number(process.env.N || 40);
+  const seed = Number(process.env.SEED || 1);
+  void inThreads(__filename, { dbFile, times, seed }).then(rows => {
+    const beginner = level => level === 1 || level === 2;
+    for (const [name, has] of [['一、二级', levels => levels.some(beginner)], ['三、四级', levels => levels.some(level => !beginner(level))]]) {
+      const mine = rows.filter(row => has(row.levels));
+      const own = mine.filter(row => row.char === row.answer);
+      const wrong = mine.filter(row => row.char !== row.answer);
+      console.log(`\n${name}：要写的字 ${own.length / KINDS.length} 个，写进去会判对的别的字 ${wrong.length / KINDS.length} 对，每个写 ${times} 遍`);
+      for (const kind of KINDS) {
+        const share = list => ['before', 'after'].map(key => {
+          const some = list.filter(row => row.kind === kind);
+          return `${(100 * some.reduce((sum, row) => sum + row[key], 0) / (some.length * times)).toFixed(2)}%`;
+        }).join(' → ');
+        console.log(`  ${NAMES[kind]}：写对的判对 ${share(own)}；写成别的字也判对 ${share(wrong)}`);
+      }
+    }
+    if (!process.env.SHOW) return;
+    const changed = list => [...new Set(list.map(row => row.char + row.answer))].map(key => {
+      const some = list.filter(row => row.char + row.answer === key);
+      return { key, lost: some.reduce((sum, row) => sum + row.before - row.after, 0), left: some.reduce((sum, row) => sum + row.after, 0) };
+    });
+    console.log(`\n写对了却改判错的（${KINDS.length * times} 遍里）：${changed(rows.filter(row => row.char === row.answer)).filter(({ lost }) => lost > 0).sort((a, b) => b.lost - a.lost).map(({ key, lost }) => `${key[0]} ${lost}`).join('、') || '没有'}`);
+    console.log(`\n写成别的字还判对的，最多的几对：${changed(rows.filter(row => row.char !== row.answer)).sort((a, b) => b.left - a.left).slice(0, 40).map(({ key, left }) => `${key[0]}→${key[1]} ${left}`).join('、')}`);
+  });
 }

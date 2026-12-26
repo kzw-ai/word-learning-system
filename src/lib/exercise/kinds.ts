@@ -1,5 +1,6 @@
 // 练习页和混合复习共用：几种题各是什么、选项有哪些、对不对
 import { isRightOrder, orderText, scramble } from '@/src/lib/exercise/order';
+import { prefetchLookAlikes } from '@/src/lib/exercise/lookAlikes';
 import { prefetchSoundAlikes } from '@/src/lib/exercise/soundAlikes';
 import { parseFillHint } from '@/src/lib/fillHint';
 import { loadCharacterData } from '@/src/lib/handwriting';
@@ -15,9 +16,10 @@ export const isBeginnerQuestion = (question: PracticeQuestion): boolean => quest
 export const fillPinyin = (question: PracticeQuestion): string | undefined =>
   (question.type === 'fill_word' && isBeginnerQuestion(question) ? parseFillHint(question.question, true).hint ?? undefined : undefined);
 
-/** 填字题一出来就预先取笔画，点 Check 时不用等：答案字的，和一、二级里同音的几个字的（写错时要比，见 soundAlikes.ts） */
+/** 填字题一出来就预先取笔画，点 Check 时不用等：答案字的，形近字的（见 lookAlikes.ts），和一、二级里同音的几个字的（写错时要比，见 soundAlikes.ts） */
 export const prefetchWriting = (question: PracticeQuestion): void => {
   loadCharacterData(question.correctAnswer).catch(() => undefined);
+  prefetchLookAlikes(question.correctAnswer);
   const pinyin = fillPinyin(question);
   if (pinyin) prefetchSoundAlikes(question.correctAnswer, pinyin);
 };
