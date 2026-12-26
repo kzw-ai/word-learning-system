@@ -240,7 +240,7 @@ def t_look_alike(browser):
     question = review_until(page, writing)
     draw(page, '牛')
     check(page)
-    ok('look alike in a review: 牛 for 午', feedback(page) == 'wrong' and text_of(page, said) == 'You wrote 牛 niú “cow; ox”. This one is 午 “noon”.')
+    ok('look alike in a review: 牛 for 午', feedback(page) == 'wrong' and text_of(page, said) == 'You wrote 牛 niú “cow”. This one is 午 “noon”.')
     shot(page, 'look-alike-review', 1200)
     go_on(page)
     again = review_until(page, writing)
