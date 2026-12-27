@@ -3,6 +3,8 @@
 /* global jest, describe, test, expect, beforeEach, __dirname */
 const mockElement = name => function Mock({ children, ref, ...props }) { return require('react').createElement(name, props, children); };
 const mockStroke = {};
+// 放不下时怎么收短另有测试：这里只看给了几行
+jest.mock('@/components/exercise/Gloss', () => ({ Gloss: ({ before, text, lines }) => require('react').createElement('Text', { lines }, before, text) }));
 jest.mock('@/components/StrokeOrderAnimation', () => ({ __esModule: true, default: props => { mockStroke[props.character] = props; return require('react').createElement('Stroke', { character: props.character }); } }));
 jest.mock('@/components/AudioPlayer', () => ({ __esModule: true, default: mockElement('Audio') }));
 jest.mock('@/components/Icon', () => ({ __esModule: true, default: mockElement('Icon') }));
@@ -281,7 +283,7 @@ test('搭配页、例句页下面的词义：几个词性的不写（三、四�
   expect((await line('n. flower')).text()).toBe('花\u2002flower');
   expect((await line('n. flower | v. to spend')).text()).toBe('');
   Object.assign(mockWindow, { width: 320 });
-  const lines = async characters => (await line('n. flower', characters)).all('Text')[0].props.numberOfLines;
+  const lines = async characters => (await line('n. flower', characters)).all('Text')[0].props.lines;
   expect([await lines([]), await lines([NI])]).toEqual([2, 3]);
 });
 

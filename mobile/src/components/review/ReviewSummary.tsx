@@ -213,7 +213,8 @@ export default function ReviewSummary({ view, reviewed, kept, exitLabel, onExit,
         {ranked.map((word, i) => <WordRow key={word.wordId} word={word} reviewed={reviewed} dated={dated} first={i === 0} />)}
       </Panel>
       {phrases.length > 0 && (
-        <Section title="Missed the first time" style={[styles.section, short && styles.sectionShort]}>
+        // 上面每个词写着错了几道，这里只列得出整条的搭配：不叫「Missed the first time」，数目对不上
+        <Section title="Phrases you missed" style={[styles.section, short && styles.sectionShort]}>
           <Panel>
             <MissedRows items={phrases.map(({ word, question }) => ({ question, word: null, wordLabel: word.word, definition: word.definition }))} />
           </Panel>

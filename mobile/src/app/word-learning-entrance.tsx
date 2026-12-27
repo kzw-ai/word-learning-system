@@ -30,7 +30,7 @@ import { finishedTitle, LEVEL_NOT_SAVED, startLevelLabel, useLevelUp } from '@/h
 import { moduleRouteMap, skipsCharacterPage } from '@/hooks/useLearningNavigation';
 import { questionsLeftText, useRoundProgress } from '@/hooks/useRoundProgress';
 import { useComprehensiveTracking } from '@/hooks/useTimeTracking';
-import { ios, MAX_SCALE, radius, textStyle, tidyText, useScreenClass, useTextScale, warm, zhFont } from '@/theme';
+import { GUTTER, ios, MAX_SCALE, radius, textStyle, tidyText, useScreenClass, useTextScale, warm, zhFont } from '@/theme';
 import { addBackListener } from '@/lib/expiredPrompt';
 
 const DEFAULT_WORD_ID = 1;
@@ -95,8 +95,9 @@ export default function WordLearningEntrance() {
       cancelled = true;
     };
   }, []);
-  const { short, usable } = useScreenClass();
+  const { short, usable, width } = useScreenClass();
   const scale = useTextScale(textStyle.body.fontSize);
+  const noteScale = useTextScale(22);
   // 问题页的画板有多高，田字格按它定
   const [panelHeight, setPanelHeight] = useState(176);
   const mountedRef = useRef(true);
@@ -540,6 +541,8 @@ export default function WordLearningEntrance() {
 
   // 矮屏上再收紧一档（开了放大显示的小手机、系统字号调大的小手机）：标题、说明、选项的字小一点，五个选项不用滚就看得到，
   // 字太大放不下时也要露出下一项的上半截，不然像是只有四项
+  // 田字格旁边的「Not “go over”」「A different word」占多宽，连同中间空的 20：两个字的词格子要让出来，不然说明挤成一个字母一行。字号调大时一起变宽
+  const noteRoom = askedInfo?.notMeaning ? 20 + Math.ceil(128 * Math.min(noteScale, MAX_SCALE.hero)) : 0;
   const tight = usable / Math.max(1, scale) < 594 && (short || scale > 1.05);
   const waiting = wordShown === null;
   const lineHeight = tight ? 19 : short ? 21 : 23;
@@ -556,7 +559,7 @@ export default function WordLearningEntrance() {
       <Panel tone="brand" style={styles.word} onLayout={event => setPanelHeight(event.nativeEvent.layout.height)}>
         {wordShown ? (
           <>
-            <WordTiles word={wordShown.word} max={Math.min(128, Math.round((panelHeight + 16) / 1.5))} />
+            <WordTiles word={wordShown.word} max={Math.min(128, Math.round((panelHeight + 16) / 1.5))} room={noteRoom ? width - GUTTER * 4 - noteRoom : undefined} />
             {/* 有两个常用读音的字：说清问的是哪一个 */}
             {askedInfo?.reading ? <Text style={[styles.reading, short && styles.readingShort]} maxFontSizeMultiplier={MAX_SCALE.hero}>{askedInfo.reading}</Text> : null}
             {/* 写法、读音都和学过的另一个词一样（会：can、meeting）：不说的话会按学过的那个自评，直接进练习，第一题就错 */}
