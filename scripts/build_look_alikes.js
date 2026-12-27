@@ -1,6 +1,6 @@
 // 算出手写题的形近字名单 src/lib/exercise/lookAlikes.json：写进去会被判成答案的别的字（百 ← 白、午 ← 牛），和答案差在哪一笔。
 // 判对以后再看是不是写成了它们，见 src/lib/exercise/lookAlikes.ts、src/lib/handwritingLookAlike.ts。
-// 用法：node --no-warnings scripts/build_look_alikes.js <词库副本.db>     （只读，五到八分钟）
+// 用法：node --no-warnings scripts/build_look_alikes.js <词库副本.db>     （只读，十到二十分钟）
 // 什么时候重跑：词表加了字、改了 src/lib/handwriting.ts 或 handwritingLookAlike.ts。跑完再跑 tests/handwriting/eval_grading.js。
 //
 // pairs：答案 → 形近字，越容易混的越靠前。「体+7」多它的第 7 笔，「白-1」少答案的第 1 笔，「牛~4」笔画一样多、第 4 笔不一样。收的条件：
@@ -22,10 +22,11 @@ const OUT = path.join(ROOT, 'src/lib/exercise/lookAlikes.json');
 const ALSO = '旱侯贝孝含仓';
 /** 只差长短、位置的，不比：写得随意时分不清，宁可算对 */
 const TOO_CLOSE = ['千干于', '已己', '土士', '未末', '人入八'];
-/** 写成的字、答案：上面的条件都过了，之后换一批笔迹（eval_grading.js 的别的种子、公开的手写样本 Tomoe）试时冤枉过，也不收 */
+/** 写成的字、答案：上面的条件都过了，之后换一批笔迹（eval_grading.js 的别的种子、公开的手写样本 Tomoe）试时冤枉过，也不收。
+ * 例外：「大丈」「家象」几万份潦草的里才冤枉两三份，不收的话写成「大夫」九成会算对，得不偿失，照收（eval_grading.js 的 RARE） */
 const HARMED = ['白自', '冬各', '竞竟', '使便'];
 /** 多音字：四个等级里就有两个读音的，和另一个读音也常见的 */
-const MANY_READINGS = '发为好重都大要觉和地得只空教便行应着调乐长了累兴干的差还几看中会没给说什么分当数种相背量省倒转降角折假传朝藏曾卡担弹处更系切似尽禁难露落率参单冲扎挑片漂喝号圈宿盛石舍模泊薄炸占奔宁校答吧呢哪那少识强把提供观间将结据拉论任散仔脏正作通奇亲同饮过济色择';
+const MANY_READINGS = '血发为好重都大要觉和地得只空教便行应着调乐长了累兴干的差还几看中会没给说什么分当数种相背量省倒转降角折假传朝藏曾卡担弹处更系切似尽禁难露落率参单冲扎挑片漂喝号圈宿盛石舍模泊薄炸占奔宁校答吧呢哪那少识强把提供观间将结据拉论任散仔脏正作通奇亲同饮过济色择';
 
 const ACCEPTED = 0.3;
 const CAUGHT = 0.4;
@@ -52,6 +53,8 @@ const compare = ({ dbFile, part, parts }) => {
   for (const answer of [...answers.keys()].filter((char, i) => standard.has(char) && i % parts === part)) {
     const data = strokeData(answer);
     const right = strokes => gradeHandwriting(strokes, data).correct;
+    /** 说成写了 other 吗。接过抬笔、去过误碰才判对的，补过的那份也要看（同 lookAlikes.ts 的 wroteLookAlike） */
+    const says = (strokes, other, difference, limits) => [strokes, gradeHandwriting(strokes, data).mended].some(ink => ink && wroteOther(ink, data, other, difference, limits));
     const alike = [];
     for (const [char, shape] of standard) {
       if (char === answer || Math.abs(shape.length - data.medians.length) > 1) continue;
@@ -65,7 +68,7 @@ const compare = ({ dbFile, part, parts }) => {
       if (!whole.correct && rate < ACCEPTED) continue;
       const other = strokeData(char);
       const difference = differenceOf(data, other);
-      const known = strokes => wroteOther(strokes, data, other, difference);
+      const known = strokes => says(strokes, other, difference);
       const caught = difference && (!whole.correct || known(shape)) ? taken.filter(known).length / (taken.length || 1) : 0;
       alike.push({ answer, char, rate, difference, caught, alarms: {} });
     }
@@ -74,7 +77,7 @@ const compare = ({ dbFile, part, parts }) => {
       for (const seed of SEEDS) {
         for (const { kind, strokes } of awkward(standard.get(answer), random(seed * 104729 + answer.codePointAt(0) * 31), { resample })) {
           if (!right(strokes)) continue;
-          for (const { char, difference, alarms } of worth) if (wroteOther(strokes, data, strokeData(char), difference, LOOSER)) alarms[kind] = (alarms[kind] ?? 0) + 1;
+          for (const { char, difference, alarms } of worth) if (says(strokes, strokeData(char), difference, LOOSER)) alarms[kind] = (alarms[kind] ?? 0) + 1;
         }
       }
     }

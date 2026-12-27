@@ -268,13 +268,13 @@ function EntranceBody() {
   }, [askedWordId, learningSession.wordId, learningSession.vksLevel]);
 
   // 要问的词的拼音（只给有两个常用读音的单字词看）、有没有搭配、有没有字页（告诉学习者会从哪一步开始）。取不到就不显示
-  const [askedWord, setAskedWord] = useState<{ id: number; reading: string | null; hasPhrases: boolean; hasCharacterPage?: boolean } | null>(null);
+  const [askedWord, setAskedWord] = useState<{ id: number; reading: string | null; notMeaning?: string | null; hasPhrases: boolean; hasCharacterPage?: boolean } | null>(null);
   useEffect(() => {
     if (askedWordId === null) return;
     let cancelled = false;
     const waited = setTimeout(() => setAskedWord(known => (known?.id === askedWordId ? known : { id: askedWordId, reading: null, hasPhrases: true })), READING_WAIT_MS);
     fetchWord(askedWordId)
-      .then((raw: WordResponse) => ({ id: askedWordId, reading: raw.ambiguousReading ? raw.pinyin : null, hasPhrases: (raw.collocations ?? []).length > 0, hasCharacterPage: !skipsCharacterPage(raw) }))
+      .then((raw: WordResponse) => ({ id: askedWordId, reading: raw.ambiguousReading ? raw.pinyin : null, notMeaning: raw.notMeaning, hasPhrases: (raw.collocations ?? []).length > 0, hasCharacterPage: !skipsCharacterPage(raw) }))
       .catch(() => ({ id: askedWordId, reading: null, hasPhrases: true }))
       .then(info => {
         if (!cancelled) setAskedWord(info);
@@ -816,7 +816,7 @@ function EntranceBody() {
       .filter((at): at is number => at !== null).map(at => new Date(Math.max(at, tomorrow.getTime())));
     // 只有一两句话、没有词和日历可放的：居中
     const plain = !checking && count === 0 && (dueFailed || !caughtUp.nextReviewAt);
-    // 一、二级学完了：接着去下一级，存好等级就在这一页问那一级的第一个词
+    // 这一级学完了：接着去下一级，存好等级就在这一页问那一级的第一个词
     const { finished } = caughtUp;
     const startNextLevel = async () => {
       if (finished && !levelSaving && await levelUp(finished)) setRecommendationRetry(n => n + 1);
@@ -982,6 +982,8 @@ function EntranceBody() {
                   <TargetWord data-target-word="" word={wordShown.word} beside>
                     {/* 有两个常用读音的字：说清问的是哪一个 */}
                     {askedInfo?.reading && <p className="text-[32px] short:text-[28px] font-semibold leading-tight tracking-normal">{askedInfo.reading}</p>}
+                    {/* 写法、读音都和学过的另一个词一样（会：can、meeting）：不说的话会按学过的那个自评，直接进练习，第一题就错 */}
+                    {askedInfo?.notMeaning && <p className="text-[22px] short:text-[20px] font-semibold leading-snug tracking-normal text-balance">Not <span className="whitespace-nowrap">“{askedInfo.notMeaning}”</span><span className="block text-note font-normal">A different word</span></p>}
                   </TargetWord>
                 ) : (
                   // 推荐的词还没到：转圈，不先画一个默认词再跳成别的

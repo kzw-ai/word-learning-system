@@ -18,8 +18,11 @@ const lifted = (strokes, i, from) => [...strokes.slice(0, i), strokes[i].slice(0
 /** 第 i、i + 1 笔连着写 */
 const joined = (strokes, i) => [...strokes.slice(0, i), [...strokes[i], ...strokes[i + 1]], ...strokes.slice(i + 2)];
 /** 按名单，这份笔迹被说成写了哪个字 */
-const called = (strokes, answer) => (gradeHandwriting(strokes, strokeData(answer)).correct
-  ? lookAlikes(answer).find(({ char, difference }) => wroteOther(strokes, strokeData(answer), strokeData(char), difference))?.char : undefined);
+const called = (strokes, answer) => {
+  const { correct, mended } = gradeHandwriting(strokes, strokeData(answer));
+  const inks = mended ? [strokes, mended] : [strokes];
+  return correct ? lookAlikes(answer).find(({ char, difference }) => inks.some(ink => wroteOther(ink, strokeData(answer), strokeData(char), difference)))?.char : undefined;
+};
 
 /**
  * 判一次。replies：某个字的笔画请求怎么回，missing 断网，broken 内容不对（replies[字] 是回的内容），late 三秒以后才回；times 判几次
@@ -53,6 +56,13 @@ test('写成形近的另一个字：判错，说出写的是哪个。只看笔�
   const { instead, text } = await grade(written('白'), '百', { pinyin: 'bǎi' });
   assert.deepEqual(instead, { wrote: { char: '白', pinyin: 'bái', meaning: 'white' }, answer: { char: '百', pinyin: 'bǎi', meaning: 'hundred' } });
   assert.equal(text, '[handwriting 5/6 strokes, 0 extra, like 白]');
+});
+
+test('丈夫写成大夫、印象写成印家：判错，说得出是哪个字', async () => {
+  for (const [wrote, answer] of ['大丈', '家象']) {
+    const graded = await grade(written(wrote), answer);
+    assert.deepEqual([graded.correct, graded.wrote, graded.instead?.answer.char], [false, wrote, answer], `${wrote} → ${answer}`);
+  }
 });
 
 test('名单里的每一对：标准写法认得出来，记的那一笔和现算的一样', () => {
@@ -174,10 +184,10 @@ test('形近字的笔画取不到、来得太慢：按写对算，不多等，�
   const slow = await grade(written('白'), '百', { late: '白' });
   assert.deepEqual([slow.status, slow.correct, slow.wrote], ['graded', true, null]);
   assert.ok(performance.now() - from < 2000, '最多等一秒');
-  // 份：写的是扮，扮到了、价没到
-  assert.deepEqual(lookAlikes('份').map(({ char }) => char), ['扮', '价']);
-  assert.equal((await grade(written('扮'), '份')).wrote, '扮');
-  assert.equal((await grade(written('扮'), '份', { missing: '价' })).wrote, null);
+  // 天：写的是无，无到了、文没到
+  assert.deepEqual(lookAlikes('天').map(({ char }) => char), ['无', '文']);
+  assert.equal((await grade(written('无'), '天')).wrote, '无');
+  assert.equal((await grade(written('无'), '天', { missing: '文' })).wrote, null);
 });
 
 test('笔画数据不完整：当没取到，下次重新取，不出错', async () => {

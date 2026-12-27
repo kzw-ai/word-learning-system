@@ -58,6 +58,32 @@ const turn = (strokes, degrees, wide, tall) => {
   }));
 };
 
+/** 第 i 笔写到 part（0 到 1）抬了一下，再接着写：接的地方往前跳了 along（负的是退回去重一段），偏了 aside */
+const lift = (strokes, i, part, along = 0, aside = 0) => {
+  const stroke = strokes[i];
+  const steps = stroke.slice(1).map((p, k) => Math.hypot(p[0] - stroke[k][0], p[1] - stroke[k][1]));
+  const total = steps.reduce((a, b) => a + b, 0);
+  const upTo = far => {
+    let k = 0, gone = 0;
+    while (k < steps.length - 1 && gone + steps[k] < far) gone += steps[k++];
+    const t = Math.min(1, Math.max(0, (far - gone) / (steps[k] || 1)));
+    return { k, at: [stroke[k][0] + (stroke[k + 1][0] - stroke[k][0]) * t, stroke[k][1] + (stroke[k + 1][1] - stroke[k][1]) * t] };
+  };
+  const [off, on] = [upTo(total * part), upTo(Math.min(total * 0.98, Math.max(0, total * part + along)))];
+  const [from, to] = [stroke[on.k], stroke[on.k + 1]];
+  const step = Math.hypot(to[0] - from[0], to[1] - from[1]) || 1;
+  const [dx, dy] = [-(to[1] - from[1]) / step * aside, (to[0] - from[0]) / step * aside];
+  return [...strokes.slice(0, i), [...stroke.slice(0, off.k + 1), off.at], [on.at, ...stroke.slice(on.k + 1)].map(([x, y]) => [x + dx, y + dy]), ...strokes.slice(i + 1)];
+};
+/** 写的时候抬了一下笔：哪一笔、写到哪里、接得准不准都随机 */
+const lifted = (strokes, rand) => lift(strokes, Math.floor(rand() * strokes.length), 0.1 + 0.8 * rand(), (rand() - 0.5) * 80, (rand() - 0.5) * 50);
+/** 手写格里随便哪里误碰了一个点。格子的边长按描着写的字算，约合笔画数据的 1190 */
+const tapped = (strokes, rand) => {
+  const [xs, ys] = [0, 1].map(axis => strokes.flat().map(p => p[axis]));
+  const [x, y] = [xs, ys].map(all => (Math.min(...all) + Math.max(...all)) / 2 + (rand() - 0.5) * 1190);
+  return [...strokes, [[x, y]]];
+};
+
 /**
  * 字写对了，只是写的时候出了点状况：误碰一个点、滑了短短一下、一笔中途抬了一下（接得上的、错开一点的）、描了两遍、
  * 两三笔连着写、整个字转一点或者拉宽压扁，和这几样叠在工整、一般的笔迹上。加上三种模拟笔迹。返回 [{ kind, strokes }]
@@ -170,4 +196,4 @@ const inThreads = async (file, data, parts = 4) => (await Promise.all(Array.from
   new Worker(file, { workerData: { ...data, part, parts } }).on('message', resolve).on('error', reject);
 })))).flat();
 
-module.exports = { ROOT, LEVELS, KINDS, random, vary, warp, turn, awkward, strokeData, vocabulary, inThreads };
+module.exports = { ROOT, LEVELS, KINDS, random, vary, warp, turn, lift, lifted, tapped, awkward, strokeData, vocabulary, inThreads };

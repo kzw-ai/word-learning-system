@@ -1,7 +1,11 @@
 #!/usr/bin/env python3
-"""导入按论文 5.3 节流程批量制作的新 HSK 四级词学习资料（学习资料制作/ 第 7 步的产出）。
-三级词（2026-11-12 起，同一流程）用 --level 3，素材在 data/learning_materials/hsk3/；三级批次和四级批次同名
+"""导入按论文 5.3 节流程批量制作的三、四级词学习资料（学习资料制作/ 第 7 步的产出）。
+三级用 --level 3，素材在 data/learning_materials/hsk3/；三级批次和四级批次同名
 （都从「第01批」起），归属表里记作「HSK3 第01批」，练习题来源记作「HSK3 <批> <词>」，四级照旧。
+
+2026-12-27 起三、四级的词照 2025 年的新大纲（素材由 学习资料制作/工具/三四级补词/并入.py 合成）。以前按 2012 年大纲做的批次留在原来的
+目录里，级别变了的词没有搬家：hsk3/ 里也有现在是四级的词。每个词在哪一级只看 data/hsk3_frequency_tiers.csv、hsk4_frequency_tiers.csv。
+词库第一次换成新大纲要跑 scripts/switch_syllabus.py：导入只加词、改词，不删词。
 
 素材文件放在 data/learning_materials/hsk4/<批>.json，格式见 学习资料制作/制作流程.md 第 7 步。
 这个目录不提交到仓库（素材里有教材例句，仓库是公开的），部署时单独复制到服务器的同一位置。
@@ -240,14 +244,18 @@ def import_batch(conn, batch, now, level=4):
 
 def import_pairs(conn, batch, level=4):
     """这个批次的易混淆词对，两个词都在库里才处理。返回 [新增词对, 更新词对]。
-    在所有批次的词都导入之后再调用：词对里的词可能是后面的批次（或另一个等级）才新增的"""
+    在所有批次的词都导入之后再调用：词对里的词可能是后面的批次（或另一个等级）才新增的。
+    易混淆词是一、二级的（word2_level 为 1、2：考虑／想、俩／两）就连到一、二级那一行，三、四级这边不另放一份；
+    库里还没有一、二级的词时连到三、四级这边的"""
     counts = [0, 0]
     name = owner_name(level, batch['batch'])
-    known = hanzi_map(conn)
+    known, beginners = hanzi_map(conn), hanzi_map(conn, beginner=True)
     pair_owners = owners(conn, 'pair')
     question_owners = owners(conn, 'pair_questions')
     for p in batch.get('confusable_pairs', []):
         id1, id2 = known.get(p['word1']), known.get(p['word2'])
+        if p.get('word2_level') in (1, 2):
+            id2 = beginners.get(p['word2']) or id2
         if id1 and id2:
             result = sync_pair(conn, p, id1, id2, name, pair_owners, question_owners, level)
             counts[0] += result == 'inserted'
@@ -327,8 +335,9 @@ def unsourced_words(db_path=DB_PATH):
         conn.close()
 
 
-FREQUENCY_TIERS = PROJECT_ROOT / 'data' / 'hsk4_frequency_tiers.csv'
-HSK3_FREQUENCY_TIERS = PROJECT_ROOT / 'data' / 'hsk3_frequency_tiers.csv'
+# HSK4_TIERS、HSK3_TIERS 可覆盖（测试用自己的小词表，不跟着大纲变）
+FREQUENCY_TIERS = Path(os.environ.get('HSK4_TIERS') or PROJECT_ROOT / 'data' / 'hsk4_frequency_tiers.csv')
+HSK3_FREQUENCY_TIERS = Path(os.environ.get('HSK3_TIERS') or PROJECT_ROOT / 'data' / 'hsk3_frequency_tiers.csv')
 
 
 def read_tiers(path, level):

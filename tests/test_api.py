@@ -30,7 +30,7 @@ def app(tmp_path_factory):
     否则导入会对项目目录下的开发库跑一遍启动初始化。
     """
     # 调用 pytest 前的值：不管 fixture 中途失败还是正常结束都原样恢复（生成器在 yield 前出错不会走 yield 之后的代码）
-    path_keys = ('WORDS_DB_PATH', 'HSK4_BATCH_DIR', 'HSK3_BATCH_DIR', 'AUDIO_MANIFEST')
+    path_keys = ('WORDS_DB_PATH', 'HSK4_BATCH_DIR', 'HSK3_BATCH_DIR', 'AUDIO_MANIFEST', 'HSK4_TIERS', 'HSK3_TIERS')
     # SEED_TEST_DATA：建应用时会往空库灌假用户（本地开发用），测试库不要
     flask_keys = ('FLASK_DEBUG', 'FLASK_ENV', 'SEED_TEST_DATA')
     saved = {key: os.environ.get(key) for key in path_keys + flask_keys}
@@ -49,6 +49,11 @@ def app(tmp_path_factory):
         os.environ['HSK4_BATCH_DIR'] = str(tmp_path_factory.mktemp('hsk4-batches'))
         os.environ['HSK3_BATCH_DIR'] = str(tmp_path_factory.mktemp('hsk3-batches'))
         os.environ['AUDIO_MANIFEST'] = str(tmp_path_factory.mktemp('audio') / '论文词库.json')
+        # 哪个词在哪一级也用自己的小词表：正式的词表换了大纲，测试不跟着变
+        tiers = tmp_path_factory.mktemp('tiers')
+        for level, words in ((4, '发生'), (3, '自己')):
+            (tiers / f'{level}.csv').write_text(f'rank,word,tier\n1,{words},高频\n', encoding='utf-8')
+            os.environ[f'HSK{level}_TIERS'] = str(tiers / f'{level}.csv')
 
         # 终端里设的 FLASK_DEBUG / FLASK_ENV 不能带进来：Flask 建应用时会按它们打开调试模式。只在建应用时拿掉
         for key in flask_keys:
@@ -5969,6 +5974,11 @@ class TestAudio:
         monkeypatch.setattr(mod, 'REVIEW_QUESTIONS_PATH', str(path))
         options = ['顺利', '难', '书（名词）', '得', '把', '没有的词']
         assert mod.option_meanings(options, '顺利') == {'难': 'difficult', '书（名词）': 'book'}
+        # 干扰项用了素材以外的低级词、一个写法是两个词的：另外写的意思优先，多音字写全了也带
+        materials = json.loads(path.read_text(encoding='utf-8'))
+        path.write_text(json.dumps({**materials, 'version': 'v1b', 'optionGloss': {'难': 'difficult; disaster', '得': 'must; to get', '没有的词': 'a word', '顺利': 'x'}}, ensure_ascii=False), encoding='utf-8')
+        assert mod.option_meanings(options, '顺利') == {'难': 'difficult; disaster', '书（名词）': 'book', '得': 'must; to get', '没有的词': 'a word'}
+        path.write_text(json.dumps(materials, ensure_ascii=False), encoding='utf-8')
         url = '/api/learning/word/1/exercises?limit=10'
         questions = client.get(url).get_json()['data']['questions']
         assert all(isinstance(q['optionMeaning'], dict) and q['correctAnswer'] not in q['optionMeaning'] for q in questions)
@@ -6067,8 +6077,8 @@ class TestAudio:
         import app_phase as mod
         with app.app_context():
             ids = []
-            for hanzi in ('得', '猫', '得到'):
-                word = mod.Word(pinyin='p', definition='d')
+            for hanzi, level in (('得', 3), ('猫', 3), ('得到', 4), ('会', 3), ('会', 1)):
+                word = mod.Word(pinyin='p', definition='d', hsk_level=level)
                 mod.db.session.add(word)
                 mod.db.session.flush()
                 for char in hanzi:
@@ -6076,7 +6086,9 @@ class TestAudio:
                 ids.append(word.id)
             mod.db.session.commit()
         try:
-            assert [client.get(f'/word/{i}').get_json()['ambiguousReading'] for i in ids] == [True, False, False]
+            assert [client.get(f'/word/{i}').get_json()['ambiguousReading'] for i in ids] == [True, False, False, False, False]
+            # 写法、读音都一样的另一个词（会：can）是什么意思；一、二级那个不用说
+            assert [client.get(f'/word/{i}').get_json()['notMeaning'] for i in ids] == [None, None, None, 'can', None]
         finally:
             with app.app_context():
                 mod.Character.query.filter(mod.Character.word_id.in_(ids)).delete()
@@ -8872,24 +8884,24 @@ class TestBeginnerLevels:
         assert [review['word_id'] for review in advice()['data']] == [], '没到期的不出来；学过的行才有日程'
 
     def test_contrast_accepts_practice_on_either_side(self, app, twin, monkeypatch):
-        """辨析「别人/自己」：在一级学过的「自己」和三级的「自己」是一个词，练过哪一行都解锁"""
+        """辨析「别人/自己」：在一、二级学过的「自己」和三级的「自己」是一个词，练过哪一行都解锁"""
         import app_phase as mod
         ready = set()
         monkeypatch.setattr(mod, 'word_ready_for_contrast', lambda user, word_id, is_target: (word_id, is_target) in ready)
-        unlocked = lambda: mod.confusable_pair_unlocked('u', twin['别人3'], twin['自己3'], 2)
+        unlocked = lambda: mod.confusable_pair_unlocked('u', twin['别人3'], twin['自己3'], 3)
         with app.app_context():
             ready.add((twin['别人3'], True))
             assert not unlocked()
-            ready.add((twin['自己'], False))
+            ready.add((twin['自己'], True))
             assert unlocked()
-            ready.discard((twin['自己'], False))
-            ready.add((twin['自己3'], False))
+            ready.discard((twin['自己'], True))
+            ready.add((twin['自己3'], True))
             assert unlocked()
 
     # ---- 辨析 ----
 
     def test_pairs_of_a_lower_level_partner_unlock_with_the_target(self, app, imp, monkeypatch):
-        """直接从二级开始的人不会另去学一级的搭档：二级的目标词学过就解锁。同一级的两个词仍要都学过；三、四级的照旧"""
+        """直接从后面几级开始的人不会另去学一、二级的搭档：目标词学过就解锁。同一级的两个词、四级词的三级搭档仍要都学过"""
         import app_phase as mod
         imp.import_words(imp.db, {'batch': '试', 'words': [self._word('壬水', 2, 301), self._word('癸亥', 2, 302), self._word('癸', 1, 1)]})
         ids, ready = self._ids(imp), set()
@@ -8903,7 +8915,8 @@ class TestBeginnerLevels:
             assert unlocked('癸亥', 2)
             old = self._ids(imp, beginner=False)['发生']
             ready.add((old, True))
-            assert not mod.confusable_pair_unlocked('u', old, ids['癸'], 1), '三、四级目标词的搭档仍要学过、复习过一次'
+            assert mod.confusable_pair_unlocked('u', old, ids['癸'], 1), '三、四级目标词的一级搭档也当作已经会了'
+            assert not mod.confusable_pair_unlocked('u', old, ids['癸亥'], 3), '四级目标词的三级搭档仍要学过、复习过一次'
 
     def test_half_learned_words_of_another_level_are_not_offered(self, app, anon_client, imp):
         """四级的学习者打开过没有等级的旧词，换到一级：不再接着推它（例句是给四级写的）；换回来还在"""
@@ -9001,6 +9014,15 @@ class TestBeginnerLevels:
                 some_left = {str(n): {'words': 3, 'studied': 2} for n in (1, 2, 3, 4)}
                 assert mod.finished_level(learner, some_left) is None
                 assert mod.finished_level(learner, {**some_left, '2': {'words': 3, 'studied': 3}}) == {'level': 2, 'words': 3, 'next': 3}
-        level(4)
-        with app.app_context():
-            assert mod.finished_level(learner, {str(n): {'words': 3, 'studied': 3} for n in (1, 2, 3, 4)}) is None, '三、四级照旧'
+        # 三级学完了接着去四级；四级上面没有了，不说「接着去」
+        with monkeypatch.context() as partner:
+            partner.setattr(mod, 'upcoming_new_word', lambda user_id: None)
+            done = {str(n): {'words': 3, 'studied': 3} for n in (1, 2, 3, 4)}
+            level(3)
+            with app.app_context():
+                assert mod.finished_level(learner, {**done, '4': {'words': 3, 'studied': 2}}) == {'level': 3, 'words': 3, 'next': 4}
+                assert mod.finished_level(learner, done) is None, '四级也学完了'
+                assert mod.finished_level(learner, {**done, '3': {'words': 3, 'studied': 2}}) is None
+            level(4)
+            with app.app_context():
+                assert mod.finished_level(learner, {**done, '3': {'words': 3, 'studied': 2}}) is None

@@ -82,6 +82,10 @@ class Rules:
         self.by_gloss = {}
         for word, gloss in self.gloss.items():
             self.by_gloss.setdefault(gloss.strip(), []).append(word)
+        # 当错误选项时写得更全的（两：two; 50 grams）
+        for word, text in data.get('optionGloss', {}).items():
+            if word in self.gloss:
+                self.by_gloss.setdefault(text, []).append(word)
 
     @staticmethod
     def fragments(gloss):
@@ -133,7 +137,8 @@ class Rules:
 
     def is_measure(self, word):
         if word in self.words:
-            return self.words[word][1].startswith('m.')
+            # 两种写法：旧词的「m. kind; type」，2026-12-27 按新大纲补的词的「measure word for sentences」
+            return self.words[word][1].startswith(('m.', 'measure word'))
         return 'measure word' in self.fillers.get(word, '')
 
     def check_meaning(self, word, question):

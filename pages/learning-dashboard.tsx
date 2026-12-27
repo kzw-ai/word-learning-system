@@ -68,7 +68,7 @@ interface DashboardData {
     totalWords: number;
     /** 学习者选的等级，三级、四级词各一共几个、学过几个；和首页的进度条同一口径（一二级的易混淆词不算） */
     hskLevel?: 1 | 2 | 3 | 4;
-    /** 一、二级学完、没有新词了才有 */
+    /** 这一级学完、没有新词了才有 */
     finishedLevel?: FinishedLevel;
     levels?: Record<string, { words: number; studied: number }>;
     studiedWords: number;
@@ -311,7 +311,7 @@ const LearningDashboardBody = () => {
   const levelWords = levelProgress?.words ?? overall?.totalWords ?? 0;
   const levelStudied = levelProgress?.studied ?? overall?.studiedWords ?? 0;
 
-  // 一、二级学完了：下面不放「Learn a new word」，直接带到下一级
+  // 这一级学完了：下面不放「Learn a new word」，直接带到下一级
   const finished = overall?.finishedLevel ?? null;
   const { levelUp, saving: levelSaving, failed: levelFailed } = useLevelUp(userId);
   const startNextLevel = async () => {
@@ -402,7 +402,7 @@ const LearningDashboardBody = () => {
                 {/* 「know well」是最近 10 题第一次就答对八成以上，不叫 mastered：今日复习里的 Mastered 是计划的次数都做完了，两回事 */}
                 {outsideLevel > 0 && (
                   <p className="mt-3 text-note text-tidy text-ios-secondary">
-                    {`Including ${outsideLevel} ${outsideLevel === 1 ? 'word' : 'words'} outside HSK\u00a0${hskLevel}.`}
+                    {`These also count your ${outsideLevel} ${outsideLevel === 1 ? 'word' : 'words'} outside HSK\u00a0${hskLevel}.`}
                   </p>
                 )}
               </>

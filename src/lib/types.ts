@@ -55,6 +55,8 @@ export interface WordResponse {
   audio?: string;
   /** 单字词另有一个常用读音（得 děi / de）：自评时要带上拼音，不然学习者按另一个读音自评。旧接口没有 */
   ambiguousReading?: boolean;
+  /** 写法、读音都一样的另一个词是什么意思（四级的「两」：two）；没有这样的词是 null，旧接口没有这个字段 */
+  notMeaning?: string | null;
   examples: WordExample[];
   collocations: WordCollocation[];
   characters: WordCharacter[];

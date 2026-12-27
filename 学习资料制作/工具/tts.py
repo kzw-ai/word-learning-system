@@ -14,6 +14,7 @@ import hashlib
 import html
 import os
 import re
+import threading
 import time
 import unicodedata
 import urllib.error
@@ -30,7 +31,8 @@ MIN_INTERVAL = float(os.environ.get('AZURE_TTS_INTERVAL', 3.2))  # 免费档每�
 TONE_MARKS = {'̄': 1, '́': 2, '̌': 3, '̀': 4}
 SANDHI = set('一不')
 # 不标注的字：「一」「不」的变调交给引擎；儿化的「儿」在 sapi 里要和前一个音节合写（「一会儿」hui r 4），不单独标
-NO_MARK = SANDHI | {'儿'}
+# 「嗯」ǹg：Azure 的 sapi 音标里没有 ng 这个音节，标了整条返回 HTTP 400；不标它自己读得对
+NO_MARK = SANDHI | {'儿', '嗯'}
 # pypinyin 的默认读法是对的、按规则不标，Azure 自己却读错的字（2026-12-24 用发音评测查全部录音查出来的）：
 # 单独一个字没有上下文，Azure 按它自己的常用音读，这些字的这个读音单独出现时也标
 MISREAD_ALONE = {
@@ -46,8 +48,15 @@ MISREAD_IN = {
     '花都开了': (1, 'dōu'),
     '哪种水果': (1, 'zhóng'),  # 「水」也是三声，指定读音后引擎不再变调，直接给变调以后的二声
     '^种(习惯|文化|爱好)$': (0, 'zhǒng'),
+    # 2026-12-27 三、四级补词的
+    '将门打开': (0, 'jiāng'),
+    '分为四季': (1, 'wéi'),
+    '都得第一': (1, 'dé'),
+    '上班都会': (2, 'dōu'),
+    '好好': (1, 'hǎo'),  # 自己读成口语的 hǎohāo，和页面上写的不一样
 }
-_last_request = [0.0]
+_last_request = [0.0]  # 上一次发请求的时刻
+_turn = threading.Lock()
 
 
 def _key():
@@ -152,9 +161,12 @@ def synthesize(doc, path):
     if path.exists():
         return False
     key, region = _key()
-    wait = MIN_INTERVAL - (time.time() - _last_request[0])
-    if wait > 0:
-        time.sleep(wait)
+    # 限的是每分钟发几次：按发出去的时刻隔开，几个线程一起用也不会超。以前从收到回复算起，每条白等一两秒
+    with _turn:
+        wait = MIN_INTERVAL - (time.time() - _last_request[0])
+        if wait > 0:
+            time.sleep(wait)
+        _last_request[0] = time.time()
     req = urllib.request.Request(
         f'https://{region}.tts.speech.microsoft.com/cognitiveservices/v1', data=doc.encode('utf-8'), method='POST',
         headers={'Ocp-Apim-Subscription-Key': key, 'Content-Type': 'application/ssml+xml',
@@ -166,8 +178,6 @@ def synthesize(doc, path):
         raise SystemExit(f'Azure 返回 HTTP {e.code}：{e.read()[:200]!r}。已停止；已生成的音频保留，重新运行会从这里继续')
     except (urllib.error.URLError, TimeoutError, ConnectionError) as e:
         raise SystemExit(f'连接 Azure 出错（{type(e).__name__}: {e}），已停止；重新运行会从这里继续')
-    finally:
-        _last_request[0] = time.time()
     if not data:
         raise SystemExit('Azure 返回了空音频，已停止')
     path.parent.mkdir(parents=True, exist_ok=True)

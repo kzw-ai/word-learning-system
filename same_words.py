@@ -2,13 +2,18 @@
 
 两边的释义、例句、题目都不同，在 word 表里各是一行（要、可以、喜欢……，scripts/import_hsk12.py 导入）。汉字、读音都相同的算
 同一个词，学过哪一行都算学过：另一行不再当新词推荐，「学了几个」把它算上，辨析解锁也认它的练习记录。
-读音不同的（得 de / děi，还 hái / huán，只，长）是两个词，照常各学各的。复习不归这里管：仍按行排期。
+读音不同的（得 de / děi，还 hái / huán，只，长）是两个词，照常各学各的。读音也相同、大纲却按意思分开列的（OTHER_MEANING）同样各学各的：
+会（能力）和会（会议）。复习不归这里管：仍按行排期。
 """
 import threading
 import time
 
 from review_round import sound_key, spellings_of
 
+# 2025 年大纲里读音一样、分在两级的不同的词：会（can）和会（meeting），两（two）和两（50 克），等（wait）和等（etc.），过去（go over）和过去（the past）。
+# 当成同一个词的话，学过前一个，后一个就永远不推荐，进度却算学过。
+# {词: 一、二级那个的意思}：三、四级的自评页只给字，学过前一个的会按它来自评，所以写上「不是这个意思的那个」
+OTHER_MEANING = {'会': 'can', '两': 'two', '等': 'wait', '过去': 'go over'}
 # 对照表在内存里留多久（秒）。同 app_phase.REVIEW_LEXICON_SECONDS：词库只在启动时和手动跑脚本时变
 KEEP_SECONDS = 600
 _cache = {}
@@ -38,7 +43,7 @@ def _find(cursor):
     sides = {}  # (汉字, 读音) → (三、四级的词号, 一、二级的词号)
     for word_id, pinyin, level in cursor.execute('SELECT id, pinyin, hsk_level FROM word ORDER BY id').fetchall():
         readings = frozenset(map(sound_key, spellings_of(pinyin)))
-        if word_id in hanzi and readings:
+        if word_id in hanzi and readings and hanzi[word_id] not in OTHER_MEANING:
             sides.setdefault((hanzi[word_id], readings), ([], []))[level in (1, 2)].append(word_id)
     found = {}
     for others, beginners in sides.values():

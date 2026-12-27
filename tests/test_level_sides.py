@@ -95,13 +95,15 @@ def databases(tmp_path_factory):
     """(没有一、二级的库, 加了一、二级的库, 启动用的环境变量)"""
     home = tmp_path_factory.mktemp('sides')
     batches = {'hsk4': {'batch': '第01批', 'status': '作者已审核', 'words': [lesson('考虑', 'kǎolǜ'), lesson('讨论', 'tǎolùn'), lesson('安排', 'ānpái'), lesson('要', 'yào', bare=True)],
-                        'confusable_pairs': [{'word1': '考虑', 'word2': '要', 'reason': 'r', 'difference': 'd', 'examples': '✓ 我考虑。', 'tips': 't', 'difficulty_level': 1,
-                                              'word2_level': 2, 'questions': []}]},
+                        'confusable_pairs': [{'word1': '考虑', 'word2': '自己', 'reason': 'r', 'difference': 'd', 'examples': '✓ 我考虑。', 'tips': 't', 'difficulty_level': 1,
+                                              'word2_level': 3, 'questions': []}]},
                'hsk3': {'batch': '第01批', 'status': '作者已审核', 'words': [lesson('自己', 'zìjǐ'), lesson('跟', 'gēn')], 'confusable_pairs': []}}
     for name, batch in batches.items():
         (home / name).mkdir()
         (home / name / '第01批.json').write_text(json.dumps(batch, ensure_ascii=False), encoding='utf-8')
-    env = {'PYTHONHASHSEED': '0', 'HSK4_BATCH_DIR': str(home / 'hsk4'), 'HSK3_BATCH_DIR': str(home / 'hsk3'), 'AUDIO_MANIFEST': str(home / '论文词库.json')}
+    for level, words in ((4, '发生 考虑 讨论 安排'), (3, '自己 跟')):
+        (home / f'tiers{level}.csv').write_text('rank,word,tier\n' + ''.join(f'{i},{w},高频\n' for i, w in enumerate(words.split(), 1)), encoding='utf-8')
+    env = {'PYTHONHASHSEED': '0', 'HSK4_TIERS': str(home / 'tiers4.csv'), 'HSK3_TIERS': str(home / 'tiers3.csv'), 'HSK4_BATCH_DIR': str(home / 'hsk4'), 'HSK3_BATCH_DIR': str(home / 'hsk3'), 'AUDIO_MANIFEST': str(home / '论文词库.json')}
     (home / '论文词库.json').write_text(json.dumps({'words': [{'hanzi': '发生', 'audio': '/api/audio/f.mp3', 'characters': [], 'collocations': [], 'examples': []}]}), encoding='utf-8')
     plain, both = home / 'plain.db', home / 'both.db'
     start(plain, env)

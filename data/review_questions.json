@@ -1,23 +1,35 @@
 {
- "version": "2026-12-25.3",
+ "version": "2026-12-27.2",
  "gloss": {
-  "一": "one",
-  "一会儿": "a moment; a while",
   "一共": "in total; altogether",
   "一切": "everything; all things",
+  "一块儿": "together",
   "一定": "surely; certainly",
   "一样": "same; identical",
+  "一生": "one’s whole life; lifetime",
   "一直": "continuously; always",
   "一般": "generally; in general",
   "一边": "while (doing sth else)",
-  "万": "ten thousand",
-  "上网": "to go online",
+  "上衣": "top (clothing); jacket",
+  "上门": "to come to someone’s home",
   "下降": "to go down; to descend",
-  "不": "not; no",
+  "不久": "not long after; soon",
   "不仅": "not only; not just",
   "不但": "not only",
+  "不便": "inconvenient",
+  "不光": "not only; not just",
+  "不同": "different",
+  "不够": "not enough",
+  "不如": "to not be as good as",
   "不得不": "to have no choice but to",
+  "不必": "need not; no need to",
+  "不断": "continuously; constantly",
+  "不满": "dissatisfied; unhappy",
+  "不用": "don’t need to",
   "不管": "regardless of; no matter",
+  "不行": "not OK; not allowed; not good",
+  "不见": "to not see; to disappear",
+  "不论": "no matter (what, who, how)",
   "不过": "but; however",
   "与": "and; with (formal)",
   "专业": "major (at university)",
@@ -25,25 +37,36 @@
   "世界": "world",
   "世纪": "century",
   "东": "east",
+  "东北": "northeast; Northeast China",
+  "东南": "southeast",
+  "东方": "the East; the east",
+  "东部": "the east; the eastern part",
   "丢": "to lose",
-  "两": "two",
+  "两": "50 grams (unit of weight)",
   "严格": "strict",
   "严重": "serious (problem, illness)",
-  "个子": "height (of a person)",
-  "中文": "Chinese language",
+  "中": "in; among; middle",
+  "中年": "middle age",
   "中间": "middle; between",
+  "中餐": "Chinese food",
   "丰富": "plentiful; abundant",
   "为": "for; because of",
   "为了": "in order to",
   "主意": "idea",
   "主要": "main; mainly",
   "举": "to raise; to give (an example)",
+  "举例": "to give an example",
   "举办": "to organize (an event)",
   "举行": "to hold (a meeting etc.)",
   "久": "for a long time",
+  "之中": "among; in (formal)",
+  "之前": "before; prior to",
+  "之后": "after; afterwards",
+  "之间": "between; among",
   "乒乓球": "table tennis; ping-pong",
+  "乘": "to take (a bus, a train, etc.)",
   "乘坐": "to take (a bus, train, plane)",
-  "也": "also; too",
+  "乘客": "passenger",
   "也许": "perhaps; maybe",
   "习惯": "habit; custom",
   "乱": "at random; messy",
@@ -55,170 +78,289 @@
   "亚洲": "Asia",
   "交": "to hand in; to make (friends)",
   "交流": "communication; interaction",
+  "交警": "traffic police officer",
   "交通": "traffic; transportation",
+  "产生": "to give rise to; to bring about",
   "京剧": "Beijing opera",
+  "亮": "bright; to light up",
   "亲戚": "relative (family)",
-  "什么": "what",
+  "人员": "staff; personnel",
+  "人数": "number of people",
+  "人生": "life (one’s time on earth)",
+  "仅": "only; just (formal)",
+  "仅仅": "only; merely",
+  "今后": "from now on; in the future",
+  "仍": "still; as before (in writing)",
   "仍然": "still; as before",
-  "从": "from",
+  "从中": "from it; from them",
   "从来": "always; never (in negatives)",
+  "从此": "from then on; since then",
   "仔细": "carefully; attentively",
-  "付款": "to pay",
-  "以": "by means of; with (formal)",
+  "付": "to pay",
+  "以上": "or more; or above",
+  "以下": "or less; the following",
   "以为": "to think (wrongly)",
+  "以内": "within; no more than",
   "以前": "before; in the past",
+  "以后": "after; later; in the future",
+  "以外": "besides; except; outside of",
   "价格": "price",
+  "价钱": "price",
   "任何": "any (no matter which)",
   "任务": "task; mission",
   "份": "measure word: jobs, documents",
+  "休假": "to take a vacation",
   "优点": "strong point; merit",
   "优秀": "outstanding; excellent",
+  "会": "meeting",
+  "会员": "member (of a club, a store)",
   "会议": "meeting; conference",
   "伞": "umbrella",
-  "传真": "fax",
   "伤心": "heartbroken; sad",
   "估计": "to estimate",
-  "位": "measure word: people (polite)",
   "低": "low",
+  "低于": "to be lower than; to be below",
+  "低价": "low price",
+  "低温": "low temperature",
+  "住院": "to be in the hospital",
+  "体检": "to have a medical checkup",
+  "体温": "body temperature",
   "体育": "sports",
+  "体育馆": "gym; indoor stadium",
+  "体重": "body weight",
   "作业": "homework",
+  "作为": "as; in the role of",
+  "作品": "work (of art, literature, etc.)",
   "作家": "author; writer",
+  "作文": "essay (written by a student)",
   "作用": "effect; function",
   "作者": "author; writer",
   "使": "to make (sb do sth); to cause",
   "使用": "to use",
+  "使馆": "embassy",
   "例如": "for example; for instance",
+  "例子": "example",
+  "便于": "to make it easy to",
   "保护": "to protect; to defend",
   "保证": "to guarantee; to promise",
-  "信封": "envelope",
+  "信": "letter; to believe",
+  "信号": "signal (for a phone, etc.)",
   "信心": "confidence",
   "信息": "information",
   "信用卡": "credit card",
   "俩": "two (spoken); both",
+  "修": "to repair; to build (a road)",
   "修理": "to repair; to fix",
   "倍": "times (as much)",
   "借": "to borrow",
+  "值": "to be worth; worth it",
   "值得": "to be worth it",
   "假": "vacation; time off",
+  "假日": "holiday; day off",
+  "假期": "vacation; holiday period",
+  "做客": "to be a guest",
+  "做梦": "to dream",
+  "做法": "way of doing something",
   "停": "to stop",
+  "停止": "to stop (doing something)",
+  "停车": "to park; to stop (a car)",
+  "停车场": "parking lot; car park",
   "健康": "health",
+  "健身": "to work out; to exercise",
+  "健身房": "gym; fitness center",
   "偶尔": "occasionally",
   "像": "to resemble; to be like",
   "儿童": "child",
   "允许": "to permit; to allow",
-  "元": "basic unit of Chinese money",
+  "兄弟": "brothers",
   "先": "beforehand; first",
   "光": "light (from the sun etc.)",
+  "克": "gram (g)",
   "免费": "free of charge",
+  "入": "to enter; to go into",
+  "入住": "to check in; to move in",
   "入口": "entrance",
+  "入学": "to start school; to enter a school",
+  "全": "whole; all",
+  "全球": "the whole world; global",
+  "全身": "the whole body",
   "全部": "whole; all",
+  "全都": "all (without exception)",
+  "公共": "public; shared by everyone",
   "公园": "park",
   "公斤": "kilogram",
+  "公路": "highway; main road",
   "公里": "kilometer",
+  "共": "in total; altogether (formal)",
   "共同": "shared; in common",
   "关": "to close; to turn off",
   "关于": "about; concerning",
   "关心": "to care about",
+  "关机": "to turn off (a phone or computer)",
+  "关注": "to follow; to pay attention to",
   "关系": "relation; relationship",
   "关键": "the most important part",
   "兴奋": "excited",
+  "兴趣": "interest (in something)",
   "其中": "among them; of these",
   "其他": "other; the rest",
   "其实": "actually; in fact",
   "其次": "next; secondly",
+  "养": "to keep (pets); to raise",
   "养成": "to form (a habit)",
   "内": "within; inside",
   "内容": "content (of a book, speech)",
-  "再": "again; then",
-  "冬": "winter",
+  "内心": "heart; inner feelings",
+  "再次": "once again",
+  "再说": "to talk about it later; besides",
+  "农村": "countryside; rural area",
+  "冬天": "winter",
+  "冰": "ice",
+  "冰激凌": "ice cream",
   "冰箱": "refrigerator; fridge",
   "决定": "to decide; to determine",
   "冷静": "calm; cool-headed",
+  "准": "accurate; exact",
   "准时": "on time; punctual",
   "准确": "accurate; exact",
+  "凉": "cool; cold",
   "凉快": "pleasantly cool",
+  "减": "to subtract; to reduce",
   "减少": "to decrease; to reduce",
-  "减肥": "to lose weight",
+  "减轻": "to ease; to lessen",
   "几乎": "almost; nearly",
   "出发": "to set off (on a trip)",
+  "出口": "exit (the way out)",
   "出差": "to go on a business trip",
   "出现": "to appear; to arise",
   "出生": "to be born",
+  "出租": "to rent out",
+  "出行": "to go out; to travel",
+  "出院": "to leave the hospital",
   "刀": "knife; blade",
-  "分": "minute; point (score)",
+  "分为": "to be divided into",
+  "分开": "to separate; to be apart",
+  "分数": "score; grade (on a test)",
+  "列": "to list",
   "刚": "just (a short while ago)",
+  "刚刚": "just; only a moment ago",
   "刚才": "just now; a moment ago",
+  "初中": "junior high school",
   "判断": "to judge",
   "别人": "other people; others",
-  "刮风": "to be windy",
+  "别的": "other; something else",
+  "刮": "to blow (of the wind)",
   "到处": "everywhere",
   "到底": "(what) on earth ...?; in the end",
-  "刷牙": "to brush one's teeth",
+  "到来": "to arrive; to come",
+  "刷": "to brush; to swipe (a card)",
   "刻": "quarter of an hour",
+  "前后": "around (a certain time)",
+  "前天": "the day before yesterday",
+  "前年": "the year before last",
+  "前方": "the area ahead; the front",
+  "剧院": "theater (for plays, operas, etc.)",
   "剩": "to remain; to be left",
   "力气": "physical strength",
+  "办": "to handle; to apply for (a card)",
+  "办事": "to run an errand",
+  "办公": "to do office work",
   "办公室": "office",
   "办法": "way (to do sth)",
+  "办理": "to handle (official matters)",
   "功夫": "martial arts; skill",
+  "功课": "homework; schoolwork",
+  "加": "to add",
+  "加上": "plus; on top of that",
+  "加入": "to join; to add in",
+  "加强": "to strengthen; to step up",
+  "加快": "to speed up",
+  "加油": "Come on!; to try harder",
   "加油站": "gas station",
   "加班": "to work overtime",
   "动作": "movement; motion",
   "动物": "animal",
+  "动物园": "zoo",
+  "动车": "high-speed train (a D train)",
   "努力": "to make an effort",
   "勇敢": "brave; courageous",
   "勺子": "spoon; ladle",
-  "包": "bag; package",
-  "包子": "steamed stuffed bun",
+  "北": "north",
   "北方": "the north",
+  "北部": "northern part",
+  "区": "district; area",
   "区别": "difference",
   "十分": "very; extremely",
+  "十字路口": "crossroads; four-way intersection",
   "千万": "be sure to",
-  "半": "half",
+  "千克": "kilogram (kg)",
+  "午餐": "lunch (a bit formal)",
+  "半天": "a long time; half a day",
+  "单位": "workplace; organization",
   "南": "south",
+  "南方": "the south; southern part",
+  "南部": "southern part",
   "博士": "PhD",
-  "占线": "(phone line) busy",
+  "卡": "card",
+  "卫生": "hygienic; hygiene",
   "卫生间": "bathroom; toilet",
   "印象": "impression",
   "危险": "dangerous",
   "即使": "even if",
   "却": "but; yet",
+  "厂": "factory",
   "历史": "history",
   "厉害": "amazing; severe",
+  "压": "to press; to push down",
   "压力": "pressure",
   "厕所": "toilet; restroom",
   "厚": "thick",
   "原因": "cause; reason",
   "原来": "it turns out; originally",
   "原谅": "to forgive",
+  "厨师": "cook; chef",
   "厨房": "kitchen",
   "参加": "to participate",
   "参观": "to visit; to tour",
+  "参赛": "to compete",
   "又": "again (already happened)",
   "及时": "in time; promptly",
   "友好": "friendly",
+  "友情": "friendship",
   "友谊": "friendship",
   "双": "measure word: pair (of shoes)",
   "反对": "to oppose; to be against",
   "发": "to send (a message, email)",
-  "发展": "to develop; development",
+  "发出": "to make (a sound); to send out",
+  "发展": "to develop; to grow",
   "发烧": "to have a fever",
   "发现": "to discover; to find out",
   "发生": "to happen; to occur",
+  "发送": "to send (a message or file)",
   "叔叔": "uncle",
   "取": "to fetch; to take out",
+  "取得": "to achieve; to get (results)",
+  "取消": "to cancel",
+  "受": "to receive; to be affected by",
   "受不了": "can't stand; can't bear",
+  "受伤": "to be injured; to get hurt",
   "受到": "to receive (praise etc.)",
+  "变": "to change; to become different",
   "变化": "change; variation",
-  "口": "measure word: family members",
+  "变成": "to become; to turn into",
+  "口语": "spoken language",
+  "句": "measure word for sentences",
   "句子": "sentence",
+  "另": "the other; another",
   "另外": "in addition; besides",
   "只": "only; just",
   "只好": "to have no option but to",
+  "只是": "only; just; but",
   "只有": "only; only if",
+  "只能": "can only",
   "只要": "as long as; provided that",
-  "叫": "to be called; to call",
-  "可以": "can; may",
-  "可怜": "pitiful; poor thing",
+  "叫作": "to be called; to be known as",
+  "可": "but; however",
   "可惜": "unfortunately",
   "可是": "but; however",
   "可爱": "adorable; cute",
@@ -228,366 +370,597 @@
   "司机": "driver",
   "吃惊": "surprised; shocked",
   "各": "each; every",
+  "各个": "each; every",
+  "各位": "everyone; all of you (polite)",
+  "各地": "various places; all over",
+  "各种": "all kinds of; various",
   "合格": "qualified; up to standard",
   "合适": "suitable; fitting",
   "同事": "colleague; co-worker",
-  "同情": "sympathy",
   "同意": "to agree; to consent",
   "同时": "at the same time",
+  "同样": "same; equally",
+  "名人": "famous person; celebrity",
+  "名单": "list of names",
+  "后天": "the day after tomorrow",
+  "后年": "the year after next",
   "后悔": "to regret; to feel remorse",
   "后来": "afterwards; later",
   "向": "toward; to face",
   "否则": "otherwise; if not",
-  "听": "to listen to; to hear",
+  "听众": "audience; listeners",
+  "听力": "listening skill; hearing",
+  "听说": "to hear that; people say that",
+  "吸": "to breathe in; to soak up",
   "吸引": "to attract; to appeal to",
+  "吹": "to blow",
+  "员": "person who does a job; member",
   "周围": "surroundings",
   "周末": "weekend",
+  "味": "taste; smell",
   "味道": "flavor; taste",
   "咱们": "we; us (you and me)",
+  "咳": "to cough",
   "咳嗽": "to cough",
   "咸": "salty",
   "响": "to ring; to make a sound",
   "哭": "to cry; to weep",
-  "售货员": "sales clerk",
+  "售票员": "ticket seller",
+  "商品": "goods; product",
   "商量": "to discuss; to talk over",
+  "啊": "Oh! (surprise)",
   "啤酒": "beer",
+  "喊": "to shout; to yell",
+  "喜爱": "to like; to be fond of",
+  "嗯": "mm-hmm; yeah",
   "嘴": "mouth",
+  "四季": "the four seasons",
+  "回信": "to write back; a reply",
+  "回复": "to reply (to a message)",
   "回忆": "to recall (the past)",
   "回答": "to reply; to answer",
-  "因为": "because; since",
   "因此": "therefore; as a result",
+  "园": "garden; park (after other words)",
   "困": "sleepy",
   "困难": "difficulty",
   "国家": "country; nation",
   "国籍": "nationality",
   "国际": "international",
+  "图": "picture; diagram; map",
   "图书馆": "library",
+  "图片": "picture; image",
+  "土": "dirt; soil",
+  "地": "ground; floor",
   "地图": "map",
   "地址": "address",
   "地方": "place",
   "地点": "place; location",
   "地球": "the Earth",
-  "地铁": "subway",
   "场": "measure word: games, films",
-  "坏": "bad; harmful",
   "坏处": "harm; disadvantage",
   "坚持": "to persist; to keep doing",
-  "垃圾桶": "trash can; garbage can",
+  "垃圾": "trash; garbage",
+  "城": "city; town",
   "城市": "city; town",
+  "基本": "basic; mostly",
+  "基本上": "basically; mostly",
   "基础": "foundation; basis",
   "堵车": "traffic jam",
-  "塑料袋": "plastic bag",
-  "填空": "to fill in the blanks",
+  "塑料": "plastic",
+  "填写": "to fill in (a form, etc.)",
   "增加": "to increase",
+  "增长": "to grow; to increase",
+  "声": "sound; voice",
   "声音": "sound; voice",
   "复习": "to review (lessons)",
   "复印": "to photocopy",
   "复杂": "complicated; complex",
-  "夏": "summer",
+  "夏天": "summer",
+  "外出": "to go out; to be away",
+  "外卖": "takeout; food delivery",
+  "外地": "other parts of the country",
+  "外套": "jacket; coat",
+  "外语": "foreign language",
   "多么": "how ...! (how beautiful!)",
+  "多数": "most; the majority",
+  "多样": "varied; of many different kinds",
+  "夜": "night",
+  "夜晚": "night; nighttime",
   "够": "to be enough",
-  "大": "big; large",
-  "大使馆": "embassy",
+  "大人": "adult; grown-up",
+  "大厅": "lobby; hall",
+  "大大": "greatly; by a lot",
   "大夫": "doctor; physician",
+  "大小": "size",
+  "大巴": "large bus (for long trips)",
   "大概": "roughly; approximately",
+  "大熊猫": "giant panda",
   "大约": "approximately",
-  "天气": "weather",
+  "大自然": "nature; the natural world",
+  "大衣": "overcoat; coat",
+  "大赛": "contest; big competition",
+  "大量": "a large amount of",
   "太阳": "sun",
+  "夫妻": "husband and wife",
+  "失去": "to lose (health, a chance)",
   "失望": "disappointed",
   "失败": "to fail; to be defeated",
   "头发": "hair",
+  "头痛": "to have a headache",
   "奇怪": "strange; odd",
+  "奖": "prize; award",
+  "奖学金": "scholarship",
   "奖金": "bonus; prize money",
-  "奶奶": "grandma",
+  "女人": "woman",
+  "女性": "woman; female (formal)",
+  "女生": "female student; girl",
+  "好久": "a long time",
   "好像": "as if; to seem like",
   "好处": "benefit; advantage",
+  "好多": "many; a lot of",
+  "好好": "well; properly",
+  "好笑": "funny",
   "如果": "if",
+  "姐妹": "sisters",
+  "姑娘": "girl; young woman",
+  "子": "a noun ending, as in “table”",
+  "字典": "dictionary (for characters)",
   "存": "to deposit; to store",
+  "孙女": "granddaughter",
   "孙子": "grandson",
+  "季": "season",
   "季节": "season; time of year",
   "学期": "semester",
+  "学费": "tuition; school fees",
+  "学院": "college; institute",
   "安全": "safe; secure",
   "安排": "to arrange",
+  "安检": "to go through a security check",
   "安静": "quiet",
   "完全": "totally; entirely",
   "完成": "to complete; to accomplish",
+  "定": "to decide; to set",
   "实在": "really; indeed",
   "实际": "real; actual",
+  "实际上": "in fact; actually",
   "客人": "visitor; guest",
   "客厅": "living room; sitting room",
+  "客气": "polite; courteous",
+  "室": "room (used in other words)",
   "害怕": "to be afraid; to be scared",
   "害羞": "shy; embarrassed",
+  "家乡": "hometown",
   "家具": "furniture",
+  "家庭": "family; household",
+  "家长": "parent (of a student)",
   "容易": "easy",
+  "宾馆": "hotel",
   "寄": "to mail (a letter, package)",
   "密码": "password; PIN",
-  "富": "rich; wealthy",
   "寒假": "winter vacation",
-  "对": "toward; regarding",
+  "寒冷": "very cold; freezing",
   "对于": "regarding; as for",
+  "对方": "the other person; the other side",
   "对话": "to have a conversation",
   "对面": "opposite side; across",
   "导游": "tour guide",
+  "封": "measure word: letters, emails",
+  "将": "will; to be going to (formal)",
   "将来": "in the future",
+  "将要": "will; to be about to (formal)",
   "尊重": "to respect",
   "小伙子": "young man",
+  "小区": "apartment complex",
   "小吃": "street food; snack",
   "小心": "to be careful",
+  "小组": "small group",
   "小说": "novel; fiction",
-  "少": "few; not much",
+  "少年": "young teenager",
+  "少数": "a small number; minority",
+  "少见": "rare; not often seen",
+  "少量": "a small amount of; a little",
   "尝": "to taste; to try (food)",
   "尤其": "especially; particularly",
+  "就是": "just; simply; it’s just that",
   "尽管": "although; feel free to",
   "层": "measure word: floors, layers",
+  "屋子": "room",
+  "山": "mountain; hill",
+  "工人": "worker (factory, building)",
+  "工作日": "workday; weekday",
+  "工厂": "factory",
   "工资": "wages; salary",
   "左右": "about (after a number)",
+  "巧": "coincidental; skillful",
   "巧克力": "chocolate",
   "差": "bad; to lack",
   "差不多": "almost; nearly",
+  "差点儿": "almost; nearly",
+  "已": "already",
+  "市": "city",
+  "市区": "downtown; urban area of a city",
+  "市场": "market",
   "帅": "handsome",
   "师傅": "master (skilled worker)",
+  "师生": "teachers and students",
   "带": "to bring; to lead (sb)",
   "帮助": "to help; to assist",
-  "帮忙": "to help; to lend a hand",
+  "常": "often",
+  "常常": "often",
+  "常用": "commonly used",
+  "常见": "common; often seen",
   "帽子": "hat; cap",
+  "幅": "measure word: paintings, maps",
   "干": "to do; to work",
   "干净": "clean",
   "干杯": "to drink a toast; Cheers!",
+  "干活儿": "to work; to do chores",
+  "平常": "usually; ordinary",
   "平时": "usually; on ordinary days",
+  "年底": "the end of the year",
   "年级": "grade; year (in school)",
   "年轻": "young",
   "年龄": "age",
+  "并": "(not) at all; and",
   "并且": "and; besides",
   "幸福": "happiness; well-being",
   "幽默": "humorous",
   "广告": "advertisement",
   "广播": "radio broadcast",
+  "庆祝": "to celebrate",
   "应聘": "to apply for a job",
   "应该": "ought to; should",
   "底": "bottom",
+  "底下": "under; below",
+  "度假": "to go on vacation",
   "座": "measure word: buildings, hills",
   "座位": "seat",
   "建议": "to propose; to suggest",
+  "开会": "to have a meeting",
   "开心": "happy",
+  "开机": "to turn on (a phone, computer)",
   "开玩笑": "to joke",
+  "开花": "to bloom",
   "弄": "to do; to make",
   "引起": "to cause; to lead to",
   "张": "measure word: flat things",
-  "弹钢琴": "to play the piano",
+  "弹": "to play (the piano, etc.)",
+  "强": "strong; very good (at something)",
   "当": "to work as; to serve as",
   "当时": "at that time",
   "当然": "certainly; of course",
   "影响": "to influence; to affect",
   "往往": "often; usually",
+  "待": "to stay (somewhere)",
   "律师": "lawyer",
   "得": "must; to have to",
+  "得分": "to score; score (points)",
+  "得到": "to get; to receive",
   "得意": "proud; pleased with oneself",
+  "心": "heart; mind",
   "心情": "mood; frame of mind",
+  "心里": "in one’s heart; in one’s mind",
   "必须": "must; to have to",
   "忘记": "to forget",
+  "快递": "express delivery; package",
+  "快速": "fast; rapid",
+  "快餐": "fast food",
+  "忽然": "suddenly",
   "怀疑": "to doubt; to suspect",
   "态度": "attitude",
-  "怎么": "how; why",
+  "怎么办": "what should I do?",
+  "怎样": "how; in what way",
+  "怕": "to be afraid of; to fear",
+  "急": "anxious; urgent",
+  "性": "-ness; -ity (added to a word)",
   "性别": "gender; sex",
   "性格": "personality; character",
+  "总": "always",
   "总是": "always",
   "总结": "to sum up; to summarize",
   "恐怕": "I'm afraid (that); perhaps",
   "情况": "situation",
-  "想": "to want to; to think",
   "想法": "idea; opinion",
   "愉快": "cheerful; happy",
   "意见": "opinion; suggestion",
+  "感": "sense of …; feeling of …",
+  "感人": "touching; moving",
   "感兴趣": "to be interested in",
   "感冒": "to catch a cold",
+  "感到": "to feel; to sense",
   "感动": "moved (emotionally)",
+  "感受": "to feel; to experience; feeling",
   "感情": "feelings; affection",
   "感觉": "to feel; feeling",
   "感谢": "to thank",
   "愿意": "to be willing (to do sth)",
+  "懂得": "to understand; to know how to",
   "懒": "lazy",
   "成为": "to become",
   "成功": "to succeed",
   "成绩": "grades; marks",
-  "我": "I; me",
+  "或": "or",
   "或者": "or",
   "戴": "to wear (hat, glasses)",
   "房东": "landlord",
-  "所以": "so; therefore",
+  "房子": "house; apartment",
+  "房租": "rent (for a room or a house)",
   "所有": "all",
   "才": "only then; not until",
   "打印": "to print out",
+  "打印机": "printer",
+  "打工": "to work part-time",
   "打扫": "to clean (a room)",
-  "打扮": "to dress up",
   "打扰": "to disturb; to bother",
   "打折": "to give a discount",
   "打招呼": "to say hello; to greet",
   "打算": "to plan; to intend",
+  "打败": "to defeat; to beat",
   "打针": "to have an injection",
   "扔": "to throw away",
+  "扫": "to sweep",
+  "扫码": "to scan a code",
   "批评": "to criticize",
   "技术": "technology; skill",
   "护士": "nurse",
   "护照": "passport",
   "报名": "to sign up",
+  "报纸": "newspaper",
+  "报考": "to sign up for (an entrance exam)",
   "抬": "to lift",
+  "抬头": "to look up; to raise one’s head",
   "抱": "to hug; to hold in one's arms",
   "抱歉": "sorry; apologetic",
-  "抽烟": "to smoke",
   "担心": "to worry; worried",
   "拉": "to pull; to drag",
+  "拍": "to take (a photo); to pat",
+  "拍照": "to take a photo",
   "拒绝": "to refuse; to decline",
   "招聘": "to recruit (staff)",
-  "拿": "to hold; to take",
   "挂": "to hang; to suspend",
   "指": "to refer to; to indicate",
+  "指出": "to point out (a problem)",
+  "按": "to press (with a finger)",
   "按时": "on time; on schedule",
   "按照": "according to",
   "挺": "quite; very (spoken)",
   "换": "to change; to exchange",
+  "换乘": "to change (trains, buses)",
   "掉": "to fall; to drop",
-  "排列": "to arrange in order",
+  "排": "to line up; row",
+  "排球": "volleyball",
   "排队": "to line up; to queue",
   "接": "to pick up (sb); to meet (sb)",
   "接受": "to accept; to receive",
   "接着": "then; to continue",
   "推": "to push; to put off",
+  "推出": "to launch (a new product)",
   "推迟": "to postpone; to put off",
   "提": "to mention; to bring up",
   "提供": "to offer; to supply",
+  "提出": "to raise (a question or idea)",
+  "提到": "to mention",
   "提前": "ahead of time; in advance",
   "提醒": "to remind",
   "提高": "to raise; to improve",
   "搬": "to move (house, things)",
+  "搬家": "to move to a new home",
+  "摄氏度": "degrees Celsius (°C)",
+  "播放": "to play (a video); to broadcast",
+  "操场": "sports field; playground",
   "擦": "to wipe; to rub",
+  "支付": "to pay (a bit formal)",
   "支持": "to support",
   "收": "to receive; to accept",
   "收入": "income; revenue",
+  "收到": "to receive; to get",
+  "收听": "to listen to (the radio, etc.)",
   "收拾": "to tidy up",
+  "收费": "to charge (a fee)",
+  "改": "to change; to correct",
   "改变": "to change; to alter",
   "放": "to put",
+  "放假": "to have a holiday or vacation",
+  "放学": "to finish school for the day",
   "放弃": "to give up",
   "放心": "to feel relieved; to be at ease",
-  "放暑假": "to be on summer vacation",
   "放松": "to relax",
   "故事": "story; tale",
   "故意": "deliberately; on purpose",
   "效果": "effect",
-  "教": "to teach",
+  "教学": "teaching",
+  "教师": "teacher (formal)",
   "教授": "professor",
+  "教练": "coach; trainer (in sports)",
   "教育": "education",
   "敢": "to dare",
   "散步": "to take a walk",
+  "数": "number; several (formal)",
   "数字": "number; digit",
   "数学": "mathematics",
   "数量": "amount; quantity",
   "敲": "to knock; to tap",
+  "整": "whole; entire; exactly",
+  "整个": "whole; entire",
   "整理": "to put in order; to sort out",
+  "文件": "document; file",
   "文化": "culture",
+  "文字": "written characters; writing",
   "文章": "article; essay",
+  "斤": "half a kilogram (500 g)",
+  "新年": "New Year",
   "新闻": "news",
   "新鲜": "fresh",
   "方便": "convenient",
+  "方便面": "instant noodles",
   "方向": "direction",
+  "方式": "way; style (of doing something)",
   "方法": "method; way",
   "方面": "aspect; side (of an issue)",
+  "旅客": "traveler; passenger",
   "旅行": "to travel; trip",
+  "旅馆": "hotel; inn",
   "无": "no; without (formal)",
+  "无法": "to be unable to",
   "无聊": "bored; boring",
   "无论": "no matter (what, how)",
+  "既": "both … (and …)",
   "既然": "now that; since (because)",
+  "日子": "day; date; life",
+  "日常": "day-to-day; everyday",
+  "日期": "date (day, month, and year)",
   "日记": "diary",
   "旧": "old (not new)",
+  "早晨": "early morning",
+  "早餐": "breakfast",
+  "时间表": "schedule; timetable",
   "明白": "to understand; to realize",
-  "春": "spring (season)",
-  "是": "to be (am, is, are)",
+  "星星": "star (in the sky)",
+  "春天": "spring (the season)",
   "是否": "whether (or not)",
+  "晚会": "evening party",
+  "晚安": "good night",
+  "晚点": "(of trains, planes) to be late",
+  "晚餐": "dinner; evening meal",
+  "普通": "ordinary; common",
   "普通话": "standard Mandarin",
   "普遍": "common; widespread",
+  "景区": "scenic area",
+  "景点": "tourist attraction; sight",
   "景色": "scenery",
+  "暂停": "to pause; to stop for a while",
   "暂时": "temporarily",
+  "暑假": "summer vacation",
   "暖和": "warm; mild",
   "更": "more; even more",
-  "更好": "better",
+  "更加": "even more",
   "最后": "finally; in the end",
   "最好": "best; had better",
+  "最终": "in the end; finally",
   "最近": "recently; lately",
   "月亮": "moon",
+  "月份": "month (after a number)",
+  "月饼": "mooncake",
+  "有关": "to be related to; about",
   "有名": "famous; well-known",
+  "有效": "effective",
+  "有用": "useful",
+  "有着": "to have (formal)",
   "有趣": "interesting; fascinating",
+  "服务": "to serve; to provide service",
+  "期": "issue (of a magazine); episode",
+  "期中": "midterm",
+  "期末": "end of the school term",
+  "末": "end (of a year, a month, etc.)",
   "本来": "originally; at first",
+  "本科": "undergraduate program",
   "机会": "opportunity; chance",
   "杂志": "magazine",
   "材料": "material; documents",
-  "条": "measure word: long thin things",
+  "村": "village",
   "条件": "condition; circumstance",
   "来不及": "not enough time; too late",
   "来得及": "there's still time",
   "来自": "to come from",
   "极": "extremely",
   "果汁": "fruit juice",
+  "查": "to look up; to check",
+  "查找": "to look up; to search for",
+  "查看": "to check; to look at",
   "标准": "standard",
   "树": "tree",
+  "树林": "woods",
+  "校园": "campus; school grounds",
   "校长": "school principal",
   "样子": "appearance; look",
   "根据": "according to; based on",
   "桥": "bridge",
+  "桶": "bucket; barrel",
   "梦": "dream",
+  "梦想": "dream (one’s hope); to dream of",
   "检查": "to check; to examine",
+  "检票": "to check tickets",
   "棒": "great; wonderful",
   "森林": "forest",
   "棵": "measure word: trees",
   "植物": "plant; vegetation",
-  "楼": "building",
-  "橡皮": "eraser",
+  "楼梯": "stairs",
   "欢迎": "to welcome",
+  "歌声": "the sound of singing",
+  "歌手": "singer",
   "正好": "just right; as it happens",
   "正常": "normal; regular",
   "正式": "formal; official",
   "正确": "correct; right",
+  "此": "this (formal)",
+  "此外": "besides; in addition",
+  "此次": "this; this time (formal)",
+  "步": "step; pace",
   "死": "to die; dead",
   "段": "measure word: parts, periods",
   "母亲": "mother",
+  "母女": "mother and daughter",
+  "母子": "mother and son",
   "比如": "for example; for instance",
   "比赛": "competition; match",
   "比较": "relatively; quite",
   "毕业": "to graduate",
+  "毕业生": "graduate (of a school)",
   "毛": "hair; fur",
   "毛巾": "towel",
+  "毛衣": "sweater",
   "民族": "ethnic group",
+  "气": "air; to be angry",
   "气候": "climate",
+  "气温": "air temperature",
   "水平": "level (of ability)",
   "永远": "forever; always",
   "汗": "sweat",
+  "江": "river (usually a large one)",
   "污染": "pollution; contamination",
   "汤": "soup",
+  "汽水": "soda; fizzy drink",
+  "汽车": "car; automobile",
   "沙发": "sofa; couch",
-  "没有": "to not have; there isn't",
+  "河": "river",
+  "油": "oil; gas (for a car)",
+  "法": "way (of doing something); law",
   "法律": "law",
   "注意": "to pay attention to",
-  "洗手间": "restroom; toilet",
   "洗澡": "to bathe; to take a shower",
+  "洗衣机": "washing machine",
+  "活": "to live; physical work",
   "活动": "activity; event",
   "活泼": "lively; energetic",
+  "流": "to flow",
   "流利": "fluent",
   "流行": "popular; fashionable",
   "浪漫": "romantic",
   "浪费": "to waste",
+  "海": "sea; ocean",
   "海洋": "ocean",
   "消息": "news; information",
   "深": "deep",
   "清楚": "clear",
   "温度": "temperature",
   "渴": "thirsty",
+  "游客": "tourist",
   "游戏": "game",
+  "游玩": "to go sightseeing; to have fun",
   "满": "full; filled",
   "满意": "satisfied; pleased",
+  "演": "to act; to perform",
   "演出": "performance; show",
   "演员": "actor; actress",
+  "演唱": "to sing (for an audience)",
   "激动": "excited",
   "火": "fire; popular (spoken)",
   "灯": "lamp; light",
-  "烤鸭": "roast duck",
+  "点名": "to take attendance",
+  "点头": "to nod",
+  "烟": "cigarette; smoke",
+  "烤": "to bake; to roast; to grill",
+  "烦": "annoyed; to bother",
   "烦恼": "worries",
   "热情": "warm and friendly",
   "热闹": "lively; bustling",
@@ -595,118 +968,180 @@
   "然而": "however; but",
   "照": "to take (a photo)",
   "照片": "photo",
-  "照相机": "camera",
+  "照相": "to take a photo",
   "照顾": "to take care of",
-  "熊猫": "panda",
+  "熊": "bear",
+  "熟": "cooked; ripe; familiar",
   "熟悉": "to know well",
-  "爬山": "to climb a mountain; to hike",
-  "爱好": "interest; hobby",
+  "爬": "to climb; to crawl",
+  "爱人": "husband or wife",
+  "爱心": "love and care; kindness",
   "爱情": "love; romance",
   "父亲": "father",
-  "爷爷": "grandpa",
+  "父女": "father and daughter",
+  "父子": "father and son",
+  "父母": "parents",
+  "片": "measure word: thin, flat pieces",
+  "牌": "playing card; sign",
+  "牌子": "brand; sign",
+  "牙": "tooth",
+  "牙刷": "toothbrush",
   "牙膏": "toothpaste",
+  "牛": "cow; ox",
   "特别": "very; especially",
   "特点": "feature; characteristic",
   "猜": "to guess",
+  "环保": "environmental protection",
   "环境": "environment; surroundings",
+  "现有": "to have now; existing",
   "现金": "cash",
-  "班": "class; group of students",
+  "班级": "class (a group of students)",
+  "球场": "sports field; court",
+  "球迷": "sports fan",
+  "球队": "(sports) team",
   "理发": "to get a haircut",
   "理想": "ideal; dream (goal in life)",
   "理解": "to understand; to comprehend",
+  "琴": "stringed or keyboard instrument",
   "瓶子": "bottle",
   "甚至": "even; so much so that",
   "甜": "sweet",
+  "生": "to give birth to; raw",
   "生命": "life (being alive)",
   "生意": "business",
   "生气": "to get angry",
   "生活": "life (daily living)",
   "用": "to use; to make use of",
+  "用于": "to be used for",
+  "用来": "to be used for",
   "由": "by (sb); from",
   "由于": "due to; because of",
   "申请": "to apply for",
-  "电子邮件": "email",
+  "电": "electricity",
+  "电动车": "electric bike; electric car",
+  "电子书": "e-book",
   "电梯": "elevator; escalator",
-  "画": "picture; painting",
+  "电视剧": "TV series; TV drama",
+  "男人": "man",
+  "男士": "man; gentleman (polite)",
+  "男性": "man; male (formal)",
+  "男生": "boy; male student",
+  "画家": "painter; artist",
   "留": "to leave (behind); to keep",
+  "留下": "to leave behind; to stay",
   "留学": "to study abroad",
-  "疼": "to hurt; painful",
+  "留学生": "international student",
+  "病人": "patient (a sick person)",
+  "痛": "sore; painful",
   "瘦": "thin; slim",
-  "登机牌": "boarding pass",
-  "百分之": "percent",
+  "登机": "to board a plane",
+  "白酒": "baijiu (strong Chinese liquor)",
+  "的话": "if (used after a condition)",
   "皮肤": "skin",
   "皮鞋": "leather shoes",
   "盐": "salt",
   "盒子": "box",
   "盘子": "plate",
+  "目前": "at present; currently",
+  "目标": "goal; target",
   "目的": "purpose; aim",
+  "目的地": "destination",
+  "直到": "until",
   "直接": "directly",
+  "相互": "each other; mutually",
   "相信": "to believe",
   "相反": "on the contrary; opposite",
   "相同": "identical; same",
+  "相机": "camera",
+  "相比": "to compare; compared with",
   "省": "to save (money); province",
+  "看来": "it seems; it looks like",
   "看法": "view; opinion",
   "真正": "genuine; real",
+  "眼前": "right before one’s eyes",
   "眼镜": "glasses (for the eyes)",
+  "着": "(after a verb) to work; to succeed",
   "着急": "anxious; worried",
+  "着火": "to catch fire; to be on fire",
   "知识": "knowledge",
   "短": "short (not long)",
   "短信": "text message; SMS",
+  "短裤": "shorts",
   "矮": "short (not tall)",
   "矿泉水": "mineral water",
   "研究": "research",
+  "研究生": "graduate student",
   "破": "broken; torn",
   "硕士": "master's degree",
   "确实": "indeed; really",
   "碗": "bowl",
-  "礼拜天": "Sunday",
   "礼物": "gift; present",
   "礼貌": "polite; good manners",
   "社会": "society",
+  "祝": "to wish (someone well)",
   "祝贺": "to congratulate",
   "禁止": "to prohibit; to forbid",
-  "离": "away from (distance)",
   "离开": "to leave; to go away",
-  "秋": "autumn",
+  "秋天": "autumn; fall",
   "种": "kind; type",
   "科学": "science",
+  "科技": "science and technology",
   "秒": "second (of time)",
   "租": "to rent",
   "积极": "active; positive",
   "积累": "to accumulate",
+  "稍": "a little; slightly; a moment",
   "稍微": "a little bit",
   "究竟": "(what) on earth ...?; after all",
-  "穷": "poor (not rich)",
   "空": "empty",
   "空气": "air",
   "空调": "air conditioner",
   "突然": "suddenly; abruptly",
+  "窗": "window",
   "窗户": "window",
-  "站": "to stand",
   "竞争": "competition",
   "竟然": "to one's surprise",
+  "童年": "childhood",
   "笑话": "joke",
+  "笔记": "notes (from a class or a book)",
   "笔记本": "notebook",
+  "笔试": "written exam",
   "符合": "to meet (a requirement)",
   "笨": "stupid; foolish",
-  "等": "and so on; to wait",
+  "等": "and so on; etc.",
+  "等到": "when; by the time",
+  "答": "to answer",
+  "答应": "to agree to; to promise",
   "答案": "answer; solution",
   "筷子": "chopsticks",
   "签证": "visa",
   "简单": "simple; not complicated",
-  "简直": "simply (for emphasis)",
+  "算": "to calculate; to count as",
+  "管": "to be in charge of; to look after",
   "管理": "management; to manage",
+  "箱子": "box; suitcase",
   "篇": "measure word: articles",
   "米": "meter",
+  "粗": "thick (long and round)",
   "粗心": "careless",
   "精彩": "wonderful; marvelous",
   "糖": "candy; sugar",
   "紧张": "nervous; tense",
+  "红包": "red envelope with money",
+  "红绿灯": "traffic light",
+  "约": "to arrange to meet; roughly",
   "约会": "to go on a date; appointment",
+  "纸": "paper",
+  "纸巾": "tissue; paper napkin",
+  "线上": "online (not in person)",
+  "线下": "offline; in person",
+  "练": "to practice; to train",
   "练习": "to practice",
+  "组": "group; team",
+  "细": "thin (like a thread); detailed",
+  "细心": "careful; attentive",
   "终于": "at last; finally",
   "经历": "to experience",
-  "经常": "often; frequently",
   "经济": "economy",
   "经理": "manager",
   "经过": "to pass by; to go through",
@@ -714,464 +1149,646 @@
   "结婚": "to marry; to get married",
   "结束": "to end; to finish",
   "结果": "result; in the end",
-  "给": "to give; to (sb); for (sb)",
+  "结账": "to pay the bill",
   "继续": "to continue",
-  "绿": "green",
+  "缺": "to lack; to be short of",
   "缺少": "to lack; to be short of",
   "缺点": "weak point; shortcoming",
+  "网友": "online friend; internet user",
+  "网址": "web address; URL",
   "网球": "tennis",
   "网站": "website",
+  "网购": "to shop online",
+  "网页": "web page",
+  "羊": "sheep; goat",
+  "美": "beautiful",
   "美丽": "beautiful",
+  "美好": "wonderful; beautiful (of life)",
+  "美景": "beautiful scenery",
+  "美食": "delicious food",
   "羡慕": "to envy; to admire",
   "羽毛球": "badminton",
   "翻译": "translator; to translate",
   "老": "old (not young)",
+  "老人": "old person; the elderly",
+  "老家": "hometown",
+  "老年": "old age",
+  "老是": "always; all the time",
   "老虎": "tiger",
+  "考生": "person taking an exam",
   "考虑": "to think over; to consider",
+  "者": "person who does …; -er; -ist",
   "而且": "and; also",
   "耐心": "patient (willing to wait)",
   "耳朵": "ear",
-  "聊天": "to chat",
+  "耳机": "headphones; earphones",
+  "聊": "to chat",
+  "聊天儿": "to chat",
   "职业": "occupation; profession",
   "联系": "to get in touch with",
+  "聚": "to get together",
   "聚会": "party; gathering",
+  "聚餐": "to get together for a meal",
   "聪明": "intelligent; clever",
   "肚子": "belly; stomach",
   "肯定": "definitely",
+  "背": "to carry on one’s back",
+  "背包": "backpack",
   "胖": "fat; plump",
   "胳膊": "arm",
   "能力": "capability; ability",
+  "能否": "can or not; whether one can",
+  "能够": "can; to be able to (a bit formal)",
   "脏": "dirty; filthy",
   "脚": "foot",
   "脱": "to take off (clothes)",
   "脸": "face",
   "脾气": "temper",
   "腿": "leg",
+  "自": "from; since (formal)",
+  "自习": "to study on one’s own",
   "自信": "confident",
-  "自己": "oneself; one's own",
+  "自学": "to teach oneself",
   "自然": "natural; naturally",
   "自行车": "bicycle; bike",
   "至少": "at least",
-  "舒服": "comfortable",
   "航班": "flight",
   "船": "boat; ship",
   "艺术": "art",
   "节": "festival; holiday",
+  "节假日": "holidays; days off",
   "节日": "holiday; festival",
   "节目": "(TV) program; show",
   "节约": "to save; not to waste",
-  "花": "to spend (money); flower",
+  "花园": "garden",
   "苦": "bitter; hard (life)",
+  "茶叶": "tea leaves",
   "草": "grass",
+  "草地": "lawn; grassy area",
+  "获取": "to get; to obtain (information)",
+  "获奖": "to win a prize",
   "获得": "to obtain; to receive",
   "菜单": "menu",
+  "落": "to fall; to drop",
   "著名": "famous",
   "葡萄": "grape",
+  "葡萄酒": "wine",
   "蓝": "blue",
   "蛋糕": "cake",
+  "血": "blood",
   "行": "OK; capable",
-  "行李箱": "suitcase",
+  "行李": "luggage",
+  "街": "street",
   "街道": "street",
+  "表": "a watch; a form or table",
   "表扬": "to praise",
   "表格": "form (to fill in)",
   "表演": "to perform",
+  "表现": "to show; to behave",
   "表示": "to express; to indicate",
   "衬衫": "shirt; blouse",
+  "袋子": "bag (for carrying things)",
   "袜子": "socks; stockings",
   "被": "by (passive)",
+  "装": "to put into; to pretend",
   "裙子": "skirt",
-  "裤子": "trousers; pants",
   "西": "west",
+  "西北": "northwest; Northwest China",
+  "西南": "southwest; Southwest China",
+  "西方": "the West; Western countries",
+  "西瓜": "watermelon",
   "西红柿": "tomato",
-  "要": "to want; to need",
+  "西部": "the western part",
   "要是": "if (spoken)",
   "要求": "requirement; demand",
   "见面": "to meet; to see each other",
   "观众": "spectators; audience",
+  "观看": "to watch (a game, a show, etc.)",
   "规定": "rule; to set (a rule)",
+  "视频": "video",
   "角": "one tenth of a yuan",
   "解决": "to solve; to resolve",
   "解释": "to explain",
   "警察": "police; police officer",
   "计划": "plan; to plan",
+  "订": "to book; to order",
   "认为": "to think; to believe",
+  "认得": "to recognize; to know",
   "认真": "serious; careful",
   "讨厌": "to dislike; to hate",
   "讨论": "to discuss; to talk over",
-  "记得": "to remember",
+  "记": "to remember; to write down",
   "记者": "reporter; journalist",
   "讲": "to speak; to talk",
   "许多": "many; a lot of",
+  "证": "ID card; certificate; permit",
+  "证件": "ID; identity document",
   "证明": "to prove",
   "词典": "dictionary",
   "词语": "word; expression",
   "试": "to try",
+  "试题": "exam question",
   "诚实": "honest",
+  "话剧": "play (acted on a stage)",
+  "该": "should; it’s time to",
   "详细": "in detail",
   "语法": "grammar",
   "语言": "language",
   "误会": "to misunderstand",
   "说明": "to explain; to show",
+  "说明书": "instructions; manual",
+  "说法": "way of saying something; view",
   "请假": "to ask for time off",
+  "请客": "to treat someone to a meal",
+  "读者": "reader",
+  "课堂": "class; classroom",
+  "课文": "lesson text (in a textbook)",
+  "课本": "textbook",
+  "课程": "course (at a school)",
   "调查": "investigation; survey",
   "谈": "to speak; to talk",
   "负责": "to be responsible for",
+  "负责人": "person in charge",
   "责任": "responsibility; duty",
+  "货": "goods; things for sale",
   "质量": "quality",
+  "购买": "to buy; to purchase (formal)",
   "购物": "shopping",
+  "费": "fee; to take a lot of (time)",
+  "费用": "cost; expenses",
+  "资料": "information; materials",
   "赚": "to earn; to make a profit",
   "赢": "to win",
+  "赢得": "to win (a game, support, etc.)",
   "赶": "to hurry; to rush",
+  "赶上": "to catch in time; to catch up with",
+  "赶快": "quickly; right away",
+  "赶紧": "right away; quickly",
+  "起": "to get up; to rise",
+  "起到": "to have (an effect)",
   "起飞": "to take off (plane)",
-  "超市": "supermarket",
   "超过": "to be more than; to exceed",
   "越": "the more ... the more ...",
   "趟": "measure word: trips",
   "距离": "distance",
-  "跟": "with; to follow",
+  "路口": "intersection",
+  "路边": "roadside; side of the road",
+  "路过": "to pass by (a place)",
+  "跳": "to jump",
+  "身": "body; set (of clothes)",
+  "身份证": "ID card",
+  "身边": "one’s side; close to a person",
+  "身高": "(a person’s) height",
   "躺": "to lie down",
+  "车位": "parking space",
+  "车速": "speed (of a vehicle)",
   "转": "to spin; to go around",
+  "转发": "to forward (an email, a post)",
+  "转机": "to change planes",
   "轻": "light (not heavy)",
   "轻松": "relaxed; easy",
   "辆": "measure word: vehicles",
   "输": "to lose (a game, money)",
   "辛苦": "exhausting; hard",
   "辣": "spicy",
-  "过": "to cross; to pass (time)",
-  "过去": "the past; to go over there",
+  "达到": "to reach (a level or goal)",
+  "过去": "the past",
   "过程": "process",
+  "过节": "to celebrate a festival",
+  "运动会": "sports meet; sports day",
+  "运动员": "athlete",
   "还": "to return (sth); to pay back",
-  "还是": "still; or (in questions)",
+  "进入": "to enter; to go into",
   "进行": "to carry out; to conduct",
+  "远离": "to be far from; to stay away from",
   "连": "even",
+  "迟": "late",
   "迟到": "to arrive late",
-  "迷路": "to get lost",
   "适合": "to suit; to fit",
   "适应": "to adapt (to)",
+  "选": "to choose; to pick",
   "选择": "to choose",
+  "通": "to lead to (a place); not blocked",
   "通知": "to inform; to notify",
   "通过": "to pass (through)",
   "逛": "to stroll; to browse (shops)",
   "速度": "speed",
   "遇到": "to run into; to come across",
+  "遇见": "to run into; to meet by chance",
   "遍": "measure word: times (doing sth)",
+  "道": "measure word: questions, dishes",
   "道歉": "to apologize",
+  "道路": "road; street",
   "邀请": "to invite",
-  "邮局": "post office",
+  "邮件": "email; mail",
+  "邮箱": "email account; mailbox",
   "邻居": "neighbor",
   "郊区": "suburbs",
+  "部": "measure word: films; department",
   "部分": "part; section",
+  "部门": "department (of a company)",
+  "酒": "alcoholic drink",
   "酸": "sour",
+  "酸奶": "yogurt",
   "醒": "to wake up; to be awake",
   "重": "heavy",
   "重新": "again (from the start)",
   "重点": "important point",
   "重要": "important; significant",
   "重视": "to see as important",
+  "量": "to measure",
+  "钢琴": "piano",
   "钥匙": "key (for a lock)",
+  "铅笔": "pencil",
   "银行": "bank",
-  "错": "wrong; mistaken",
+  "银行卡": "bank card",
   "错误": "error; mistake",
+  "错过": "to miss (a train, a chance)",
   "锻炼": "to work out; to exercise",
   "镜子": "mirror",
   "长": "to grow (up)",
-  "长城": "the Great Wall",
-  "长江": "the Yangtze River",
-  "问题": "question; problem",
+  "闻": "to smell",
   "阅读": "to read",
+  "队": "team; line (of people)",
+  "队员": "team member",
+  "队长": "captain; team leader",
   "阳光": "sunshine",
   "阿姨": "aunt; auntie",
   "附近": "nearby",
+  "降": "to drop; to go down",
+  "降价": "to go down in price",
   "降低": "to reduce; to lower",
+  "降温": "to get colder (of weather)",
   "降落": "to land (plane)",
+  "院子": "yard; courtyard",
+  "院长": "head of a hospital or college",
   "除了": "besides; except",
   "陪": "to accompany",
   "随便": "casually; as you like",
   "随着": "along with; as (sth changes)",
   "难": "difficult; hard",
   "难受": "unwell; unhappy",
+  "难听": "unpleasant to hear",
+  "难忘": "unforgettable",
+  "难看": "ugly; not nice to look at",
   "难过": "sad",
   "难道": "could it be that ...?",
+  "难题": "difficult problem",
+  "雨衣": "raincoat",
+  "零下": "below zero (temperature)",
+  "零花钱": "pocket money; allowance",
   "零钱": "small change (money)",
+  "零食": "snacks (between meals)",
   "需要": "to need",
-  "面包": "bread",
+  "青年": "young person; youth",
+  "面前": "in front of (someone)",
+  "面对": "to face (a problem)",
+  "面试": "to have a job interview",
+  "鞋": "shoe",
   "音乐": "music",
   "页": "page",
+  "项": "measure word: sports, tasks",
   "顺便": "in passing; on the way",
   "顺利": "smooth; going well",
   "顺序": "sequence; order",
   "顾客": "customer; client",
+  "顿": "measure word for meals",
   "预习": "to preview a lesson",
+  "风": "wind",
+  "风景": "scenery; view",
+  "食品": "food; food products",
+  "食堂": "cafeteria; dining hall",
+  "食物": "food",
   "餐厅": "restaurant; dining room",
   "饮料": "drink; beverage",
   "饱": "full (from eating)",
-  "饺子": "dumpling",
   "饼干": "cookie; cracker",
   "饿": "hungry",
+  "馒头": "plain steamed bun",
+  "首": "measure word for songs, poems",
   "首先": "first of all",
   "首都": "capital (of a country)",
   "香": "fragrant; tasty",
   "香蕉": "banana",
   "马": "horse",
   "马上": "at once; right away",
-  "马虎": "careless; sloppy",
+  "马路": "road; street (for cars)",
   "骄傲": "arrogant; proud",
   "骑": "to ride (a horse, bike)",
-  "骗": "to cheat; to deceive",
-  "高速公路": "highway; expressway",
-  "鸟": "bird",
+  "高于": "to be higher than",
+  "高价": "high price",
+  "高温": "high temperature; very hot weather",
+  "高考": "college entrance exam (in China)",
+  "高速": "high-speed",
+  "高铁": "high-speed train",
+  "鲜": "fresh; full of flavor",
+  "鲜花": "fresh flowers",
+  "鸡": "chicken",
   "麻烦": "trouble; inconvenience",
-  "黄河": "the Yellow River",
+  "黄色": "yellow",
   "黑板": "blackboard",
   "鼓励": "to encourage",
   "鼻子": "nose"
  },
  "fillerGloss": {
+  "一": "one",
+  "一会儿": "a moment; a while",
+  "一点儿": "a little; a bit",
+  "一起": "together",
+  "七": "seven",
+  "万": "ten thousand",
+  "丈夫": "husband",
+  "三": "three",
+  "上": "on; up",
+  "上班": "to go to work",
+  "上网": "to go online",
+  "下": "down; under",
+  "下雨": "to rain",
+  "不": "not; no",
+  "个子": "height (of a person)",
+  "中国": "China",
+  "中文": "Chinese language",
+  "为什么": "why",
+  "也": "also; too",
+  "书": "book",
+  "买": "to buy",
+  "事情": "matter; thing",
+  "五": "five",
+  "什么": "what",
+  "介绍": "to introduce",
+  "从": "from",
+  "他": "he; him",
+  "件": "measure word: clothes, matters",
+  "休息": "to rest",
+  "但是": "but",
+  "位": "measure word: people (polite)",
+  "住": "to live (somewhere)",
+  "你": "you",
+  "便宜": "cheap",
+  "做": "to do; to make",
+  "儿子": "son",
+  "元": "basic unit of Chinese money",
+  "公共汽车": "bus",
+  "公司": "company",
+  "再": "again; then",
+  "再见": "goodbye",
+  "写": "to write",
+  "冷": "cold (weather)",
+  "准备": "to prepare; to get ready",
+  "几": "how many; a few",
+  "出租车": "taxi",
+  "分": "minute; point (score)",
+  "分钟": "minute",
+  "到": "to arrive; to reach",
+  "前面": "in front; ahead",
+  "包": "bag; package",
+  "包子": "steamed stuffed bun",
+  "北京": "Beijing",
+  "医生": "doctor",
+  "医院": "hospital",
+  "十": "ten",
+  "千": "thousand",
+  "半": "half",
+  "卖": "to sell",
+  "去年": "last year",
+  "口": "measure word: family members",
+  "叫": "to be called; to call",
+  "可以": "can; may",
+  "可能": "maybe; possible",
+  "右边": "right side",
+  "吃": "to eat",
+  "同学": "classmate",
+  "名字": "name",
+  "后面": "behind; at the back",
+  "听": "to listen to; to hear",
+  "告诉": "to tell",
+  "咖啡": "coffee",
+  "哥哥": "older brother",
+  "哪": "which",
+  "哪儿": "where",
+  "唱歌": "to sing",
+  "商店": "shop; store",
+  "喜欢": "to like",
+  "回": "to go back; to return",
+  "因为": "because; since",
+  "在": "in; at",
+  "地铁": "subway",
+  "坏": "bad; harmful",
+  "坐": "to sit",
+  "块": "piece; yuan (spoken)",
+  "外": "outside",
+  "多": "many; much",
+  "多少": "how many; how much",
+  "大": "big; large",
+  "大家": "everyone",
+  "天气": "weather",
+  "太": "too (much)",
+  "女儿": "daughter",
+  "奶奶": "grandma",
+  "她": "she; her",
+  "好吃": "delicious",
+  "妈妈": "mom",
+  "妹妹": "younger sister",
+  "妻子": "wife",
+  "姐姐": "older sister",
+  "字": "(Chinese) character",
+  "学习": "to study; to learn",
+  "学校": "school",
+  "学生": "student",
+  "孩子": "child; kid",
+  "对": "toward; regarding",
+  "小": "small",
+  "小姐": "Miss; young lady",
+  "小时": "hour",
+  "少": "few; not much",
+  "岁": "years old",
+  "工作": "job; to work",
+  "左边": "left side",
   "已经": "already",
   "希望": "to hope",
-  "介绍": "to introduce",
-  "考试": "exam; to take an exam",
-  "报纸": "newspaper",
-  "颜色": "color",
-  "身体": "body; health",
-  "开始": "to begin; to start",
-  "件": "measure word: clothes, matters",
-  "漂亮": "pretty; beautiful",
-  "可能": "maybe; possible",
-  "准备": "to prepare; to get ready",
-  "非常": "very; extremely",
-  "铅笔": "pencil",
-  "快乐": "happy; joyful",
-  "便宜": "cheap",
-  "教室": "classroom",
-  "送": "to give (a gift); to deliver",
-  "服务员": "waiter; waitress",
-  "正在": "in the middle of (doing)",
-  "休息": "to rest",
-  "累": "tired",
-  "告诉": "to tell",
-  "旅游": "to travel (for fun)",
-  "比": "than; compared with",
-  "虽然": "although",
-  "名字": "name",
-  "高": "tall; high",
-  "一起": "together",
-  "手表": "wristwatch",
-  "卖": "to sell",
-  "慢": "slow",
-  "洗": "to wash",
-  "贵": "expensive",
-  "电影": "movie; film",
-  "手机": "cell phone",
-  "星期": "week",
-  "米饭": "(cooked) rice",
-  "忙": "busy",
-  "睡觉": "to sleep",
-  "意思": "meaning",
-  "高兴": "glad; happy",
-  "新": "new",
-  "时间": "time",
-  "医生": "doctor",
-  "老师": "teacher",
-  "但是": "but",
-  "写": "to write",
-  "课": "class; lesson",
-  "岁": "years old",
-  "雪": "snow",
-  "块": "piece; yuan (spoken)",
-  "生日": "birthday",
-  "跑步": "to run; to jog",
-  "椅子": "chair",
-  "好吃": "delicious",
-  "走": "to walk; to leave",
-  "认识": "to know (sb); to recognize",
-  "鸡蛋": "egg",
-  "桌子": "table; desk",
-  "最": "most; -est",
-  "次": "measure word: times",
-  "冷": "cold (weather)",
-  "学生": "student",
-  "电脑": "computer",
-  "唱歌": "to sing",
-  "买": "to buy",
-  "问": "to ask",
-  "找": "to look for",
-  "医院": "hospital",
-  "学校": "school",
-  "眼睛": "eye",
-  "书": "book",
-  "工作": "job; to work",
-  "北京": "Beijing",
-  "游泳": "to swim",
-  "衣服": "clothes",
-  "房间": "room",
-  "机场": "airport",
-  "小时": "hour",
-  "上班": "to go to work",
-  "笑": "to laugh; to smile",
-  "穿": "to wear (clothes)",
-  "面条": "noodles",
-  "票": "ticket",
-  "现在": "now",
-  "起床": "to get up",
-  "旁边": "beside; next to",
-  "大家": "everyone",
-  "牛奶": "milk",
-  "路": "road",
-  "鱼": "fish",
-  "生病": "to be sick",
-  "商店": "shop; store",
-  "到": "to arrive; to reach",
-  "打电话": "to make a phone call",
-  "前面": "in front; ahead",
-  "飞机": "airplane",
-  "事情": "matter; thing",
-  "一点儿": "a little; a bit",
-  "丈夫": "husband",
-  "能": "can; to be able to",
-  "都": "all; both",
-  "往": "toward; to (a place)",
-  "回": "to go back; to return",
-  "左边": "left side",
-  "外": "outside",
-  "水": "water",
-  "坐": "to sit",
-  "读": "to read aloud",
-  "茶": "tea",
-  "火车站": "train station",
-  "苹果": "apple",
-  "咖啡": "coffee",
-  "跳舞": "to dance",
-  "杯子": "cup; glass",
-  "药": "medicine",
-  "宾馆": "hotel",
-  "会": "can; to know how to",
-  "在": "in; at",
-  "有": "to have; there is",
-  "汉语": "Chinese (language)",
-  "狗": "dog",
-  "学习": "to study; to learn",
-  "电视": "TV",
-  "明天": "tomorrow",
-  "晴": "sunny",
-  "远": "far",
-  "请": "to invite; please",
-  "住": "to live (somewhere)",
-  "第一": "first",
-  "分钟": "minute",
-  "谁": "who",
-  "谢谢": "thank you",
-  "朋友": "friend",
-  "黑": "black",
-  "三": "three",
-  "晚上": "evening; night",
-  "千": "thousand",
-  "进": "to enter",
-  "太": "too (much)",
-  "月": "month",
+  "帮忙": "to help; to lend a hand",
   "年": "year",
-  "红": "red",
-  "白": "white",
-  "里": "in; inside",
-  "字": "(Chinese) character",
-  "喜欢": "to like",
-  "右边": "right side",
-  "水果": "fruit",
-  "热": "hot (weather)",
-  "后面": "behind; at the back",
-  "小": "small",
-  "门": "door",
-  "弟弟": "younger brother",
-  "每": "every; each",
-  "几": "how many; a few",
-  "菜": "dish; vegetable",
-  "哪儿": "where",
-  "多少": "how many; how much",
-  "公司": "company",
-  "公共汽车": "bus",
-  "西瓜": "watermelon",
-  "阴": "cloudy",
-  "踢足球": "to play soccer",
-  "羊肉": "lamb; mutton",
-  "十": "ten",
-  "说话": "to speak; to talk",
-  "他": "he; him",
-  "零": "zero",
-  "运动": "sports; to exercise",
   "开": "to open; to drive",
-  "中国": "China",
-  "哥哥": "older brother",
+  "开始": "to begin; to start",
+  "弟弟": "younger brother",
+  "往": "toward; to (a place)",
+  "很": "very",
+  "忙": "busy",
+  "快": "fast; quick",
+  "快乐": "happy; joyful",
+  "怎么": "how; why",
+  "您": "you (polite)",
+  "想": "to want to; to think",
+  "意思": "meaning",
+  "慢": "slow",
   "懂": "to understand",
-  "猫": "cat",
-  "昨天": "yesterday",
-  "孩子": "child; kid",
-  "钱": "money",
-  "出租车": "taxi",
-  "时候": "time; moment",
-  "知道": "to know",
-  "女儿": "daughter",
+  "我": "I; me",
+  "我们": "we; us",
+  "房间": "room",
+  "所以": "so; therefore",
+  "手机": "cell phone",
+  "手表": "wristwatch",
+  "打电话": "to make a phone call",
+  "找": "to look for",
+  "拿": "to hold; to take",
+  "教": "to teach",
+  "教室": "classroom",
+  "新": "new",
+  "旁边": "beside; next to",
+  "旅游": "to travel (for fun)",
   "日": "day; date",
-  "觉得": "to feel; to think",
-  "妻子": "wife",
+  "早上": "morning",
+  "时候": "time; moment",
+  "时间": "time",
+  "明天": "tomorrow",
+  "星期": "week",
+  "昨天": "yesterday",
+  "是": "to be (am, is, are)",
+  "晚上": "evening; night",
+  "晴": "sunny",
+  "最": "most; -est",
+  "月": "month",
+  "有": "to have; there is",
+  "朋友": "friend",
+  "服务员": "waiter; waitress",
+  "机场": "airport",
+  "条": "measure word: long thin things",
+  "来": "to come",
+  "杯子": "cup; glass",
+  "桌子": "table; desk",
+  "椅子": "chair",
+  "楼": "building",
+  "次": "measure word: times",
+  "正在": "in the middle of (doing)",
+  "每": "every; each",
+  "比": "than; compared with",
+  "水": "water",
+  "水果": "fruit",
+  "汉语": "Chinese (language)",
   "没关系": "it doesn't matter",
-  "为什么": "why",
+  "没有": "to not have; there isn't",
+  "洗": "to wash",
+  "洗手间": "restroom; toilet",
+  "游泳": "to swim",
+  "漂亮": "pretty; beautiful",
+  "火车站": "train station",
+  "热": "hot (weather)",
+  "爱好": "interest; hobby",
+  "爷爷": "grandpa",
+  "爸爸": "dad",
+  "牛奶": "milk",
+  "狗": "dog",
+  "猫": "cat",
   "玩": "to play; to have fun",
-  "这": "this",
-  "哪": "which",
+  "现在": "now",
+  "班": "class; group of students",
+  "生日": "birthday",
+  "生病": "to be sick",
+  "电影": "movie; film",
+  "电脑": "computer",
+  "电视": "TV",
+  "画": "picture; painting",
+  "疼": "to hurt; painful",
+  "白": "white",
+  "百": "hundred",
   "看": "to look at; to read",
   "真": "really; true",
-  "很": "very",
-  "做": "to do; to make",
-  "您": "you (polite)",
-  "再见": "goodbye",
-  "五": "five",
-  "你": "you",
-  "她": "she; her",
-  "百": "hundred",
-  "快": "fast; quick",
-  "上": "on; up",
-  "爸爸": "dad",
-  "我们": "we; us",
-  "早上": "morning",
-  "近": "near; close",
-  "妈妈": "mom",
-  "姐姐": "older sister",
-  "去年": "last year",
+  "眼睛": "eye",
+  "睡觉": "to sleep",
+  "知道": "to know",
+  "票": "ticket",
+  "离": "away from (distance)",
+  "穿": "to wear (clothes)",
+  "站": "to stand",
+  "笑": "to laugh; to smile",
+  "第一": "first",
+  "米饭": "(cooked) rice",
+  "累": "tired",
+  "红": "red",
+  "经常": "often; frequently",
+  "给": "to give; to (sb); for (sb)",
+  "羊肉": "lamb; mutton",
+  "老师": "teacher",
+  "考试": "exam; to take an exam",
+  "能": "can; to be able to",
+  "自己": "oneself; one's own",
+  "舒服": "comfortable",
+  "花": "to spend (money); flower",
+  "苹果": "apple",
+  "茶": "tea",
+  "药": "medicine",
+  "菜": "dish; vegetable",
+  "虽然": "although",
+  "衣服": "clothes",
+  "裤子": "trousers; pants",
+  "要": "to want; to need",
+  "觉得": "to feel; to think",
+  "认识": "to know (sb); to recognize",
+  "记得": "to remember",
   "说": "to say; to speak",
-  "同学": "classmate",
-  "吃": "to eat",
+  "说话": "to speak; to talk",
+  "请": "to invite; please",
+  "读": "to read aloud",
+  "课": "class; lesson",
+  "谁": "who",
+  "谢谢": "thank you",
+  "贵": "expensive",
+  "走": "to walk; to leave",
+  "起床": "to get up",
+  "超市": "supermarket",
+  "跑步": "to run; to jog",
+  "跟": "with; to follow",
+  "路": "road",
+  "跳舞": "to dance",
+  "踢足球": "to play soccer",
+  "身体": "body; health",
+  "过": "to cross; to pass (time)",
+  "运动": "sports; to exercise",
+  "近": "near; close",
+  "还是": "still; or (in questions)",
+  "这": "this",
+  "进": "to enter",
+  "远": "far",
+  "送": "to give (a gift); to deliver",
+  "都": "all; both",
+  "里": "in; inside",
+  "钱": "money",
+  "错": "wrong; mistaken",
+  "门": "door",
+  "问": "to ask",
+  "问题": "question; problem",
+  "阴": "cloudy",
+  "雪": "snow",
+  "零": "zero",
+  "非常": "very; extremely",
+  "面包": "bread",
+  "面条": "noodles",
+  "颜色": "color",
+  "飞机": "airplane",
   "饭店": "restaurant; hotel",
-  "多": "many; much",
-  "下雨": "to rain",
-  "来": "to come",
-  "七": "seven",
-  "下": "down; under",
-  "妹妹": "younger sister",
-  "小姐": "Miss; young lady",
-  "儿子": "son"
+  "饺子": "dumpling",
+  "高": "tall; high",
+  "高兴": "glad; happy",
+  "鱼": "fish",
+  "鸟": "bird",
+  "鸡蛋": "egg",
+  "黑": "black"
  },
  "noMeaning": [
   "把",
   "之",
-  "个",
   "而",
-  "就",
-  "倒",
-  "起来"
+  "倒"
  ],
  "noExtra": [
-  "的",
-  "地",
   "啊",
-  "呀",
-  "呢"
+  "子"
  ],
  "pinyinHint": {
   "得": "děi",
   "还": "huán",
   "长": "zhǎng",
   "只": "zhǐ",
-  "教": "jiāo",
   "种": "zhǒng",
   "假": "jià",
   "空": "kōng",
@@ -1182,7 +1799,15 @@
   "行": "xíng",
   "为": "wèi",
   "当": "dāng",
-  "发": "fā"
+  "发": "fā",
+  "地": "dì",
+  "着": "zháo",
+  "背": "bēi",
+  "数": "shù",
+  "弹": "tán",
+  "量": "liáng",
+  "待": "dāi",
+  "倒": "dào"
  },
  "meaningConflicts": [
   [
@@ -1191,11 +1816,19 @@
   ],
   [
    "一会儿",
+   "不久"
+  ],
+  [
+   "一会儿",
    "刚才"
   ],
   [
    "一会儿",
    "暂时"
+  ],
+  [
+   "一会儿",
+   "稍"
   ],
   [
    "一会儿",
@@ -1211,7 +1844,19 @@
   ],
   [
    "一共",
+   "全"
+  ],
+  [
+   "一共",
    "全部"
+  ],
+  [
+   "一共",
+   "全都"
+  ],
+  [
+   "一共",
+   "共"
   ],
   [
    "一共",
@@ -1227,7 +1872,15 @@
   ],
   [
    "一切",
+   "全"
+  ],
+  [
+   "一切",
    "全部"
+  ],
+  [
+   "一切",
+   "全都"
   ],
   [
    "一切",
@@ -1243,7 +1896,19 @@
   ],
   [
    "一切",
+   "整个"
+  ],
+  [
+   "一切",
    "都"
+  ],
+  [
+   "一块儿",
+   "一起"
+  ],
+  [
+   "一块儿",
+   "共同"
   ],
   [
    "一定",
@@ -1274,12 +1939,20 @@
    "肯定"
   ],
   [
+   "一定",
+   "该"
+  ],
+  [
    "一样",
    "像"
   ],
   [
    "一样",
    "共同"
+  ],
+  [
+   "一样",
+   "同样"
   ],
   [
    "一样",
@@ -1295,7 +1968,35 @@
   ],
   [
    "一点儿",
+   "少量"
+  ],
+  [
+   "一点儿",
+   "稍"
+  ],
+  [
+   "一点儿",
    "稍微"
+  ],
+  [
+   "一生",
+   "人生"
+  ],
+  [
+   "一生",
+   "日子"
+  ],
+  [
+   "一生",
+   "生命"
+  ],
+  [
+   "一生",
+   "生活"
+  ],
+  [
+   "一直",
+   "不断"
   ],
   [
    "一直",
@@ -1304,6 +2005,10 @@
   [
    "一直",
    "从来"
+  ],
+  [
+   "一直",
+   "总"
   ],
   [
    "一直",
@@ -1319,7 +2024,27 @@
   ],
   [
    "一直",
+   "老是"
+  ],
+  [
+   "一直",
    "还是"
+  ],
+  [
+   "一般",
+   "基本"
+  ],
+  [
+   "一般",
+   "基本上"
+  ],
+  [
+   "一般",
+   "常见"
+  ],
+  [
+   "一般",
+   "平常"
   ],
   [
    "一般",
@@ -1328,6 +2053,10 @@
   [
    "一般",
    "往往"
+  ],
+  [
+   "一般",
+   "普通"
   ],
   [
    "一般",
@@ -1354,12 +2083,76 @@
    "同时"
   ],
   [
+   "丈夫",
+   "爱人"
+  ],
+  [
+   "上",
+   "登机"
+  ],
+  [
+   "上班",
+   "办公"
+  ],
+  [
+   "上班",
+   "干活儿"
+  ],
+  [
+   "上班",
+   "打工"
+  ],
+  [
    "上网",
    "互联网"
   ],
   [
    "上网",
+   "线上"
+  ],
+  [
+   "上网",
    "网站"
+  ],
+  [
+   "上衣",
+   "外套"
+  ],
+  [
+   "上衣",
+   "大衣"
+  ],
+  [
+   "上衣",
+   "毛衣"
+  ],
+  [
+   "上衣",
+   "衣服"
+  ],
+  [
+   "上衣",
+   "衬衫"
+  ],
+  [
+   "上门",
+   "做客"
+  ],
+  [
+   "下",
+   "以下"
+  ],
+  [
+   "下",
+   "低于"
+  ],
+  [
+   "下",
+   "底下"
+  ],
+  [
+   "下",
+   "落"
   ],
   [
    "下降",
@@ -1371,7 +2164,23 @@
   ],
   [
    "下降",
+   "落"
+  ],
+  [
+   "下降",
+   "降"
+  ],
+  [
+   "下降",
+   "降价"
+  ],
+  [
+   "下降",
    "降低"
+  ],
+  [
+   "下降",
+   "降温"
   ],
   [
    "下降",
@@ -1386,8 +2195,24 @@
    "没有"
   ],
   [
+   "不久",
+   "马上"
+  ],
+  [
    "不仅",
    "不但"
+  ],
+  [
+   "不仅",
+   "不光"
+  ],
+  [
+   "不仅",
+   "仅仅"
+  ],
+  [
+   "不仅",
+   "既"
   ],
   [
    "不仅",
@@ -1395,11 +2220,79 @@
   ],
   [
    "不但",
+   "不光"
+  ],
+  [
+   "不但",
+   "既"
+  ],
+  [
+   "不但",
    "而且"
+  ],
+  [
+   "不便",
+   "麻烦"
+  ],
+  [
+   "不光",
+   "既"
+  ],
+  [
+   "不同",
+   "其他"
+  ],
+  [
+   "不同",
+   "别的"
+  ],
+  [
+   "不同",
+   "区别"
+  ],
+  [
+   "不同",
+   "各种"
+  ],
+  [
+   "不同",
+   "多样"
+  ],
+  [
+   "不够",
+   "够"
+  ],
+  [
+   "不够",
+   "少"
+  ],
+  [
+   "不够",
+   "差"
+  ],
+  [
+   "不够",
+   "缺"
+  ],
+  [
+   "不够",
+   "缺少"
+  ],
+  [
+   "不如",
+   "低于"
+  ],
+  [
+   "不如",
+   "差"
   ],
   [
    "不得不",
    "只好"
+  ],
+  [
+   "不得不",
+   "只能"
   ],
   [
    "不得不",
@@ -1410,12 +2303,76 @@
    "必须"
   ],
   [
+   "不必",
+   "不用"
+  ],
+  [
+   "不断",
+   "总是"
+  ],
+  [
+   "不断",
+   "经常"
+  ],
+  [
+   "不断",
+   "继续"
+  ],
+  [
+   "不断",
+   "老是"
+  ],
+  [
+   "不满",
+   "生气"
+  ],
+  [
+   "不管",
+   "不论"
+  ],
+  [
    "不管",
    "任何"
   ],
   [
    "不管",
    "无论"
+  ],
+  [
+   "不行",
+   "坏"
+  ],
+  [
+   "不行",
+   "差"
+  ],
+  [
+   "不行",
+   "无法"
+  ],
+  [
+   "不行",
+   "禁止"
+  ],
+  [
+   "不见",
+   "丢"
+  ],
+  [
+   "不论",
+   "任何"
+  ],
+  [
+   "不论",
+   "无论"
+  ],
+  [
+   "不论",
+   "是否"
+  ],
+  [
+   "不过",
+   "仅"
   ],
   [
    "不过",
@@ -1427,7 +2384,19 @@
   ],
   [
    "不过",
+   "只是"
+  ],
+  [
+   "不过",
+   "可"
+  ],
+  [
+   "不过",
    "可是"
+  ],
+  [
+   "不过",
+   "就是"
   ],
   [
    "不过",
@@ -1439,7 +2408,7 @@
   ],
   [
    "与",
-   "以"
+   "并"
   ],
   [
    "与",
@@ -1471,6 +2440,10 @@
   ],
   [
    "世界",
+   "全球"
+  ],
+  [
+   "世界",
    "国家"
   ],
   [
@@ -1484,6 +2457,38 @@
   [
    "世界",
    "社会"
+  ],
+  [
+   "东",
+   "东方"
+  ],
+  [
+   "东",
+   "东部"
+  ],
+  [
+   "东北",
+   "东部"
+  ],
+  [
+   "东北",
+   "北部"
+  ],
+  [
+   "东南",
+   "东部"
+  ],
+  [
+   "东方",
+   "东部"
+  ],
+  [
+   "东方",
+   "亚洲"
+  ],
+  [
+   "丢",
+   "失去"
   ],
   [
    "丢",
@@ -1502,12 +2507,28 @@
    "输"
   ],
   [
+   "丢",
+   "错过"
+  ],
+  [
    "两",
    "俩"
   ],
   [
    "两",
-   "双"
+   "克"
+  ],
+  [
+   "两",
+   "公斤"
+  ],
+  [
+   "两",
+   "千克"
+  ],
+  [
+   "两",
+   "斤"
   ],
   [
    "严格",
@@ -1538,8 +2559,40 @@
    "重要"
   ],
   [
-   "个",
-   "只"
+   "个子",
+   "大小"
+  ],
+  [
+   "个子",
+   "身高"
+  ],
+  [
+   "中",
+   "中间"
+  ],
+  [
+   "中",
+   "之中"
+  ],
+  [
+   "中",
+   "之间"
+  ],
+  [
+   "中",
+   "其中"
+  ],
+  [
+   "中",
+   "内"
+  ],
+  [
+   "中",
+   "里"
+  ],
+  [
+   "中文",
+   "文字"
   ],
   [
    "中文",
@@ -1555,6 +2608,14 @@
   ],
   [
    "中间",
+   "之中"
+  ],
+  [
+   "中间",
+   "之间"
+  ],
+  [
+   "中间",
    "其中"
   ],
   [
@@ -1562,8 +2623,20 @@
    "内"
   ],
   [
+   "中餐",
+   "午餐"
+  ],
+  [
+   "中餐",
+   "菜"
+  ],
+  [
    "丰富",
    "多"
+  ],
+  [
+   "丰富",
+   "多样"
   ],
   [
    "丰富",
@@ -1571,7 +2644,11 @@
   ],
   [
    "丰富",
-   "富"
+   "大量"
+  ],
+  [
+   "丰富",
+   "好多"
   ],
   [
    "丰富",
@@ -1600,6 +2677,10 @@
   [
    "为",
    "给"
+  ],
+  [
+   "为了",
+   "便于"
   ],
   [
    "为了",
@@ -1643,11 +2724,27 @@
   ],
   [
    "主要",
+   "基本"
+  ],
+  [
+   "主要",
+   "基本上"
+  ],
+  [
+   "主要",
    "重点"
   ],
   [
    "主要",
    "重要"
+  ],
+  [
+   "举",
+   "举例"
+  ],
+  [
+   "举",
+   "列"
   ],
   [
    "举",
@@ -1659,11 +2756,31 @@
   ],
   [
    "举",
+   "提出"
+  ],
+  [
+   "举",
    "提高"
+  ],
+  [
+   "举例",
+   "例如"
+  ],
+  [
+   "举例",
+   "例子"
+  ],
+  [
+   "举例",
+   "比如"
   ],
   [
    "举办",
    "举行"
+  ],
+  [
+   "举办",
+   "办"
   ],
   [
    "举办",
@@ -1687,6 +2804,10 @@
   ],
   [
    "举行",
+   "办"
+  ],
+  [
+   "举行",
    "抱"
   ],
   [
@@ -1699,11 +2820,91 @@
   ],
   [
    "久",
+   "半天"
+  ],
+  [
+   "久",
+   "好久"
+  ],
+  [
+   "久",
    "长"
+  ],
+  [
+   "之中",
+   "之间"
+  ],
+  [
+   "之中",
+   "从中"
+  ],
+  [
+   "之中",
+   "其中"
+  ],
+  [
+   "之中",
+   "内"
+  ],
+  [
+   "之中",
+   "里"
+  ],
+  [
+   "之前",
+   "以前"
+  ],
+  [
+   "之前",
+   "先"
+  ],
+  [
+   "之后",
+   "今后"
+  ],
+  [
+   "之后",
+   "从此"
+  ],
+  [
+   "之后",
+   "以后"
+  ],
+  [
+   "之后",
+   "后来"
+  ],
+  [
+   "之后",
+   "然后"
+  ],
+  [
+   "之间",
+   "其中"
   ],
   [
    "乒乓球",
    "体育"
+  ],
+  [
+   "乘",
+   "乘坐"
+  ],
+  [
+   "乘",
+   "坐"
+  ],
+  [
+   "乘",
+   "换乘"
+  ],
+  [
+   "乘",
+   "登机"
+  ],
+  [
+   "乘",
+   "骑"
   ],
   [
    "乘坐",
@@ -1715,11 +2916,27 @@
   ],
   [
    "乘坐",
+   "换乘"
+  ],
+  [
+   "乘坐",
    "照"
   ],
   [
    "乘坐",
+   "登机"
+  ],
+  [
+   "乘坐",
    "骑"
+  ],
+  [
+   "乘客",
+   "客人"
+  ],
+  [
+   "乘客",
+   "旅客"
   ],
   [
    "也",
@@ -1727,11 +2944,23 @@
   ],
   [
    "也",
+   "同样"
+  ],
+  [
+   "也",
    "太"
   ],
   [
    "也",
+   "并"
+  ],
+  [
+   "也",
    "并且"
+  ],
+  [
+   "也",
+   "既"
   ],
   [
    "也",
@@ -1747,6 +2976,10 @@
   ],
   [
    "也许",
+   "好像"
+  ],
+  [
+   "也许",
    "恐怕"
   ],
   [
@@ -1754,20 +2987,44 @@
    "适应"
   ],
   [
+   "书",
+   "课本"
+  ],
+  [
+   "买",
+   "支付"
+  ],
+  [
+   "买",
+   "网购"
+  ],
+  [
+   "买",
+   "订"
+  ],
+  [
+   "买",
+   "购买"
+  ],
+  [
    "乱",
    "粗心"
+  ],
+  [
+   "乱",
+   "脏"
   ],
   [
    "乱",
    "随便"
   ],
   [
-   "乱",
-   "马虎"
+   "了解",
+   "懂"
   ],
   [
    "了解",
-   "懂"
+   "懂得"
   ],
   [
    "了解",
@@ -1784,6 +3041,10 @@
   [
    "了解",
    "知道"
+  ],
+  [
+   "了解",
+   "认得"
   ],
   [
    "了解",
@@ -1818,12 +3079,20 @@
    "共同"
   ],
   [
+   "互相",
+   "相互"
+  ],
+  [
+   "互联网",
+   "线上"
+  ],
+  [
    "互联网",
    "网站"
   ],
   [
    "交",
-   "付款"
+   "付"
   ],
   [
    "交",
@@ -1847,7 +3116,7 @@
   ],
   [
    "交流",
-   "聊天"
+   "聊"
   ],
   [
    "交流",
@@ -1858,8 +3127,48 @@
    "谈"
   ],
   [
+   "交警",
+   "警察"
+  ],
+  [
    "交通",
    "堵车"
+  ],
+  [
+   "产生",
+   "使"
+  ],
+  [
+   "产生",
+   "出现"
+  ],
+  [
+   "产生",
+   "发出"
+  ],
+  [
+   "产生",
+   "发生"
+  ],
+  [
+   "产生",
+   "引起"
+  ],
+  [
+   "产生",
+   "有"
+  ],
+  [
+   "产生",
+   "起到"
+  ],
+  [
+   "京剧",
+   "话剧"
+  ],
+  [
+   "亮",
+   "光"
   ],
   [
    "亲戚",
@@ -1922,8 +3231,160 @@
    "阿姨"
   ],
   [
+   "人员",
+   "会员"
+  ],
+  [
+   "人员",
+   "员"
+  ],
+  [
+   "人员",
+   "工人"
+  ],
+  [
+   "人员",
+   "者"
+  ],
+  [
+   "人数",
+   "数"
+  ],
+  [
+   "人数",
+   "数字"
+  ],
+  [
+   "人数",
+   "数量"
+  ],
+  [
+   "人生",
+   "日子"
+  ],
+  [
+   "人生",
+   "生命"
+  ],
+  [
+   "人生",
+   "生活"
+  ],
+  [
+   "仅",
+   "仅仅"
+  ],
+  [
+   "仅",
+   "刚"
+  ],
+  [
+   "仅",
+   "刚刚"
+  ],
+  [
+   "仅",
+   "只"
+  ],
+  [
+   "仅",
+   "只是"
+  ],
+  [
+   "仅",
+   "只有"
+  ],
+  [
+   "仅",
+   "只能"
+  ],
+  [
+   "仅",
+   "就是"
+  ],
+  [
+   "仅",
+   "才"
+  ],
+  [
+   "仅仅",
+   "刚刚"
+  ],
+  [
+   "仅仅",
+   "只"
+  ],
+  [
+   "仅仅",
+   "只是"
+  ],
+  [
+   "仅仅",
+   "只有"
+  ],
+  [
+   "仅仅",
+   "只能"
+  ],
+  [
+   "仅仅",
+   "就是"
+  ],
+  [
+   "仅仅",
+   "才"
+  ],
+  [
+   "今后",
+   "从此"
+  ],
+  [
+   "今后",
+   "以后"
+  ],
+  [
+   "今后",
+   "将来"
+  ],
+  [
+   "仍",
+   "仍然"
+  ],
+  [
+   "仍",
+   "倒"
+  ],
+  [
+   "仍",
+   "却"
+  ],
+  [
+   "仍",
+   "然而"
+  ],
+  [
+   "仍",
+   "而"
+  ],
+  [
+   "仍",
+   "还"
+  ],
+  [
+   "仍",
+   "还是"
+  ],
+  [
    "仍然",
    "还是"
+  ],
+  [
+   "从",
+   "从中"
+  ],
+  [
+   "从",
+   "从此"
   ],
   [
    "从",
@@ -1939,7 +3400,27 @@
   ],
   [
    "从",
+   "自"
+  ],
+  [
+   "从",
    "通过"
+  ],
+  [
+   "从中",
+   "从此"
+  ],
+  [
+   "从中",
+   "其中"
+  ],
+  [
+   "从中",
+   "来自"
+  ],
+  [
+   "从来",
+   "总"
   ],
   [
    "从来",
@@ -1948,6 +3429,30 @@
   [
    "从来",
    "永远"
+  ],
+  [
+   "从来",
+   "老是"
+  ],
+  [
+   "从此",
+   "以后"
+  ],
+  [
+   "从此",
+   "后来"
+  ],
+  [
+   "从此",
+   "然后"
+  ],
+  [
+   "从此",
+   "自"
+  ],
+  [
+   "仔细",
+   "好好"
   ],
   [
    "仔细",
@@ -1959,6 +3464,14 @@
   ],
   [
    "仔细",
+   "细"
+  ],
+  [
+   "仔细",
+   "细心"
+  ],
+  [
+   "仔细",
    "认真"
   ],
   [
@@ -1966,28 +3479,44 @@
    "详细"
   ],
   [
-   "付款",
-   "工资"
+   "付",
+   "支付"
   ],
   [
-   "付款",
+   "付",
+   "收费"
+  ],
+  [
+   "付",
+   "结账"
+  ],
+  [
+   "付",
    "花"
   ],
   [
-   "付款",
-   "还"
+   "以上",
+   "高于"
   ],
   [
-   "以",
-   "用"
+   "以下",
+   "以内"
   ],
   [
-   "以",
-   "跟"
+   "以下",
+   "低于"
   ],
   [
-   "以",
-   "通过"
+   "以下",
+   "底下"
+  ],
+  [
+   "以下",
+   "零下"
+  ],
+  [
+   "以为",
+   "信"
   ],
   [
    "以为",
@@ -2022,6 +3551,14 @@
    "错误"
   ],
   [
+   "以内",
+   "内"
+  ],
+  [
+   "以内",
+   "里"
+  ],
+  [
    "以前",
    "先"
   ],
@@ -2050,8 +3587,84 @@
    "过去"
   ],
   [
+   "以后",
+   "再说"
+  ],
+  [
+   "以后",
+   "后来"
+  ],
+  [
+   "以后",
+   "将来"
+  ],
+  [
+   "以后",
+   "接着"
+  ],
+  [
+   "以后",
+   "然后"
+  ],
+  [
+   "以外",
+   "再说"
+  ],
+  [
+   "以外",
+   "另外"
+  ],
+  [
+   "以外",
+   "外"
+  ],
+  [
+   "以外",
+   "并且"
+  ],
+  [
+   "以外",
+   "此外"
+  ],
+  [
+   "以外",
+   "而且"
+  ],
+  [
+   "以外",
+   "除了"
+  ],
+  [
    "件",
    "条"
+  ],
+  [
+   "件",
+   "身"
+  ],
+  [
+   "件",
+   "项"
+  ],
+  [
+   "价格",
+   "价钱"
+  ],
+  [
+   "价格",
+   "费"
+  ],
+  [
+   "价格",
+   "费用"
+  ],
+  [
+   "价钱",
+   "费"
+  ],
+  [
+   "价钱",
+   "费用"
   ],
   [
    "任何",
@@ -2079,15 +3692,79 @@
   ],
   [
    "份",
+   "期"
+  ],
+  [
+   "份",
    "篇"
+  ],
+  [
+   "份",
+   "道"
   ],
   [
    "份",
    "部分"
   ],
   [
+   "份",
+   "项"
+  ],
+  [
+   "份",
+   "顿"
+  ],
+  [
+   "休假",
+   "休息"
+  ],
+  [
+   "休假",
+   "假"
+  ],
+  [
+   "休假",
+   "假日"
+  ],
+  [
+   "休假",
+   "假期"
+  ],
+  [
+   "休假",
+   "寒假"
+  ],
+  [
+   "休假",
+   "度假"
+  ],
+  [
+   "休假",
+   "放假"
+  ],
+  [
+   "休假",
+   "暑假"
+  ],
+  [
+   "休假",
+   "节假日"
+  ],
+  [
+   "休假",
+   "请假"
+  ],
+  [
+   "休息",
+   "放假"
+  ],
+  [
    "休息",
    "放松"
+  ],
+  [
+   "休息",
+   "暂停"
   ],
   [
    "优点",
@@ -2100,6 +3777,10 @@
   [
    "优秀",
    "厉害"
+  ],
+  [
+   "优秀",
+   "强"
   ],
   [
    "优秀",
@@ -2123,7 +3804,47 @@
   ],
   [
    "会",
-   "可以"
+   "会议"
+  ],
+  [
+   "会",
+   "将"
+  ],
+  [
+   "会",
+   "将要"
+  ],
+  [
+   "会",
+   "懂得"
+  ],
+  [
+   "会",
+   "晚会"
+  ],
+  [
+   "会",
+   "活动"
+  ],
+  [
+   "会",
+   "能否"
+  ],
+  [
+   "会",
+   "能够"
+  ],
+  [
+   "会员",
+   "员"
+  ],
+  [
+   "会员",
+   "队员"
+  ],
+  [
+   "会议",
+   "开会"
   ],
   [
    "会议",
@@ -2142,12 +3863,8 @@
    "见面"
   ],
   [
-   "传真",
-   "复印"
-  ],
-  [
-   "传真",
-   "打印"
+   "伤心",
+   "受伤"
   ],
   [
    "伤心",
@@ -2170,8 +3887,20 @@
    "猜"
   ],
   [
+   "估计",
+   "算"
+  ],
+  [
    "但是",
    "却"
+  ],
+  [
+   "但是",
+   "只是"
+  ],
+  [
+   "但是",
+   "可"
   ],
   [
    "但是",
@@ -2187,6 +3916,10 @@
   ],
   [
    "低",
+   "低于"
+  ],
+  [
+   "低",
    "短"
   ],
   [
@@ -2194,8 +3927,76 @@
    "矮"
   ],
   [
+   "低于",
+   "底下"
+  ],
+  [
+   "低价",
+   "便宜"
+  ],
+  [
+   "低价",
+   "打折"
+  ],
+  [
+   "低价",
+   "降价"
+  ],
+  [
+   "低温",
+   "冷"
+  ],
+  [
+   "低温",
+   "寒冷"
+  ],
+  [
+   "低温",
+   "气温"
+  ],
+  [
+   "低温",
+   "温度"
+  ],
+  [
+   "低温",
+   "降温"
+  ],
+  [
+   "低温",
+   "零下"
+  ],
+  [
+   "住",
+   "入住"
+  ],
+  [
+   "住",
+   "待"
+  ],
+  [
+   "住",
+   "活"
+  ],
+  [
    "住",
    "生活"
+  ],
+  [
+   "住",
+   "留下"
+  ],
+  [
+   "体检",
+   "检查"
+  ],
+  [
+   "体温",
+   "气温"
+  ],
+  [
+   "体温",
+   "温度"
   ],
   [
    "体育",
@@ -2204,10 +4005,6 @@
   [
    "体育",
    "游泳"
-  ],
-  [
-   "体育",
-   "爬山"
   ],
   [
    "体育",
@@ -2234,8 +4031,32 @@
    "锻炼"
   ],
   [
+   "体育馆",
+   "健身房"
+  ],
+  [
+   "体育馆",
+   "球场"
+  ],
+  [
+   "作业",
+   "功课"
+  ],
+  [
    "作业",
    "练习"
+  ],
+  [
+   "作为",
+   "当"
+  ],
+  [
+   "作为",
+   "成为"
+  ],
+  [
+   "作品",
+   "画"
   ],
   [
    "作家",
@@ -2248,6 +4069,10 @@
   [
    "作家",
    "记者"
+  ],
+  [
+   "作文",
+   "文章"
   ],
   [
    "作用",
@@ -2276,6 +4101,10 @@
   [
    "作用",
    "结果"
+  ],
+  [
+   "作用",
+   "起到"
   ],
   [
    "作者",
@@ -2311,11 +4140,39 @@
   ],
   [
    "使用",
+   "用于"
+  ],
+  [
+   "使用",
+   "用来"
+  ],
+  [
+   "使用",
    "花"
   ],
   [
    "例如",
+   "例子"
+  ],
+  [
+   "例如",
    "比如"
+  ],
+  [
+   "例子",
+   "比如"
+  ],
+  [
+   "便于",
+   "容易"
+  ],
+  [
+   "便于",
+   "方便"
+  ],
+  [
+   "便宜",
+   "降价"
   ],
   [
    "保护",
@@ -2326,12 +4183,40 @@
    "照顾"
   ],
   [
+   "保护",
+   "环保"
+  ],
+  [
+   "保证",
+   "答应"
+  ],
+  [
    "保证",
    "肯定"
   ],
   [
    "保证",
    "证明"
+  ],
+  [
+   "信",
+   "回信"
+  ],
+  [
+   "信",
+   "想"
+  ],
+  [
+   "信",
+   "相信"
+  ],
+  [
+   "信",
+   "认为"
+  ],
+  [
+   "信",
+   "邮件"
   ],
   [
    "信心",
@@ -2351,10 +4236,6 @@
   ],
   [
    "信息",
-   "电子邮件"
-  ],
-  [
-   "信息",
    "知识"
   ],
   [
@@ -2363,7 +4244,19 @@
   ],
   [
    "信息",
+   "资料"
+  ],
+  [
+   "信息",
    "通知"
+  ],
+  [
+   "信用卡",
+   "卡"
+  ],
+  [
+   "信用卡",
+   "银行卡"
   ],
   [
    "俩",
@@ -2372,6 +4265,14 @@
   [
    "俩",
    "都"
+  ],
+  [
+   "修",
+   "修理"
+  ],
+  [
+   "修",
+   "弄"
   ],
   [
    "修理",
@@ -2390,8 +4291,20 @@
    "遍"
   ],
   [
+   "倒",
+   "只是"
+  ],
+  [
+   "倒",
+   "可"
+  ],
+  [
    "借",
    "租"
+  ],
+  [
+   "值",
+   "值得"
   ],
   [
    "值得",
@@ -2399,11 +4312,27 @@
   ],
   [
    "假",
+   "假日"
+  ],
+  [
+   "假",
+   "假期"
+  ],
+  [
+   "假",
    "寒假"
   ],
   [
    "假",
-   "放暑假"
+   "度假"
+  ],
+  [
+   "假",
+   "放假"
+  ],
+  [
+   "假",
+   "暑假"
   ],
   [
    "假",
@@ -2419,6 +4348,10 @@
   ],
   [
    "假",
+   "节假日"
+  ],
+  [
+   "假",
    "节日"
   ],
   [
@@ -2426,12 +4359,120 @@
    "请假"
   ],
   [
+   "假日",
+   "假期"
+  ],
+  [
+   "假日",
+   "放假"
+  ],
+  [
+   "假日",
+   "节"
+  ],
+  [
+   "假日",
+   "节假日"
+  ],
+  [
+   "假日",
+   "节日"
+  ],
+  [
+   "假期",
+   "寒假"
+  ],
+  [
+   "假期",
+   "度假"
+  ],
+  [
+   "假期",
+   "放假"
+  ],
+  [
+   "假期",
+   "暑假"
+  ],
+  [
+   "假期",
+   "节"
+  ],
+  [
+   "假期",
+   "节假日"
+  ],
+  [
+   "假期",
+   "节日"
+  ],
+  [
+   "做",
+   "办"
+  ],
+  [
    "做",
    "干"
   ],
   [
    "做",
+   "干活儿"
+  ],
+  [
+   "做",
    "弄"
+  ],
+  [
+   "做",
+   "烤"
+  ],
+  [
+   "做",
+   "表现"
+  ],
+  [
+   "做梦",
+   "梦"
+  ],
+  [
+   "做梦",
+   "梦想"
+  ],
+  [
+   "做梦",
+   "理想"
+  ],
+  [
+   "做法",
+   "办法"
+  ],
+  [
+   "做法",
+   "方式"
+  ],
+  [
+   "做法",
+   "方法"
+  ],
+  [
+   "做法",
+   "法"
+  ],
+  [
+   "做法",
+   "说法"
+  ],
+  [
+   "停",
+   "停止"
+  ],
+  [
+   "停",
+   "停车"
+  ],
+  [
+   "停",
+   "取消"
   ],
   [
    "停",
@@ -2443,11 +4484,39 @@
   ],
   [
    "停",
+   "暂停"
+  ],
+  [
+   "停",
    "站"
   ],
   [
    "停",
    "结束"
+  ],
+  [
+   "停止",
+   "停车"
+  ],
+  [
+   "停止",
+   "取消"
+  ],
+  [
+   "停止",
+   "暂停"
+  ],
+  [
+   "停止",
+   "结束"
+  ],
+  [
+   "停车场",
+   "车位"
+  ],
+  [
+   "健康",
+   "卫生"
   ],
   [
    "健康",
@@ -2462,6 +4531,26 @@
    "身体"
   ],
   [
+   "健身",
+   "健身房"
+  ],
+  [
+   "健身",
+   "练"
+  ],
+  [
+   "健身",
+   "跑步"
+  ],
+  [
+   "健身",
+   "运动"
+  ],
+  [
+   "健身",
+   "锻炼"
+  ],
+  [
    "偶尔",
    "往往"
   ],
@@ -2474,12 +4563,28 @@
    "相同"
   ],
   [
+   "像",
+   "看来"
+  ],
+  [
    "儿童",
    "孙子"
   ],
   [
    "儿童",
    "孩子"
+  ],
+  [
+   "儿童",
+   "少年"
+  ],
+  [
+   "儿童",
+   "童年"
+  ],
+  [
+   "儿童",
+   "青年"
   ],
   [
    "允许",
@@ -2490,8 +4595,20 @@
    "同意"
   ],
   [
+   "允许",
+   "答应"
+  ],
+  [
    "元",
    "块"
+  ],
+  [
+   "兄弟",
+   "哥哥"
+  ],
+  [
+   "兄弟",
+   "弟弟"
   ],
   [
    "先",
@@ -2515,6 +4632,10 @@
   ],
   [
    "光",
+   "只是"
+  ],
+  [
+   "光",
    "只有"
   ],
   [
@@ -2530,8 +4651,104 @@
    "阳光"
   ],
   [
+   "克",
+   "千克"
+  ],
+  [
    "免费",
    "空"
+  ],
+  [
+   "入",
+   "加入"
+  ],
+  [
+   "入",
+   "进"
+  ],
+  [
+   "入",
+   "进入"
+  ],
+  [
+   "入住",
+   "搬"
+  ],
+  [
+   "入住",
+   "搬家"
+  ],
+  [
+   "入学",
+   "报名"
+  ],
+  [
+   "入学",
+   "进入"
+  ],
+  [
+   "全",
+   "全部"
+  ],
+  [
+   "全",
+   "全都"
+  ],
+  [
+   "全",
+   "共"
+  ],
+  [
+   "全",
+   "十分"
+  ],
+  [
+   "全",
+   "完全"
+  ],
+  [
+   "全",
+   "所有"
+  ],
+  [
+   "全",
+   "整"
+  ],
+  [
+   "全",
+   "整个"
+  ],
+  [
+   "全",
+   "都"
+  ],
+  [
+   "全球",
+   "各地"
+  ],
+  [
+   "全球",
+   "国际"
+  ],
+  [
+   "全球",
+   "地球"
+  ],
+  [
+   "全身",
+   "身"
+  ],
+  [
+   "全身",
+   "身体"
+  ],
+  [
+   "全部",
+   "全都"
+  ],
+  [
+   "全部",
+   "共"
   ],
   [
    "全部",
@@ -2543,11 +4760,119 @@
   ],
   [
    "全部",
+   "整"
+  ],
+  [
+   "全部",
+   "整个"
+  ],
+  [
+   "全部",
    "都"
+  ],
+  [
+   "全都",
+   "共"
+  ],
+  [
+   "全都",
+   "各"
+  ],
+  [
+   "全都",
+   "各个"
+  ],
+  [
+   "全都",
+   "大家"
+  ],
+  [
+   "全都",
+   "完全"
+  ],
+  [
+   "全都",
+   "总是"
+  ],
+  [
+   "全都",
+   "所有"
+  ],
+  [
+   "全都",
+   "每"
+  ],
+  [
+   "全都",
+   "都"
+  ],
+  [
+   "公共",
+   "共同"
+  ],
+  [
+   "公司",
+   "单位"
+  ],
+  [
+   "公园",
+   "园"
   ],
   [
    "公园",
    "地方"
+  ],
+  [
+   "公园",
+   "景区"
+  ],
+  [
+   "公斤",
+   "千克"
+  ],
+  [
+   "公斤",
+   "斤"
+  ],
+  [
+   "公路",
+   "街"
+  ],
+  [
+   "公路",
+   "街道"
+  ],
+  [
+   "公路",
+   "路"
+  ],
+  [
+   "公路",
+   "道"
+  ],
+  [
+   "公路",
+   "道路"
+  ],
+  [
+   "公路",
+   "马路"
+  ],
+  [
+   "公路",
+   "高速"
+  ],
+  [
+   "共",
+   "共同"
+  ],
+  [
+   "共",
+   "总"
+  ],
+  [
+   "共",
+   "都"
   ],
   [
    "共同",
@@ -2555,11 +4880,27 @@
   ],
   [
    "共同",
+   "同样"
+  ],
+  [
+   "共同",
+   "常见"
+  ],
+  [
+   "共同",
    "普遍"
   ],
   [
    "共同",
+   "相互"
+  ],
+  [
+   "共同",
    "相同"
+  ],
+  [
+   "关",
+   "关机"
   ],
   [
    "关",
@@ -2578,6 +4919,14 @@
    "左右"
   ],
   [
+   "关于",
+   "有关"
+  ],
+  [
+   "关心",
+   "关注"
+  ],
+  [
    "关心",
    "注意"
   ],
@@ -2587,6 +4936,26 @@
   ],
   [
    "关心",
+   "爱心"
+  ],
+  [
+   "关心",
+   "管"
+  ],
+  [
+   "关心",
+   "重视"
+  ],
+  [
+   "关注",
+   "注意"
+  ],
+  [
+   "关注",
+   "跟"
+  ],
+  [
+   "关注",
    "重视"
   ],
   [
@@ -2596,6 +4965,10 @@
   [
    "关系",
    "感情"
+  ],
+  [
+   "关系",
+   "有关"
   ],
   [
    "关系",
@@ -2630,6 +5003,14 @@
    "热情"
   ],
   [
+   "兴趣",
+   "感兴趣"
+  ],
+  [
+   "兴趣",
+   "爱好"
+  ],
+  [
    "其中",
    "内"
   ],
@@ -2639,7 +5020,19 @@
   ],
   [
    "其他",
+   "别的"
+  ],
+  [
+   "其他",
+   "另"
+  ],
+  [
+   "其他",
    "另外"
+  ],
+  [
+   "其他",
+   "对方"
   ],
   [
    "其实",
@@ -2652,6 +5045,14 @@
   [
    "其实",
    "实际"
+  ],
+  [
+   "其实",
+   "实际上"
+  ],
+  [
+   "其实",
+   "并"
   ],
   [
    "其实",
@@ -2678,6 +5079,10 @@
    "秒"
   ],
   [
+   "养",
+   "种"
+  ],
+  [
    "养成",
    "发展"
   ],
@@ -2692,6 +5097,38 @@
   [
    "内",
    "里"
+  ],
+  [
+   "内容",
+   "资料"
+  ],
+  [
+   "内心",
+   "心"
+  ],
+  [
+   "内心",
+   "心情"
+  ],
+  [
+   "内心",
+   "心里"
+  ],
+  [
+   "内心",
+   "感受"
+  ],
+  [
+   "内心",
+   "感情"
+  ],
+  [
+   "内心",
+   "感觉"
+  ],
+  [
+   "再",
+   "再次"
   ],
   [
    "再",
@@ -2714,8 +5151,68 @@
    "重新"
   ],
   [
-   "冬",
-   "季节"
+   "再次",
+   "又"
+  ],
+  [
+   "再次",
+   "重新"
+  ],
+  [
+   "再说",
+   "加上"
+  ],
+  [
+   "再说",
+   "另外"
+  ],
+  [
+   "再说",
+   "并且"
+  ],
+  [
+   "再说",
+   "推迟"
+  ],
+  [
+   "再说",
+   "此外"
+  ],
+  [
+   "再说",
+   "而且"
+  ],
+  [
+   "再说",
+   "还"
+  ],
+  [
+   "再说",
+   "除了"
+  ],
+  [
+   "写",
+   "列"
+  ],
+  [
+   "写",
+   "填写"
+  ],
+  [
+   "写",
+   "记"
+  ],
+  [
+   "农村",
+   "村"
+  ],
+  [
+   "冰",
+   "凉"
+  ],
+  [
+   "冰",
+   "寒冷"
   ],
   [
    "决定",
@@ -2727,11 +5224,31 @@
   ],
   [
    "决定",
+   "定"
+  ],
+  [
+   "决定",
+   "选"
+  ],
+  [
+   "决定",
    "选择"
   ],
   [
    "冷",
+   "凉"
+  ],
+  [
+   "冷",
+   "寒冷"
+  ],
+  [
+   "冷",
    "感冒"
+  ],
+  [
+   "冷",
+   "降温"
   ],
   [
    "冷静",
@@ -2744,6 +5261,22 @@
   [
    "冷静",
    "耐心"
+  ],
+  [
+   "准",
+   "准确"
+  ],
+  [
+   "准",
+   "对"
+  ],
+  [
+   "准",
+   "标准"
+  ],
+  [
+   "准",
+   "正确"
   ],
   [
    "准备",
@@ -2786,20 +5319,92 @@
    "流利"
   ],
   [
+   "凉",
+   "凉快"
+  ],
+  [
+   "凉",
+   "寒冷"
+  ],
+  [
+   "凉",
+   "降温"
+  ],
+  [
+   "凉快",
+   "寒冷"
+  ],
+  [
+   "凉快",
+   "降温"
+  ],
+  [
+   "减",
+   "减少"
+  ],
+  [
+   "减",
+   "减轻"
+  ],
+  [
+   "减",
+   "降"
+  ],
+  [
+   "减",
+   "降价"
+  ],
+  [
+   "减",
+   "降低"
+  ],
+  [
+   "减少",
+   "减轻"
+  ],
+  [
    "减少",
    "掉"
+  ],
+  [
+   "减少",
+   "降"
   ],
   [
    "减少",
    "降低"
   ],
   [
-   "减肥",
-   "瘦"
+   "减轻",
+   "放松"
+  ],
+  [
+   "减轻",
+   "降低"
   ],
   [
    "几",
    "少"
+  ],
+  [
+   "几",
+   "少数"
+  ],
+  [
+   "几",
+   "少量"
+  ],
+  [
+   "几",
+   "数"
+  ],
+  [
+   "几乎",
+   "基本"
+  ],
+  [
+   "几乎",
+   "基本上"
   ],
   [
    "几乎",
@@ -2819,7 +5424,11 @@
   ],
   [
    "几乎",
-   "简直"
+   "差点儿"
+  ],
+  [
+   "出发",
+   "出行"
   ],
   [
    "出发",
@@ -2838,6 +5447,14 @@
    "起飞"
   ],
   [
+   "出口",
+   "门"
+  ],
+  [
+   "出差",
+   "外出"
+  ],
+  [
    "出差",
    "旅行"
   ],
@@ -2850,12 +5467,100 @@
    "发生"
   ],
   [
+   "出现",
+   "表现"
+  ],
+  [
+   "出生",
+   "生"
+  ],
+  [
+   "出租",
+   "出租车"
+  ],
+  [
+   "出租",
+   "租"
+  ],
+  [
+   "出租车",
+   "汽车"
+  ],
+  [
+   "出行",
+   "外出"
+  ],
+  [
+   "出行",
+   "旅游"
+  ],
+  [
+   "出行",
+   "旅行"
+  ],
+  [
+   "出行",
+   "游玩"
+  ],
+  [
+   "分",
+   "分为"
+  ],
+  [
+   "分",
+   "分开"
+  ],
+  [
+   "分",
+   "分数"
+  ],
+  [
    "分",
    "分钟"
   ],
   [
    "分",
+   "得分"
+  ],
+  [
+   "分",
    "成绩"
+  ],
+  [
+   "分为",
+   "分开"
+  ],
+  [
+   "分开",
+   "离开"
+  ],
+  [
+   "分开",
+   "远离"
+  ],
+  [
+   "分数",
+   "得分"
+  ],
+  [
+   "分数",
+   "成绩"
+  ],
+  [
+   "列",
+   "排"
+  ],
+  [
+   "列",
+   "整理"
+  ],
+  [
+   "列",
+   "辆"
+  ],
+  [
+   "刚",
+   "刚刚"
   ],
   [
    "刚",
@@ -2864,6 +5569,14 @@
   [
    "刚",
    "只"
+  ],
+  [
+   "刚",
+   "只是"
+  ],
+  [
+   "刚",
+   "就是"
   ],
   [
    "刚",
@@ -2878,8 +5591,44 @@
    "正好"
   ],
   [
+   "刚刚",
+   "刚才"
+  ],
+  [
+   "刚刚",
+   "只"
+  ],
+  [
+   "刚刚",
+   "只是"
+  ],
+  [
+   "刚刚",
+   "就是"
+  ],
+  [
+   "刚刚",
+   "才"
+  ],
+  [
+   "刚刚",
+   "最近"
+  ],
+  [
+   "刚刚",
+   "正好"
+  ],
+  [
    "刚才",
    "最近"
+  ],
+  [
+   "刚才",
+   "过去"
+  ],
+  [
+   "判断",
+   "定"
   ],
   [
    "判断",
@@ -2890,8 +5639,48 @@
    "认为"
   ],
   [
+   "别人",
+   "对方"
+  ],
+  [
+   "别的",
+   "另"
+  ],
+  [
+   "别的",
+   "对方"
+  ],
+  [
+   "刮",
+   "吹"
+  ],
+  [
+   "到",
+   "到来"
+  ],
+  [
+   "到",
+   "直到"
+  ],
+  [
+   "到",
+   "着"
+  ],
+  [
+   "到",
+   "达到"
+  ],
+  [
+   "到处",
+   "各地"
+  ],
+  [
    "到底",
    "最后"
+  ],
+  [
+   "到底",
+   "最终"
   ],
   [
    "到底",
@@ -2906,8 +5695,72 @@
    "结果"
   ],
   [
+   "到来",
+   "来"
+  ],
+  [
+   "到来",
+   "达到"
+  ],
+  [
+   "刷",
+   "洗"
+  ],
+  [
+   "前后",
+   "大概"
+  ],
+  [
+   "前后",
+   "大约"
+  ],
+  [
+   "前后",
+   "左右"
+  ],
+  [
+   "前后",
+   "差不多"
+  ],
+  [
+   "前后",
+   "约"
+  ],
+  [
+   "前方",
+   "前面"
+  ],
+  [
+   "前方",
+   "对面"
+  ],
+  [
+   "前方",
+   "眼前"
+  ],
+  [
+   "前方",
+   "面前"
+  ],
+  [
+   "前面",
+   "眼前"
+  ],
+  [
+   "前面",
+   "面前"
+  ],
+  [
+   "剩",
+   "待"
+  ],
+  [
    "剩",
    "留"
+  ],
+  [
+   "剩",
+   "留下"
   ],
   [
    "力气",
@@ -2918,8 +5771,96 @@
    "能力"
   ],
   [
+   "办",
+   "办事"
+  ],
+  [
+   "办",
+   "办理"
+  ],
+  [
+   "办",
+   "干"
+  ],
+  [
+   "办",
+   "弄"
+  ],
+  [
+   "办",
+   "照顾"
+  ],
+  [
+   "办",
+   "申请"
+  ],
+  [
+   "办事",
+   "办公"
+  ],
+  [
+   "办事",
+   "办理"
+  ],
+  [
+   "办事",
+   "干"
+  ],
+  [
+   "办事",
+   "干活儿"
+  ],
+  [
+   "办事",
+   "弄"
+  ],
+  [
+   "办事",
+   "照顾"
+  ],
+  [
+   "办公",
+   "工作"
+  ],
+  [
+   "办公",
+   "干"
+  ],
+  [
+   "办公",
+   "干活儿"
+  ],
+  [
+   "办公室",
+   "单位"
+  ],
+  [
+   "办公室",
+   "部门"
+  ],
+  [
+   "办法",
+   "方式"
+  ],
+  [
    "办法",
    "方法"
+  ],
+  [
+   "办法",
+   "法"
+  ],
+  [
+   "办理",
+   "弄"
+  ],
+  [
+   "办理",
+   "申请"
+  ],
+  [
+   "办理",
+   "管理"
   ],
   [
    "功夫",
@@ -2934,16 +5875,136 @@
    "艺术"
   ],
   [
+   "功课",
+   "练习"
+  ],
+  [
+   "功课",
+   "课"
+  ],
+  [
+   "功课",
+   "课文"
+  ],
+  [
+   "功课",
+   "课程"
+  ],
+  [
+   "加",
+   "加上"
+  ],
+  [
+   "加",
+   "加入"
+  ],
+  [
+   "加",
+   "增加"
+  ],
+  [
+   "加",
+   "增长"
+  ],
+  [
+   "加",
+   "算"
+  ],
+  [
+   "加上",
+   "加入"
+  ],
+  [
+   "加上",
+   "另外"
+  ],
+  [
+   "加上",
+   "并"
+  ],
+  [
+   "加上",
+   "并且"
+  ],
+  [
+   "加上",
+   "此外"
+  ],
+  [
+   "加上",
+   "而且"
+  ],
+  [
+   "加上",
+   "还"
+  ],
+  [
+   "加上",
+   "除了"
+  ],
+  [
+   "加入",
+   "参加"
+  ],
+  [
+   "加入",
+   "参赛"
+  ],
+  [
+   "加入",
+   "增加"
+  ],
+  [
+   "加入",
+   "报名"
+  ],
+  [
+   "加入",
+   "进入"
+  ],
+  [
+   "加强",
+   "加快"
+  ],
+  [
+   "加强",
+   "增加"
+  ],
+  [
+   "加强",
+   "提高"
+  ],
+  [
+   "加快",
+   "提高"
+  ],
+  [
+   "加快",
+   "赶"
+  ],
+  [
+   "加快",
+   "赶快"
+  ],
+  [
+   "加油",
+   "加油站"
+  ],
+  [
+   "加油",
+   "努力"
+  ],
+  [
+   "加油",
+   "鼓励"
+  ],
+  [
    "动作",
    "活动"
   ],
   [
    "动作",
    "运动"
-  ],
-  [
-   "动物",
-   "熊猫"
   ],
   [
    "动物",
@@ -2958,8 +6019,16 @@
    "鸟"
   ],
   [
+   "动车",
+   "高铁"
+  ],
+  [
    "努力",
    "坚持"
+  ],
+  [
+   "努力",
+   "好好"
   ],
   [
    "努力",
@@ -2979,18 +6048,66 @@
   ],
   [
    "包",
-   "塑料袋"
+   "快递"
   ],
   [
    "包",
-   "行李箱"
+   "背包"
+  ],
+  [
+   "包",
+   "袋子"
+  ],
+  [
+   "包",
+   "装"
   ],
   [
    "包子",
    "小吃"
   ],
   [
+   "包子",
+   "馒头"
+  ],
+  [
+   "北",
+   "北方"
+  ],
+  [
+   "北",
+   "北部"
+  ],
+  [
    "北方",
+   "北部"
+  ],
+  [
+   "北方",
+   "郊区"
+  ],
+  [
+   "北部",
+   "西北"
+  ],
+  [
+   "区",
+   "地方"
+  ],
+  [
+   "区",
+   "小区"
+  ],
+  [
+   "区",
+   "市区"
+  ],
+  [
+   "区",
+   "景区"
+  ],
+  [
+   "区",
    "郊区"
   ],
   [
@@ -3000,6 +6117,10 @@
   [
    "医生",
    "大夫"
+  ],
+  [
+   "十分",
+   "大大"
   ],
   [
    "十分",
@@ -3030,6 +6151,10 @@
    "非常"
   ],
   [
+   "十字路口",
+   "路口"
+  ],
+  [
    "千万",
    "得"
   ],
@@ -3038,12 +6163,72 @@
    "必须"
   ],
   [
+   "千万",
+   "肯定"
+  ],
+  [
+   "千克",
+   "斤"
+  ],
+  [
+   "半天",
+   "好久"
+  ],
+  [
+   "半天",
+   "长"
+  ],
+  [
+   "单位",
+   "工作"
+  ],
+  [
+   "单位",
+   "部门"
+  ],
+  [
+   "南",
+   "南方"
+  ],
+  [
+   "南",
+   "南部"
+  ],
+  [
+   "南方",
+   "南部"
+  ],
+  [
    "博士",
    "大夫"
   ],
   [
-   "占线",
-   "忙"
+   "博士",
+   "研究生"
+  ],
+  [
+   "卡",
+   "牌"
+  ],
+  [
+   "卡",
+   "证"
+  ],
+  [
+   "卡",
+   "身份证"
+  ],
+  [
+   "卡",
+   "银行卡"
+  ],
+  [
+   "卫生",
+   "干净"
+  ],
+  [
+   "卫生",
+   "打扫"
   ],
   [
    "卫生间",
@@ -3059,7 +6244,15 @@
   ],
   [
    "印象",
+   "感受"
+  ],
+  [
+   "印象",
    "记得"
+  ],
+  [
+   "即使",
+   "就是"
   ],
   [
    "即使",
@@ -3083,6 +6276,14 @@
   ],
   [
    "却",
+   "只是"
+  ],
+  [
+   "却",
+   "可"
+  ],
+  [
+   "却",
    "可是"
   ],
   [
@@ -3094,8 +6295,16 @@
    "然而"
   ],
   [
+   "厂",
+   "工厂"
+  ],
+  [
    "历史",
    "过去"
+  ],
+  [
+   "厉害",
+   "强"
   ],
   [
    "厉害",
@@ -3106,8 +6315,20 @@
    "精彩"
   ],
   [
+   "压",
+   "按"
+  ],
+  [
+   "压",
+   "推"
+  ],
+  [
    "厕所",
    "洗手间"
+  ],
+  [
+   "厚",
+   "粗"
   ],
   [
    "原因",
@@ -3119,7 +6340,19 @@
   ],
   [
    "原来",
+   "实际上"
+  ],
+  [
+   "原来",
    "本来"
+  ],
+  [
+   "厨师",
+   "师傅"
+  ],
+  [
+   "参加",
+   "参赛"
   ],
   [
    "参加",
@@ -3135,7 +6368,31 @@
   ],
   [
    "参观",
+   "游玩"
+  ],
+  [
+   "参观",
+   "观看"
+  ],
+  [
+   "参观",
    "逛"
+  ],
+  [
+   "参赛",
+   "大赛"
+  ],
+  [
+   "参赛",
+   "比赛"
+  ],
+  [
+   "参赛",
+   "竞争"
+  ],
+  [
+   "又",
+   "既"
   ],
   [
    "又",
@@ -3155,7 +6412,19 @@
   ],
   [
    "及时",
+   "赶快"
+  ],
+  [
+   "及时",
+   "赶紧"
+  ],
+  [
+   "及时",
    "马上"
+  ],
+  [
+   "友好",
+   "友情"
   ],
   [
    "友好",
@@ -3168,6 +6437,18 @@
   [
    "友好",
    "积极"
+  ],
+  [
+   "友情",
+   "友谊"
+  ],
+  [
+   "友情",
+   "感情"
+  ],
+  [
+   "友情",
+   "爱情"
   ],
   [
    "友谊",
@@ -3191,15 +6472,39 @@
   ],
   [
    "发",
+   "发出"
+  ],
+  [
+   "发",
+   "发送"
+  ],
+  [
+   "发",
    "寄"
   ],
   [
    "发",
-   "电子邮件"
+   "短信"
   ],
   [
    "发",
-   "短信"
+   "转发"
+  ],
+  [
+   "发出",
+   "发送"
+  ],
+  [
+   "发出",
+   "响"
+  ],
+  [
+   "发出",
+   "寄"
+  ],
+  [
+   "发出",
+   "转发"
   ],
   [
    "发展",
@@ -3207,7 +6512,19 @@
   ],
   [
    "发展",
+   "增加"
+  ],
+  [
+   "发展",
+   "增长"
+  ],
+  [
+   "发展",
    "提高"
+  ],
+  [
+   "发展",
+   "改变"
   ],
   [
    "发展",
@@ -3230,8 +6547,28 @@
    "遇到"
   ],
   [
+   "发送",
+   "寄"
+  ],
+  [
+   "发送",
+   "转发"
+  ],
+  [
+   "发送",
+   "送"
+  ],
+  [
+   "取",
+   "取得"
+  ],
+  [
    "取",
    "带"
+  ],
+  [
+   "取",
+   "得到"
   ],
   [
    "取",
@@ -3243,7 +6580,15 @@
   ],
   [
    "取",
+   "收到"
+  ],
+  [
+   "取",
    "照"
+  ],
+  [
+   "取",
+   "获取"
   ],
   [
    "取",
@@ -3251,11 +6596,91 @@
   ],
   [
    "取",
+   "选"
+  ],
+  [
+   "取",
    "选择"
+  ],
+  [
+   "取得",
+   "完成"
+  ],
+  [
+   "取得",
+   "得"
+  ],
+  [
+   "取得",
+   "得到"
+  ],
+  [
+   "取得",
+   "拿"
+  ],
+  [
+   "取得",
+   "收到"
+  ],
+  [
+   "取得",
+   "获取"
+  ],
+  [
+   "取得",
+   "获得"
+  ],
+  [
+   "取得",
+   "赢得"
+  ],
+  [
+   "取得",
+   "达到"
+  ],
+  [
+   "取消",
+   "暂停"
+  ],
+  [
+   "受",
+   "受到"
+  ],
+  [
+   "受",
+   "得到"
+  ],
+  [
+   "受",
+   "接受"
+  ],
+  [
+   "受",
+   "收"
+  ],
+  [
+   "受",
+   "收到"
+  ],
+  [
+   "受",
+   "获得"
   ],
   [
    "受不了",
    "讨厌"
+  ],
+  [
+   "受伤",
+   "疼"
+  ],
+  [
+   "受伤",
+   "痛"
+  ],
+  [
+   "受到",
+   "得到"
   ],
   [
    "受到",
@@ -3267,7 +6692,39 @@
   ],
   [
    "受到",
+   "收到"
+  ],
+  [
+   "受到",
    "获得"
+  ],
+  [
+   "变",
+   "变化"
+  ],
+  [
+   "变",
+   "变成"
+  ],
+  [
+   "变",
+   "成为"
+  ],
+  [
+   "变",
+   "换"
+  ],
+  [
+   "变",
+   "改"
+  ],
+  [
+   "变",
+   "改变"
+  ],
+  [
+   "变化",
+   "变成"
   ],
   [
    "变化",
@@ -3279,6 +6736,10 @@
   ],
   [
    "变化",
+   "改"
+  ],
+  [
+   "变化",
    "改变"
   ],
   [
@@ -3286,16 +6747,56 @@
    "零钱"
   ],
   [
+   "变成",
+   "成为"
+  ],
+  [
+   "变成",
+   "改变"
+  ],
+  [
    "口",
    "嘴"
+  ],
+  [
+   "口语",
+   "普通话"
+  ],
+  [
+   "口语",
+   "汉语"
+  ],
+  [
+   "口语",
+   "语言"
+  ],
+  [
+   "口语",
+   "说话"
+  ],
+  [
+   "句",
+   "句子"
   ],
   [
    "句子",
    "词语"
   ],
   [
+   "另",
+   "另外"
+  ],
+  [
+   "另外",
+   "并"
+  ],
+  [
    "另外",
    "并且"
+  ],
+  [
+   "另外",
+   "此外"
   ],
   [
    "另外",
@@ -3307,11 +6808,27 @@
   ],
   [
    "只",
+   "只是"
+  ],
+  [
+   "只",
+   "只能"
+  ],
+  [
+   "只",
+   "就是"
+  ],
+  [
+   "只",
    "才"
   ],
   [
    "只",
    "正好"
+  ],
+  [
+   "只好",
+   "只能"
   ],
   [
    "只好",
@@ -3322,8 +6839,52 @@
    "必须"
   ],
   [
+   "只是",
+   "只有"
+  ],
+  [
+   "只是",
+   "只能"
+  ],
+  [
+   "只是",
+   "可"
+  ],
+  [
+   "只是",
+   "可是"
+  ],
+  [
+   "只是",
+   "就是"
+  ],
+  [
+   "只是",
+   "才"
+  ],
+  [
+   "只是",
+   "正好"
+  ],
+  [
+   "只是",
+   "然而"
+  ],
+  [
+   "只是",
+   "而"
+  ],
+  [
+   "只有",
+   "只能"
+  ],
+  [
    "只有",
    "才"
+  ],
+  [
+   "只能",
+   "必须"
   ],
   [
    "只要",
@@ -3331,7 +6892,43 @@
   ],
   [
    "只要",
+   "的话"
+  ],
+  [
+   "只要",
    "要是"
+  ],
+  [
+   "叫",
+   "叫作"
+  ],
+  [
+   "叫",
+   "喊"
+  ],
+  [
+   "叫",
+   "约"
+  ],
+  [
+   "可",
+   "可以"
+  ],
+  [
+   "可",
+   "可是"
+  ],
+  [
+   "可",
+   "然而"
+  ],
+  [
+   "可",
+   "而"
+  ],
+  [
+   "可",
+   "能"
   ],
   [
    "可以",
@@ -3339,19 +6936,15 @@
   ],
   [
    "可以",
+   "能否"
+  ],
+  [
+   "可以",
+   "能够"
+  ],
+  [
+   "可以",
    "行"
-  ],
-  [
-   "可怜",
-   "可惜"
-  ],
-  [
-   "可怜",
-   "同情"
-  ],
-  [
-   "可怜",
-   "穷"
   ],
   [
    "可是",
@@ -3379,19 +6972,39 @@
   ],
   [
    "可能",
+   "好像"
+  ],
+  [
+   "可能",
    "恐怕"
+  ],
+  [
+   "可能",
+   "能否"
   ],
   [
    "台",
    "辆"
   ],
   [
+   "台",
+   "部"
+  ],
+  [
    "叶子",
    "植物"
   ],
   [
+   "叶子",
+   "茶叶"
+  ],
+  [
    "号码",
    "密码"
+  ],
+  [
+   "号码",
+   "数"
   ],
   [
    "号码",
@@ -3415,11 +7028,63 @@
   ],
   [
    "各",
+   "各个"
+  ],
+  [
+   "各",
+   "各位"
+  ],
+  [
+   "各",
+   "各种"
+  ],
+  [
+   "各",
    "所有"
   ],
   [
    "各",
    "每"
+  ],
+  [
+   "各个",
+   "各位"
+  ],
+  [
+   "各个",
+   "各地"
+  ],
+  [
+   "各个",
+   "各种"
+  ],
+  [
+   "各个",
+   "每"
+  ],
+  [
+   "各位",
+   "咱们"
+  ],
+  [
+   "各位",
+   "大家"
+  ],
+  [
+   "各位",
+   "您"
+  ],
+  [
+   "各地",
+   "各种"
+  ],
+  [
+   "各地",
+   "外地"
+  ],
+  [
+   "各种",
+   "多样"
   ],
   [
    "合格",
@@ -3440,6 +7105,10 @@
   [
    "合格",
    "行"
+  ],
+  [
+   "合格",
+   "达到"
   ],
   [
    "合格",
@@ -3494,8 +7163,24 @@
    "支持"
   ],
   [
+   "同意",
+   "点头"
+  ],
+  [
+   "同意",
+   "答应"
+  ],
+  [
+   "同时",
+   "同样"
+  ],
+  [
    "同时",
    "当时"
+  ],
+  [
+   "同样",
+   "相同"
   ],
   [
    "后悔",
@@ -3550,6 +7235,22 @@
    "转"
   ],
   [
+   "向",
+   "面对"
+  ],
+  [
+   "听",
+   "听说"
+  ],
+  [
+   "听",
+   "收听"
+  ],
+  [
+   "听众",
+   "观众"
+  ],
+  [
    "告诉",
    "讲"
   ],
@@ -3558,8 +7259,24 @@
    "通知"
   ],
   [
+   "员",
+   "工人"
+  ],
+  [
+   "员",
+   "者"
+  ],
+  [
+   "员",
+   "队员"
+  ],
+  [
    "周围",
    "环境"
+  ],
+  [
+   "周围",
+   "身边"
   ],
   [
    "周围",
@@ -3567,11 +7284,27 @@
   ],
   [
    "周末",
-   "礼拜天"
+   "节假日"
+  ],
+  [
+   "味",
+   "味道"
+  ],
+  [
+   "味",
+   "尝"
+  ],
+  [
+   "味",
+   "闻"
   ],
   [
    "味道",
    "尝"
+  ],
+  [
+   "味道",
+   "闻"
   ],
   [
    "味道",
@@ -3582,8 +7315,24 @@
    "我们"
   ],
   [
+   "咳",
+   "咳嗽"
+  ],
+  [
+   "响",
+   "声"
+  ],
+  [
    "响",
    "声音"
+  ],
+  [
+   "商品",
+   "货"
+  ],
+  [
+   "商店",
+   "市场"
   ],
   [
    "商店",
@@ -3595,10 +7344,6 @@
   ],
   [
    "商量",
-   "聊天"
-  ],
-  [
-   "商量",
    "讨论"
   ],
   [
@@ -3606,16 +7351,92 @@
    "谈"
   ],
   [
+   "啊",
+   "嗯"
+  ],
+  [
+   "啤酒",
+   "酒"
+  ],
+  [
    "啤酒",
    "饮料"
+  ],
+  [
+   "喜欢",
+   "喜爱"
+  ],
+  [
+   "喜爱",
+   "感兴趣"
+  ],
+  [
+   "喜爱",
+   "爱好"
+  ],
+  [
+   "嗯",
+   "对"
+  ],
+  [
+   "嗯",
+   "是"
+  ],
+  [
+   "嗯",
+   "行"
+  ],
+  [
+   "四季",
+   "季"
+  ],
+  [
+   "四季",
+   "季节"
+  ],
+  [
+   "回",
+   "回复"
+  ],
+  [
+   "回",
+   "答"
   ],
   [
    "回",
    "还"
   ],
   [
+   "回信",
+   "回复"
+  ],
+  [
+   "回信",
+   "回答"
+  ],
+  [
+   "回信",
+   "答"
+  ],
+  [
+   "回复",
+   "回答"
+  ],
+  [
+   "回复",
+   "答"
+  ],
+  [
+   "回忆",
+   "记"
+  ],
+  [
    "回忆",
    "记得"
+  ],
+  [
+   "回答",
+   "答"
   ],
   [
    "回答",
@@ -3642,6 +7463,14 @@
    "结果"
   ],
   [
+   "园",
+   "花园"
+  ],
+  [
+   "园",
+   "院子"
+  ],
+  [
    "困",
    "累"
   ],
@@ -3656,6 +7485,10 @@
   [
    "困难",
    "难"
+  ],
+  [
+   "困难",
+   "难题"
   ],
   [
    "困难",
@@ -3682,6 +7515,50 @@
    "民族"
   ],
   [
+   "图",
+   "图片"
+  ],
+  [
+   "图",
+   "地图"
+  ],
+  [
+   "图",
+   "照片"
+  ],
+  [
+   "图",
+   "画"
+  ],
+  [
+   "图片",
+   "地图"
+  ],
+  [
+   "图片",
+   "照片"
+  ],
+  [
+   "图片",
+   "片"
+  ],
+  [
+   "图片",
+   "画"
+  ],
+  [
+   "土",
+   "地"
+  ],
+  [
+   "地",
+   "地方"
+  ],
+  [
+   "地",
+   "路"
+  ],
+  [
    "地址",
    "地方"
   ],
@@ -3690,6 +7567,10 @@
    "地点"
   ],
   [
+   "地址",
+   "网址"
+  ],
+  [
    "地方",
    "地点"
   ],
@@ -3710,8 +7591,20 @@
    "放"
   ],
   [
+   "地点",
+   "目的地"
+  ],
+  [
    "场",
    "比赛"
+  ],
+  [
+   "场",
+   "部"
+  ],
+  [
+   "场",
+   "项"
   ],
   [
    "坏",
@@ -3738,12 +7631,40 @@
    "缺点"
   ],
   [
+   "坐",
+   "登机"
+  ],
+  [
+   "块",
+   "片"
+  ],
+  [
    "坚持",
    "接着"
   ],
   [
    "坚持",
    "继续"
+  ],
+  [
+   "城",
+   "城市"
+  ],
+  [
+   "城",
+   "市"
+  ],
+  [
+   "城",
+   "市区"
+  ],
+  [
+   "城市",
+   "市"
+  ],
+  [
+   "城市",
+   "市区"
   ],
   [
    "城市",
@@ -3754,8 +7675,40 @@
    "首都"
   ],
   [
+   "基本",
+   "基本上"
+  ],
+  [
+   "基本",
+   "基础"
+  ],
+  [
+   "基本",
+   "大概"
+  ],
+  [
+   "基本",
+   "差不多"
+  ],
+  [
+   "基本上",
+   "多数"
+  ],
+  [
+   "基本上",
+   "大概"
+  ],
+  [
+   "基本上",
+   "差不多"
+  ],
+  [
    "基础",
    "底"
+  ],
+  [
+   "增加",
+   "增长"
   ],
   [
    "增加",
@@ -3766,12 +7719,44 @@
    "积累"
   ],
   [
+   "增长",
+   "提高"
+  ],
+  [
+   "增长",
+   "长"
+  ],
+  [
+   "声",
+   "声音"
+  ],
+  [
+   "声",
+   "歌声"
+  ],
+  [
+   "声音",
+   "歌声"
+  ],
+  [
    "声音",
    "正确"
   ],
   [
    "复习",
+   "练"
+  ],
+  [
+   "复习",
    "练习"
+  ],
+  [
+   "复习",
+   "自习"
+  ],
+  [
+   "复习",
+   "自学"
   ],
   [
    "复习",
@@ -3782,16 +7767,76 @@
    "打印"
   ],
   [
+   "复印",
+   "打印机"
+  ],
+  [
    "复杂",
    "难"
   ],
   [
-   "夏",
-   "季节"
+   "外出",
+   "离开"
+  ],
+  [
+   "外出",
+   "走"
+  ],
+  [
+   "外卖",
+   "快餐"
+  ],
+  [
+   "外套",
+   "大衣"
+  ],
+  [
+   "外套",
+   "毛衣"
+  ],
+  [
+   "外套",
+   "衣服"
+  ],
+  [
+   "多",
+   "多样"
+  ],
+  [
+   "多",
+   "大量"
+  ],
+  [
+   "多",
+   "好多"
   ],
   [
    "多",
    "许多"
+  ],
+  [
+   "多么",
+   "怎样"
+  ],
+  [
+   "多少",
+   "数"
+  ],
+  [
+   "多数",
+   "最"
+  ],
+  [
+   "夜",
+   "夜晚"
+  ],
+  [
+   "夜",
+   "晚上"
+  ],
+  [
+   "夜晚",
+   "晚上"
   ],
   [
    "够",
@@ -3802,8 +7847,52 @@
    "满意"
   ],
   [
+   "够",
+   "达到"
+  ],
+  [
+   "大",
+   "粗"
+  ],
+  [
    "大",
    "胖"
+  ],
+  [
+   "大厅",
+   "客厅"
+  ],
+  [
+   "大厅",
+   "餐厅"
+  ],
+  [
+   "大大",
+   "很"
+  ],
+  [
+   "大大",
+   "更加"
+  ],
+  [
+   "大大",
+   "极"
+  ],
+  [
+   "大大",
+   "特别"
+  ],
+  [
+   "大大",
+   "非常"
+  ],
+  [
+   "大巴",
+   "教练"
+  ],
+  [
+   "大巴",
+   "汽车"
   ],
   [
    "大概",
@@ -3822,6 +7911,14 @@
    "恐怕"
   ],
   [
+   "大概",
+   "约"
+  ],
+  [
+   "大熊猫",
+   "熊"
+  ],
+  [
    "大约",
    "左右"
   ],
@@ -3830,8 +7927,48 @@
    "差不多"
   ],
   [
+   "大约",
+   "约"
+  ],
+  [
+   "大自然",
+   "自然"
+  ],
+  [
+   "大自然",
+   "风景"
+  ],
+  [
+   "大衣",
+   "衣服"
+  ],
+  [
+   "大赛",
+   "比赛"
+  ],
+  [
+   "大赛",
+   "竞争"
+  ],
+  [
+   "大赛",
+   "运动会"
+  ],
+  [
+   "大量",
+   "好多"
+  ],
+  [
+   "大量",
+   "许多"
+  ],
+  [
    "天气",
    "气候"
+  ],
+  [
+   "天气",
+   "气温"
   ],
   [
    "天气",
@@ -3842,8 +7979,32 @@
    "阳光"
   ],
   [
+   "夫妻",
+   "爱人"
+  ],
+  [
+   "失去",
+   "失败"
+  ],
+  [
+   "失去",
+   "掉"
+  ],
+  [
+   "失去",
+   "输"
+  ],
+  [
+   "失去",
+   "错过"
+  ],
+  [
    "失望",
    "难过"
+  ],
+  [
+   "失败",
+   "打败"
   ],
   [
    "失败",
@@ -3858,8 +8019,32 @@
    "毛"
   ],
   [
+   "头痛",
+   "疼"
+  ],
+  [
+   "头痛",
+   "痛"
+  ],
+  [
    "奇怪",
    "特别"
+  ],
+  [
+   "奖",
+   "奖学金"
+  ],
+  [
+   "奖",
+   "奖金"
+  ],
+  [
+   "奖",
+   "获奖"
+  ],
+  [
+   "奖学金",
+   "奖金"
   ],
   [
    "奖金",
@@ -3871,19 +8056,87 @@
   ],
   [
    "奖金",
+   "获奖"
+  ],
+  [
+   "奖金",
    "赚"
+  ],
+  [
+   "女人",
+   "女性"
+  ],
+  [
+   "女人",
+   "女生"
+  ],
+  [
+   "女人",
+   "姑娘"
+  ],
+  [
+   "女性",
+   "女生"
+  ],
+  [
+   "女性",
+   "姑娘"
+  ],
+  [
+   "女生",
+   "姑娘"
+  ],
+  [
+   "好久",
+   "长"
+  ],
+  [
+   "好像",
+   "恐怕"
+  ],
+  [
+   "好像",
+   "看来"
   ],
   [
    "好吃",
    "香"
   ],
   [
+   "好吃",
+   "鲜"
+  ],
+  [
    "好处",
    "棒"
   ],
   [
+   "好多",
+   "许多"
+  ],
+  [
+   "好好",
+   "认真"
+  ],
+  [
+   "好笑",
+   "幽默"
+  ],
+  [
+   "好笑",
+   "有趣"
+  ],
+  [
+   "好笑",
+   "笑话"
+  ],
+  [
    "如果",
    "是否"
+  ],
+  [
+   "如果",
+   "的话"
   ],
   [
    "如果",
@@ -3892,6 +8145,22 @@
   [
    "妈妈",
    "母亲"
+  ],
+  [
+   "妻子",
+   "爱人"
+  ],
+  [
+   "姑娘",
+   "青年"
+  ],
+  [
+   "字",
+   "文字"
+  ],
+  [
+   "字典",
+   "词典"
   ],
   [
    "存",
@@ -3914,20 +8183,64 @@
    "节约"
   ],
   [
-   "季节",
-   "春"
-  ],
-  [
-   "季节",
-   "秋"
+   "季",
+   "季节"
   ],
   [
    "学习",
    "留学"
   ],
   [
+   "学习",
+   "自习"
+  ],
+  [
+   "学习",
+   "自学"
+  ],
+  [
+   "学期",
+   "期末"
+  ],
+  [
    "学期",
    "词语"
+  ],
+  [
+   "学校",
+   "学院"
+  ],
+  [
+   "学校",
+   "校园"
+  ],
+  [
+   "学生",
+   "研究生"
+  ],
+  [
+   "学生",
+   "考生"
+  ],
+  [
+   "学费",
+   "费"
+  ],
+  [
+   "学费",
+   "费用"
+  ],
+  [
+   "学院",
+   "本科"
+  ],
+  [
+   "孩子",
+   "少年"
+  ],
+  [
+   "安全",
+   "安检"
   ],
   [
    "安全",
@@ -3935,11 +8248,15 @@
   ],
   [
    "安排",
+   "定"
+  ],
+  [
+   "安排",
    "打算"
   ],
   [
    "安排",
-   "排列"
+   "排"
   ],
   [
    "安排",
@@ -3947,11 +8264,31 @@
   ],
   [
    "安排",
+   "时间表"
+  ],
+  [
+   "安排",
+   "约"
+  ],
+  [
+   "安排",
    "计划"
+  ],
+  [
+   "安检",
+   "检查"
   ],
   [
    "完全",
    "所有"
+  ],
+  [
+   "完全",
+   "整"
+  ],
+  [
+   "完全",
+   "整个"
   ],
   [
    "完成",
@@ -3967,11 +8304,35 @@
   ],
   [
    "完成",
+   "着"
+  ],
+  [
+   "完成",
    "结束"
+  ],
+  [
+   "定",
+   "规定"
+  ],
+  [
+   "定",
+   "订"
+  ],
+  [
+   "定",
+   "选"
+  ],
+  [
+   "定",
+   "选择"
   ],
   [
    "实在",
    "实际"
+  ],
+  [
+   "实在",
+   "实际上"
   ],
   [
    "实在",
@@ -3986,8 +8347,8 @@
    "确实"
   ],
   [
-   "实在",
-   "简直"
+   "实际",
+   "实际上"
   ],
   [
    "实际",
@@ -3998,8 +8359,44 @@
    "确实"
   ],
   [
+   "实际上",
+   "并"
+  ],
+  [
+   "实际上",
+   "真正"
+  ],
+  [
+   "实际上",
+   "确实"
+  ],
+  [
+   "客人",
+   "旅客"
+  ],
+  [
+   "客人",
+   "游客"
+  ],
+  [
    "客人",
    "顾客"
+  ],
+  [
+   "客气",
+   "礼貌"
+  ],
+  [
+   "室",
+   "屋子"
+  ],
+  [
+   "室",
+   "房间"
+  ],
+  [
+   "害怕",
+   "怕"
   ],
   [
    "害怕",
@@ -4018,8 +8415,24 @@
    "紧张"
   ],
   [
+   "家乡",
+   "老家"
+  ],
+  [
    "家具",
    "沙发"
+  ],
+  [
+   "家长",
+   "母亲"
+  ],
+  [
+   "家长",
+   "父亲"
+  ],
+  [
+   "家长",
+   "父母"
   ],
   [
    "容易",
@@ -4034,20 +8447,36 @@
    "轻松"
   ],
   [
-   "寄",
-   "电子邮件"
+   "宾馆",
+   "旅馆"
+  ],
+  [
+   "宾馆",
+   "饭店"
   ],
   [
    "寄",
    "短信"
   ],
   [
-   "富",
-   "许多"
+   "寄",
+   "转发"
+  ],
+  [
+   "寄",
+   "邮件"
+  ],
+  [
+   "寒假",
+   "放假"
   ],
   [
    "寒假",
    "节日"
+  ],
+  [
+   "寒冷",
+   "降温"
   ],
   [
    "对",
@@ -4060,6 +8489,10 @@
   [
    "对",
    "往"
+  ],
+  [
+   "对",
+   "有关"
   ],
   [
    "对",
@@ -4078,8 +8511,20 @@
    "跟"
   ],
   [
+   "对",
+   "面对"
+  ],
+  [
+   "对于",
+   "有关"
+  ],
+  [
+   "对方",
+   "对面"
+  ],
+  [
    "对话",
-   "聊天"
+   "聊"
   ],
   [
    "对话",
@@ -4102,6 +8547,38 @@
    "相反"
   ],
   [
+   "对面",
+   "眼前"
+  ],
+  [
+   "对面",
+   "面前"
+  ],
+  [
+   "对面",
+   "面对"
+  ],
+  [
+   "将",
+   "将要"
+  ],
+  [
+   "将",
+   "把"
+  ],
+  [
+   "将",
+   "要"
+  ],
+  [
+   "将要",
+   "要"
+  ],
+  [
+   "将要",
+   "马上"
+  ],
+  [
    "尊重",
    "方面"
   ],
@@ -4119,7 +8596,31 @@
   ],
   [
    "小伙子",
+   "少年"
+  ],
+  [
+   "小伙子",
    "年轻"
+  ],
+  [
+   "小伙子",
+   "男人"
+  ],
+  [
+   "小伙子",
+   "男士"
+  ],
+  [
+   "小伙子",
+   "男性"
+  ],
+  [
+   "小伙子",
+   "男生"
+  ],
+  [
+   "小伙子",
+   "青年"
   ],
   [
    "小吃",
@@ -4127,7 +8628,15 @@
   ],
   [
    "小吃",
+   "快餐"
+  ],
+  [
+   "小吃",
    "糖"
+  ],
+  [
+   "小吃",
+   "美食"
   ],
   [
    "小吃",
@@ -4135,7 +8644,19 @@
   ],
   [
    "小吃",
+   "零食"
+  ],
+  [
+   "小吃",
    "面包"
+  ],
+  [
+   "小吃",
+   "食品"
+  ],
+  [
+   "小吃",
+   "食物"
   ],
   [
    "小吃",
@@ -4151,7 +8672,35 @@
   ],
   [
    "小心",
+   "细"
+  ],
+  [
+   "小心",
+   "细心"
+  ],
+  [
+   "小心",
    "认真"
+  ],
+  [
+   "小组",
+   "班"
+  ],
+  [
+   "小组",
+   "班级"
+  ],
+  [
+   "小组",
+   "球队"
+  ],
+  [
+   "小组",
+   "组"
+  ],
+  [
+   "小组",
+   "队"
   ],
   [
    "小说",
@@ -4163,6 +8712,50 @@
   ],
   [
    "少",
+   "少数"
+  ],
+  [
+   "少",
+   "少见"
+  ],
+  [
+   "少",
+   "少量"
+  ],
+  [
+   "少",
+   "稍"
+  ],
+  [
+   "少",
+   "稍微"
+  ],
+  [
+   "少",
+   "缺"
+  ],
+  [
+   "少年",
+   "男生"
+  ],
+  [
+   "少年",
+   "青年"
+  ],
+  [
+   "少数",
+   "少量"
+  ],
+  [
+   "少数",
+   "数"
+  ],
+  [
+   "少量",
+   "稍"
+  ],
+  [
+   "少量",
    "稍微"
   ],
   [
@@ -4172,6 +8765,14 @@
   [
    "尤其",
    "特别"
+  ],
+  [
+   "就是",
+   "才"
+  ],
+  [
+   "就是",
+   "正好"
   ],
   [
    "尽管",
@@ -4202,12 +8803,40 @@
    "楼"
   ],
   [
+   "屋子",
+   "房子"
+  ],
+  [
+   "屋子",
+   "房间"
+  ],
+  [
+   "屋子",
+   "院子"
+  ],
+  [
    "岁",
    "年龄"
   ],
   [
+   "工人",
+   "师傅"
+  ],
+  [
    "工作",
    "干"
+  ],
+  [
+   "工作",
+   "干活儿"
+  ],
+  [
+   "工作",
+   "打工"
+  ],
+  [
+   "工作",
+   "活"
   ],
   [
    "工作",
@@ -4222,6 +8851,14 @@
    "差不多"
   ],
   [
+   "左右",
+   "约"
+  ],
+  [
+   "巧",
+   "正好"
+  ],
+  [
    "巧克力",
    "糖"
   ],
@@ -4231,7 +8868,7 @@
   ],
   [
    "差",
-   "穷"
+   "缺"
   ],
   [
    "差",
@@ -4239,7 +8876,27 @@
   ],
   [
    "差不多",
+   "差点儿"
+  ],
+  [
+   "差不多",
    "相同"
+  ],
+  [
+   "差不多",
+   "约"
+  ],
+  [
+   "已",
+   "已经"
+  ],
+  [
+   "市",
+   "市区"
+  ],
+  [
+   "市场",
+   "超市"
   ],
   [
    "帅",
@@ -4255,6 +8912,14 @@
   ],
   [
    "师傅",
+   "教师"
+  ],
+  [
+   "师傅",
+   "教练"
+  ],
+  [
+   "师傅",
    "硕士"
   ],
   [
@@ -4264,6 +8929,14 @@
   [
    "希望",
    "愿意"
+  ],
+  [
+   "希望",
+   "梦想"
+  ],
+  [
+   "希望",
+   "祝"
   ],
   [
    "希望",
@@ -4280,6 +8953,14 @@
   [
    "带",
    "照顾"
+  ],
+  [
+   "带",
+   "管"
+  ],
+  [
+   "带",
+   "背"
   ],
   [
    "带",
@@ -4302,8 +8983,112 @@
    "支持"
   ],
   [
+   "常",
+   "常常"
+  ],
+  [
+   "常",
+   "常见"
+  ],
+  [
+   "常",
+   "平常"
+  ],
+  [
+   "常",
+   "平时"
+  ],
+  [
+   "常",
+   "往往"
+  ],
+  [
+   "常",
+   "总是"
+  ],
+  [
+   "常",
+   "经常"
+  ],
+  [
+   "常",
+   "老是"
+  ],
+  [
+   "常常",
+   "常见"
+  ],
+  [
+   "常常",
+   "平常"
+  ],
+  [
+   "常常",
+   "平时"
+  ],
+  [
+   "常常",
+   "往往"
+  ],
+  [
+   "常常",
+   "总是"
+  ],
+  [
+   "常常",
+   "经常"
+  ],
+  [
+   "常常",
+   "老是"
+  ],
+  [
+   "常用",
+   "常见"
+  ],
+  [
+   "常见",
+   "平常"
+  ],
+  [
+   "常见",
+   "日常"
+  ],
+  [
+   "常见",
+   "普通"
+  ],
+  [
+   "常见",
+   "普遍"
+  ],
+  [
+   "常见",
+   "经常"
+  ],
+  [
+   "幅",
+   "张"
+  ],
+  [
+   "幅",
+   "片"
+  ],
+  [
+   "干",
+   "干活儿"
+  ],
+  [
    "干",
    "弄"
+  ],
+  [
+   "干",
+   "打工"
+  ],
+  [
+   "干",
+   "活"
   ],
   [
    "干",
@@ -4322,8 +9107,44 @@
    "祝贺"
   ],
   [
+   "干活儿",
+   "打工"
+  ],
+  [
+   "干活儿",
+   "活"
+  ],
+  [
+   "平常",
+   "平时"
+  ],
+  [
+   "平常",
+   "往往"
+  ],
+  [
+   "平常",
+   "日常"
+  ],
+  [
+   "平常",
+   "普通"
+  ],
+  [
+   "平常",
+   "正常"
+  ],
+  [
+   "平常",
+   "经常"
+  ],
+  [
    "平时",
    "往往"
+  ],
+  [
+   "平时",
+   "日常"
   ],
   [
    "平时",
@@ -4334,12 +9155,56 @@
    "经常"
   ],
   [
+   "年底",
+   "期末"
+  ],
+  [
+   "年底",
+   "末"
+  ],
+  [
    "年级",
    "成绩"
   ],
   [
    "年级",
    "班"
+  ],
+  [
+   "年级",
+   "班级"
+  ],
+  [
+   "年轻",
+   "青年"
+  ],
+  [
+   "年龄",
+   "老年"
+  ],
+  [
+   "并",
+   "并且"
+  ],
+  [
+   "并",
+   "此外"
+  ],
+  [
+   "并",
+   "而且"
+  ],
+  [
+   "并",
+   "跟"
+  ],
+  [
+   "并",
+   "还"
+  ],
+  [
+   "并且",
+   "此外"
   ],
   [
    "并且",
@@ -4367,6 +9232,10 @@
   ],
   [
    "幸福",
+   "美好"
+  ],
+  [
+   "幸福",
    "高兴"
   ],
   [
@@ -4383,11 +9252,35 @@
   ],
   [
    "广播",
+   "播放"
+  ],
+  [
+   "广播",
    "节目"
+  ],
+  [
+   "庆祝",
+   "祝"
+  ],
+  [
+   "庆祝",
+   "祝贺"
+  ],
+  [
+   "庆祝",
+   "过"
+  ],
+  [
+   "庆祝",
+   "过节"
   ],
   [
    "应聘",
    "报名"
+  ],
+  [
+   "应聘",
+   "报考"
   ],
   [
    "应聘",
@@ -4410,6 +9303,34 @@
    "要"
   ],
   [
+   "应该",
+   "该"
+  ],
+  [
+   "底",
+   "底下"
+  ],
+  [
+   "底",
+   "末"
+  ],
+  [
+   "度假",
+   "放假"
+  ],
+  [
+   "度假",
+   "旅游"
+  ],
+  [
+   "度假",
+   "旅行"
+  ],
+  [
+   "度假",
+   "游玩"
+  ],
+  [
    "座",
    "楼"
   ],
@@ -4428,6 +9349,30 @@
   [
    "建议",
    "提"
+  ],
+  [
+   "建议",
+   "提出"
+  ],
+  [
+   "开",
+   "开机"
+  ],
+  [
+   "开",
+   "开花"
+  ],
+  [
+   "开会",
+   "聚会"
+  ],
+  [
+   "开会",
+   "见面"
+  ],
+  [
+   "开始",
+   "起"
   ],
   [
    "开心",
@@ -4458,16 +9403,40 @@
    "笑话"
   ],
   [
-   "开玩笑",
-   "骗"
-  ],
-  [
    "弄",
    "进行"
   ],
   [
    "引起",
    "影响"
+  ],
+  [
+   "引起",
+   "通"
+  ],
+  [
+   "张",
+   "片"
+  ],
+  [
+   "弹",
+   "播放"
+  ],
+  [
+   "弹",
+   "演"
+  ],
+  [
+   "弹",
+   "玩"
+  ],
+  [
+   "强",
+   "棒"
+  ],
+  [
+   "强",
+   "行"
   ],
   [
    "当",
@@ -4507,6 +9476,10 @@
   ],
   [
    "影响",
+   "起到"
+  ],
+  [
+   "影响",
    "麻烦"
   ],
   [
@@ -4522,6 +9495,18 @@
    "经常"
   ],
   [
+   "待",
+   "留"
+  ],
+  [
+   "待",
+   "留下"
+  ],
+  [
+   "待",
+   "等"
+  ],
+  [
    "很",
    "挺"
   ],
@@ -4535,7 +9520,15 @@
   ],
   [
    "得",
+   "得到"
+  ],
+  [
+   "得",
    "必须"
+  ],
+  [
+   "得",
+   "获取"
   ],
   [
    "得",
@@ -4547,7 +9540,51 @@
   ],
   [
    "得",
+   "该"
+  ],
+  [
+   "得",
+   "赢得"
+  ],
+  [
+   "得",
    "需要"
+  ],
+  [
+   "得分",
+   "成绩"
+  ],
+  [
+   "得到",
+   "拿"
+  ],
+  [
+   "得到",
+   "接受"
+  ],
+  [
+   "得到",
+   "收"
+  ],
+  [
+   "得到",
+   "收到"
+  ],
+  [
+   "得到",
+   "获取"
+  ],
+  [
+   "得到",
+   "获得"
+  ],
+  [
+   "得到",
+   "赢得"
+  ],
+  [
+   "得到",
+   "达到"
   ],
   [
    "得意",
@@ -4566,8 +9603,20 @@
    "骄傲"
   ],
   [
+   "心",
+   "心情"
+  ],
+  [
+   "心",
+   "心里"
+  ],
+  [
    "心情",
    "态度"
+  ],
+  [
+   "心情",
+   "感受"
   ],
   [
    "心情",
@@ -4586,8 +9635,52 @@
    "要"
   ],
   [
+   "必须",
+   "该"
+  ],
+  [
+   "快",
+   "快速"
+  ],
+  [
+   "快",
+   "赶快"
+  ],
+  [
+   "快",
+   "赶紧"
+  ],
+  [
+   "快",
+   "高速"
+  ],
+  [
    "快乐",
    "愉快"
+  ],
+  [
+   "快递",
+   "邮件"
+  ],
+  [
+   "快速",
+   "赶快"
+  ],
+  [
+   "快速",
+   "赶紧"
+  ],
+  [
+   "快速",
+   "高速"
+  ],
+  [
+   "快餐",
+   "零食"
+  ],
+  [
+   "忽然",
+   "突然"
   ],
   [
    "怀疑",
@@ -4599,11 +9692,55 @@
   ],
   [
    "态度",
+   "方式"
+  ],
+  [
+   "态度",
    "看法"
   ],
   [
    "态度",
    "脾气"
+  ],
+  [
+   "怎么",
+   "怎样"
+  ],
+  [
+   "怕",
+   "恐怕"
+  ],
+  [
+   "怕",
+   "担心"
+  ],
+  [
+   "急",
+   "担心"
+  ],
+  [
+   "急",
+   "烦"
+  ],
+  [
+   "急",
+   "着急"
+  ],
+  [
+   "急",
+   "紧张"
+  ],
+  [
+   "性",
+   "性别"
+  ],
+  [
+   "性",
+   "性格"
+  ],
+  [
+   "性",
+   "质量"
   ],
   [
    "性格",
@@ -4612,6 +9749,18 @@
   [
    "性格",
    "脾气"
+  ],
+  [
+   "总",
+   "总是"
+  ],
+  [
+   "总",
+   "永远"
+  ],
+  [
+   "总",
+   "老是"
   ],
   [
    "总是",
@@ -4624,6 +9773,10 @@
   [
    "总是",
    "老"
+  ],
+  [
+   "总是",
+   "老是"
   ],
   [
    "总结",
@@ -4683,6 +9836,10 @@
   ],
   [
    "想",
+   "错过"
+  ],
+  [
+   "想",
    "需要"
   ],
   [
@@ -4692,6 +9849,10 @@
   [
    "想法",
    "看法"
+  ],
+  [
+   "想法",
+   "说法"
   ],
   [
    "愉快",
@@ -4706,6 +9867,34 @@
    "看法"
   ],
   [
+   "意见",
+   "说法"
+  ],
+  [
+   "感",
+   "感到"
+  ],
+  [
+   "感",
+   "感受"
+  ],
+  [
+   "感",
+   "感情"
+  ],
+  [
+   "感",
+   "感觉"
+  ],
+  [
+   "感",
+   "觉得"
+  ],
+  [
+   "感人",
+   "感动"
+  ],
+  [
    "感兴趣",
    "有趣"
   ],
@@ -4718,12 +9907,56 @@
    "生病"
   ],
   [
+   "感到",
+   "感受"
+  ],
+  [
+   "感到",
+   "感觉"
+  ],
+  [
+   "感到",
+   "觉得"
+  ],
+  [
+   "感到",
+   "认为"
+  ],
+  [
    "感动",
    "激动"
   ],
   [
+   "感受",
+   "感情"
+  ],
+  [
+   "感受",
+   "感觉"
+  ],
+  [
+   "感受",
+   "经历"
+  ],
+  [
+   "感受",
+   "经验"
+  ],
+  [
+   "感受",
+   "觉得"
+  ],
+  [
+   "感受",
+   "认为"
+  ],
+  [
    "感情",
    "感觉"
+  ],
+  [
+   "感情",
+   "爱心"
   ],
   [
    "感情",
@@ -4743,7 +9976,19 @@
   ],
   [
    "愿意",
+   "祝"
+  ],
+  [
+   "愿意",
+   "答应"
+  ],
+  [
+   "愿意",
    "要"
+  ],
+  [
+   "懂",
+   "懂得"
   ],
   [
    "懂",
@@ -4754,12 +9999,40 @@
    "理解"
   ],
   [
+   "懂得",
+   "明白"
+  ],
+  [
+   "懂得",
+   "熟悉"
+  ],
+  [
+   "懂得",
+   "理解"
+  ],
+  [
+   "懂得",
+   "知道"
+  ],
+  [
+   "懂得",
+   "认得"
+  ],
+  [
+   "懂得",
+   "认识"
+  ],
+  [
    "成为",
    "是"
   ],
   [
    "成功",
    "成绩"
+  ],
+  [
+   "成功",
+   "着"
   ],
   [
    "成功",
@@ -4774,12 +10047,44 @@
    "结果"
   ],
   [
+   "或",
+   "或者"
+  ],
+  [
+   "或",
+   "还是"
+  ],
+  [
+   "房子",
+   "院子"
+  ],
+  [
+   "房租",
+   "租"
+  ],
+  [
+   "房租",
+   "费用"
+  ],
+  [
    "所以",
    "结果"
   ],
   [
    "所有",
+   "整"
+  ],
+  [
+   "所有",
+   "整个"
+  ],
+  [
+   "所有",
    "都"
+  ],
+  [
+   "手表",
+   "表"
   ],
   [
    "才",
@@ -4788,6 +10093,18 @@
   [
    "才",
    "然后"
+  ],
+  [
+   "才",
+   "直到"
+  ],
+  [
+   "打印",
+   "打印机"
+  ],
+  [
+   "打扫",
+   "扫"
   ],
   [
    "打扫",
@@ -4803,7 +10120,19 @@
   ],
   [
    "打扰",
+   "烦"
+  ],
+  [
+   "打扰",
+   "管"
+  ],
+  [
+   "打扰",
    "麻烦"
+  ],
+  [
+   "打折",
+   "降价"
   ],
   [
    "打招呼",
@@ -4834,16 +10163,60 @@
    "计划"
   ],
   [
+   "打败",
+   "赢"
+  ],
+  [
+   "打败",
+   "赢得"
+  ],
+  [
    "扔",
    "掉"
+  ],
+  [
+   "扫",
+   "扫码"
+  ],
+  [
+   "找",
+   "查找"
+  ],
+  [
+   "技术",
+   "水平"
+  ],
+  [
+   "技术",
+   "科技"
   ],
   [
    "技术",
    "能力"
   ],
   [
+   "护照",
+   "证件"
+  ],
+  [
+   "报名",
+   "报考"
+  ],
+  [
    "报名",
    "申请"
+  ],
+  [
+   "报考",
+   "申请"
+  ],
+  [
+   "报考",
+   "考试"
+  ],
+  [
+   "报考",
+   "高考"
   ],
   [
    "抬",
@@ -4866,8 +10239,24 @@
    "搬"
   ],
   [
+   "抬",
+   "背"
+  ],
+  [
+   "抬头",
+   "查"
+  ],
+  [
+   "抬头",
+   "查找"
+  ],
+  [
    "抱",
    "拿"
+  ],
+  [
+   "抱",
+   "背"
   ],
   [
    "抱歉",
@@ -4898,6 +10287,30 @@
    "画"
   ],
   [
+   "拍",
+   "拍照"
+  ],
+  [
+   "拍",
+   "敲"
+  ],
+  [
+   "拍",
+   "照"
+  ],
+  [
+   "拍",
+   "照相"
+  ],
+  [
+   "拍照",
+   "照"
+  ],
+  [
+   "拍照",
+   "照相"
+  ],
+  [
    "拒绝",
    "禁止"
   ],
@@ -4919,7 +10332,15 @@
   ],
   [
    "拿",
+   "收到"
+  ],
+  [
+   "拿",
    "照"
+  ],
+  [
+   "拿",
+   "获取"
   ],
   [
    "拿",
@@ -4931,11 +10352,47 @@
   ],
   [
    "指",
+   "指出"
+  ],
+  [
+   "指",
    "表示"
   ],
   [
    "指",
    "说明"
+  ],
+  [
+   "指出",
+   "提出"
+  ],
+  [
+   "指出",
+   "提到"
+  ],
+  [
+   "指出",
+   "表示"
+  ],
+  [
+   "指出",
+   "说明"
+  ],
+  [
+   "按",
+   "按照"
+  ],
+  [
+   "按",
+   "推"
+  ],
+  [
+   "按",
+   "根据"
+  ],
+  [
+   "按",
+   "照"
   ],
   [
    "按时",
@@ -4975,19 +10432,43 @@
   ],
   [
    "换",
+   "换乘"
+  ],
+  [
+   "换",
+   "改"
+  ],
+  [
+   "换",
    "改变"
+  ],
+  [
+   "换",
+   "转机"
   ],
   [
    "换",
    "零钱"
   ],
   [
+   "换乘",
+   "转"
+  ],
+  [
+   "换乘",
+   "转机"
+  ],
+  [
    "掉",
-   "秋"
+   "落"
   ],
   [
    "掉",
    "输"
+  ],
+  [
+   "掉",
+   "降"
   ],
   [
    "掉",
@@ -4998,20 +10479,28 @@
    "降落"
   ],
   [
-   "排列",
+   "排",
    "排队"
   ],
   [
-   "排列",
+   "排",
    "收拾"
   ],
   [
-   "排列",
+   "排",
    "整理"
   ],
   [
-   "排列",
-   "顺序"
+   "排",
+   "站"
+  ],
+  [
+   "排",
+   "队"
+  ],
+  [
+   "排队",
+   "队"
   ],
   [
    "接",
@@ -5038,12 +10527,24 @@
    "遇到"
   ],
   [
+   "接",
+   "遇见"
+  ],
+  [
    "接受",
    "支持"
   ],
   [
    "接受",
    "收"
+  ],
+  [
+   "接受",
+   "收到"
+  ],
+  [
+   "接受",
+   "答应"
   ],
   [
    "接受",
@@ -5063,7 +10564,19 @@
   ],
   [
    "推迟",
+   "晚点"
+  ],
+  [
+   "推迟",
    "迟到"
+  ],
+  [
+   "提",
+   "提出"
+  ],
+  [
+   "提",
+   "提到"
   ],
   [
    "提",
@@ -5083,15 +10596,75 @@
   ],
   [
    "提供",
+   "服务"
+  ],
+  [
+   "提供",
    "给"
+  ],
+  [
+   "提出",
+   "提到"
+  ],
+  [
+   "提出",
+   "提高"
+  ],
+  [
+   "提到",
+   "讲"
+  ],
+  [
+   "提到",
+   "说"
+  ],
+  [
+   "提到",
+   "谈"
   ],
   [
    "提醒",
    "通知"
   ],
   [
+   "搬",
+   "搬家"
+  ],
+  [
+   "摄氏度",
+   "温度"
+  ],
+  [
+   "播放",
+   "放"
+  ],
+  [
+   "播放",
+   "表演"
+  ],
+  [
+   "操场",
+   "球场"
+  ],
+  [
+   "支付",
+   "结账"
+  ],
+  [
+   "支付",
+   "花"
+  ],
+  [
    "支持",
    "鼓励"
+  ],
+  [
+   "收",
+   "收到"
+  ],
+  [
+   "收",
+   "收费"
   ],
   [
    "收",
@@ -5102,8 +10675,24 @@
    "赚"
   ],
   [
+   "收到",
+   "获取"
+  ],
+  [
+   "收到",
+   "获得"
+  ],
+  [
    "收拾",
    "整理"
+  ],
+  [
+   "收费",
+   "费"
+  ],
+  [
+   "改",
+   "改变"
   ],
   [
    "改变",
@@ -5112,6 +10701,26 @@
   [
    "放",
    "留"
+  ],
+  [
+   "放",
+   "留下"
+  ],
+  [
+   "放",
+   "装"
+  ],
+  [
+   "放假",
+   "暑假"
+  ],
+  [
+   "放假",
+   "节假日"
+  ],
+  [
+   "放学",
+   "毕业"
   ],
   [
    "放心",
@@ -5135,6 +10744,10 @@
   ],
   [
    "教",
+   "教学"
+  ],
+  [
+   "教",
    "教授"
   ],
   [
@@ -5142,7 +10755,31 @@
    "教育"
   ],
   [
+   "教学",
+   "教育"
+  ],
+  [
+   "教室",
+   "课堂"
+  ],
+  [
+   "教师",
+   "教授"
+  ],
+  [
+   "教师",
+   "教练"
+  ],
+  [
+   "教师",
+   "老师"
+  ],
+  [
    "教授",
+   "老师"
+  ],
+  [
+   "教练",
    "老师"
   ],
   [
@@ -5154,16 +10791,60 @@
    "逛"
   ],
   [
+   "数",
+   "数字"
+  ],
+  [
+   "数",
+   "数量"
+  ],
+  [
+   "数",
+   "算"
+  ],
+  [
    "数字",
    "数量"
+  ],
+  [
+   "整",
+   "整个"
+  ],
+  [
+   "整",
+   "正好"
   ],
   [
    "整理",
    "解决"
   ],
   [
+   "文件",
+   "材料"
+  ],
+  [
+   "文件",
+   "证件"
+  ],
+  [
+   "文件",
+   "资料"
+  ],
+  [
+   "文字",
+   "文章"
+  ],
+  [
+   "文字",
+   "语言"
+  ],
+  [
    "文章",
    "篇"
+  ],
+  [
+   "文章",
+   "课文"
   ],
   [
    "新闻",
@@ -5172,6 +10853,10 @@
   [
    "新闻",
    "短信"
+  ],
+  [
+   "新鲜",
+   "鲜"
   ],
   [
    "方便",
@@ -5186,16 +10871,48 @@
    "顺便"
   ],
   [
+   "方式",
+   "方法"
+  ],
+  [
+   "方式",
+   "样子"
+  ],
+  [
+   "方式",
+   "法"
+  ],
+  [
+   "方法",
+   "法"
+  ],
+  [
    "方面",
    "部分"
+  ],
+  [
+   "旁边",
+   "身边"
   ],
   [
    "旁边",
    "附近"
   ],
   [
+   "旅客",
+   "游客"
+  ],
+  [
    "旅游",
    "旅行"
+  ],
+  [
+   "旅游",
+   "游玩"
+  ],
+  [
+   "旅行",
+   "游玩"
   ],
   [
    "旅行",
@@ -5206,20 +10923,84 @@
    "逛"
   ],
   [
+   "旅馆",
+   "饭店"
+  ],
+  [
+   "无",
+   "无法"
+  ],
+  [
    "无",
    "没有"
+  ],
+  [
+   "无",
+   "缺"
   ],
   [
    "无",
    "缺少"
   ],
   [
+   "无法",
+   "来不及"
+  ],
+  [
+   "无法",
+   "能否"
+  ],
+  [
    "无论",
    "是否"
   ],
   [
+   "既",
+   "而且"
+  ],
+  [
+   "既",
+   "还"
+  ],
+  [
+   "既",
+   "都"
+  ],
+  [
    "既然",
    "由于"
+  ],
+  [
+   "日",
+   "日子"
+  ],
+  [
+   "日",
+   "日期"
+  ],
+  [
+   "日子",
+   "日期"
+  ],
+  [
+   "日子",
+   "时间"
+  ],
+  [
+   "日子",
+   "生命"
+  ],
+  [
+   "日子",
+   "生活"
+  ],
+  [
+   "日常",
+   "普通"
+  ],
+  [
+   "日记",
+   "笔记"
   ],
   [
    "日记",
@@ -5228,6 +11009,26 @@
   [
    "旧",
    "老"
+  ],
+  [
+   "早上",
+   "早晨"
+  ],
+  [
+   "时候",
+   "等到"
+  ],
+  [
+   "时间表",
+   "表"
+  ],
+  [
+   "时间表",
+   "表格"
+  ],
+  [
+   "时间表",
+   "计划"
   ],
   [
    "明白",
@@ -5239,7 +11040,39 @@
   ],
   [
    "是否",
+   "的话"
+  ],
+  [
+   "是否",
+   "能否"
+  ],
+  [
+   "是否",
    "要是"
+  ],
+  [
+   "晚会",
+   "聚会"
+  ],
+  [
+   "晚点",
+   "来不及"
+  ],
+  [
+   "晚点",
+   "迟"
+  ],
+  [
+   "晚点",
+   "迟到"
+  ],
+  [
+   "普通",
+   "普遍"
+  ],
+  [
+   "普通",
+   "正常"
   ],
   [
    "普通话",
@@ -5258,12 +11091,48 @@
    "流行"
   ],
   [
+   "景区",
+   "景点"
+  ],
+  [
+   "景区",
+   "景色"
+  ],
+  [
+   "景区",
+   "风景"
+  ],
+  [
+   "景点",
+   "景色"
+  ],
+  [
+   "景点",
+   "风景"
+  ],
+  [
+   "景色",
+   "美景"
+  ],
+  [
+   "景色",
+   "风景"
+  ],
+  [
+   "暂时",
+   "目前"
+  ],
+  [
    "暖和",
    "火"
   ],
   [
    "暖和",
    "热情"
+  ],
+  [
+   "更",
+   "更加"
   ],
   [
    "更",
@@ -5278,8 +11147,20 @@
    "连"
   ],
   [
-   "更好",
-   "最好"
+   "更加",
+   "越"
+  ],
+  [
+   "更加",
+   "还"
+  ],
+  [
+   "最后",
+   "最终"
+  ],
+  [
+   "最后",
+   "末"
   ],
   [
    "最后",
@@ -5298,8 +11179,36 @@
    "理想"
   ],
   [
+   "最好",
+   "该"
+  ],
+  [
+   "最终",
+   "终于"
+  ],
+  [
+   "最终",
+   "结果"
+  ],
+  [
    "最近",
    "附近"
+  ],
+  [
+   "月",
+   "月份"
+  ],
+  [
+   "有",
+   "有着"
+  ],
+  [
+   "有",
+   "现有"
+  ],
+  [
+   "有",
+   "起到"
   ],
   [
    "有名",
@@ -5318,6 +11227,18 @@
    "著名"
   ],
   [
+   "有效",
+   "有用"
+  ],
+  [
+   "有着",
+   "现有"
+  ],
+  [
+   "有着",
+   "起到"
+  ],
+  [
    "有趣",
    "爱好"
   ],
@@ -5326,8 +11247,36 @@
    "精彩"
   ],
   [
+   "朋友",
+   "网友"
+  ],
+  [
+   "期中",
+   "期末"
+  ],
+  [
+   "期末",
+   "末"
+  ],
+  [
    "本来",
    "首先"
+  ],
+  [
+   "本科",
+   "研究生"
+  ],
+  [
+   "材料",
+   "资料"
+  ],
+  [
+   "条",
+   "片"
+  ],
+  [
+   "条",
+   "项"
   ],
   [
    "条件",
@@ -5342,12 +11291,24 @@
    "迟到"
   ],
   [
+   "来不及",
+   "错过"
+  ],
+  [
+   "来得及",
+   "赶上"
+  ],
+  [
    "来自",
    "由"
   ],
   [
    "来自",
    "离"
+  ],
+  [
+   "来自",
+   "自"
   ],
   [
    "极",
@@ -5359,7 +11320,47 @@
   ],
   [
    "果汁",
+   "汽水"
+  ],
+  [
+   "果汁",
    "饮料"
+  ],
+  [
+   "查",
+   "查找"
+  ],
+  [
+   "查",
+   "查看"
+  ],
+  [
+   "查",
+   "检查"
+  ],
+  [
+   "查",
+   "研究"
+  ],
+  [
+   "查",
+   "调查"
+  ],
+  [
+   "查找",
+   "查看"
+  ],
+  [
+   "查看",
+   "检查"
+  ],
+  [
+   "查看",
+   "看"
+  ],
+  [
+   "查看",
+   "观看"
   ],
   [
    "标准",
@@ -5391,11 +11392,27 @@
   ],
   [
    "树",
+   "树林"
+  ],
+  [
+   "树",
    "森林"
   ],
   [
    "树",
    "植物"
+  ],
+  [
+   "树林",
+   "森林"
+  ],
+  [
+   "校长",
+   "负责人"
+  ],
+  [
+   "校长",
+   "院长"
   ],
   [
    "样子",
@@ -5410,8 +11427,24 @@
    "随着"
   ],
   [
+   "桶",
+   "袋子"
+  ],
+  [
+   "梦",
+   "梦想"
+  ],
+  [
    "梦",
    "理想"
+  ],
+  [
+   "梦想",
+   "理想"
+  ],
+  [
+   "梦想",
+   "目标"
   ],
   [
    "检查",
@@ -5424,6 +11457,10 @@
   [
    "棒",
    "精彩"
+  ],
+  [
+   "棒",
+   "美好"
   ],
   [
    "棒",
@@ -5450,12 +11487,44 @@
    "遍"
   ],
   [
+   "次",
+   "顿"
+  ],
+  [
+   "歌声",
+   "演唱"
+  ],
+  [
    "正常",
    "正式"
   ],
   [
    "正常",
    "自然"
+  ],
+  [
+   "此",
+   "此次"
+  ],
+  [
+   "此",
+   "这"
+  ],
+  [
+   "此外",
+   "而且"
+  ],
+  [
+   "此外",
+   "还"
+  ],
+  [
+   "此外",
+   "除了"
+  ],
+  [
+   "此次",
+   "这"
   ],
   [
    "段",
@@ -5470,6 +11539,10 @@
    "比较"
   ],
   [
+   "比",
+   "相比"
+  ],
+  [
    "比赛",
    "活动"
   ],
@@ -5482,16 +11555,60 @@
    "竞争"
   ],
   [
+   "比赛",
+   "运动会"
+  ],
+  [
+   "比较",
+   "相比"
+  ],
+  [
    "比较",
    "稍微"
+  ],
+  [
+   "毕业",
+   "毕业生"
   ],
   [
    "毕业",
    "结束"
   ],
   [
+   "毕业生",
+   "研究生"
+  ],
+  [
+   "毛巾",
+   "纸巾"
+  ],
+  [
+   "毛衣",
+   "衣服"
+  ],
+  [
+   "气",
+   "气温"
+  ],
+  [
+   "气",
+   "生气"
+  ],
+  [
+   "气",
+   "空气"
+  ],
+  [
    "气候",
    "温度"
+  ],
+  [
+   "气温",
+   "温度"
+  ],
+  [
+   "气温",
+   "高温"
   ],
   [
    "水平",
@@ -5510,12 +11627,48 @@
    "香蕉"
   ],
   [
+   "永远",
+   "老是"
+  ],
+  [
    "汉语",
    "语言"
   ],
   [
+   "江",
+   "河"
+  ],
+  [
+   "汽水",
+   "饮料"
+  ],
+  [
+   "汽车",
+   "电动车"
+  ],
+  [
+   "没有",
+   "缺"
+  ],
+  [
    "没有",
    "缺少"
+  ],
+  [
+   "法",
+   "法律"
+  ],
+  [
+   "法",
+   "语法"
+  ],
+  [
+   "法",
+   "说法"
+  ],
+  [
+   "法",
+   "路"
   ],
   [
    "法律",
@@ -5532,6 +11685,18 @@
   [
    "洗",
    "洗澡"
+  ],
+  [
+   "活",
+   "生"
+  ],
+  [
+   "活",
+   "生命"
+  ],
+  [
+   "活",
+   "生活"
   ],
   [
    "活动",
@@ -5574,12 +11739,40 @@
    "花"
   ],
   [
+   "浪费",
+   "费"
+  ],
+  [
+   "海",
+   "海洋"
+  ],
+  [
    "消息",
    "短信"
   ],
   [
    "消息",
+   "资料"
+  ],
+  [
+   "消息",
    "通知"
+  ],
+  [
+   "温度",
+   "高温"
+  ],
+  [
+   "游玩",
+   "玩"
+  ],
+  [
+   "游玩",
+   "逛"
+  ],
+  [
+   "满",
+   "达到"
   ],
   [
    "满",
@@ -5591,7 +11784,35 @@
   ],
   [
    "漂亮",
+   "美"
+  ],
+  [
+   "漂亮",
    "美丽"
+  ],
+  [
+   "漂亮",
+   "美好"
+  ],
+  [
+   "演",
+   "演出"
+  ],
+  [
+   "演",
+   "演唱"
+  ],
+  [
+   "演",
+   "表演"
+  ],
+  [
+   "演",
+   "表现"
+  ],
+  [
+   "演出",
+   "演唱"
   ],
   [
    "演出",
@@ -5603,7 +11824,23 @@
   ],
   [
    "演出",
+   "表现"
+  ],
+  [
+   "演出",
+   "话剧"
+  ],
+  [
+   "演出",
    "说明"
+  ],
+  [
+   "演唱",
+   "表演"
+  ],
+  [
+   "火",
+   "着火"
   ],
   [
    "火",
@@ -5622,6 +11859,30 @@
    "阳光"
   ],
   [
+   "烦",
+   "烦恼"
+  ],
+  [
+   "烦",
+   "生气"
+  ],
+  [
+   "烦",
+   "着急"
+  ],
+  [
+   "烦",
+   "管"
+  ],
+  [
+   "烦",
+   "讨厌"
+  ],
+  [
+   "烦",
+   "麻烦"
+  ],
+  [
    "烦恼",
    "着急"
   ],
@@ -5634,6 +11895,10 @@
    "麻烦"
   ],
   [
+   "热",
+   "高温"
+  ],
+  [
    "热情",
    "积极"
   ],
@@ -5642,12 +11907,32 @@
    "积极"
   ],
   [
+   "照",
+   "照相"
+  ],
+  [
+   "照片",
+   "片"
+  ],
+  [
    "照片",
    "画"
   ],
   [
    "照顾",
+   "管"
+  ],
+  [
+   "照顾",
    "负责"
+  ],
+  [
+   "熟",
+   "熟悉"
+  ],
+  [
+   "熟",
+   "认得"
   ],
   [
    "熟悉",
@@ -5655,11 +11940,31 @@
   ],
   [
    "熟悉",
+   "认得"
+  ],
+  [
+   "熟悉",
    "认识"
+  ],
+  [
+   "爱心",
+   "爱情"
   ],
   [
    "父亲",
    "爸爸"
+  ],
+  [
+   "片",
+   "电影"
+  ],
+  [
+   "片",
+   "页"
+  ],
+  [
+   "牌",
+   "牌子"
   ],
   [
    "特别",
@@ -5674,6 +11979,22 @@
    "认为"
   ],
   [
+   "现在",
+   "现有"
+  ],
+  [
+   "现在",
+   "目前"
+  ],
+  [
+   "现在",
+   "眼前"
+  ],
+  [
+   "现有",
+   "目前"
+  ],
+  [
    "现金",
    "钱"
   ],
@@ -5683,11 +12004,55 @@
   ],
   [
    "班",
+   "班级"
+  ],
+  [
+   "班",
+   "组"
+  ],
+  [
+   "班",
    "课"
+  ],
+  [
+   "班",
+   "课堂"
+  ],
+  [
+   "班级",
+   "组"
+  ],
+  [
+   "班级",
+   "课"
+  ],
+  [
+   "班级",
+   "课堂"
+  ],
+  [
+   "球队",
+   "组"
+  ],
+  [
+   "球队",
+   "队"
+  ],
+  [
+   "球队",
+   "队员"
+  ],
+  [
+   "理想",
+   "目标"
   ],
   [
    "理想",
    "目的"
+  ],
+  [
+   "琴",
+   "钢琴"
   ],
   [
    "甚至",
@@ -5723,15 +12088,35 @@
   ],
   [
    "用",
+   "用于"
+  ],
+  [
+   "用",
+   "用来"
+  ],
+  [
+   "用",
    "花"
+  ],
+  [
+   "用",
+   "费"
   ],
   [
    "用",
    "通过"
   ],
   [
+   "用于",
+   "用来"
+  ],
+  [
    "由",
    "离"
+  ],
+  [
+   "由",
+   "自"
   ],
   [
    "由",
@@ -5746,8 +12131,52 @@
    "要求"
   ],
   [
+   "电动车",
+   "自行车"
+  ],
+  [
+   "电视",
+   "电视剧"
+  ],
+  [
+   "电视剧",
+   "节目"
+  ],
+  [
+   "电视剧",
+   "话剧"
+  ],
+  [
+   "男人",
+   "男士"
+  ],
+  [
+   "男人",
+   "男性"
+  ],
+  [
+   "男人",
+   "男生"
+  ],
+  [
+   "男士",
+   "男性"
+  ],
+  [
+   "男士",
+   "男生"
+  ],
+  [
+   "男性",
+   "男生"
+  ],
+  [
    "画",
    "艺术"
+  ],
+  [
+   "留",
+   "留下"
   ],
   [
    "留",
@@ -5758,16 +12187,84 @@
    "请假"
   ],
   [
+   "留下",
+   "离开"
+  ],
+  [
+   "留下",
+   "走"
+  ],
+  [
+   "疼",
+   "痛"
+  ],
+  [
    "疼",
    "难受"
   ],
   [
+   "痛",
+   "酸"
+  ],
+  [
+   "痛",
+   "难受"
+  ],
+  [
+   "瘦",
+   "细"
+  ],
+  [
+   "登机",
+   "转机"
+  ],
+  [
+   "白酒",
+   "葡萄酒"
+  ],
+  [
+   "白酒",
+   "酒"
+  ],
+  [
+   "的话",
+   "要是"
+  ],
+  [
+   "皮鞋",
+   "鞋"
+  ],
+  [
    "盒子",
-   "行李箱"
+   "箱子"
+  ],
+  [
+   "盒子",
+   "袋子"
+  ],
+  [
+   "目前",
+   "眼前"
+  ],
+  [
+   "目标",
+   "目的"
+  ],
+  [
+   "目标",
+   "计划"
+  ],
+  [
+   "目的",
+   "目的地"
   ],
   [
    "目的",
    "计划"
+  ],
+  [
+   "直到",
+   "等到"
   ],
   [
    "直接",
@@ -5778,12 +12275,24 @@
    "认为"
   ],
   [
+   "相比",
+   "跟"
+  ],
+  [
    "省",
    "节约"
   ],
   [
    "看",
+   "观看"
+  ],
+  [
+   "看",
    "阅读"
+  ],
+  [
+   "看法",
+   "说法"
   ],
   [
    "真",
@@ -5802,6 +12311,14 @@
    "诚实"
   ],
   [
+   "眼前",
+   "身边"
+  ],
+  [
+   "眼前",
+   "面前"
+  ],
+  [
    "着急",
    "紧张"
   ],
@@ -5810,8 +12327,16 @@
    "赶"
   ],
   [
+   "知道",
+   "认得"
+  ],
+  [
    "短",
    "矮"
+  ],
+  [
+   "短裤",
+   "裤子"
   ],
   [
    "矿泉水",
@@ -5826,12 +12351,16 @@
    "调查"
   ],
   [
-   "确实",
-   "简直"
+   "研究生",
+   "硕士"
   ],
   [
    "确实",
    "肯定"
+  ],
+  [
+   "祝",
+   "祝贺"
   ],
   [
    "祝贺",
@@ -5839,7 +12368,15 @@
   ],
   [
    "离",
+   "自"
+  ],
+  [
+   "离",
    "距离"
+  ],
+  [
+   "离",
+   "远离"
   ],
   [
    "离开",
@@ -5850,8 +12387,20 @@
    "走"
   ],
   [
-   "秋",
-   "降落"
+   "离开",
+   "远离"
+  ],
+  [
+   "种",
+   "项"
+  ],
+  [
+   "科学",
+   "科技"
+  ],
+  [
+   "稍",
+   "稍微"
   ],
   [
    "究竟",
@@ -5870,8 +12419,32 @@
    "竟然"
   ],
   [
+   "窗",
+   "窗户"
+  ],
+  [
+   "笔记",
+   "笔记本"
+  ],
+  [
+   "笔试",
+   "考试"
+  ],
+  [
+   "笔试",
+   "面试"
+  ],
+  [
+   "笔试",
+   "高考"
+  ],
+  [
    "符合",
    "见面"
+  ],
+  [
+   "符合",
+   "达到"
   ],
   [
    "符合",
@@ -5890,6 +12463,18 @@
    "首先"
   ],
   [
+   "等",
+   "等到"
+  ],
+  [
+   "答",
+   "答案"
+  ],
+  [
+   "答应",
+   "肯定"
+  ],
+  [
    "答案",
    "结果"
   ],
@@ -5898,8 +12483,20 @@
    "解决"
   ],
   [
+   "签证",
+   "证件"
+  ],
+  [
    "简单",
    "轻松"
+  ],
+  [
+   "管",
+   "管理"
+  ],
+  [
+   "管",
+   "负责"
   ],
   [
    "管理",
@@ -5910,16 +12507,48 @@
    "负责"
   ],
   [
+   "箱子",
+   "行李"
+  ],
+  [
+   "箱子",
+   "袋子"
+  ],
+  [
+   "粗",
+   "胖"
+  ],
+  [
    "粗心",
    "随便"
   ],
   [
-   "粗心",
-   "马虎"
+   "精彩",
+   "美好"
   ],
   [
    "累",
    "辛苦"
+  ],
+  [
+   "约",
+   "约会"
+  ],
+  [
+   "约",
+   "见面"
+  ],
+  [
+   "约",
+   "请"
+  ],
+  [
+   "约",
+   "邀请"
+  ],
+  [
+   "约会",
+   "聚"
   ],
   [
    "约会",
@@ -5930,8 +12559,56 @@
    "见面"
   ],
   [
+   "纸",
+   "纸巾"
+  ],
+  [
+   "练",
+   "练习"
+  ],
+  [
+   "练",
+   "运动"
+  ],
+  [
+   "练",
+   "锻炼"
+  ],
+  [
+   "练习",
+   "自习"
+  ],
+  [
+   "练习",
+   "自学"
+  ],
+  [
    "练习",
    "锻炼"
+  ],
+  [
+   "组",
+   "队"
+  ],
+  [
+   "细",
+   "细心"
+  ],
+  [
+   "细",
+   "认真"
+  ],
+  [
+   "细",
+   "详细"
+  ],
+  [
+   "细心",
+   "耐心"
+  ],
+  [
+   "细心",
+   "认真"
   ],
   [
    "终于",
@@ -5950,6 +12627,18 @@
    "老"
   ],
   [
+   "经常",
+   "老是"
+  ],
+  [
+   "经理",
+   "负责人"
+  ],
+  [
+   "经过",
+   "路过"
+  ],
+  [
    "经过",
    "过"
   ],
@@ -5966,6 +12655,10 @@
    "通过"
   ],
   [
+   "结账",
+   "请客"
+  ],
+  [
    "给",
    "跟"
   ],
@@ -5978,28 +12671,128 @@
    "进行"
   ],
   [
+   "缺",
+   "缺少"
+  ],
+  [
    "缺点",
    "错误"
+  ],
+  [
+   "网址",
+   "网站"
+  ],
+  [
+   "网址",
+   "网页"
+  ],
+  [
+   "网站",
+   "网页"
+  ],
+  [
+   "网购",
+   "购买"
+  ],
+  [
+   "网购",
+   "购物"
+  ],
+  [
+   "网页",
+   "页"
+  ],
+  [
+   "美",
+   "美丽"
+  ],
+  [
+   "美",
+   "美好"
+  ],
+  [
+   "美丽",
+   "美好"
+  ],
+  [
+   "美景",
+   "风景"
+  ],
+  [
+   "美食",
+   "菜"
+  ],
+  [
+   "美食",
+   "零食"
+  ],
+  [
+   "美食",
+   "食品"
+  ],
+  [
+   "美食",
+   "食物"
+  ],
+  [
+   "老",
+   "老年"
+  ],
+  [
+   "老人",
+   "老年"
   ],
   [
    "考虑",
    "认为"
   ],
   [
-   "聊天",
-   "讨论"
+   "考试",
+   "试题"
   ],
   [
-   "聊天",
-   "讲"
+   "考试",
+   "高考"
   ],
   [
-   "聊天",
+   "者",
+   "读者"
+  ],
+  [
+   "聊",
+   "聊天儿"
+  ],
+  [
+   "聊",
    "说话"
   ],
   [
-   "聊天",
+   "聊",
    "谈"
+  ],
+  [
+   "聊天儿",
+   "说话"
+  ],
+  [
+   "聊天儿",
+   "谈"
+  ],
+  [
+   "聚",
+   "聚会"
+  ],
+  [
+   "聚",
+   "聚餐"
+  ],
+  [
+   "聚",
+   "见面"
+  ],
+  [
+   "聚会",
+   "聚餐"
   ],
   [
    "聚会",
@@ -6010,12 +12803,36 @@
    "见面"
   ],
   [
+   "聚餐",
+   "请客"
+  ],
+  [
    "聪明",
    "行"
   ],
   [
+   "背",
+   "背包"
+  ],
+  [
+   "背包",
+   "袋子"
+  ],
+  [
+   "能",
+   "能否"
+  ],
+  [
+   "能",
+   "能够"
+  ],
+  [
    "能力",
    "行"
+  ],
+  [
+   "能否",
+   "能够"
   ],
   [
    "脚",
@@ -6026,8 +12843,20 @@
    "起飞"
   ],
   [
+   "自习",
+   "自学"
+  ],
+  [
+   "自习",
+   "预习"
+  ],
+  [
    "自信",
    "骄傲"
+  ],
+  [
+   "自然",
+   "风景"
   ],
   [
    "舒服",
@@ -6035,6 +12864,14 @@
   ],
   [
    "节",
+   "节假日"
+  ],
+  [
+   "节",
+   "节日"
+  ],
+  [
+   "节假日",
    "节日"
   ],
   [
@@ -6043,7 +12880,15 @@
   ],
   [
    "节目",
+   "话剧"
+  ],
+  [
+   "节目",
    "说明"
+  ],
+  [
+   "花",
+   "费"
   ],
   [
    "花",
@@ -6054,12 +12899,52 @@
    "还"
   ],
   [
+   "花",
+   "鲜花"
+  ],
+  [
+   "花园",
+   "院子"
+  ],
+  [
    "苦",
    "辛苦"
   ],
   [
    "苦",
    "难"
+  ],
+  [
+   "茶",
+   "茶叶"
+  ],
+  [
+   "草",
+   "草地"
+  ],
+  [
+   "草地",
+   "院子"
+  ],
+  [
+   "获取",
+   "获得"
+  ],
+  [
+   "获取",
+   "赢得"
+  ],
+  [
+   "获奖",
+   "获得"
+  ],
+  [
+   "获奖",
+   "赢"
+  ],
+  [
+   "获奖",
+   "赢得"
   ],
   [
    "获得",
@@ -6070,12 +12955,64 @@
    "赢"
   ],
   [
+   "获得",
+   "赢得"
+  ],
+  [
+   "菜",
+   "食品"
+  ],
+  [
+   "菜",
+   "食物"
+  ],
+  [
+   "落",
+   "降"
+  ],
+  [
+   "落",
+   "降落"
+  ],
+  [
+   "葡萄酒",
+   "酒"
+  ],
+  [
+   "街",
+   "街道"
+  ],
+  [
+   "街",
+   "路"
+  ],
+  [
+   "街",
+   "道"
+  ],
+  [
+   "街",
+   "道路"
+  ],
+  [
+   "街",
+   "马路"
+  ],
+  [
    "街道",
    "路"
   ],
   [
    "街道",
-   "高速公路"
+   "道"
+  ],
+  [
+   "街道",
+   "道路"
+  ],
+  [
+   "街道",
+   "马路"
   ],
   [
    "衣服",
@@ -6090,8 +13027,28 @@
    "裤子"
   ],
   [
+   "表",
+   "表格"
+  ],
+  [
    "表扬",
    "鼓励"
+  ],
+  [
+   "表演",
+   "表现"
+  ],
+  [
+   "表演",
+   "话剧"
+  ],
+  [
+   "表现",
+   "表示"
+  ],
+  [
+   "表现",
+   "说明"
   ],
   [
    "表示",
@@ -6106,8 +13063,24 @@
    "说明"
   ],
   [
+   "西",
+   "西方"
+  ],
+  [
+   "西",
+   "西部"
+  ],
+  [
+   "西方",
+   "西部"
+  ],
+  [
    "要",
    "要求"
+  ],
+  [
+   "要",
+   "该"
   ],
   [
    "要",
@@ -6126,6 +13099,10 @@
    "遇到"
   ],
   [
+   "见面",
+   "遇见"
+  ],
+  [
    "觉得",
    "认为"
   ],
@@ -6138,12 +13115,24 @@
    "说明"
   ],
   [
+   "认得",
+   "认识"
+  ],
+  [
    "认真",
    "负责"
   ],
   [
+   "认识",
+   "遇见"
+  ],
+  [
    "讨论",
    "谈"
+  ],
+  [
+   "记",
+   "记得"
   ],
   [
    "讲",
@@ -6162,6 +13151,26 @@
    "谈"
   ],
   [
+   "证",
+   "证件"
+  ],
+  [
+   "证",
+   "证明"
+  ],
+  [
+   "证",
+   "身份证"
+  ],
+  [
+   "证件",
+   "证明"
+  ],
+  [
+   "证件",
+   "身份证"
+  ],
+  [
    "证明",
    "说明"
   ],
@@ -6172,6 +13181,18 @@
   [
    "词语",
    "语言"
+  ],
+  [
+   "试题",
+   "问题"
+  ],
+  [
+   "试题",
+   "难题"
+  ],
+  [
+   "该",
+   "需要"
   ],
   [
    "误会",
@@ -6186,11 +13207,23 @@
    "谈"
   ],
   [
+   "说明",
+   "说明书"
+  ],
+  [
    "说话",
    "谈"
   ],
   [
    "请",
+   "请客"
+  ],
+  [
+   "请",
+   "邀请"
+  ],
+  [
+   "请客",
    "邀请"
   ],
   [
@@ -6198,20 +13231,116 @@
    "阅读"
   ],
   [
+   "课",
+   "课堂"
+  ],
+  [
+   "课",
+   "课文"
+  ],
+  [
+   "课",
+   "课程"
+  ],
+  [
+   "课堂",
+   "课程"
+  ],
+  [
+   "课文",
+   "课本"
+  ],
+  [
+   "负责",
+   "负责人"
+  ],
+  [
    "负责",
    "责任"
+  ],
+  [
+   "负责人",
+   "队长"
+  ],
+  [
+   "负责人",
+   "院长"
+  ],
+  [
+   "购买",
+   "购物"
   ],
   [
    "购物",
    "逛"
   ],
   [
+   "贵",
+   "高价"
+  ],
+  [
+   "费",
+   "费用"
+  ],
+  [
+   "费",
+   "钱"
+  ],
+  [
+   "费用",
+   "钱"
+  ],
+  [
+   "赢",
+   "赢得"
+  ],
+  [
    "赢",
    "超过"
   ],
   [
-   "起来",
+   "赶",
+   "赶上"
+  ],
+  [
+   "赶",
+   "赶快"
+  ],
+  [
+   "赶",
+   "赶紧"
+  ],
+  [
+   "赶上",
+   "超过"
+  ],
+  [
+   "赶快",
+   "赶紧"
+  ],
+  [
+   "赶快",
+   "马上"
+  ],
+  [
+   "赶紧",
+   "马上"
+  ],
+  [
+   "起",
+   "起床"
+  ],
+  [
+   "起",
    "醒"
+  ],
+  [
+   "起到",
+   "达到"
+  ],
+  [
+   "超过",
+   "高于"
   ],
   [
    "趟",
@@ -6231,11 +13360,55 @@
   ],
   [
    "路",
-   "高速公路"
+   "道"
+  ],
+  [
+   "路",
+   "道路"
+  ],
+  [
+   "路",
+   "马路"
+  ],
+  [
+   "路过",
+   "过"
+  ],
+  [
+   "路过",
+   "过去"
+  ],
+  [
+   "路过",
+   "通过"
+  ],
+  [
+   "身",
+   "身体"
+  ],
+  [
+   "身边",
+   "近"
+  ],
+  [
+   "身边",
+   "附近"
+  ],
+  [
+   "车速",
+   "速度"
+  ],
+  [
+   "转",
+   "转机"
   ],
   [
    "转",
    "逛"
+  ],
+  [
+   "转发",
+   "送"
   ],
   [
    "轻",
@@ -6251,6 +13424,14 @@
   ],
   [
    "过",
+   "过节"
+  ],
+  [
+   "过",
+   "通过"
+  ],
+  [
+   "过去",
    "通过"
   ],
   [
@@ -6258,16 +13439,92 @@
    "锻炼"
   ],
   [
+   "运动员",
+   "队员"
+  ],
+  [
    "近",
    "附近"
+  ],
+  [
+   "进",
+   "进入"
+  ],
+  [
+   "远",
+   "远离"
+  ],
+  [
+   "连",
+   "随着"
+  ],
+  [
+   "迟",
+   "迟到"
+  ],
+  [
+   "迟到",
+   "错过"
   ],
   [
    "适合",
    "适应"
   ],
   [
+   "选",
+   "选择"
+  ],
+  [
+   "通",
+   "通过"
+  ],
+  [
+   "速度",
+   "高速"
+  ],
+  [
+   "遇到",
+   "遇见"
+  ],
+  [
+   "遇到",
+   "面对"
+  ],
+  [
+   "道",
+   "道路"
+  ],
+  [
+   "道",
+   "马路"
+  ],
+  [
+   "道路",
+   "马路"
+  ],
+  [
+   "邮件",
+   "邮箱"
+  ],
+  [
    "郊区",
    "附近"
+  ],
+  [
+   "部",
+   "部分"
+  ],
+  [
+   "部",
+   "部门"
+  ],
+  [
+   "部分",
+   "部门"
+  ],
+  [
+   "酒",
+   "饮料"
   ],
   [
    "重",
@@ -6276,6 +13533,10 @@
   [
    "重点",
    "重要"
+  ],
+  [
+   "钱",
+   "零花钱"
   ],
   [
    "钱",
@@ -6291,7 +13552,39 @@
   ],
   [
    "问题",
+   "难题"
+  ],
+  [
+   "问题",
    "麻烦"
+  ],
+  [
+   "队",
+   "队员"
+  ],
+  [
+   "队员",
+   "队长"
+  ],
+  [
+   "降",
+   "降价"
+  ],
+  [
+   "降",
+   "降低"
+  ],
+  [
+   "降",
+   "降温"
+  ],
+  [
+   "降价",
+   "降低"
+  ],
+  [
+   "降低",
+   "降温"
   ],
   [
    "陪",
@@ -6302,90 +13595,110 @@
    "顺便"
   ],
   [
-   "随便",
-   "马虎"
-  ],
-  [
    "难受",
    "难过"
+  ],
+  [
+   "难题",
+   "麻烦"
+  ],
+  [
+   "零花钱",
+   "零钱"
+  ],
+  [
+   "零食",
+   "食品"
+  ],
+  [
+   "零食",
+   "食物"
+  ],
+  [
+   "面包",
+   "馒头"
+  ],
+  [
+   "食品",
+   "食物"
+  ],
+  [
+   "食堂",
+   "餐厅"
+  ],
+  [
+   "食堂",
+   "饭店"
   ],
   [
    "餐厅",
    "饭店"
   ],
   [
-   "乱",
-   "脏"
+   "香",
+   "鲜"
   ],
   [
-   "技术",
-   "水平"
-  ],
-  [
-   "可能",
-   "好像"
-  ],
-  [
-   "也许",
-   "好像"
-  ],
-  [
-   "恐怕",
-   "好像"
-  ],
-  [
-   "千万",
-   "肯定"
-  ],
-  [
-   "连",
-   "随着"
+   "高",
+   "高于"
   ]
  ],
  "listenConflicts": [
   [
-   "下",
-   "夏"
-  ],
-  [
-   "东",
-   "冬"
+   "世纪",
+   "四季"
   ],
   [
    "两",
-   "俩"
+   "凉"
   ],
   [
    "两",
    "脸"
   ],
   [
-   "个",
-   "各"
+   "两",
+   "连"
+  ],
+  [
+   "两",
+   "量"
   ],
   [
    "为",
-   "位"
+   "味"
+  ],
+  [
+   "久",
+   "酒"
   ],
   [
    "之",
    "只"
   ],
   [
-   "书",
-   "输"
+   "乘",
+   "城"
   ],
   [
-   "交",
-   "教"
+   "乘",
+   "层"
   ],
   [
-   "份",
-   "分"
+   "亮",
+   "练"
+  ],
+  [
+   "亮",
+   "辆"
   ],
   [
    "使",
    "死"
+  ],
+  [
+   "信",
+   "性"
   ],
   [
    "倍",
@@ -6393,11 +13706,19 @@
   ],
   [
    "倒",
-   "到"
+   "道"
   ],
   [
-   "做",
-   "座"
+   "值",
+   "只"
+  ],
+  [
+   "值",
+   "指"
+  ],
+  [
+   "值",
+   "纸"
   ],
   [
    "停",
@@ -6408,23 +13729,63 @@
    "向"
   ],
   [
+   "像",
+   "项"
+  ],
+  [
    "先",
    "香"
+  ],
+  [
+   "先",
+   "鲜"
   ],
   [
    "光",
    "关"
   ],
   [
-   "再",
-   "在"
+   "克",
+   "刻"
   ],
   [
-   "刻",
-   "课"
+   "养",
+   "演"
   ],
   [
-   "半",
+   "养",
+   "盐"
+  ],
+  [
+   "养",
+   "羊"
+  ],
+  [
+   "凉",
+   "脸"
+  ],
+  [
+   "凉",
+   "连"
+  ],
+  [
+   "凉",
+   "量"
+  ],
+  [
+   "减",
+   "奖"
+  ],
+  [
+   "减",
+   "讲"
+  ],
+  [
+   "刚",
+   "干"
+  ],
+  [
+   "办",
    "棒"
   ],
   [
@@ -6436,32 +13797,76 @@
    "及时"
   ],
   [
+   "厂",
+   "场"
+  ],
+  [
+   "厂",
+   "尝"
+  ],
+  [
+   "厂",
+   "常"
+  ],
+  [
    "双",
    "酸"
+  ],
+  [
+   "受",
+   "瘦"
+  ],
+  [
+   "变",
+   "遍"
+  ],
+  [
+   "句",
+   "聚"
   ],
   [
    "只",
    "指"
   ],
   [
-   "叫",
-   "教"
+   "只",
+   "纸"
+  ],
+  [
+   "可",
+   "咳"
+  ],
+  [
+   "可",
+   "渴"
   ],
   [
    "台",
    "抬"
   ],
   [
-   "响",
-   "想"
+   "向",
+   "项"
   ],
   [
-   "地",
-   "得"
+   "吸",
+   "西"
   ],
   [
-   "地",
-   "的"
+   "员",
+   "园"
+  ],
+  [
+   "咳",
+   "渴"
+  ],
+  [
+   "咸",
+   "响"
+  ],
+  [
+   "图",
+   "土"
   ],
   [
    "场",
@@ -6469,19 +13874,91 @@
   ],
   [
    "场",
+   "常"
+  ],
+  [
+   "场",
    "长"
   ],
   [
-   "坐",
-   "座"
+   "城",
+   "层"
+  ],
+  [
+   "声",
+   "深"
+  ],
+  [
+   "声",
+   "生"
+  ],
+  [
+   "声",
+   "身"
+  ],
+  [
+   "夜",
+   "页"
+  ],
+  [
+   "奖",
+   "讲"
+  ],
+  [
+   "季",
+   "寄"
+  ],
+  [
+   "季",
+   "既"
+  ],
+  [
+   "季",
+   "记"
+  ],
+  [
+   "定",
+   "订"
+  ],
+  [
+   "室",
+   "市"
+  ],
+  [
+   "室",
+   "试"
+  ],
+  [
+   "寄",
+   "既"
+  ],
+  [
+   "寄",
+   "记"
+  ],
+  [
+   "封",
+   "风"
+  ],
+  [
+   "将",
+   "江"
+  ],
+  [
+   "尝",
+   "常"
   ],
   [
    "尝",
    "长"
   ],
   [
-   "就",
-   "旧"
+   "巧",
+   "桥"
+  ],
+  [
+   "市",
+   "试"
   ],
   [
    "带",
@@ -6492,24 +13969,108 @@
    "脏"
   ],
   [
-   "得",
-   "的"
+   "弹",
+   "糖"
   ],
   [
-   "搬",
-   "班"
+   "弹",
+   "谈"
+  ],
+  [
+   "弹",
+   "躺"
+  ],
+  [
+   "急",
+   "极"
+  ],
+  [
+   "总",
+   "种"
+  ],
+  [
+   "感",
+   "敢"
+  ],
+  [
+   "感",
+   "赶"
+  ],
+  [
+   "懒",
+   "蓝"
+  ],
+  [
+   "或",
+   "货"
+  ],
+  [
+   "指",
+   "纸"
+  ],
+  [
+   "排",
+   "牌"
+  ],
+  [
+   "接",
+   "街"
   ],
   [
    "敢",
    "赶"
   ],
   [
-   "是",
-   "试"
+   "数",
+   "树"
   ],
   [
-   "月",
-   "越"
+   "既",
+   "记"
+  ],
+  [
+   "此",
+   "迟"
+  ],
+  [
+   "步",
+   "部"
+  ],
+  [
+   "油",
+   "由"
+  ],
+  [
+   "活",
+   "火"
+  ],
+  [
+   "流",
+   "留"
+  ],
+  [
+   "深",
+   "生"
+  ],
+  [
+   "深",
+   "身"
+  ],
+  [
+   "演",
+   "盐"
+  ],
+  [
+   "演",
+   "羊"
+  ],
+  [
+   "生",
+   "身"
+  ],
+  [
+   "盐",
+   "羊"
   ],
   [
    "种",
@@ -6524,24 +14085,285 @@
    "躺"
   ],
   [
+   "练",
+   "辆"
+  ],
+  [
    "脚",
    "角"
   ],
   [
-   "药",
-   "要"
+   "脸",
+   "连"
+  ],
+  [
+   "脸",
+   "量"
+  ],
+  [
+   "血",
+   "鞋"
   ],
   [
    "行",
    "醒"
   ],
   [
+   "表扬",
+   "表演"
+  ],
+  [
    "要是",
    "钥匙"
   ],
   [
+   "谈",
+   "躺"
+  ],
+  [
    "赚",
    "转"
+  ],
+  [
+   "起",
+   "骑"
+  ],
+  [
+   "连",
+   "量"
+  ],
+  [
+   "香",
+   "鲜"
   ]
- ]
+ ],
+ "optionGloss": {
+  "一下": "for a moment; a bit (used after a verb)",
+  "一个": "one; a",
+  "一些": "some; a few; a bit more (after an adjective)",
+  "一半": "half",
+  "一周": "one week",
+  "一天": "one day",
+  "一年": "one year",
+  "上午": "morning (before noon)",
+  "上学": "to go to school",
+  "上次": "last time",
+  "上课": "to have class; to go to class",
+  "上面": "on; on top",
+  "下午": "afternoon",
+  "下次": "next time",
+  "下班": "to get off work",
+  "下课": "to finish class",
+  "下雪": "to snow",
+  "下面": "below; under",
+  "不会": "can’t; won’t",
+  "不到": "less than",
+  "不太": "not very",
+  "不要": "don’t (telling someone not to do something)",
+  "不错": "pretty good; not bad",
+  "东西": "thing (an object); stuff",
+  "两": "two; 50 grams",
+  "个": "measure word for people and many other things",
+  "中午": "noon; midday",
+  "中学": "middle school; high school",
+  "中学生": "middle school student; high school student",
+  "书包": "schoolbag; backpack",
+  "书店": "bookstore",
+  "买票": "to buy a ticket",
+  "了": "used after a verb to show that something is done",
+  "事": "matter; thing to do (not an object)",
+  "些": "measure word: some; a few",
+  "人": "person; people",
+  "今天": "today",
+  "今年": "this year",
+  "从小": "since childhood; from a young age",
+  "他们": "they; them",
+  "们": "added to a word for people to mean more than one",
+  "会": "can; meeting",
+  "但": "but",
+  "你们": "you (more than one person)",
+  "你好": "hello; hi",
+  "借书": "to borrow a book",
+  "做饭": "to cook",
+  "先生": "Mr. (after a family name); sir",
+  "公交车": "(city) bus",
+  "关门": "to close the door; to close (a shop)",
+  "冬": "winter",
+  "几天": "a few days",
+  "出": "to go out; to come out",
+  "出去": "to go out",
+  "出国": "to go abroad",
+  "出来": "to come out",
+  "出门": "to go out; to leave home",
+  "别": "don’t (used to tell someone not to do something)",
+  "刮风": "to be windy",
+  "刷牙": "to brush one’s teeth",
+  "前": "front; in front of (comes after the noun)",
+  "动": "to move",
+  "午饭": "lunch",
+  "去": "to go (to a place)",
+  "右": "right (the opposite of left)",
+  "号": "date (day of the month); number (of a room, phone, bus)",
+  "吃饭": "to have a meal",
+  "名": "measure word for people (students, doctors, teachers)",
+  "后": "after; later; back; behind",
+  "吗": "used at the end of a sentence to ask a yes-or-no question",
+  "吧": "used at the end of a sentence to make a suggestion",
+  "听到": "to hear",
+  "听见": "to hear",
+  "呢": "how about …? (asks the same question back)",
+  "周": "week",
+  "和": "and (joins two people or things); with",
+  "哪个": "which (one)",
+  "哪些": "which (more than one); which ones",
+  "唱": "to sing",
+  "商场": "shopping mall",
+  "啊": "ah; oh (shows feeling)",
+  "喂": "hello (on the phone)",
+  "喝": "to drink",
+  "回去": "to go back",
+  "回家": "to go home",
+  "回来": "to come back",
+  "国": "country",
+  "外国": "foreign country",
+  "外边": "outside",
+  "外面": "outside",
+  "大学": "university; college",
+  "大学生": "college student",
+  "天": "day; sky; the weather",
+  "头": "head",
+  "女": "female",
+  "女士": "lady; ma’am (a polite word for a woman)",
+  "女孩儿": "girl",
+  "女朋友": "girlfriend",
+  "奶茶": "milk tea",
+  "好": "good; fine; OK; all right (when you agree)",
+  "好听": "nice to listen to",
+  "好玩儿": "fun",
+  "好看": "good-looking; nice to look at; good (of a movie or a book)",
+  "姓名": "full name",
+  "学": "to learn; to study",
+  "完": "to finish (used after another verb)",
+  "家": "home; family; measure word for shops, companies, hospitals",
+  "家人": "family; family member",
+  "家里": "at home",
+  "小学": "elementary school; primary school",
+  "小学生": "elementary school student",
+  "小时候": "childhood; when someone was little",
+  "小朋友": "child; kid (a friendly word)",
+  "小狗": "puppy; little dog",
+  "小路": "path; small road",
+  "小鱼": "small fish",
+  "就": "used after a time to show something happens early or quickly",
+  "左": "left",
+  "帮": "to help",
+  "床": "bed",
+  "店": "shop; store",
+  "开学": "to start a new school term",
+  "开车": "to drive (a car)",
+  "开门": "to open the door; to open (a shop)",
+  "忘": "to forget",
+  "快要": "about to; soon",
+  "怎么样": "how is it?; how about it? (asks what someone thinks)",
+  "手": "hand",
+  "打": "to make (a phone call)",
+  "打开": "to open; to turn on (a TV, a computer)",
+  "打篮球": "to play basketball",
+  "打车": "to take a taxi",
+  "找到": "to find",
+  "把": "puts the object before the verb",
+  "早": "early",
+  "早饭": "breakfast",
+  "时": "when; at the time of (mostly in writing)",
+  "明年": "next year",
+  "星期天": "Sunday",
+  "春": "spring",
+  "晚": "late",
+  "晚饭": "dinner; evening meal",
+  "有些": "some",
+  "有意思": "interesting; fun",
+  "有时": "sometimes",
+  "有点儿": "a little; a bit (before an adjective, often as a complaint)",
+  "有的": "some (of a group)",
+  "本": "measure word for books",
+  "本子": "notebook",
+  "机票": "plane ticket",
+  "来到": "to come to; to arrive at",
+  "歌": "song",
+  "每个": "every; each",
+  "每天": "every day",
+  "每年": "every year",
+  "每次": "every time",
+  "汉字": "Chinese character",
+  "没": "not; to not have",
+  "没事": "to be fine; nothing is wrong",
+  "游": "to swim",
+  "火车": "train",
+  "点": "o’clock; to order (food or drinks)",
+  "照相机": "camera",
+  "熊猫": "panda",
+  "爬山": "to climb a mountain; to hike",
+  "爱": "to love; to like; to enjoy (doing something)",
+  "球": "ball",
+  "电子邮件": "email",
+  "电影院": "movie theater",
+  "电话": "phone; phone call",
+  "男": "male",
+  "男孩儿": "boy",
+  "画画儿": "to draw; to paint",
+  "病": "illness; sickness; to get sick; to be sick",
+  "白天": "daytime; during the day",
+  "白色": "white",
+  "的": "shows who or what something belongs to (like ’s)",
+  "看到": "to see",
+  "看病": "to see a doctor",
+  "看见": "to see",
+  "睡": "to sleep; to go to bed",
+  "笔": "pen; pencil",
+  "第": "used before a number: first, second, third",
+  "等": "to wait; and so on",
+  "篮球": "basketball",
+  "红色": "red",
+  "红茶": "black tea",
+  "绿色": "green",
+  "绿茶": "green tea",
+  "网上": "online; on the internet",
+  "聊天": "to chat",
+  "肉": "meat",
+  "行李箱": "suitcase",
+  "让": "to let; to allow",
+  "词": "word",
+  "话": "words; what someone says",
+  "走路": "to walk; to go on foot",
+  "足球": "soccer; a soccer ball",
+  "跑": "to run",
+  "路上": "on the way; on the road",
+  "踢": "to kick; to play (soccer)",
+  "车": "car; vehicle",
+  "车站": "station; bus stop",
+  "边": "side (also ends place words like “outside”)",
+  "过去": "to go over; the past",
+  "过年": "to celebrate Chinese New Year",
+  "这个": "this; this one",
+  "这么": "so; this (used before an adjective)",
+  "这些": "these",
+  "进来": "to come in",
+  "那": "that; then; in that case",
+  "那个": "that one; that",
+  "那些": "those",
+  "酒店": "hotel",
+  "里面": "inside",
+  "门口": "doorway; entrance",
+  "门票": "entrance ticket (to a park, a museum)",
+  "雨": "rain",
+  "面": "side (ends place words like “inside” and “outside”); noodles",
+  "面条儿": "noodles",
+  "题": "question (on a test or in an exercise)",
+  "飞": "to fly",
+  "饭": "meal; food",
+  "饭馆": "restaurant",
+  "高中": "high school",
+  "黄河": "the Yellow River",
+  "黑色": "black"
+ }
 }

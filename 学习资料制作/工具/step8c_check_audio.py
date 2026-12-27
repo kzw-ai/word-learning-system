@@ -197,6 +197,8 @@ def check(name, tokens):
         return [] if any(distance(mp3, version(tokens, 0, s)) <= DIFFERENT for s in accept) else [(ch, sapi, '另一个音')]
     wrong = []
     for i, ch, right, other in suspicious(want, heard(assess(mp3, text))):
+        if ch == '嗯':  # 没有对应的音标，合不出比较用的录音（见 tts.NO_MARK）
+            continue
         ok, bad = (distance(mp3, version(tokens, i, s)) for s in (right.replace('ü', 'v'), other))
         if bad < ok and ok > DIFFERENT:
             wrong.append((ch, right, other))

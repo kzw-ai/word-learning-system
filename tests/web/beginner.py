@@ -289,7 +289,7 @@ def t_levels(browser):
     for level in (3, 4):
         page.get_by_role('radio', name=f'HSK {level}').click()
         words = rows('SELECT COUNT(*) FROM word WHERE hsk_level = ?', level)[0][0]
-        ok(f'levels: HSK {level} says it the same way', wait_until(page, lambda: f'{words} words · old HSK (2012)' in plain_text(page), 5000))
+        ok(f'levels: HSK {level} says it the same way', wait_until(page, lambda: f'{words} words · new HSK (2025)' in plain_text(page), 5000))
     ok('levels: never "3.0" or "2.0"', '3.0' not in plain_text(page) and '2.0' not in plain_text(page))
     page.get_by_role('radio', name='HSK 2').click()
     page.wait_for_timeout(800)
@@ -339,6 +339,11 @@ def first_visit(browser, **kwargs):
 
 def shown_level(page):
     return page.get_by_role('radiogroup', name='Your level').locator('[aria-checked="true"]').inner_text().strip()
+
+
+def level_size(level):
+    """词库里这一级有几个词"""
+    return rows('SELECT COUNT(*) FROM word WHERE hsk_level = ?', level)[0][0]
 
 
 def learned(user, *words, days=3):
@@ -545,7 +550,7 @@ def t_start_level(browser):
     learned(old, four)
     page.add_init_script(f"localStorage.setItem('learningSystem.guestId', '{old}')")
     page.goto(BASE + '/')
-    ok('old learner: still HSK 4', wait_until(page, lambda: page.get_by_label('1 of 600 HSK 4 words studied').count() > 0, 10000))
+    ok('old learner: still HSK 4', wait_until(page, lambda: page.get_by_label(f'1 of {level_size(4)} HSK 4 words studied').count() > 0, 10000))
     page.wait_for_timeout(1500)
     ok('old learner: not asked, nothing written', page.get_by_role('dialog').count() == 0 and saved_level(old) is None)
     open_settings(page)
@@ -653,7 +658,7 @@ def t_start_level_accounts(browser):
     login(page, user, True)
     page.goto(BASE + '/')
     ok('sign in: an old account without a level stays on HSK 4', r.ok and wait_until(
-        page, lambda: page.get_by_label('1 of 600 HSK 4 words studied').count() > 0, 10000) and saved_level(account) is None)
+        page, lambda: page.get_by_label(f'1 of {level_size(4)} HSK 4 words studied').count() > 0, 10000) and saved_level(account) is None)
     ctx.close()
 
     # 一个词都没学过的账号，在新设备上直接登录：问他；没答以前不动服务器（可能是在 App 上刚注册的），跳过才按一级；自己选过的跳过也不动

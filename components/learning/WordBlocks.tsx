@@ -4,6 +4,7 @@ import AudioPlayer from '@/components/AudioPlayer';
 import { cleanCollocation } from '@/components/CollocationText';
 import { Clause, CLAUSE_END, Phrases, Spoken, Unbroken, useClauses } from '@/components/ZhText';
 import { Zh } from '@/components/app/PageTitle';
+import { Gloss, useGlossFit } from '@/components/exercise/Gloss';
 import { Panel } from '@/components/app/Section';
 import CharacterParts from '@/components/learning/CharacterParts';
 import StrokeOrderAnimation from '@/components/learning/StrokeOrderAnimation';
@@ -360,8 +361,10 @@ const FEW = 2;
 /** 画板下面提一下这个词的意思：从搭配、例句回想词义时不用翻回词页。几个词性的不写：上面用的不一定是第一条（「去过中国」下面写 to spend (time)） */
 const WordReminder = ({ word, className }: { word: WordData; className: string }) => {
   const [sense, ...others] = definitionSenses(word.definition);
-  // 显示不显示写在外面这层：line-clamp 自己带 display，和 hidden 写在一起会盖过它
-  return sense && others.length === 0 ? <div className={className}><p className="text-body text-tidy text-ios-secondary line-clamp-2 narrow:line-clamp-3"><Zh className="mr-1.5 font-semibold text-ios-label">{word.hanzi}</Zh><Phrases text={sense.text} /></p></div> : null;
+  const line = useRef<HTMLParagraphElement>(null);
+  // 放不下时整条意思去掉（见 Gloss），不从括号中间截断
+  useGlossFit(line);
+  return sense && others.length === 0 ? <div className={className}><p ref={line} className="text-body text-tidy text-ios-secondary"><Gloss className="[--lines:2] narrow:[--lines:3]" before={<Zh className="mr-1.5 font-semibold text-ios-label">{word.hanzi}</Zh>} text={sense.text} /></p></div> : null;
 };
 
 export function CollocationList({ word, audio }: { word: WordData; audio?: AudioRef }) {

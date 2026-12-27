@@ -1031,7 +1031,7 @@ def confusable_pair_unlocked(user_id, word1_id, word2_id, word2_level=None):
     """这一对的辨析解锁了没有：两个词都 word_ready_for_contrast（word1 是目标词、word2 是易混淆词，
     批次导入的词对都是这个顺序；word2 和目标词同级时（word2_level 不低于目标词的等级）也按目标词要求）。
     一、二级和三、四级里的同一个词（same_words.py）练过哪一行都算。
-    一、二级的词对，word2 的等级比目标词低时只看目标词：直接从二级开始的人不会另去学一级的搭档（见 next_new_word），当作已经会了。
+    word2 是比目标词低的一、二级词时只看目标词：直接从后面几级开始的人不会另去学「想、对、也」（见 next_new_word），当作已经会了。
     练习结束时带不带出（confusable_pair_due）和辨析题作答算不算数（作答接口）都看它。"""
     target_level = db.session.query(Word.hsk_level).filter_by(id=word1_id).scalar() or 4
     twins = twin_words()
@@ -1040,7 +1040,7 @@ def confusable_pair_unlocked(user_id, word1_id, word2_id, word2_level=None):
         return any(word_ready_for_contrast(user_id, row, is_target) for row in (word_id, *twins.get(word_id, ())))
 
     same_level = word2_level is not None and word2_level >= target_level
-    if target_level in BEGINNER_LEVELS and word2_level is not None and not same_level:
+    if word2_level in BEGINNER_LEVELS and not same_level:
         return ready(word1_id, is_target=True)
     return ready(word1_id, is_target=True) and ready(word2_id, is_target=same_level)
 
@@ -1481,7 +1481,7 @@ def words_on_side(beginner):
 
 # 单字词里另有一个常用读音的（得 děi / de，还 huán / hái）：自评页只给字的话，学习者会按更熟的那个读音自评，
 # 说「会用」，接着第一题就错，入口和复习次数从这里就定错了。这些字自评时带上拼音
-AMBIGUOUS_READINGS = frozenset('得还地为过长发差教种角当干倒行重转假空脏省场')
+AMBIGUOUS_READINGS = frozenset('得还地为过长发差教种角当干倒行重转假空脏省场着背数弹量待只啊')
 
 
 @app.route('/word/<int:id>', methods=['GET'])
@@ -1501,6 +1501,8 @@ def get_word(id):
         'definition': word.definition,
         'hanzi': hanzi,
         'ambiguousReading': hanzi in AMBIGUOUS_READINGS,
+        # 写法、读音都一样的另一个词（会：can）是什么意思：自评页说清问的不是它
+        'notMeaning': None if beginner else same_words.OTHER_MEANING.get(hanzi),
         'audio': word.audio or '',
         'examples': [
             {
@@ -1680,7 +1682,7 @@ def shown_options(options, correct_answer, audio):
 
 def option_meanings(options, correct_answer, beginner=False):
     """选项里别的词是什么意思 {选项: 短释义}：选错了告诉学习者选的那个词的意思，光说「不对」学不到东西。
-    素材里没有的词（四级以外的、没有词义的虚词）、多音字（短释义只对得上一个读音，看不出选项指哪个）不带；
+    素材里没有的词（没有词义的虚词）、多音字（短释义只对得上一个读音，看不出选项指哪个）不带；
     素材文件不在时一个也不带，题照常出。beginner：一、二级的题，意思用一、二级词库里的"""
     if beginner:
         known = beginner_extras()
@@ -1689,8 +1691,8 @@ def option_meanings(options, correct_answer, beginner=False):
     if materials is None:
         return {}
     names = {o: _OPTION_NOTE.sub('', o) for o in options if isinstance(o, str) and o != correct_answer}
-    return {option: materials.gloss[name] for option, name in names.items()
-            if name in materials.gloss and name not in materials.pinyin_hint}
+    return {option: materials.as_option(name) for option, name in names.items()
+            if materials.as_option(name) and (name in materials.option_gloss or name not in materials.pinyin_hint)}
 
 
 _LEVEL_NOTE = re.compile(r'（[^）]*）')
@@ -3317,7 +3319,7 @@ def get_adaptive_recommendation(user_id, current_user_id=None, **kwargs):
             # 简化版推荐
             recommendation = resume_unfinished(user_id, get_simple_recommendation(user_id, context))
 
-        # 一、二级学完了：告诉前端接着去哪一级
+        # 这一级学完了：告诉前端接着去哪一级
         finished = finished_level(user_id) if recommendation.get('type') == 'all_caught_up' else None
         if finished:
             recommendation['finishedLevel'] = finished
@@ -3430,10 +3432,10 @@ def level_progress(user_id):
 
 
 def finished_level(user_id, levels=None):
-    """一、二级学完了、没有新词了：{'level', 'words', 'next'}，next 是接着该学的那一级（往上第一个还有没学过的词的）。
-    没学完、三、四级、上面几级也都学完了时为 None"""
+    """这一级学完了、没有新词了：{'level', 'words', 'next'}，next 是接着该学的那一级（往上第一个还有没学过的词的）。
+    没学完、上面没有更高的一级、上面几级也都学完了时为 None"""
     level = user_hsk_level(user_id)
-    if level not in BEGINNER_LEVELS:
+    if level == HSK_LEVELS[-1]:
         return None
     levels = levels or level_progress(user_id)
     left = lambda n: levels[str(n)]['words'] - levels[str(n)]['studied']
@@ -3448,15 +3450,15 @@ def finished_level(user_id, levels=None):
 
 def taught_at_level(level):
     """（查 Word 用的条件）选了这一级的学习者会学到的新词。一、二级只有这一级的；三、四级还有不在各级词表里的，
-    和这一级目标词的易混淆词（推荐引擎排在目标词之后带出来，四级词配的多是三级词，见 next_new_word）"""
+    和这一级目标词的易混淆词（推荐引擎排在目标词之后带出来，四级词配的多是三级词，见 next_new_word；一、二级的不带）"""
     if level in BEGINNER_LEVELS:
         return Word.hsk_level == level
     target = aliased(Word)
     return or_(
         Word.hsk_level.is_(None), Word.hsk_level == level,
-        Word.id.in_(db.session.query(ConfusablePair.word2_id)
-                    .join(target, target.id == ConfusablePair.word1_id)
-                    .filter(target.hsk_level == level)))
+        and_(words_on_side(False), Word.id.in_(db.session.query(ConfusablePair.word2_id)
+                                               .join(target, target.id == ConfusablePair.word1_id)
+                                               .filter(target.hsk_level == level))))
 
 
 def recently_opened_steps(user_id):
@@ -4287,7 +4289,7 @@ def generate_dashboard_data(user_id, time_range, tz_offset_minutes=0):
         """, (user_id,))
         
         avg_mastery = cursor.fetchone()[0] or 0
-        # 一、二级学完了才有：接着去哪一级
+        # 这一级学完了才有：接着去哪一级
         finished = finished_level(user_id, levels)
         
         dashboard = {

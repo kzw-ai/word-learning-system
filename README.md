@@ -14,11 +14,11 @@ A vocabulary learning website for beginner and intermediate learners of Chinese 
 
 ## 📚 What you learn
 
-- **300 HSK 1 words** and **197 HSK 2 words** from the 2025 syllabus (HSK 3.0), and **300 HSK 3 words** and **600 HSK 4 words** (the thesis's target words) from the earlier one (HSK 2.0). You choose a level on the home page and can switch at any time.
+- Every word in levels 1 to 4 of the 2025 syllabus (HSK 3.0): **300 HSK 1 words**, **197 HSK 2 words**, **498 HSK 3 words** and **994 HSK 4 words**. You choose a level on the home page and can switch at any time.
 - HSK 1 and 2 words also explain what each part of a character does, and list the other words it builds.
 - Each word comes with a character breakdown, collocations, example sentences and practice questions. Confusable words (near-synonyms and the like) are paired and get their own contrast exercises.
 - Words, characters, collocations and example sentences all have audio: pre-generated Mandarin recordings, with the browser's speech synthesis as a fallback.
-- The word lists, collocations, example sentences and the wrong options in multiple-choice questions were produced in batches following section 5.3 of the thesis. The author reviewed every HSK 3 and 4 batch before it went live. The HSK 1 and 2 materials were written and cross-checked by separate AI reviewers. See [学习资料制作](./学习资料制作/README.md) (in Chinese).
+- The word lists, collocations, example sentences and the wrong options in multiple-choice questions were produced in batches following section 5.3 of the thesis. The author reviewed the original HSK 3 and 4 batches (the words of the 2012 syllabus) before they went live. The HSK 1 and 2 materials, and the HSK 3 and 4 words added for the 2025 syllabus, were written and cross-checked by separate AI reviewers. See [学习资料制作](./学习资料制作/README.md) (in Chinese).
 
 ## 🧭 How learning works
 

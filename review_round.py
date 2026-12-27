@@ -202,11 +202,18 @@ class Materials:
         self.filler_pinyin = texts('fillerPinyin')
         self.gloss = {word: gloss.strip() for word, gloss in {**self.fillers, **texts('gloss')}.items()
                       if word not in self.no_meaning and word not in self.no_extra}
-        self.fragments = {word: gloss_fragments(gloss) for word, gloss in self.gloss.items()}
+        # 可有可无：当别的词的错误选项时写的意思。大纲按意思分成两个词的写全（会：can; meeting），不然只学过前一个的以为自己记错了；
+        # 三、四级题里当干扰项的一、二级词也在这里，它们不进 gloss：进了就会当新题的干扰项，要另外查意思近不近
+        self.option_gloss = texts('optionGloss')
+        self.fragments = {word: gloss_fragments(gloss) | gloss_fragments(self.option_gloss.get(word, '')) for word, gloss in self.gloss.items()}
         # 短释义一字不差的词：选项里只看得到英文，名单里写了「商量」不能配「谈」，和「谈」英文一样的词也不能配
         self.same_gloss = {}
         for word, gloss in self.gloss.items():
             self.same_gloss.setdefault(gloss, []).append(word)
+
+    def as_option(self, word):
+        """这个词当别的词的错误选项时写什么意思，没有的是 None"""
+        return self.option_gloss.get(word) or self.gloss.get(word)
 
 
 def first_meaning(definition):
@@ -268,6 +275,9 @@ class BeginnerMaterials:
             self.gloss[word] = gloss
             # 几条意思都算：「饭店」是餐馆，也是旅馆，不能拿「旅馆」当它的干扰项
             self._words[word] = meaning_words(gloss), meaning_words(definition)
+
+    def as_option(self, word):
+        return self.gloss.get(word)
 
     def same_meaning(self, answer, other):
         """不能同题：两条意思分不开"""
@@ -372,7 +382,7 @@ class ExtraQuestions:
         return picked and {
             'id': f'listen-{word_id}', 'type': 'listen', 'audio': answer.audio,
             # meaning、pinyin：选错了告诉学习者选的那个词是什么意思、怎么读（素材里没有意思的是 None，拿不准读音的不带）
-            'options': [{'text': entry.word, 'audio': entry.audio, 'meaning': self._meaning_of(entry.word), **self._pinyin_of(entry)}
+            'options': [{'text': entry.word, 'audio': entry.audio, 'meaning': self._meaning_of(entry.word, entry is answer), **self._pinyin_of(entry)}
                         for entry in self._shuffled([answer, *picked])],
             'answer': answer.word,
         }
@@ -408,12 +418,13 @@ class ExtraQuestions:
             # 多音字不带拼音就不知道问的是哪个意思
             'pinyin': self.materials.pinyin_hint.get(answer.word),
             # word：这个意思是哪个词的，选错了告诉学习者
-            'options': [{'text': gloss[entry.word], 'word': entry.word} for entry in self._shuffled([answer, *picked])],
+            'options': [{'text': gloss[entry.word] if entry is answer else self.materials.as_option(entry.word), 'word': entry.word} for entry in self._shuffled([answer, *picked])],
             'answer': gloss[answer.word],
         }
 
-    def _meaning_of(self, word):
-        return self.materials.gloss.get(word)
+    def _meaning_of(self, word, own):
+        """听音题的选项是什么意思。own：就是这道题的答案"""
+        return self.materials.gloss.get(word) if own else self.materials.as_option(word)
 
     def _pinyin_of(self, entry):
         """录音读的那个音。词库里写了两个读音的（只 zhǐ / zhī）照素材的 pinyinHint：整词录音读的也是它（2026-12-26 比过音高）；
@@ -482,7 +493,7 @@ class BeginnerQuestions(ExtraQuestions):
         given = {kind, 'meaning'} if kind in ('listen', 'part') else {kind}
         return {'preferred': kind, **{key: value if key in given else None for key, value in built.items()}}
 
-    def _meaning_of(self, word):
+    def _meaning_of(self, word, own):
         return self.materials.meanings.get(word)
 
     def _learned_for(self, answer):

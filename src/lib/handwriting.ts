@@ -4,6 +4,7 @@
 // medians）逐一配对，不看先后、不看正着写还是反着写，大小和位置按各自的外框归一。
 // 连笔：标准笔顺里相邻的两三笔一笔写下来（中间带上笔尖从上一笔末端到下一笔起点的那段），也能和这几笔配上。
 // 写成别的字时笔画对不上，判错。
+// 一笔中途抬了一下、在字外面误碰了一个点，不算写错（见 gradeMended）。
 import { fetchWithTimeout } from './fetchWithTimeout';
 
 export type Point = [number, number];
@@ -22,6 +23,8 @@ export interface HandwritingResult {
   extra: number;
   /** 配上的笔画的平均偏差（以外框边长为 1） */
   meanCost: number;
+  /** 照原样判不对，把抬过笔的接起来、误碰的点去掉以后才判对的：判对的是这份笔迹（已经归一过） */
+  mended?: Stroke[];
 }
 
 const SAMPLES = 16;
@@ -162,11 +165,113 @@ export const judgeMatches = (matches: StrokeMatch[], expected: number, drawn: nu
   return { correct, expected, matched, extra, meanCost };
 };
 
-export const gradeHandwriting = (drawn: Stroke[], data: CharacterData): HandwritingResult => {
+/** 照原样判，不管抬笔、误碰 */
+export const gradeAsWritten = (drawn: Stroke[], data: CharacterData): HandwritingResult => {
   const target = normalise(targetStrokes(data));
   const user = normalise(drawn.filter(s => s.length > 0));
   if (user.length === 0) return { correct: false, expected: target.length, matched: 0, extra: 0, meanCost: 1 };
   return judgeMatches(matchStrokes(user, target), target.length, user.length);
+};
+
+// 字写对了、只是手上出了点状况的两种。长度以外框边长为 1，数字是量出来的（tests/handwriting/eval_grading.js）。
+// 一、一笔中途抬了一下，又接着往下写：断开不到 LIFT_GAP（手写格里约 13，手机上约 16px），接头两边方向差不多。
+// 近处（0.1 长）差不到 25 度：「白」的撇和竖常差三四十度，不能接成「日」的一竖。
+// 稍远处（0.2 长）差不到 35 度：折笔拆成两笔写（口写成四笔）不接，笔画数写错了要提醒；只看近处的话，起笔带一点顿笔就绕过去了。
+const LIFT_GAP = 0.08;
+const LIFT_TURNS = [[0.1, 25], [0.2, 35]];
+/** 最多接几处；接得上的地方比 MAX_JOINTS 还多的不像写字，不补，免得一处一处试下去卡住 */
+const MAX_LIFTS = 2;
+const MAX_JOINTS = 3;
+// 二、手掌、手指碰出来的一个点：不到字框的 DOT 大，落在字框左边、右边、下面 STRAY 以外。太、玉、方里的点用手指点一下写出来的也只有一个点，
+// 光看大小分不清。查过全部 9574 个字：加一个点就成了另一个字的，那个点都在字框里面、正上方，或者贴着框边；
+// 点歪了也很少到 STRAY 以外。所以字里面、上面的不去掉，照旧算多写一笔：宁可少放过几个，也不能把「太」当成「大」。
+// 写得满格的字四周没剩多少地方，误碰多半还是判错；字写得小、字形窄的才用得上
+const DOT = 0.04;
+const STRAY = 0.25;
+
+const boxOf = (points: Stroke) => {
+  const [xs, ys] = [points.map(p => p[0]), points.map(p => p[1])];
+  const [left, right, top, bottom] = [Math.min(...xs), Math.max(...xs), Math.min(...ys), Math.max(...ys)];
+  return { left, right, top, bottom, size: Math.max(right - left, bottom - top) };
+};
+
+/** 是不是只有一个点（手指会抖，不一定正好一个点）。size：字框的边长 */
+const isDot = (stroke: Stroke, size = 1) => {
+  const { left, right, top, bottom } = boxOf(stroke);
+  return Math.hypot(right - left, bottom - top) <= DOT * size;
+};
+
+/** 从起笔沿着笔画走 far 这么长，是往哪边走的；没那么长的看整笔。按长度取，点记得疏、记得密都一样 */
+const heading = (stroke: Stroke, far: number): Point => {
+  const [x, y] = stroke[0];
+  let left = far;
+  for (let i = 1; i < stroke.length; i += 1) {
+    const [[fromX, fromY], [toX, toY]] = [stroke[i - 1], stroke[i]];
+    const step = dist(stroke[i - 1], stroke[i]);
+    if (step >= left) return [fromX + ((toX - fromX) * left) / step - x, fromY + ((toY - fromY) * left) / step - y];
+    left -= step;
+  }
+  const [endX, endY] = stroke[stroke.length - 1];
+  return [endX - x, endY - y];
+};
+
+/** b 是不是接着 a 往下写的。只有一个点的看不出方向，不算：它可能是另外写的一点（令的点就挨着今的最后一笔） */
+const goesOn = (a: Stroke, b: Stroke): boolean => {
+  if (dist(a[a.length - 1], b[0]) > LIFT_GAP || isDot(a) || isDot(b)) return false;
+  const back = [...a].reverse();
+  return LIFT_TURNS.every(([far, degrees]) => {
+    const [before, after] = [heading(back, far), heading(b, far)];
+    const size = Math.hypot(...before) * Math.hypot(...after);
+    return size > 0 && -(before[0] * after[0] + before[1] * after[1]) >= Math.cos((degrees * Math.PI) / 180) * size;
+  });
+};
+
+/** 接上一处（最多 lifts 处）抬过的笔，接一次判一次，判对了就停。都不对时为 null */
+const joinLifts = (ink: Stroke[], judge: (strokes: Stroke[]) => HandwritingResult | null, lifts = MAX_LIFTS, from = 1): HandwritingResult | null => {
+  for (let i = from; i < ink.length; i += 1) {
+    if (!goesOn(ink[i - 1], ink[i])) continue;
+    const joined = [...ink.slice(0, i - 1), [...ink[i - 1], ...ink[i]], ...ink.slice(i + 1)];
+    // 接长以后方向更清楚，前一个接头可能又接得上了：往回看一个
+    const found = judge(joined) ?? (lifts > 1 ? joinLifts(joined, judge, lifts - 1, Math.max(1, i - 1)) : null);
+    if (found) return found;
+  }
+  return null;
+};
+
+/** 去掉在字外面误碰的一个点，没有时为 null。只去一个：几个点在一起是写的（杰下面的四点） */
+const withoutTap = (ink: Stroke[]): Stroke[] | null => {
+  const others = (at: number) => ink.filter((_, i) => i !== at);
+  const tap = ink.findIndex((stroke, i) => {
+    // 先看是不是很小的一点，再算别的笔画的字框：绝大多数笔画在这一步就排除了
+    if (ink.length === 1 || !isDot(stroke)) return false;
+    const { left, right, bottom, size } = boxOf(others(i).flat());
+    const [[x, y]] = stroke;
+    return isDot(stroke, size) && (x < left - STRAY * size || x > right + STRAY * size || y > bottom + STRAY * size);
+  });
+  return tap < 0 ? null : normalise(others(tap));
+};
+
+/** 照原样判错了的：把抬过笔的接起来、误碰的点去掉，再判。要一笔不缺、一笔不多才算对，六画以上也不再容一两处，免得放过写成别的字的。还是不对时为 null */
+export const gradeMended = (drawn: Stroke[], data: CharacterData): HandwritingResult | null => {
+  const target = normalise(targetStrokes(data));
+  const judge = (mended: Stroke[]): HandwritingResult | null => {
+    if (mended.length > target.length) return null;
+    const result = judgeMatches(matchStrokes(mended, target), target.length, mended.length);
+    return result.correct && result.matched === result.expected && result.extra === 0 ? { ...result, mended } : null;
+  };
+  const join = (ink: Stroke[]) =>
+    (ink.filter((stroke, i) => i > 0 && goesOn(ink[i - 1], stroke)).length > MAX_JOINTS ? null : joinLifts(ink, judge));
+  const ink = normalise(drawn.filter(s => s.length > 0));
+  // 去掉一个点、接完几处还是多出来的，不用试
+  if (ink.length > target.length + 1 + MAX_LIFTS) return null;
+  const kept = withoutTap(ink);
+  return join(ink) ?? (kept && (judge(kept) ?? join(kept)));
+};
+
+/** 先照原样判，判错了才补：原来判对的不受影响 */
+export const gradeHandwriting = (drawn: Stroke[], data: CharacterData): HandwritingResult => {
+  const result = gradeAsWritten(drawn, data);
+  return result.correct ? result : gradeMended(drawn, data) ?? result;
 };
 
 const cache = new Map<string, Promise<CharacterData>>();

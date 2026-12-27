@@ -12,6 +12,8 @@ test('没有提示的题干', () => {
 test('声母和完整拼音分得清', () => {
   assert.deepStrictEqual(parseFillHint('为什么 ( d ) 有人'), { stem: '为什么 ( ) 有人', hint: 'd', initialOnly: true });
   assert.equal(parseFillHint('他的声 ( yīn ) 很大').initialOnly, false);
+  // 「嗯」没有元音，声调标在 n 上
+  assert.deepStrictEqual(parseFillHint('他“ ( ǹg ) ”了一声。'), { stem: '他“ ( ) ”了一声。', hint: 'ǹg', initialOnly: false });
 });
 
 test('两个字之间多出来的空格去掉，空位两边的留着', () => {

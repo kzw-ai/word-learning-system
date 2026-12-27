@@ -199,7 +199,8 @@ export default function ReviewSummary({ view, reviewed, kept, exitLabel, onExit,
         )}
         <Panel className="mt-3"><ul ref={listRef}>{ranked.map(word => <WordRow key={word.wordId} word={word} reviewed={reviewed} dated={dated} />)}</ul></Panel>
         {phrases.length > 0 && (
-          <Section title="Missed the first time" className="mt-7 short:mt-5">
+          // 上面每个词写着错了几道，这里只列得出整条的搭配：不叫「Missed the first time」，数目对不上
+          <Section title="Phrases you missed" className="mt-7 short:mt-5">
             <Panel data-missed-phrases=""><MissedRows items={phrases.map(({ word, question }) => ({ question, word: null, wordLabel: word.word, definition: word.definition }))} /></Panel>
           </Section>
         )}

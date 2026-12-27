@@ -344,7 +344,7 @@ def t_round(browser):
        and {row['word']: row['missed'] for row in rows} == missed)
     ok('round: each with its pinyin and a whole meaning', all(row['pinyin'] and row['meaning'] and '…' not in row['meaning'] and row['lines'] == 1 for row in rows))
     phrase = next(s['question'] for s in first if s['question']['type'] == 'collocation' and s['question']['id'] in ids)
-    ok('round: the phrase missed is written out in full', 'Missed the first time' in text and re.sub(r'\s', '', page.locator('[data-missed-phrases]').inner_text())
+    ok('round: the phrase missed is written out in full', 'Phrases you missed' in text and re.sub(r'\s', '', page.locator('[data-missed-phrases]').inner_text())
        .startswith(re.sub(r'\s', '', phrase['question']).replace('()', phrase['correctAnswer'])))
     # 选择题答错要选两次，填字题答错一次；最后重考各一次
     ok('round: every answer is saved exactly once', wait_until(page, lambda: saved_answers(guest) == len(first) + len(failed) - 1 + len(again)))
@@ -488,18 +488,18 @@ def t_cards_to_look_at(browser):
 
 
 def t_long_meanings(browser):
-    """释义第一条就很长的词（被、口）：小结和结果面板里去掉括号里的补充，不铺成好几行，也不截断"""
+    """释义第一条就很长的词：小结和结果面板里去掉括号里的补充，不铺成好几行，也不截断（被）；两行放得下的留着（双）"""
     con = sqlite3.connect(DB)
     ids = [con.execute("select w.id from word w where (select group_concat(character, '') from (select character from character where word_id = w.id order by id)) = ?", (hanzi,)).fetchone()[0]
-           for hanzi in ('被', '口')]
+           for hanzi in ('被', '双')]
     con.close()
     ctx, page, guest, _ = reviewer(browser, words=ids, options=dict(MOBILE, viewport={'width': 375, 'height': 667}))
     page.goto(BASE + '/review')
     finish(page)
     summary_ready(page)
     rows = {row['word']: row for row in summary_rows(page)}
-    ok('long meanings: shortened to a whole phrase', rows['被']['meaning'] == 'used to indicate passive voice' and rows['口']['meaning'] == 'classifier for things with mouths'
-       and all(row['lines'] == 1 for row in rows.values()))
+    ok('long meanings: shortened to a whole phrase', (rows['被']['meaning'], rows['被']['lines']) == ('used to indicate passive voice', 1))
+    ok('long meanings: whole when two lines are enough', (rows['双']['meaning'], rows['双']['lines']) == ('pair (of shoes, socks, chopsticks, eyes, etc.)', 2))
     ctx.close()
 
 
