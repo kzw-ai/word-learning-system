@@ -30,7 +30,7 @@ import { finishedTitle, LEVEL_NOT_SAVED, startLevelLabel, useLevelUp } from '@/h
 import { moduleRouteMap, skipsCharacterPage } from '@/hooks/useLearningNavigation';
 import { questionsLeftText, useRoundProgress } from '@/hooks/useRoundProgress';
 import { useComprehensiveTracking } from '@/hooks/useTimeTracking';
-import { GUTTER, ios, MAX_SCALE, radius, textStyle, tidyText, useScreenClass, useTextScale, warm, zhFont } from '@/theme';
+import { GUTTER, ios, MAX_SCALE, radius, textStyle, tidyText, useBigText, useScreenClass, useTextScale, warm, zhFont } from '@/theme';
 import { addBackListener } from '@/lib/expiredPrompt';
 
 const DEFAULT_WORD_ID = 1;
@@ -98,6 +98,7 @@ export default function WordLearningEntrance() {
   const { short, usable, width } = useScreenClass();
   const scale = useTextScale(textStyle.body.fontSize);
   const noteScale = useTextScale(22);
+  const bigText = useBigText();
   // 问题页的画板有多高，田字格按它定
   const [panelHeight, setPanelHeight] = useState(176);
   const mountedRef = useRef(true);
@@ -543,6 +544,8 @@ export default function WordLearningEntrance() {
   // 字太大放不下时也要露出下一项的上半截，不然像是只有四项
   // 田字格旁边的「Not “go over”」「A different word」占多宽，连同中间空的 20：两个字的词格子要让出来，不然说明挤成一个字母一行。字号调大时一起变宽
   const noteRoom = askedInfo?.notMeaning ? 20 + Math.ceil(128 * Math.min(noteScale, MAX_SCALE.hero)) : 0;
+  // 大字号加窄屏，并排的话一格不到 56，要认的词比选项的字还小：说明放到词下面
+  const noteBelow = noteRoom > 0 && bigText && (width - GUTTER * 4 - noteRoom) / Array.from(wordShown?.word ?? '').length < 56;
   const tight = usable / Math.max(1, scale) < 594 && (short || scale > 1.05);
   const waiting = wordShown === null;
   const lineHeight = tight ? 19 : short ? 21 : 23;
@@ -556,15 +559,15 @@ export default function WordLearningEntrance() {
         <Text style={[styles.startNote, tight && styles.startNoteTight]} accessibilityLiveRegion="polite" {...tidyText}>{startNote}</Text>
       </View>
       {/* 剩下的高度由画板（92 到 176）和选项分，都有余了才在下面留白。要自评的词是主角：田字格按画板多高定，92 高时一格 72，176 高时 128 */}
-      <Panel tone="brand" style={styles.word} onLayout={event => setPanelHeight(event.nativeEvent.layout.height)}>
+      <Panel tone="brand" style={[styles.word, noteBelow && styles.wordStacked]} onLayout={event => setPanelHeight(event.nativeEvent.layout.height)}>
         {wordShown ? (
           <>
-            <WordTiles word={wordShown.word} max={Math.min(128, Math.round((panelHeight + 16) / 1.5))} room={noteRoom ? width - GUTTER * 4 - noteRoom : undefined} />
+            <WordTiles word={wordShown.word} max={noteBelow ? 80 : Math.min(128, Math.round((panelHeight + 16) / 1.5))} room={noteRoom && !noteBelow ? width - GUTTER * 4 - noteRoom : undefined} />
             {/* 有两个常用读音的字：说清问的是哪一个 */}
             {askedInfo?.reading ? <Text style={[styles.reading, short && styles.readingShort]} maxFontSizeMultiplier={MAX_SCALE.hero}>{askedInfo.reading}</Text> : null}
             {/* 写法、读音都和学过的另一个词一样（会：can、meeting）：不说的话会按学过的那个自评，直接进练习，第一题就错 */}
             {askedInfo?.notMeaning ? (
-              <View style={styles.another}>
+              <View style={[styles.another, noteBelow && styles.center]}>
                 <Text style={[styles.not, short && styles.notShort]} maxFontSizeMultiplier={MAX_SCALE.hero}>Not {`“${askedInfo.notMeaning}”`.replace(/ /g, '\u00a0')}</Text>
                 <Text style={styles.notNote} maxFontSizeMultiplier={MAX_SCALE.hero}>A different word</Text>
               </View>
@@ -643,7 +646,9 @@ const styles = StyleSheet.create({
   titleTight: { fontSize: 20, lineHeight: 25 },
   startNote: { ...textStyle.body, color: ios.secondary },
   startNoteTight: { fontSize: 15, lineHeight: 21 },
-  word: { flexGrow: 3, minHeight: 92, maxHeight: 176, paddingHorizontal: 20, flexDirection: 'row', alignItems: 'center', justifyContent: 'center', gap: 20 },
+  word: { flexGrow: 3, minHeight: 92, maxHeight: 176, paddingHorizontal: 20, paddingVertical: 10, flexDirection: 'row', alignItems: 'center', justifyContent: 'center', gap: 20 },
+  // 高度跟内容走，不分剩下的高度：格子的大小也不看画板多高
+  wordStacked: { flexGrow: 0, maxHeight: 5000, paddingVertical: 16, flexDirection: 'column', gap: 8 },
   reading: { fontSize: 32, lineHeight: 40, fontWeight: '600', color: ios.surface },
   readingShort: { fontSize: 28, lineHeight: 35 },
   another: { flexShrink: 1 },
@@ -652,7 +657,8 @@ const styles = StyleSheet.create({
   notNote: { fontSize: 15, lineHeight: 21, color: ios.surface },
   options: { flexGrow: 2, maxHeight: 330, marginTop: 12, gap: 10 },
   optionsShort: { maxHeight: 297, marginTop: 8, gap: 6 },
-  optionsFree: { maxHeight: undefined },
+  // 写成 undefined 的话，开着这一页调大系统字号时（iPhone 当场就变）原来的上限还在，后两个选项滑不到
+  optionsFree: { maxHeight: 5000 },
   option: { flexGrow: 1 },
   optionFace: { paddingVertical: 2 },
   optionText: { ...textStyle.body, fontWeight: '500' },
