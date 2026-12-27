@@ -40,12 +40,16 @@ export default function Stem({ text, answer, tone = 'right', word, oneChar: fill
 }) {
   const at = text.search(BLANK);
   if (at < 0) return <ZhText text={text} />;
-  const before = text.slice(0, at);
-  const after = text.slice(at).replace(BLANK, '');
+  let before = text.slice(0, at);
+  let after = text.slice(at).replace(BLANK, '');
+  // 叠字词（爷爷、常常）两个字一起空，填上时也一起填：只空一个的话，旁边那个就是答案（一、二级见 QuestionCard 的 RubyStem）
+  const twin = Boolean(fill && word && word.length === 2 && word[0] === word[1] && (before.endsWith(word[0]) || after.startsWith(word[0])));
+  if (twin && before.endsWith(word![0])) before = before.slice(0, -1);
+  else if (twin) after = after.slice(1);
   // 空位两边属于同一个词的字
   let left = 0;
   let right = 0;
-  if (word && word.length > 1) {
+  if (word && word.length > 1 && !twin) {
     for (let n = word.length - 1; n > 0 && !left; n -= 1) if (before.endsWith(word.slice(0, n))) left = n;
     for (let n = word.length - 1; n > 0 && !right; n -= 1) if (after.startsWith(word.slice(-n))) right = n;
     if (left + right >= word.length) right = 0;
@@ -59,13 +63,15 @@ export default function Stem({ text, answer, tone = 'right', word, oneChar: fill
   // 紧跟着的标点也连在一起：空位后面单独折下一个句号不好看，有的浏览器会这样折
   const end = right + (/^[，。！？、；：”’）》…]*/.exec(after.slice(right))?.[0].length ?? 0);
   const box = `mx-[0.12em] rounded-[8px] ${oneChar ? 'w-[1.2em]' : ''}`;
-  const filled = answer ? (
+  const one = answer ? (
     <span className={`${box} inline-block text-center leading-[1.3] ${oneChar ? '' : 'px-[0.3em]'} ${FILLED[tone]}`}>{answer}</span>
   ) : (
     <span className={`${box} inline-block h-[1.2em] align-[-0.24em] border-2 border-dashed ${oneChar ? '' : 'w-[2.4em]'} ${fill ? 'border-ios-tint bg-ios-tint-bg' : 'border-[#b3bac9]'}`} />
   );
+  const filled = twin ? <>{one}{one}</> : one;
+  const spoken = answer || ' (blank) ';
   return (
-    <Spoken text={`${before}${answer || ' (blank) '}${after}`}>
+    <Spoken text={`${before}${spoken}${twin ? spoken : ''}${after}`}>
       <Words text={before.slice(0, before.length - left)} />
       <Unbroken>
         {before.slice(before.length - left)}

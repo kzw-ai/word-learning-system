@@ -47,11 +47,12 @@ const AnswerLine = ({ answer, lines, label, onPlay, autoPlay = false }: { answer
 
 /** 「You wrote 她 tā “she”. This one is 他 “he”.」：写成了同音、形近的另一个字。虚字的意思是一句说明，本来就在括号里，不加引号；没有意思的只写字 */
 const WroteAnother = ({ wrote, answer }: WroteInstead) => {
-  const meaning = (text: string) => (text.startsWith('(') ? text : `“${text}”`).replace(/ /g, '\u00a0');
+  // 整个不拆行：「(like -ly)」会在连字符后面断开
+  const meaning = (text: string) => <span className="whitespace-nowrap">{text.startsWith('(') ? text : `“${text}”`}</span>;
   const hanzi = (char: string) => <span className="font-zh font-medium" lang="zh-CN">{char}</span>;
   return (
     <p className="text-body text-tidy text-ios-label" data-wrote-instead="">
-      You wrote {hanzi(wrote.char)}{wrote.pinyin && <>{'\u00a0'}<span className="font-medium text-ios-pinyin">{wrote.pinyin}</span></>}{wrote.meaning && ` ${meaning(wrote.meaning)}`}. This one is {hanzi(answer.char)}{answer.meaning && `\u00a0${meaning(answer.meaning)}`}.
+      You wrote {hanzi(wrote.char)}{wrote.pinyin && <>{'\u00a0'}<span className="font-medium text-ios-pinyin">{wrote.pinyin}</span></>}{wrote.meaning && <> {meaning(wrote.meaning)}</>}. This one is {hanzi(answer.char)}{answer.meaning && <>{'\u00a0'}{meaning(answer.meaning)}</>}.
     </p>
   );
 };

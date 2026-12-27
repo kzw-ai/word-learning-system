@@ -373,7 +373,7 @@ def t_order_tiles(browser):
     on_line(tiles[1]).click()
     ok(f'red: the other one stays red {line(page)}', line(page) == ['_', '!' + tiles[0], *tiles[2:]])
     on_line(tiles[0]).click()
-    ok('red: nothing red is left once both are out', line(page) == ['_', '_', *tiles[2:]] and 'Try again.' in page.locator('main').inner_text())
+    ok('red: nothing red is left once both are out', line(page) == ['_', '_', *tiles[2:]] and 'Now fill in the rest.' in page.locator('main').inner_text())
     bank_tile(page, tiles[0]).click()
     bank_tile(page, tiles[1]).click()
     check(page)

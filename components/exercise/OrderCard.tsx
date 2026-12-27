@@ -101,6 +101,8 @@ export default function OrderCard({ puzzle, tiles, placed, onPlace, wrongAnswer,
   const wrongNow = revealed ? (correct ? [] : wrongPlaces(puzzle, line as string[])) : wrongBefore.filter(at => line[at] === wrongAnswer![at]);
   const lookOf = (at: number) => (revealed && correct ? LOOK.right : wrongNow.includes(at) ? LOOK.wrong : revealed ? LOOK.still : LOOK.idle);
   const nextGap = placed.findIndex(slot => !isTile(slot));
+  // 红的都挪走以后不再说「Not quite」：已经改对了、还没点 Check 的，看着像还是不对
+  const notice = wrongNow.length > 0 ? 'Not quite. Move the red words.' : nextGap < 0 ? 'Now check it again.' : placed.some(isTile) ? 'Now fill in the rest.' : 'Not quite. Try again.';
 
   // 底下的横线有几条：照整句排开要几行，一开始就留够地方，放词块时下面的不往下跳（排错的顺序偶尔会多折一行）
   const area = useRef<HTMLDivElement>(null);
@@ -209,7 +211,7 @@ export default function OrderCard({ puzzle, tiles, placed, onPlace, wrongAnswer,
           {wrongAnswer && !revealed && (
             <div ref={noticeRef} tabIndex={-1} className="mt-5 short:mt-3 outline-none scroll-mb-5 flex items-center gap-3">
               <NoticeLine role="status" className="flex-1 min-w-0 px-1">
-                Not quite. {wrongNow.length > 0 ? 'Move the red words.' : 'Try again.'}
+                {notice}
                 {right > 0 && wrongNow.length > 0 && <span className="block narrow:hidden mt-0.5 font-normal text-ios-secondary">The other {right === 1 ? 'word is' : 'words are'} in the right place.</span>}
               </NoticeLine>
               {!isQuiet() && <AudioPlayer text={puzzle.sentence} audioUrl={puzzle.audio} language="zh-CN" variant="soft" label="Play the sentence" onPlay={onPlay} autoPlay={autoPlayOn()} />}
