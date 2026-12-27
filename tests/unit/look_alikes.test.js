@@ -18,8 +18,11 @@ const lifted = (strokes, i, from) => [...strokes.slice(0, i), strokes[i].slice(0
 /** 第 i、i + 1 笔连着写 */
 const joined = (strokes, i) => [...strokes.slice(0, i), [...strokes[i], ...strokes[i + 1]], ...strokes.slice(i + 2)];
 /** 按名单，这份笔迹被说成写了哪个字 */
-const called = (strokes, answer) => (gradeHandwriting(strokes, strokeData(answer)).correct
-  ? lookAlikes(answer).find(({ char, difference }) => wroteOther(strokes, strokeData(answer), strokeData(char), difference))?.char : undefined);
+const called = (strokes, answer) => {
+  const { correct, mended } = gradeHandwriting(strokes, strokeData(answer));
+  const inks = mended ? [strokes, mended] : [strokes];
+  return correct ? lookAlikes(answer).find(({ char, difference }) => inks.some(ink => wroteOther(ink, strokeData(answer), strokeData(char), difference)))?.char : undefined;
+};
 
 /**
  * 判一次。replies：某个字的笔画请求怎么回，missing 断网，broken 内容不对（replies[字] 是回的内容），late 三秒以后才回；times 判几次

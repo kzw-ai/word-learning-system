@@ -2,7 +2,7 @@
 // 纸上得有那一笔（或者确实没有）才算，别的笔画都要和答案对得上。拿不准的一律算写对。
 // 误碰一个点、折笔中途抬了一下、两笔连着写、整个字写歪写扁，都不能算成另一个字（tests/unit/look_alikes.test.js、
 // tests/handwriting/eval_grading.js）。纯函数，不碰浏览器，App 原样移植
-import { gradeHandwriting, judgeMatches, matchStrokes, normalise, resample, strokeFit, targetStrokes, type CharacterData, type Point, type Stroke, type StrokeMatch } from '@/src/lib/handwriting';
+import { judgeMatches, matchStrokes, normalise, resample, strokeFit, targetStrokes, type CharacterData, type Point, type Stroke, type StrokeMatch } from '@/src/lib/handwriting';
 
 /**
  * 另一个字和答案差在哪，由 scripts/build_look_alikes.js 算好（笔画从 0 数）：
@@ -132,9 +132,6 @@ const realStroke = (drawn: Stroke[], u: number, standard: Stroke, limits: Limits
 
 /** strokes：判对了的笔迹；difference：other 和 answer 差在哪；limits：生成名单时用松一点的，留出余地 */
 export const wroteOther = (strokes: Stroke[], answer: CharacterData, other: CharacterData, difference: Difference, limits: Limits = LIMITS): boolean => {
-  // 接上抬过的笔、去掉误碰的点才判对的：补过的样子和原来的样子都比。牛的一竖抬了一下，补过才看得出是牛；去掉的那个点要是真写的，原来的样子才看得出
-  const { mended } = gradeHandwriting(strokes, answer);
-  if (mended && wroteOther(mended, answer, other, difference, limits)) return true;
   const drawn = normalise(strokes.filter(s => s.length > 0));
   const [mine, theirs] = [answer, other].map(data => normalise(targetStrokes(data)));
   const matches = matchStrokes(drawn, theirs);

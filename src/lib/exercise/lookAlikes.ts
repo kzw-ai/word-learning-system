@@ -3,7 +3,7 @@
 // 名单 lookAlikes.json 由 scripts/build_look_alikes.js 算好，一个字平均不到一个：「体+7」多它的第 7 笔，「白-1」少答案的第 1 笔，
 // 「牛~4」笔画一样多、第 4 笔不一样；分不清的（千、干）不在里面
 import { sameSound, strokesInTime, type KnownCharacter, type WroteInstead } from '@/src/lib/exercise/soundAlikes';
-import { gradeHandwriting, loadCharacterData, type Stroke } from '@/src/lib/handwriting';
+import { gradeAsWritten, loadCharacterData, type Stroke } from '@/src/lib/handwriting';
 import { wroteOther, type Difference } from '@/src/lib/handwritingLookAlike';
 import table from './lookAlikes.json';
 
@@ -47,18 +47,21 @@ const isWritten = (test: () => boolean): boolean => {
 
 /**
  * 判对的笔迹其实写成了哪个形近字；写的就是答案、说不准时为 null。
- * accepted：也算对的几种写法，写成它们、更像它们的不算写错。有的字笔画没取到时说不准是哪个，也不算
+ * accepted：也算对的几种写法，写成它们、更像它们的不算写错。有的字笔画没取到时说不准是哪个，也不算。
+ * mended：接上抬过的笔、去掉误碰的点才判对的，那份笔迹。和原来的都比：写牛时一竖抬了一下，接上才看得出是牛
  */
-export const wroteLookAlike = async (strokes: Stroke[], answer: string, accepted: string[] = [], pinyin?: string): Promise<WroteInstead | null> => {
+export const wroteLookAlike = async (strokes: Stroke[], answer: string, accepted: string[] = [], pinyin?: string, mended?: Stroke[]): Promise<WroteInstead | null> => {
   const others = lookAlikes(answer).filter(({ char }) => accepted.indexOf(char) < 0);
   if (others.length === 0) return null;
   const right = accepted.filter(char => char !== answer);
   const [own, ...data] = await strokesInTime([answer, ...others.map(({ char }) => char), ...right]);
   if (!own || data.some(item => !item)) return null;
-  const like = (i: number) => gradeHandwriting(strokes, data[i]!).meanCost;
-  const wrote = others.map((item, i) => ({ ...item, i })).filter(({ i, difference }) => isWritten(() => wroteOther(strokes, own, data[i]!, difference)))
+  const inks = mended ? [strokes, mended] : [strokes];
+  const as = (i: number) => gradeAsWritten(mended ?? strokes, data[i]!);
+  const like = (i: number) => as(i).meanCost;
+  const wrote = others.map((item, i) => ({ ...item, i })).filter(({ i, difference }) => isWritten(() => inks.some(ink => wroteOther(ink, own, data[i]!, difference))))
     .sort((a, b) => like(a.i) - like(b.i))[0];
   if (!wrote) return null;
-  const better = right.some((_, i) => gradeHandwriting(strokes, data[others.length + i]!).correct && like(others.length + i) <= like(wrote.i));
+  const better = right.some((_, i) => as(others.length + i).correct && like(others.length + i) <= like(wrote.i));
   return better ? null : { wrote: describe(wrote.char), answer: describeAnswer(answer, pinyin) };
 };

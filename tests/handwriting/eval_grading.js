@@ -24,9 +24,10 @@ const measure = ({ dbFile, times, seed, part, parts }) => {
     const data = strokeData(answer);
     const levels = [...answers.get(answer)];
     const listed = lookAlikes(answer);
-    const called = strokes => listed.find(({ char, difference }) => wroteOther(strokes, data, strokeData(char), difference))?.char;
+    const called = inks => listed.find(({ char, difference }) => inks.some(ink => wroteOther(ink, data, strokeData(char), difference)))?.char;
     const count = (group, char, kind, all) => {
-      const right = all.filter(strokes => gradeHandwriting(strokes, data).correct);
+      // 判对的笔迹；接过抬笔、去过误碰才判对的，补过的那份也要看（同 lookAlikes.ts 的 wroteLookAlike）
+      const right = all.map(strokes => ({ strokes, ...gradeHandwriting(strokes, data) })).filter(({ correct }) => correct).map(({ strokes, mended }) => (mended ? [strokes, mended] : [strokes]));
       const wrong = right.map(called).filter(Boolean);
       rows.push({ group, answer, char, kind, levels, listed: listed.length > 0, written: all.length, before: right.length, after: right.length - wrong.length, wrong: [...new Set(wrong)].join('') });
     };
