@@ -285,18 +285,18 @@ def t_look_alike(browser):
     ok('look alike: does not wait for the other character', len(held) == 1 and wait_until(page, lambda: page.locator('[data-feedback="correct"]').count() == 1, 2500))
     ctx.close()
 
-    ctx, page, guest = fresh(browser, level=4)
+    ctx, page, guest = fresh(browser, level=3)
     questions = watch_questions(page)
-    word_id = rows("SELECT c.word_id FROM character c JOIN word w ON w.id = c.word_id WHERE w.hsk_level = 4 GROUP BY c.word_id HAVING group_concat(c.character, '') = '穷'")[0][0]
-    seed(page, guest, word_id, '穷', 'exercise', when='2031-01-01T00:00:00.000Z', extra={'entryModule': 'exercise', 'vksLevel': 'B'})
+    word_id = rows("SELECT c.word_id FROM character c JOIN word w ON w.id = c.word_id WHERE w.hsk_level = 3 GROUP BY c.word_id HAVING group_concat(c.character, '') = '羊'")[0][0]
+    seed(page, guest, word_id, '羊', 'exercise', when='2031-01-01T00:00:00.000Z', extra={'entryModule': 'exercise', 'vksLevel': 'B'})
     page.goto(BASE + '/exercise')
     page.wait_for_selector('[data-round-progress]', timeout=15000)
     page.wait_for_timeout(700)
     practice_until(page, questions, 'write')
-    draw(page, '秀')
+    draw(page, '字')
     check(page)
-    ok('look alike in level 4: 秀 for 穷', feedback(page) == 'wrong' and text_of(page, said) == 'You wrote 秀 xiù “elegant”. This one is 穷.')
-    shot(page, 'look-alike-level-4', 1200)
+    ok('look alike in level 3: 字 for 羊', feedback(page) == 'wrong' and text_of(page, said) == 'You wrote 字 zì “character”. This one is 羊.')
+    shot(page, 'look-alike-level-3', 1200)
     ctx.close()
 
 

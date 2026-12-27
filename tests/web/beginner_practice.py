@@ -869,7 +869,7 @@ def t_other_levels(browser):
     page.goto(BASE + '/collocation-learning')
     page.get_by_role('button', name='Play phrase 1').wait_for()
     page.wait_for_timeout(500)
-    meaning = page.get_by_text('happen; occur; take place')
+    meaning = page.get_by_text('to happen; to occur; to take place')
     short = meaning.count() > 0 and meaning.first.is_visible()
     page.set_viewport_size({'width': 390, 'height': 844})
     ok('HSK 4: the word’s meaning is under the phrases on tall screens only', not short and meaning.first.is_visible())

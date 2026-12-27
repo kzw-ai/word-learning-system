@@ -943,11 +943,11 @@ def t_no_sideways_scroll(browser):
     """手机、横过来的手机、平板、电脑：每一页的内容都不比屏幕宽，整页不滚动（只有中间的内容区滚）；
     平板和电脑上装在一个手机大小的面板里（宽 375 到 410、宽高比像手机、居中、整个露在窗口里）"""
     ctx, page, guest = P.ready(browser, clock=False)
-    P.due(page, [P.review(796, '电子邮件')])
+    P.due(page, [P.review(1741, '十字路口')])
     P.stats(page, studied=37)
-    P.serve(page, '**/api/adaptive/recommendation/*', {'now': P.recommendation(796, '电子邮件')})
+    P.serve(page, '**/api/adaptive/recommendation/*', {'now': P.recommendation(1741, '十字路口')})
     wide, tall, panel = [], [], []
-    seed(page, guest, 796, '电子邮件', 'character')
+    seed(page, guest, 1741, '十字路口', 'character')
     for route in ROUTES:
         page.goto(BASE + route)
         page.wait_for_timeout(700)
@@ -985,8 +985,8 @@ def t_button_same_place_as_app(browser):
     ctx, page, guest = P.ready(browser, clock=False)
     P.due(page, [])
     P.stats(page, studied=37)
-    P.serve(page, '**/api/adaptive/recommendation/*', {'now': P.recommendation(796, '电子邮件')})
-    seed(page, guest, 796, '电子邮件', 'character')
+    P.serve(page, '**/api/adaptive/recommendation/*', {'now': P.recommendation(1741, '十字路口')})
+    seed(page, guest, 1741, '十字路口', 'character')
     off = []
     for route, (name, right) in routes.items():
         page.goto(BASE + route)

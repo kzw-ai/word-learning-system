@@ -36,7 +36,7 @@ READING = {'教': 'jiāo', '长': 'cháng', '谁': 'shéi'}
 
 def forced(ch, py):
     """单个字，强制按给的读音读"""
-    body = f'<phoneme alphabet="sapi" ph="{tts.to_sapi(py)}">{ch}</phoneme>'
+    body = ch if ch == '嗯' else f'<phoneme alphabet="sapi" ph="{tts.to_sapi(py)}">{ch}</phoneme>'  # 「嗯」没有对应的音标，见 tts.NO_MARK
     return (f'<speak version="1.0" xml:lang="zh-CN"><voice name="{tts.VOICE}">'
             f'<prosody rate="{tts.RATE}">{body}</prosody></voice></speak>')
 

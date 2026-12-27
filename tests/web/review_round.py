@@ -488,7 +488,7 @@ def t_cards_to_look_at(browser):
 
 
 def t_long_meanings(browser):
-    """释义第一条就很长的词（被、双）：小结和结果面板里去掉括号里的补充，不铺成好几行，也不截断"""
+    """释义第一条就很长的词：小结和结果面板里去掉括号里的补充，不铺成好几行，也不截断（被）；两行放得下的留着（双）"""
     con = sqlite3.connect(DB)
     ids = [con.execute("select w.id from word w where (select group_concat(character, '') from (select character from character where word_id = w.id order by id)) = ?", (hanzi,)).fetchone()[0]
            for hanzi in ('被', '双')]
@@ -498,8 +498,8 @@ def t_long_meanings(browser):
     finish(page)
     summary_ready(page)
     rows = {row['word']: row for row in summary_rows(page)}
-    ok('long meanings: shortened to a whole phrase', rows['被']['meaning'] == 'used to indicate passive voice' and rows['双']['meaning'] == 'pair'
-       and all(row['lines'] == 1 for row in rows.values()))
+    ok('long meanings: shortened to a whole phrase', (rows['被']['meaning'], rows['被']['lines']) == ('used to indicate passive voice', 1))
+    ok('long meanings: whole when two lines are enough', (rows['双']['meaning'], rows['双']['lines']) == ('pair (classifier for shoes, socks, chopsticks, eyes, etc.)', 2))
     ctx.close()
 
 

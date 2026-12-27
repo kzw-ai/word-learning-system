@@ -31,7 +31,8 @@ MIN_INTERVAL = float(os.environ.get('AZURE_TTS_INTERVAL', 3.2))  # 免费档每�
 TONE_MARKS = {'̄': 1, '́': 2, '̌': 3, '̀': 4}
 SANDHI = set('一不')
 # 不标注的字：「一」「不」的变调交给引擎；儿化的「儿」在 sapi 里要和前一个音节合写（「一会儿」hui r 4），不单独标
-NO_MARK = SANDHI | {'儿'}
+# 「嗯」ǹg：Azure 的 sapi 音标里没有 ng 这个音节，标了整条返回 HTTP 400；不标它自己读得对
+NO_MARK = SANDHI | {'儿', '嗯'}
 # pypinyin 的默认读法是对的、按规则不标，Azure 自己却读错的字（2026-12-24 用发音评测查全部录音查出来的）：
 # 单独一个字没有上下文，Azure 按它自己的常用音读，这些字的这个读音单独出现时也标
 MISREAD_ALONE = {
