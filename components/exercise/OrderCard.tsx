@@ -101,8 +101,9 @@ export default function OrderCard({ puzzle, tiles, placed, onPlace, wrongAnswer,
   const wrongNow = revealed ? (correct ? [] : wrongPlaces(puzzle, line as string[])) : wrongBefore.filter(at => line[at] === wrongAnswer![at]);
   const lookOf = (at: number) => (revealed && correct ? LOOK.right : wrongNow.includes(at) ? LOOK.wrong : revealed ? LOOK.still : LOOK.idle);
   const nextGap = placed.findIndex(slot => !isTile(slot));
-  // 红的都挪走以后不再说「Not quite」：已经改对了、还没点 Check 的，看着像还是不对
-  const notice = wrongNow.length > 0 ? 'Not quite. Move the red words.' : nextGap < 0 ? 'Now check it again.' : placed.some(isTile) ? 'Now fill in the rest.' : 'Not quite. Try again.';
+  // 红的都挪走以后不再说「Not quite」：已经改对了、还没点 Check 的，看着像还是不对。从末尾拿走的不留空位，所以数放上去几块，不看有没有空位
+  const down = placed.filter(isTile).length;
+  const notice = wrongNow.length > 0 ? 'Not quite. Move the red words.' : down === tiles.length ? 'Now check it again.' : down > 0 ? 'Now fill in the rest.' : 'Not quite. Try again.';
 
   // 底下的横线有几条：照整句排开要几行，一开始就留够地方，放词块时下面的不往下跳（排错的顺序偶尔会多折一行）
   const area = useRef<HTMLDivElement>(null);
