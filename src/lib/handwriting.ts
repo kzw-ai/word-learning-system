@@ -242,7 +242,8 @@ const joinLifts = (ink: Stroke[], judge: (strokes: Stroke[]) => HandwritingResul
 const withoutTap = (ink: Stroke[]): Stroke[] | null => {
   const others = (at: number) => ink.filter((_, i) => i !== at);
   const tap = ink.findIndex((stroke, i) => {
-    if (ink.length === 1) return false;
+    // 先看是不是很小的一点，再算别的笔画的字框：绝大多数笔画在这一步就排除了
+    if (ink.length === 1 || !isDot(stroke)) return false;
     const { left, right, bottom, size } = boxOf(others(i).flat());
     const [[x, y]] = stroke;
     return isDot(stroke, size) && (x < left - STRAY * size || x > right + STRAY * size || y > bottom + STRAY * size);

@@ -58,6 +58,13 @@ test('写成形近的另一个字：判错，说出写的是哪个。只看笔�
   assert.equal(text, '[handwriting 5/6 strokes, 0 extra, like 白]');
 });
 
+test('丈夫写成大夫、印象写成印家：判错，说得出是哪个字', async () => {
+  for (const [wrote, answer] of ['大丈', '家象']) {
+    const graded = await grade(written(wrote), answer);
+    assert.deepEqual([graded.correct, graded.wrote, graded.instead?.answer.char], [false, wrote, answer], `${wrote} → ${answer}`);
+  }
+});
+
 test('名单里的每一对：标准写法认得出来，记的那一笔和现算的一样', () => {
   for (const answer of Object.keys(pairs)) {
     for (const { char, difference } of lookAlikes(answer)) {
