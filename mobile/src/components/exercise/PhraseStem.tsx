@@ -9,6 +9,9 @@ const MAX_CHARS = 8;
 
 const slotChars = (options: string[]) => Math.max(2, ...options.map(option => Array.from(option).length));
 
+/** 排不下词块、照一行写的题干：汉字之间分词用的空格去掉，空位两边的不动（同网页 PhraseStem） */
+export const joined = (stem: string): string => stem.replace(/([\u3400-\u9fff\uff0c\u3002]) +(?=[\u3400-\u9fff])/g, '$1');
+
 /** 搭配题的题干能不能拆成词块：正好一个空位、整条不长、缺的是整个词 */
 export const fitsTiles = (stem: string, options: string[], answer: string, word: string): boolean =>
   stem.split(BLANK).length === 2

@@ -2,7 +2,7 @@ import type { WordData } from '@/hooks/useWordData';
 import type { ExerciseQuestionPayload } from '../types';
 import { answerPhrase, answerSentence, firstSense, hasLongOptions, questionTitle } from '../exercise/questions';
 import { describeHandwriting, gradeTyped, needsHanzi, writtenAnswerText } from '../exercise/answers';
-import { fitsTiles } from '@/components/exercise/PhraseStem';
+import { fitsTiles, joined } from '@/components/exercise/PhraseStem';
 
 jest.mock('@react-native-async-storage/async-storage', () => ({ __esModule: true, default: {} }));
 
@@ -52,6 +52,12 @@ describe('题目和面板里省字的规矩', () => {
     expect(fitsTiles('考试 ( )', ['顺利', '一会儿'], '顺利', '顺利')).toBe(true);
     expect(fitsTiles('因为今天天气不好 ( )', ['顺利', '难'], '顺利', '顺利')).toBe(false);
     expect(fitsTiles('顺 ( )', ['利', '力'], '利', '顺利')).toBe(false);
+  });
+
+  it('搭配题：写成一行的，汉字之间分词用的空格不露出来', () => {
+    expect(joined('听 对话 ( ) 回答 问题')).toBe('听对话 ( ) 回答问题');
+    expect(joined('( ) 的 红绿灯')).toBe('( ) 的红绿灯');
+    expect(joined('和 A 一起 去')).toBe('和 A 一起去');
   });
 });
 

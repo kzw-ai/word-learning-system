@@ -180,6 +180,13 @@ describe.each([['编译前', name => require(PAGES[name]).default], ['编译后'
       expect(page.text()).toContain('You’ll start with the word itself.');
     });
 
+    test.each([['会', 'can', 'Not “can”A different word'], ['生活', null, null], ['生活', undefined, null]])('「%s」：写法、读音和学过的另一个词一样的，说清问的不是它', async (word, notMeaning, note) => {
+      Object.assign(mockState, { recommendations: [{ type: 'new_learning', word_id: 7, word }], words: { 7: { characters: chars(word), collocations: [], notMeaning } } });
+      const page = await open('entrance');
+      if (note) expect(plain(page.text())).toContain(note);
+      else expect(page.text()).not.toMatch(/Not “|A different word/);
+    });
+
     test('学完一级：存好等级就在这一页问下一级的第一个词；没存上写在按钮上面', async () => {
       Object.assign(mockState, { recommendations: [DONE, { type: 'new_learning', word_id: 7, word: '苹果' }], canSave: false });
       const page = await open('entrance');

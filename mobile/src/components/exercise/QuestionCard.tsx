@@ -5,7 +5,7 @@ import Panel from '@/components/Panel';
 import { spokenSenses } from '@/components/Senses';
 import Stem, { stemLabel } from '@/components/Stem';
 import Text from '@/components/Text';
-import PhraseStem, { fitsTiles } from '@/components/exercise/PhraseStem';
+import PhraseStem, { fitsTiles, joined } from '@/components/exercise/PhraseStem';
 import RubyStem from '@/components/exercise/RubyStem';
 import { useReaderFocus } from '@/hooks/useReaderFocus';
 import { curly, definitionSenses, splitLastAside } from '@/lib/definition';
@@ -136,6 +136,7 @@ export default function QuestionCard({ turn, question, word, mode, revealed, sel
   const tone = revealed ? 'right' : 'picked';
   const tiles = question.type === 'collocation' && fitsTiles(question.question, question.options, question.correctAnswer, word);
   const ruby = question.type === 'collocation' && !tiles ? stemWords(question, word, revealed) : null;
+  const line = question.type === 'collocation' ? joined(question.question) : question.question;
   const minHeight = hasLongOptions(question.options) ? 130
     : isDefinition ? (short ? (narrow ? 100 : 130) : 170) : short ? 150 : 190;
   const size = short ? 22 : 24;
@@ -147,9 +148,9 @@ export default function QuestionCard({ turn, question, word, mode, revealed, sel
         {prompt ? prompt.stem : isDefinition ? <DefinitionStem definition={question.question} asideBelow={beginner} />
           : tiles ? <PhraseStem stem={question.question} options={question.options} slot={filled ? { state: tone, word: filled } : { state: 'empty' }} pinyin={tilePinyin(question, word, revealed)} />
             : ruby ? <RubyStem stem={ruby} missing={question.correctAnswer} filled={filled} tone={tone} /> : (
-              <Sentence label={stemLabel(question.question, filled)}>
+              <Sentence label={stemLabel(line, filled)}>
                 <Text style={[base.stem, { fontSize: size, lineHeight: Math.round(size * 1.6) }]}>
-                  <Stem text={question.question} answer={filled} tone={tone} word={word} size={size} chars={Math.max(...question.options.map(option => Array.from(option).length))} full={sentence?.text} segmented={sentence?.segmented} />
+                  <Stem text={line} answer={filled} tone={tone} word={word} size={size} chars={Math.max(...question.options.map(option => Array.from(option).length))} full={sentence?.text} segmented={sentence?.segmented} />
                 </Text>
               </Sentence>
             )}

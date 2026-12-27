@@ -254,14 +254,14 @@ export default function WordLearningEntrance() {
   }, [userId, hydrated, passedWordId, reloadKey]);
 
   // 要问的词的拼音（只给有两个常用读音的单字词看）、有没有搭配、有没有字页（告诉学习者会从哪一步开始）。取不到就不显示
-  const [askedWord, setAskedWord] = useState<{ id: number; reading: string | null; hasPhrases: boolean; hasCharacterPage?: boolean } | null>(null);
+  const [askedWord, setAskedWord] = useState<{ id: number; reading: string | null; notMeaning?: string | null; hasPhrases: boolean; hasCharacterPage?: boolean } | null>(null);
   const targetId = targetWord?.id;
   useEffect(() => {
     if (targetId === undefined) return;
     let cancelled = false;
     const waited = setTimeout(() => setAskedWord(known => (known?.id === targetId ? known : { id: targetId, reading: null, hasPhrases: true })), READING_WAIT_MS);
     fetchWord(targetId)
-      .then(raw => ({ id: targetId, reading: raw.ambiguousReading ? raw.pinyin : null, hasPhrases: (raw.collocations ?? []).length > 0, hasCharacterPage: !skipsCharacterPage(raw) }))
+      .then(raw => ({ id: targetId, reading: raw.ambiguousReading ? raw.pinyin : null, notMeaning: raw.notMeaning, hasPhrases: (raw.collocations ?? []).length > 0, hasCharacterPage: !skipsCharacterPage(raw) }))
       .catch(() => ({ id: targetId, reading: null, hasPhrases: true }))
       .then(info => {
         if (!cancelled) setAskedWord(info);
@@ -559,6 +559,13 @@ export default function WordLearningEntrance() {
             <WordTiles word={wordShown.word} max={Math.min(128, Math.round((panelHeight + 16) / 1.5))} />
             {/* 有两个常用读音的字：说清问的是哪一个 */}
             {askedInfo?.reading ? <Text style={[styles.reading, short && styles.readingShort]} maxFontSizeMultiplier={MAX_SCALE.hero}>{askedInfo.reading}</Text> : null}
+            {/* 写法、读音都和学过的另一个词一样（会：can、meeting）：不说的话会按学过的那个自评，直接进练习，第一题就错 */}
+            {askedInfo?.notMeaning ? (
+              <View style={styles.another}>
+                <Text style={[styles.not, short && styles.notShort]} maxFontSizeMultiplier={MAX_SCALE.hero}>Not {`“${askedInfo.notMeaning}”`.replace(/ /g, '\u00a0')}</Text>
+                <Text style={styles.notNote} maxFontSizeMultiplier={MAX_SCALE.hero}>A different word</Text>
+              </View>
+            ) : null}
           </>
         ) : (
           // 推荐的词还没到：转圈，不先画一个默认词再跳成别的
@@ -636,6 +643,10 @@ const styles = StyleSheet.create({
   word: { flexGrow: 3, minHeight: 92, maxHeight: 176, paddingHorizontal: 20, flexDirection: 'row', alignItems: 'center', justifyContent: 'center', gap: 20 },
   reading: { fontSize: 32, lineHeight: 40, fontWeight: '600', color: ios.surface },
   readingShort: { fontSize: 28, lineHeight: 35 },
+  another: { flexShrink: 1 },
+  not: { fontSize: 22, lineHeight: 29, fontWeight: '600', color: ios.surface },
+  notShort: { fontSize: 20, lineHeight: 26 },
+  notNote: { fontSize: 15, lineHeight: 21, color: ios.surface },
   options: { flexGrow: 2, maxHeight: 330, marginTop: 12, gap: 10 },
   optionsShort: { maxHeight: 297, marginTop: 8, gap: 6 },
   optionsFree: { maxHeight: undefined },

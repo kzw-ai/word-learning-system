@@ -65,6 +65,8 @@ export interface WordResponse {
   pinyin: string;
   /** 有两个常用读音的单字词：自评时要写出问的是哪一个 */
   ambiguousReading?: boolean;
+  /** 写法、读音都一样的另一个词是什么意思（四级的「两」：two）；没有这样的词是 null，旧接口没有这个字段 */
+  notMeaning?: string | null;
   definition: string;
   hanzi?: string;
   /** 整词发音地址（/api/audio/<指纹>.mp3）；空字符串表示没有音频文件，用 TTS 朗读 */
