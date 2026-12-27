@@ -1,25 +1,78 @@
-# 🎓 自适应对外汉语中级词汇学习系统
+# 自适应对外汉语中级词汇学习系统
 
 [![English](https://img.shields.io/badge/README-English-blue)](./README.md)
+[![CI](https://github.com/kzw-ai/word-learning-system/actions/workflows/ci.yml/badge.svg?branch=main)](https://github.com/kzw-ai/word-learning-system/actions/workflows/ci.yml)
 [![License: MIT](https://img.shields.io/badge/License-MIT-green.svg)](./LICENSE)
-[![在线使用](https://img.shields.io/badge/在线使用-learnchinese.kzwbelieve.top-brightgreen)](https://learnchinese.kzwbelieve.top)
 
-面向初、中级汉语学习者（HSK 一到四级）的词汇学习网站，源自北京大学硕士论文《自适应对外汉语中级词汇学习系统研究与设计》。学习者按「字 → 词 → 搭配 → 例句 → 练习」学一个词，系统按论文的规则安排复习次数和间隔，并记录每道题的用时、改选次数等学习行为，供研究分析。
+给外国学习者用的汉语词汇网站，收了 HSK 一到四级（2025 年版大纲）的 1,989 个词。一次学一个词：字怎么构成、词是什么意思、常和哪些词搭配、在句子里怎么用；然后做练习、动手写，快要忘的时候再复习。
 
-- **在线使用**：<https://learnchinese.kzwbelieve.top>，手机、电脑都能用，不注册也能学。
-- **手机 App**（React Native）在 [`feat/react-native`](https://github.com/kzw-ai/word-learning-system/tree/feat/react-native) 分支的 `mobile/` 目录，还没有上架应用商店。
+**[打开就能学：learnchinese.kzwbelieve.top](https://learnchinese.kzwbelieve.top)**。免费，手机、电脑都能用，不用注册。界面是英文的。
 
----
+<a href="https://learnchinese.kzwbelieve.top"><img src="docs/screenshots/hero.png?v=8" alt="四个页面：「咖啡」两个字的部件讲解，「咖啡」的词页和配图，「顺利」的搭配题，写对了的手写题"></a>
 
-## 📚 学什么
+- **一个词分五小步**：字、词、搭配、例句、练习。先自评认识到什么程度，从需要的那一步学起。
+- **手写**：按笔画判分，手机上用手指写，电脑上可以用鼠标写。
+- **复习因人而异**：一个词多久再出现，看第一次认识到什么程度，也看后来答得怎么样。
+- **容易弄混的词放在一起比**：例如「适合」和「合适」，讲清楚为什么会弄混。
+- **都能听发音**：词、字、搭配、例句都有录音。
+
+系统源自**北京大学**硕士论文《自适应对外汉语中级词汇学习系统研究与设计》，复习规则、选材办法和学习步骤都照论文来，见[研究基础](#研究基础)。
+
+另有 iOS 和安卓的 App（React Native），在 [`feat/react-native`](https://github.com/kzw-ai/word-learning-system/tree/feat/react-native/mobile) 分支的 `mobile/` 目录，还没有上架应用商店。
+
+<details>
+<summary><b>更多截图（12 张）</b></summary>
+
+<table>
+  <tr>
+    <td align="center"><b>首页</b></td>
+    <td align="center"><b>自评</b></td>
+    <td align="center"><b>字</b></td>
+    <td align="center"><b>词</b></td>
+  </tr>
+  <tr>
+    <td><img src="docs/screenshots/01-homepage.png?v=8" width="200" alt="首页"></td>
+    <td><img src="docs/screenshots/02-vks-entrance.png?v=8" width="200" alt="自评"></td>
+    <td><img src="docs/screenshots/03-character-learning.png?v=8" width="200" alt="字"></td>
+    <td><img src="docs/screenshots/04-word-learning.png?v=8" width="200" alt="词"></td>
+  </tr>
+  <tr>
+    <td align="center"><b>搭配</b></td>
+    <td align="center"><b>例句</b></td>
+    <td align="center"><b>练习</b></td>
+    <td align="center"><b>手写</b></td>
+  </tr>
+  <tr>
+    <td><img src="docs/screenshots/04b-collocation-learning.png?v=8" width="200" alt="搭配"></td>
+    <td><img src="docs/screenshots/04c-sentence-learning.png?v=8" width="200" alt="例句"></td>
+    <td><img src="docs/screenshots/07-exercise.png?v=8" width="200" alt="练习"></td>
+    <td><img src="docs/screenshots/09-handwriting.png?v=8" width="200" alt="手写"></td>
+  </tr>
+  <tr>
+    <td align="center"><b>易混淆词辨析</b></td>
+    <td align="center"><b>今日复习</b></td>
+    <td align="center"><b>复习小结</b></td>
+    <td align="center"><b>学习看板</b></td>
+  </tr>
+  <tr>
+    <td><img src="docs/screenshots/08-confusable.png?v=8" width="200" alt="易混淆词辨析"></td>
+    <td><img src="docs/screenshots/06-today-review.png?v=8" width="200" alt="今日复习"></td>
+    <td><img src="docs/screenshots/10-review-summary.png?v=8" width="200" alt="复习小结"></td>
+    <td><img src="docs/screenshots/05-dashboard.png?v=8" width="200" alt="学习看板"></td>
+  </tr>
+</table>
+
+</details>
+
+## 学什么
 
 - 2025 年版大纲（HSK 3.0）一到四级的全部词：**一级 300 个**、**二级 197 个**、**三级 498 个**、**四级 994 个**。在首页选学哪一级，随时可以换。
-- 一、二级的词还讲每个字由哪几部分组成、各起什么作用，列出它带出的别的词。
-- 每个词配有字的讲解、搭配、例句和练习题。易混淆词（如近义词）成对收录，单独做辨析练习。
+- 一、二级的词还讲每个字由哪几部分组成、各起什么作用，列出它带出的别的词；其中 165 个配了图。
+- 每个词配有字的讲解、搭配、例句和练习题。容易弄混的词成对收录（154 对，如「适合」和「合适」），单独做辨析练习。
 - 词、字、搭配、例句都能听发音。发音是预先合成的普通话录音，取不到录音时用浏览器朗读。
 - 词表、搭配、例句和练习题的干扰项按论文 5.3 节的流程批量制作。三、四级原有的词（2012 年版大纲）由作者逐批审核后上线；一、二级和按 2025 年版大纲补的三、四级词由大模型编写，再由另外的大模型交叉审核。流程见 [学习资料制作](./学习资料制作/README.md)。
 
-## 🧭 怎么学
+## 怎么学
 
 1. **VKS 自评**：学一个新词前，学习者按词汇知识量表（VKS）的五档自评，档位决定从哪一步学起，也决定之后复习几次：
    | 档位 | 自评 | 从这一步学起 |
@@ -35,7 +88,7 @@
 5. **混合复习**：到期的词最多 4 个一轮，题目混在一起做。上次答错的词先看学习材料，这一轮答错的最后再考一次。每天前 12 个词各多一道不计入排期的题：听音选词，或者看词选意思（一、二级还有补部件、连词成句）。随时可以退出，下次接着做。
 6. **今日复习和学习看板**：到期的词列在今日复习里；看板显示学习进度和推荐的下一步。推荐的顺序是先复习到期的词，再学新词，新词在高、中、低频之间均衡安排。
 
-## 🔄 复习怎么排
+## 复习怎么排
 
 - **学习期**（论文表 4.2）：释义题、搭配题、填词题分别计次。
   - 搭配题、填词题第一次练习就答对的，按 VKS 档位再复习：A、B 档 5 次，C 档 4 次，D 档 3 次，E 档 2 次。第一次答错的，不论档位都复习 6 次。
@@ -48,62 +101,13 @@
   - 答得吃力（答得慢、反复改选）的通过，在原档位多停留一次再升。
 - **日程完全由作答历史推出**：作答补传、乱序到达、在几台设备上交替学，算出的日程都一样。
 
-## 👤 账号与多设备
+## 账号与多设备
 
 - **不注册也能学**：每台设备第一次访问时生成一个随机访客 ID，学习记录记在它名下。
 - **注册后**，这台设备上的访客记录并入新账号。登录后，几台设备共享学习进度，换一台设备能接着上次学到的位置。
 - 网页和 App 里都可以删除账号。
 
----
-
-## 📸 截图
-
-<table>
-  <tr>
-    <td align="center"><b>首页</b></td>
-    <td align="center"><b>学习看板</b></td>
-  </tr>
-  <tr>
-    <td><img src="docs/screenshots/01-homepage.png?v=6" width="400" alt="首页"></td>
-    <td><img src="docs/screenshots/05-dashboard.png?v=6" width="400" alt="学习看板"></td>
-  </tr>
-  <tr>
-    <td align="center"><b>VKS 自评</b></td>
-    <td align="center"><b>字</b></td>
-  </tr>
-  <tr>
-    <td><img src="docs/screenshots/02-vks-entrance.png?v=6" width="400" alt="VKS 自评"></td>
-    <td><img src="docs/screenshots/03-character-learning.png?v=6" width="400" alt="字的学习"></td>
-  </tr>
-  <tr>
-    <td align="center"><b>词</b></td>
-    <td align="center"><b>搭配</b></td>
-  </tr>
-  <tr>
-    <td><img src="docs/screenshots/04-word-learning.png?v=6" width="400" alt="词的学习"></td>
-    <td><img src="docs/screenshots/04b-collocation-learning.png?v=6" width="400" alt="搭配学习"></td>
-  </tr>
-  <tr>
-    <td align="center"><b>例句</b></td>
-    <td align="center"><b>练习</b></td>
-  </tr>
-  <tr>
-    <td><img src="docs/screenshots/04c-sentence-learning.png?v=6" width="400" alt="例句学习"></td>
-    <td><img src="docs/screenshots/07-exercise.png?v=6" width="400" alt="练习"></td>
-  </tr>
-  <tr>
-    <td align="center"><b>今日复习</b></td>
-    <td align="center"><b>易混淆词辨析</b></td>
-  </tr>
-  <tr>
-    <td><img src="docs/screenshots/06-today-review.png?v=6" width="400" alt="今日复习"></td>
-    <td><img src="docs/screenshots/08-confusable.png?v=6" width="400" alt="易混淆词辨析"></td>
-  </tr>
-</table>
-
----
-
-## 🔬 研究基础
+## 研究基础
 
 - **基于语料库选词**：在 BCC 语料库（数十亿字）和自建的对外汉语教材语料库（13 本中级教材，16.5 万字）上统计词频，用 Pandas 和 SQL 处理。
 - **词频与难度**：依据 Stewart 的发现，语料库词频的对数与词的难度高度相关（r = 0.8），据此自动分级。
@@ -118,18 +122,18 @@
 
 ---
 
-## 🛠️ 技术栈
+# 开发者看这里
+
+## 技术栈
 
 | 部分 | 技术 |
 |---|---|
-| 网页前端 | Next.js 15（Pages Router）、React 18、TypeScript、Tailwind CSS、shadcn/ui；可以添加到手机主屏幕（PWA） |
+| 网页前端 | Next.js 15（Pages Router）、React 18、TypeScript、Tailwind CSS，界面组件自己写；可以添加到手机主屏幕（PWA） |
 | 后端 | Flask 2、Flask-SQLAlchemy、SQLite；numpy（推荐引擎和复习排期） |
 | 手机 App | Expo 58、React Native 0.88（`feat/react-native` 分支） |
 | 部署 | Nginx、PM2、gunicorn、HTTPS |
 
----
-
-## 🚀 本地运行
+## 本地运行
 
 需要 Python 3.11 或 3.12、Node.js 22（CI 用的就是这几个版本）。
 
@@ -140,6 +144,7 @@ cd word-learning-system
 python3 -m venv .venv && source .venv/bin/activate
 pip install -r requirements-dev.txt   # 后端依赖，外加测试用的 pytest
 npm install
+node scripts/copy_hanzi_data.js       # 手写要用的笔画数据；没有的话手写题会改成打字
 ```
 
 ### 准备学习素材
@@ -169,10 +174,9 @@ ALLOW_USER_ID_PARAM=1 python3 app_phase.py   # 后端，端口 5004
 npm run dev                                  # 前端，端口 3000，/api 请求自动转给 5004
 ```
 
-然后打开 <http://localhost:3000>。
+然后打开 <http://localhost:3000>，**选 HSK 4 或 HSK 3**：本地没有一、二级的词，选这两级会显示没有新词可学。
 
-- `ALLOW_USER_ID_PARAM=1` 让右下角的测试用户切换器（只在开发模式显示）可以换用户。**只用于本地，线上绝不能设置**：设了以后，任何人在请求里填上别人的 `user_id`，就能读写对方的数据。
-- 手写题要用汉字笔画数据。开发模式下先运行一次 `node scripts/copy_hanzi_data.js`（`npm run build` 会自动运行），不然手写题会改成打字。
+`ALLOW_USER_ID_PARAM=1` 让右下角的测试用户切换器（只在开发模式显示）可以换用户。**只用于本地，线上绝不能设置**：设了以后，任何人在请求里填上别人的 `user_id`，就能读写对方的数据。
 
 ### 测试
 
@@ -181,11 +185,12 @@ npm test           # 后端 pytest，用临时数据库，不用启动服务
 npx tsc --noEmit   # 前端类型检查
 ```
 
-端到端测试和多设备学习位置的浏览器回归，见 [tests/README.md](./tests/README.md)。
+端到端测试和浏览器回归测试，见 [tests/README.md](./tests/README.md)。
 
----
+## 参考
 
-## 🗺️ 页面
+<details>
+<summary><b>页面</b></summary>
 
 | 页面 | 路径 | 说明 |
 |---|---|---|
@@ -196,17 +201,20 @@ npx tsc --noEmit   # 前端类型检查
 | 搭配 | `/collocation-learning` | 常见搭配 |
 | 例句 | `/sentence-learning` | 例句 |
 | 练习 | `/exercise` | 释义题、搭配题、填词题 |
-| 易混淆词辨析 | `/confusable-words` | 从练习页进入 |
+| 易混淆词辨析 | `/confusable-words` | 从练习页或复习小结进入 |
 | 今日复习 | `/today-review` | 到期要复习的词 |
+| 混合复习 | `/review` | 最多 4 个到期的词混着做一轮，最后的小结写着每个词下次什么时候复习 |
 | 学习看板 | `/learning-dashboard` | 学习进度和推荐的下一步 |
-| 登录、注册 | `/login`、`/register` | 登录页里也可以删除账号 |
+| 设置 | `/settings` | 等级、自动发音、账号（登录、注册、退出、删除）、隐私政策 |
+| 登录、注册 | `/login`、`/register` | |
 | 隐私政策 | `/privacy` | |
 
 开发和演示用的页面：`/system-status`（服务状态）、`/learning-stats`（全站数据概览）、`/phase-demo`（推荐引擎演示）、`/time-tracking-demo`（学习时间追踪演示）。
 
----
+</details>
 
-## 🔌 接口
+<details>
+<summary><b>接口</b></summary>
 
 身份只认两种凭证：登录后的 session token（请求头 `X-Session-Token` 或 cookie），或者访客 ID（cookie `guest_id` 或请求头 `X-Guest-Id`）。路径里的 `{user_id}` 必须是当前身份自己的，否则返回 403。
 
@@ -233,13 +241,14 @@ GET  /api/confusable/pair/{pair_id}               # 易混淆词对
 
 `/api/users`（列出全部用户）只在设置了 `ALLOW_USER_ID_PARAM` 时可用，线上返回 404。
 
----
+</details>
 
-## 📂 项目结构
+<details>
+<summary><b>项目结构</b></summary>
 
 ```text
 pages/                 网页页面（Next.js Pages Router）
-components/            界面组件（components/ui 是 shadcn/ui）
+components/            界面组件：app（公用）、learning、exercise；ui（shadcn/ui）只有演示页在用
 src/                   学习状态、页面导航、接口调用、手写判分等
 app_phase.py           后端入口（Flask）
 adaptive_engine.py     推荐引擎和改进的 SM-2 算法
@@ -248,37 +257,35 @@ auth.py                注册、登录、session
 models_extended.py     数据表
 gunicorn.conf.py       线上 gunicorn 配置
 scripts/               素材导入与修正、后端切换脚本等
-data/                  论文实验素材、三四级词词频分档
+data/                  论文实验素材、三四级词词频分档、一二级的部件和图片出处、复习题素材
 学习资料制作/           批量制作学习资料的流程和工具
 tests/                 pytest、端到端测试、浏览器回归
 docs/                  开发文档、测试文档、截图
 ```
 
----
+</details>
 
-## 🌐 部署
+## 部署
 
 线上跑在一台 VPS 上：Nginx 做反向代理，PM2 管理前端（`next start`）和后端（gunicorn）。后端只能有一个工作进程，靠线程处理并发，因为登录限流和几处缓存放在进程内存里。部署步骤和注意事项见 [CLAUDE.md](./CLAUDE.md)。
 
 部署以后确认 `/api/stats` 返回的 `adaptiveEngine`、`spacedRepetition`、`learningSessionSchema` 都是 `true`。
 
----
-
-## 📖 文档
+## 文档
 
 - [开发文档](./docs/core/开发文档.md)
-- [测试文档](./docs/core/测试文档.md)
-- [待办事项](./docs/core/待办事项.md)
-- [测试说明](./tests/README.md)
+- [测试文档](./docs/core/测试文档.md)、[测试说明](./tests/README.md)
+- [界面设计规范和检查记录](./docs/core/界面检查记录.md)
 - [学习资料制作](./学习资料制作/README.md)
+- [全部文档](./docs/README.md)
 
-## 🤝 参与
+## 参与
 
-欢迎提 issue 和 pull request。React 组件用函数组件加 TypeScript，Python 遵循 PEP 8，提交信息用 [Conventional Commits](https://www.conventionalcommits.org/) 格式。
+欢迎提 issue 和 pull request，见 [CONTRIBUTING.md](./CONTRIBUTING.md)。如果你在学汉语或教汉语，发现哪个词的内容不对，请开一个 issue，写上是哪个词、看到了什么。
 
-## 📄 许可证
+## 许可证
 
-[MIT](./LICENSE)。手写判分用的汉字笔画数据来自 [hanzi-writer-data](https://github.com/chanind/hanzi-writer-data)，按 Arphic Public License 分发。一、二级词页上的图是 CC0 或公共领域的真实照片，另有十来张由 AI（Gemini）生成；每张照片的来源和作者、哪些是 AI 生成的，都记在 `data/word_photos.json`。
+[MIT](./LICENSE)。手写判分用的汉字笔画数据来自 [hanzi-writer-data](https://github.com/chanind/hanzi-writer-data)，按 Arphic Public License 分发。`public/fonts/` 里的字体按 SIL Open Font License 分发。字词的英文释义参考了 [CC-CEDICT](https://www.mdbg.net/chinese/dictionary?page=cc-cedict) 词典（CC BY-SA 4.0）。一、二级词页上的图是 CC0 或公共领域的真实照片，另有十来张由 AI（Gemini）生成；每张照片的来源和作者、哪些是 AI 生成的，都记在 `data/word_photos.json`。
 
 ---
 

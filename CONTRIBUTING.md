@@ -1,39 +1,45 @@
-# Contributing to Adaptive Chinese Vocabulary Learning System
+# Contributing
 
-Thank you for your interest in contributing! This project welcomes contributions from the community.
+Thank you for helping. Issues and pull requests are welcome in English or Chinese.
 
-## How to Contribute
+## If you are learning or teaching Chinese
 
-### Reporting Bugs
-- Open an issue with the `[Bug]` prefix
-- Include steps to reproduce, expected vs actual behavior
+You don't need to write code. Please open an issue when something in a word looks wrong or confusing: the meaning, pinyin, a phrase, a sentence, a recording, or an answer that was marked wrong. Tell us:
 
-### Suggesting Features
-- Open an issue with the `[Feature]` prefix
-- Describe the use case and proposed solution
+- which word and which page
+- what you saw, and what you expected (a screenshot helps)
 
-### Submitting Code
-1. Fork the repository
-2. Create a feature branch (`git checkout -b feature/your-feature`)
-3. Commit with [Conventional Commits](https://www.conventionalcommits.org/) format
-4. Push and open a Pull Request
+## Reporting a bug
 
-## Development Setup
+Include the steps to reproduce it, what you expected and what happened, and your device and browser.
+
+## Changing the code
+
+1. Fork the repository and create a branch from `main` (`git checkout -b feat/your-feature`).
+2. Set it up as described in [Running locally](./README.md#running-locally).
+3. Make the change. If you change behavior, add a test that fails without it.
+4. Run the checks below, then open a pull request against `main`. The same checks run on every pull request and must pass.
 
 ```bash
-# Backend
-pip install flask flask-cors flask-sqlalchemy
-python app_phase.py
-
-# Frontend
-npm install
-npm run dev
+npm test           # backend tests on a temporary database
+npx tsc --noEmit   # type check
+npm run build      # production build
 ```
 
-## Code Style
-- **TypeScript/React**: Functional components, 2-space indent, PascalCase files
-- **Python**: PEP 8 compliant
+For changes to the interface, attach screenshots at phone size (390 × 844), and read the design rules at the top of the [UI review log](./docs/core/界面检查记录.md) (in Chinese) first.
+
+The mobile app lives on the [`feat/react-native`](https://github.com/kzw-ai/word-learning-system/tree/feat/react-native/mobile) branch; open pull requests for it against that branch.
+
+### Style
+
+- TypeScript and React: function components, 2-space indent. Reuse the components in `components/app/` and `components/learning/`.
+- Python: PEP 8.
+- Commit messages: [Conventional Commits](https://www.conventionalcommits.org/).
+
+### What is not in the repository
+
+The word materials for HSK 1 to 4 and the audio recordings are not public, so a local copy has about 60 words. Corrections to other words are best sent as issues.
 
 ## License
 
-By contributing, you agree that your contributions will be licensed under the MIT License.
+By contributing, you agree that your contributions are licensed under the [MIT License](./LICENSE).
