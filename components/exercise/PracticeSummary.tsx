@@ -14,6 +14,7 @@ import WordTiles from '@/components/learning/WordTiles';
 import type { WordData } from '@/hooks/useWordData';
 import { useClickSettle } from '@/src/hooks/useClickSettle';
 import { definitionPlain, definitionSenses } from '@/src/lib/definition';
+import { Gloss, useGlossFit } from '@/components/exercise/Gloss';
 import { briefMeaning } from '@/src/lib/exercise/questions';
 import { formatHiddenReviewTime, formatReviewTime, reviewMillis, nextStudyDay } from '@/src/lib/reviewTime';
 import type { PracticeQuestion } from '@/src/lib/types';
@@ -93,6 +94,8 @@ export default function PracticeSummary({ result, wordLabel, word, definition, a
   const fullDate = next?.day.toLocaleDateString('en-US', { weekday: 'long', month: 'long', day: 'numeric' });
   // 有几种词性的只写第一种：这里是回头看一眼，不是再学一遍
   const brief = briefMeaning(definition, true);
+  const meaningRef = useRef<HTMLParagraphElement>(null);
+  useGlossFit(meaningRef);
 
   const zh = <Zh>{wordLabel}</Zh>;
   const title = !next ? <>{zh} is done for today</>
@@ -139,7 +142,7 @@ export default function PracticeSummary({ result, wordLabel, word, definition, a
           <div className="flex-1 basis-[150px] min-w-0 flex items-center gap-3">
             <div className="flex-1 min-w-0">
               {word?.pinyin && <p className="text-[22px] leading-tight font-semibold tracking-normal">{word.pinyin}</p>}
-              {brief && <p className={`mt-1 text-body leading-snug text-tidy ${fullMeaning ? '' : 'line-clamp-2'}`}>{brief}</p>}
+              {brief && <p ref={meaningRef} className="mt-1 text-body leading-snug text-tidy"><Gloss text={brief} className={fullMeaning ? '' : '[--lines:2]'} /></p>}
             </div>
             <span ref={audioRef as React.RefObject<HTMLSpanElement>} className="inline-flex rounded-full bg-ios-surface">
               <AudioPlayer text={wordLabel} audioUrl={word?.audio || undefined} language="zh-CN" label={word?.pinyin ? `Play ${word.pinyin}` : undefined} onPlay={onPlay} />

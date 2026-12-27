@@ -319,7 +319,7 @@ def test_materials_in_the_repository():
     assert set(data['pinyinHint']) <= known
     # 同音同形的另一个词：两个意思都写
     from same_words import OTHER_MEANING
-    assert all(data['optionGloss'][word].startswith(first) and data['optionGloss'][word] != data['gloss'][word] for word, first in OTHER_MEANING.items())
+    assert all(first in data['optionGloss'][word].split(';')[0] and data['optionGloss'][word] != data['gloss'][word] for word, first in OTHER_MEANING.items())
 
 
 # ---- 一、二级 ----

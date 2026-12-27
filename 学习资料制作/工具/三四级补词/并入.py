@@ -81,6 +81,32 @@ def with_one(words):
     w = words['公里']; c = next(c for c in w['collocations'] if plain(c['collocation']) == '公里 路'); c.clear(); c.update(col('十 公里 路', 'ten kilometers (of road)')); question(w, '( ) 路', stem='十 ( ) 路')
 
 
+# 名词的搭配里只有量词、没有「一」的：「条 裙子」单独说不成话。量词是动词的（种 树、张 嘴）、「本」是「自己的、本来」的不在这里
+MEASURES = {'裙子': ('条', 'a skirt'), '文化': ('种', 'a type of culture'), '自行车': ('辆', 'a bicycle'), '司机': ('位', 'a driver'), '地图': ('张', 'a map'), '护照': ('本', 'a passport'), '照片': ('张', 'a photo'),
+            '同事': ('位', 'a colleague'), '盘子': ('个', 'a plate'), '腿': ('条', 'a leg'), '邻居': ('位', 'a neighbor'), '信用卡': ('张', 'a credit card'), '筷子': ('双', 'a pair of chopsticks'), '故事': ('段', 'a story'),
+            '新闻': ('条', 'a piece of news'), '伞': ('把', 'an umbrella'), '季节': ('个', 'a season'), '周末': ('个', 'a weekend'), '街道': ('条', 'a street'), '师傅': ('位', 'a skilled worker'), '日记': ('本', 'a diary'),
+            '餐厅': ('家', 'a restaurant'), '老虎': ('只', 'a tiger'), '感情': ('段', 'a relationship; a romance'), '博士': ('位', 'a person with a PhD'), '小说': ('本', 'a novel'), '表格': ('张', 'a form; a table (of information)'),
+            '作家': ('位', 'a writer'), '袜子': ('双', 'a pair of socks'), '加油站': ('个', 'a gas station'), '生命': ('条', 'a life'), '教授': ('位', 'a professor'), '汤': ('碗', 'a bowl of soup'), '小伙子': ('个', 'a young man'),
+            '记者': ('位', 'a reporter'), '巧克力': ('块', 'a piece of chocolate'), '友谊': ('段', 'a friendship'), '语言': ('种', 'a language'), '省': ('个', 'a province'), '经历': ('段', 'an experience'), '网站': ('家', 'a website'),
+            '短信': ('条', 'a text message'), '饼干': ('块', 'a cookie'), '毛巾': ('条', 'a towel'), '杂志': ('本', 'a magazine')}
+
+
+def measure_words(words):
+    """量词：搭配带上「一」；释义里 classifier 和 measure word 说的是一回事，都写 measure word（词性那一栏也是这个叫法）"""
+    plain = lambda t: re.sub(r'（[^）]*）', '', t).strip()
+    for h, (m, en) in MEASURES.items():
+        w = words[h]; w.pop('senses', None); c = next(c for c in w['collocations'] if plain(c['collocation']).split() == [m, h]); c.clear(); c.update(col(f'一 {m} {h}', en))
+        for q in w['exercises']:
+            if q['question_type'] == 'collocation' and q['stem'] == f'{m} ( )': q['stem'] = f'一 {m} ( )'
+    tidy = lambda t: re.sub(r'^(m\. )?classifier for ', 'measure word for ', t).replace('pair (classifier for shoes', 'pair (of shoes')
+    for w in words.values():
+        if 'lassifier' not in json.dumps(w, ensure_ascii=False): continue
+        w['definition'] = tidy(w['definition'])
+        for c in [*w['characters'], *w.get('senses', [])]: c['definition'] = tidy(c['definition'])
+        for q in w['exercises']:
+            if q['question_type'] == 'definition': q['stem'] = tidy(q['stem'])
+
+
 def by_hand(words):
     """人工定的改动：同形词按新大纲增减读音，几条搭配、填字题用词超了级别"""
     w = words['只']  # zhī（量词）在一级
@@ -130,6 +156,10 @@ def by_hand(words):
                        ('降低', '降低到', 'drop to; be lowered to'), ('味道', '味道怎么样', 'how does it taste?'), ('生活', '生活方便了', 'life has become convenient')):
         next(c for c in words[h]['collocations'] if re.sub(r'（[^）]*）|\s', '', c['collocation']).startswith(old))['translation'] = en
     question(words['俩'], 'two (spoken short form of 两个)', options=['俩', '双', '三', '半'])  # 不和「两」放在一起：它也是 two
+    next(c for c in words['世界']['collocations'] if c['collocation'].startswith('认识'))['translation'] = 'get to know the world'
+    # 课文里的句子离开上文看不懂（他还影响你什么了）；(including)、(not including) 单独看也不好懂
+    w = words['除了']; w['definition'] = 'prep. besides; in addition to | prep. except; apart from'; question(w, 'besides; in addition to (including)', stem='besides; in addition to')
+    sentence(w, '除了足球', ('除了汉语，他还会说英语。', '除了/chúle 汉语/Hànyǔ ， 他/tā 还/hái 会/huì 说/shuō 英语/Yīngyǔ 。', 'Besides Chinese, he also speaks English.'), '除 ( l ) 汉语，他还会说英语。', '了')
     with_one(words)
     # 填字题用的是另一句、词超了级别的，和例句一起换成新的；搭配题答题前看不到英文的，补上那条搭配
     sentence(words['页'], '如果3分钟', ('今天的作业在书的第十二页。', '今天/jīntiān 的/de 作业/zuòyè 在/zài 书/shū 的/de 第/dì 十二/shí’èr 页/yè 。', 'Today’s homework is on page twelve of the book.'), '今天的作业在书的第十二 ( y ) 。', '页', '每天花')
@@ -201,6 +231,7 @@ def record(words, audio):
         for c in w['collocations']:
             key = re.sub(r'（[^）]*）|\s', '', c['collocation'])
             if key in LINES: lines[key] = tidy_line(LINES[key])
+            elif not c.get('audio') and key[0] == '一' and key[1:] in known: lines[key] = tidy_line('一/yī ' + known[key[1:]])
             elif not c.get('audio') and key.replace('一', '', 1) in known: lines[key] = tidy_line(known[key.replace('一', '', 1)].replace(w['hanzi'] + '/', '一/yī ' + w['hanzi'] + '/', 1))
             if not c.get('audio'): c['audio'] = g.add(sentence_tokens(key, lines[key]))
         for e in w['examples']:
@@ -256,6 +287,7 @@ def main(db, audio):
     for l in (3, 4):
         for b in new[l]:
             for w in b['words']: assert w['hanzi'] not in words, w['hanzi']; words[w['hanzi']] = w
+    measure_words(words)
     level = {h: level_of(h) for h in words}
     assert all(v in (3, 4) for v in level.values())
     beginners = {w['hanzi'] for w in read(M / 'hsk12/素材.json')['words']}

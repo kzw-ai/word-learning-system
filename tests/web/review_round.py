@@ -344,7 +344,7 @@ def t_round(browser):
        and {row['word']: row['missed'] for row in rows} == missed)
     ok('round: each with its pinyin and a whole meaning', all(row['pinyin'] and row['meaning'] and '…' not in row['meaning'] and row['lines'] == 1 for row in rows))
     phrase = next(s['question'] for s in first if s['question']['type'] == 'collocation' and s['question']['id'] in ids)
-    ok('round: the phrase missed is written out in full', 'Missed the first time' in text and re.sub(r'\s', '', page.locator('[data-missed-phrases]').inner_text())
+    ok('round: the phrase missed is written out in full', 'Phrases you missed' in text and re.sub(r'\s', '', page.locator('[data-missed-phrases]').inner_text())
        .startswith(re.sub(r'\s', '', phrase['question']).replace('()', phrase['correctAnswer'])))
     # 选择题答错要选两次，填字题答错一次；最后重考各一次
     ok('round: every answer is saved exactly once', wait_until(page, lambda: saved_answers(guest) == len(first) + len(failed) - 1 + len(again)))
@@ -499,7 +499,7 @@ def t_long_meanings(browser):
     summary_ready(page)
     rows = {row['word']: row for row in summary_rows(page)}
     ok('long meanings: shortened to a whole phrase', (rows['被']['meaning'], rows['被']['lines']) == ('used to indicate passive voice', 1))
-    ok('long meanings: whole when two lines are enough', (rows['双']['meaning'], rows['双']['lines']) == ('pair (classifier for shoes, socks, chopsticks, eyes, etc.)', 2))
+    ok('long meanings: whole when two lines are enough', (rows['双']['meaning'], rows['双']['lines']) == ('pair (of shoes, socks, chopsticks, eyes, etc.)', 2))
     ctx.close()
 
 

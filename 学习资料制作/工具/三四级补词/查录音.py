@@ -1,7 +1,7 @@
 """新录的（补的词、换过的例句和搭配）全量核对：文件齐不齐、时长对不对；常见的多音字再用 Azure 的发音评测听一遍有没有读错。
 学习资料制作/.venv/bin/python 查录音.py [--files]     # --files 只查文件和时长，不请求。配音停了再跑，两边会互相限流；断了重跑会接着查
 读错的在 tts.py 的 MISREAD_ALONE、MISREAD_IN 里登记，再重跑 总装.py、并入.py 的 --audio。"""
-import json, re, subprocess, sys
+import json, re, subprocess, sys, urllib.error
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 CODE = Path(__file__).resolve().parent; W = CODE.parents[1]; HERE = W / '2_加工结果/三四级补词'
@@ -50,6 +50,10 @@ poly = [n for n in have if any(ch in POLY for a, _ in todo[n][1] for ch in a)]
 print('to listen to', len(poly), 'minutes', round(sum(length[n] for n in poly) / 60, 1), flush=True); bad = 0
 for i, n in enumerate(poly):
     k, t = todo[n]
-    for x in c.check(n, t): bad += 1; print('MISREAD', k, ''.join(a for a, _ in t), x, n, flush=True)
+    try: wrong = c.check(n, t)
+    except urllib.error.HTTPError as e:  # 有的录音评测服务不收（太短、只有「嗯」），记下来自己听
+        if e.code != 400: raise
+        print('NOT CHECKED', k, ''.join(a for a, _ in t), n, flush=True); continue
+    for x in wrong: bad += 1; print('MISREAD', k, ''.join(a for a, _ in t), x, n, flush=True)
     if i % 100 == 99: print('done', i + 1, flush=True)
 print('CHECKED', len(poly), 'BAD', bad)
