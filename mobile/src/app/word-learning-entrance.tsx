@@ -429,7 +429,7 @@ export default function WordLearningEntrance() {
       .filter((at): at is number => at !== null).map(at => new Date(Math.max(at, tomorrow.getTime())));
     // 只有一两句话、没有词和日历可放的：居中
     const plain = !checking && count === 0 && (dueFailed || !caughtUp.nextReviewAt);
-    // 一、二级学完了：接着去下一级，存好等级就在这一页问那一级的第一个词。存着的时候离开了、换了账号就不管了
+    // 这一级学完了：接着去下一级，存好等级就在这一页问那一级的第一个词。存着的时候离开了、换了账号就不管了
     const { finished } = caughtUp;
     const startNextLevel = async () => {
       if (finished && await levelUp(finished) && mountedRef.current && !leavingRef.current && userIdRef.current === userId) setReloadKey(k => k + 1);

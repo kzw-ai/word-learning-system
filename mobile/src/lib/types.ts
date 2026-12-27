@@ -2,7 +2,7 @@
 import type { UnfinishedWord } from '@/lib/resume';
 import type { StudyCalendar } from '@/lib/studyCalendar';
 
-/** 学几级的词。一、二级按 2025 年的新大纲，三、四级按 2012 年的 */
+/** 学几级的词，都按 2025 年的新大纲 */
 export type Level = 1 | 2 | 3 | 4;
 
 /** 学完了的那一级、它有几个词，和接着去哪一级 */
@@ -244,7 +244,7 @@ export interface Recommendation {
   next_review_at?: string | null;
   /** 学到一半的词（见 lib/resume.ts）；旧接口没有 */
   unfinished?: UnfinishedWord | null;
-  /** 一、二级学完了（all_caught_up 时） */
+  /** 这一级学完了（all_caught_up 时） */
   finishedLevel?: FinishedLevel;
 }
 
@@ -257,7 +257,7 @@ export interface DashboardData {
     levelChosen?: boolean;
     /** 各级的词一共几个、学过几个（键是 "1" 到 "4"）。旧后端只有三、四级 */
     levels?: Record<string, { words: number; studied: number }>;
-    /** 一、二级学完、没有新词了才有 */
+    /** 这一级学完、没有新词了才有 */
     finishedLevel?: FinishedLevel;
     studiedWords: number;
     masteredWords: number;

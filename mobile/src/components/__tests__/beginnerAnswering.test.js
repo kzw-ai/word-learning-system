@@ -40,10 +40,11 @@ jest.mock('@/lib/handwriting', () => {
   const actual = jest.requireActual('@/lib/handwriting');
   return {
     ...actual,
-    gradeHandwriting: (strokes, data) => {
+    gradeMended: (strokes, data) => (mockGrade.real ? actual.gradeMended(strokes, data) : null),
+    gradeAsWritten: (strokes, data) => {
       mockGrade.calls.push(strokes.map(stroke => stroke[0][1]));
       if (mockGrade.broken) throw new Error('grading broke');
-      return mockGrade.real ? actual.gradeHandwriting(strokes, data) : { correct: mockGrade.correct, matched: 1, expected: 1, extra: 0 };
+      return mockGrade.real ? actual.gradeAsWritten(strokes, data) : { correct: mockGrade.correct, matched: 1, expected: 1, extra: 0 };
     },
   };
 });
@@ -393,7 +394,15 @@ both('%s：连词成句', (_name, open) => {
     expect(orders(page)).toHaveLength(1);
     await place(page, ['学校。', '去']);
     expect(page.wrongTiles()).toEqual([]);
+    expect(page.says('Now fill in the rest.')).toBe(true);
     await place(page, ['去', '学校。']);
+    expect(page.says('Now check it again.')).toBe(true);
+    // 末尾拿走一块不留空位，也不算排满；全拿走就从头再来
+    await place(page, ['学校。']);
+    expect(page.says('Now fill in the rest.')).toBe(true);
+    await place(page, ['去', '明天', '我']);
+    expect(page.says('Not quite. Try again.')).toBe(true);
+    await place(page, ['我', '明天', '去', '学校。']);
     page.press('Check')();
     await wait();
     expect(orders(page).map(({ userAnswer }) => userAnswer)).toEqual(['我 明天 学校。 去', '我 明天 去 学校。']);

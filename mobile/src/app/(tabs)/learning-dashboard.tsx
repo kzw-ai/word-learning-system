@@ -326,7 +326,7 @@ function LearningDashboard() {
   const levelStudied = levelProgress?.studied ?? overall?.studiedWords ?? 0;
   const overviewTitle = hskLevel ? `HSK ${hskLevel} words studied` : 'Words studied';
 
-  // 一、二级学完了：下面不放「Learn a new word」，直接带到下一级。存着的时候离开了这页、换了账号，就不再带过去
+  // 这一级学完了：下面不放「Learn a new word」，直接带到下一级。存着的时候离开了这页、换了账号，就不再带过去
   const finished = overall?.finishedLevel ?? null;
   const { levelUp, saving: levelSaving, failed: levelFailed } = useLevelUp(userId);
   const startingNextRef = useRef(false);

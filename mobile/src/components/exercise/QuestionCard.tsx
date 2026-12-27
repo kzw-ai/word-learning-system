@@ -99,7 +99,7 @@ export default function QuestionCard({ turn, question, word, mode, revealed, sel
         {/* 手写时画板撑满，格子尽量大；打字时跟内容走，输入框靠上，键盘弹出来也挡不住 */}
         <Panel style={[base.panel, short && base.fillShort, !revealed && mode === 'write' && base.grow]}>
           {ruby ? <RubyStem stem={ruby} missing={question.correctAnswer} filled={revealed ? question.correctAnswer : null} tone="right" /> : (
-            <Sentence label={stemLabel(stem, revealed ? question.correctAnswer : null)}>
+            <Sentence label={stemLabel(stem, revealed ? question.correctAnswer : null, word)}>
               <Text style={[base.stem, { fontSize: size, lineHeight: Math.round(size * 1.5) }]}>
                 <Stem text={stem} answer={revealed ? question.correctAnswer : null} word={word} size={size} oneChar full={sentence?.text} segmented={sentence?.segmented} />
               </Text>

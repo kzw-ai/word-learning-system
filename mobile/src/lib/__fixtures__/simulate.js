@@ -41,4 +41,22 @@ const turn = (strokes, degrees, wide, tall) => {
   }));
 };
 
-module.exports = { LEVELS, random, vary, turn };
+/** 第 i 笔写到 part（0 到 1）抬了一下，再接着写：接的地方往前跳了 along（负的是退回去重一段），偏了 aside */
+const lift = (strokes, i, part, along = 0, aside = 0) => {
+  const stroke = strokes[i];
+  const steps = stroke.slice(1).map((p, k) => Math.hypot(p[0] - stroke[k][0], p[1] - stroke[k][1]));
+  const total = steps.reduce((a, b) => a + b, 0);
+  const upTo = far => {
+    let k = 0, gone = 0;
+    while (k < steps.length - 1 && gone + steps[k] < far) gone += steps[k++];
+    const t = Math.min(1, Math.max(0, (far - gone) / (steps[k] || 1)));
+    return { k, at: [stroke[k][0] + (stroke[k + 1][0] - stroke[k][0]) * t, stroke[k][1] + (stroke[k + 1][1] - stroke[k][1]) * t] };
+  };
+  const [off, on] = [upTo(total * part), upTo(Math.min(total * 0.98, Math.max(0, total * part + along)))];
+  const [from, to] = [stroke[on.k], stroke[on.k + 1]];
+  const step = Math.hypot(to[0] - from[0], to[1] - from[1]) || 1;
+  const [dx, dy] = [-(to[1] - from[1]) / step * aside, (to[0] - from[0]) / step * aside];
+  return [...strokes.slice(0, i), [...stroke.slice(0, off.k + 1), off.at], [on.at, ...stroke.slice(on.k + 1)].map(([x, y]) => [x + dx, y + dy]), ...strokes.slice(i + 1)];
+};
+
+module.exports = { LEVELS, random, vary, turn, lift };

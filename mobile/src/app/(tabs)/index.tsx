@@ -323,7 +323,7 @@ function Home() {
 
   /**
    * 主按钮（同网页版）：有到期复习先复习，没有就学新词。Start 进行中等级分段锁住（saving）：不会和等待期间新选的并发。
-   * next：一、二级学完了，换到下一级学新词。skipReviews：他自己点了「start HSK 2」，有到期的也先不去复习
+   * next：这一级学完了，换到下一级学新词。skipReviews：他自己点了「start HSK 2」，有到期的也先不去复习
    */
   const handleStart = async (next?: FinishedLevel, skipReviews = false) => {
     if (!userId) return;
@@ -379,7 +379,7 @@ function Home() {
   const levelDone = levelKnown && progress !== undefined && progress.words > 0 && progress.studied >= progress.words;
   const otherLevel = (level === 4 ? 3 : level + 1) as Level;
   const other = stats?.levels?.[String(otherLevel)];
-  // 一、二级学完了、没有新词了：带到下一级，不让人点进「Learn a new word」却什么都没有。刚换了等级、统计还是旧的时不算
+  // 这一级学完了、没有新词了：带到下一级，不让人点进「Learn a new word」却什么都没有。刚换了等级、统计还是旧的时不算
   const finished = movingOn?.userId === userId ? movingOn.finished
     : levelKnown && !partway && stats?.finishedLevel?.level === level ? stats.finishedLevel : null;
   // 没有别的要先做的，主按钮就是去下一级。正在重取到期的（换标签回来）也这样显示，点下去照旧先去复习页看一眼（见 handleStart）
@@ -475,7 +475,7 @@ function Home() {
       // 下一个新词：和自评页问的是同一个
       : nextWord && levelKnown && !nextWordHidden ? (returning ? wordOnly(nextWord.word, 'Up next')
         : level === 1 && nextWord.word === FIRST_WORDS[0] ? wordOnly(FIRST_WORDS, 'Your first words') : wordOnly(nextWord.word, 'Your first word'))
-        // 一、二级学完了，主按钮是去下一级：摆下一级的词，不摆刚学过的
+        // 这一级学完了，主按钮是去下一级：摆下一级的词，不摆刚学过的
         : startsNextLevel ? wordOnly(EXAMPLES[startsNextLevel.next].word, startsNextLevel.next === 2 && stats?.levels?.['2']?.studied === 0 ? 'First word in HSK\u00a02' : `A word from HSK\u00a0${startsNextLevel.next}`)
           // 还没取回来：先占住位置，不拿别的词顶替
           : (dueIds === null || (nextWordHidden && !levelFailed)) && !dueFailed ? <Panel tone="brand" style={[face, { minHeight: roomy ? 216 : short ? 158 : 186 }]} accessibilityElementsHidden importantForAccessibility="no-hide-descendants" />

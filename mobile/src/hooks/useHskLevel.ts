@@ -23,12 +23,12 @@ export const LEVEL_OPTIONS: { value: Level; label: string }[] = [
 export const levelOptions = (stats: Stats | null | undefined) => LEVEL_OPTIONS.filter(({ value }) => hasLevel(stats, value));
 
 /**
- * 选中的那一级有多少新词（词库里数的）、出自哪一版词表：一、二级按 2025 年的新大纲，三、四级还是 2012 年的，备考的人要知道。
+ * 选中的那一级有多少新词（词库里数的）、出自哪一版词表（各级都按 2025 年的新大纲），备考的人要知道。
  * 不写 HSK 3.0、2.0：紧跟在「HSK 1」下面，会看成三级、二级。还没取到时空着，取不到就只写词表
  */
 export const levelNote = (level: Level, stats: Stats | null | undefined, failed = false): string => {
   const words = stats?.levels?.[String(level)]?.words;
-  const list = level <= 2 ? 'new\u00a0HSK\u00a0(2025)' : 'old\u00a0HSK\u00a0(2012)';
+  const list = 'new\u00a0HSK\u00a0(2025)';
   return words ? `${words}\u00a0words · ${list}` : failed ? list.replace(/^./, first => first.toUpperCase()) : '\u00a0';
 };
 
@@ -42,7 +42,7 @@ export const startLevelLabel = ({ next }: FinishedLevel): string => `Start HSK\u
 const levelOnServer = (stats: Stats | undefined): Level | null | undefined =>
   (stats?.levelChosen === false ? null : isLevel(stats?.hskLevel) ? stats.hskLevel : undefined);
 
-/** 一、二级学完了，换到下一级：看板、自评页用（首页有 useHskLevel）。存上了返回 true；没存上 failed 为真，要提示 */
+/** 这一级学完了，换到下一级：看板、自评页用（首页有 useHskLevel）。存上了返回 true；没存上 failed 为真，要提示 */
 export const useLevelUp = (userId: string) => {
   const [state, setState] = useState<'idle' | 'saving' | 'failed'>('idle');
   const levelUp = async ({ next }: FinishedLevel): Promise<boolean> => {

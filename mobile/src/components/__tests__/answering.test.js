@@ -21,7 +21,8 @@ jest.mock('@/lib/strokeData', () => ({ loadCharacterData: async () => ({}) }));
 jest.mock('@/lib/exercise/bundledStrokes', () => ({ bundledStrokes: () => null }));
 jest.mock('@/lib/handwriting', () => ({
   ...jest.requireActual('@/lib/handwriting'),
-  gradeHandwriting: strokes => { mockGraded.push(strokes.map(stroke => stroke[0][1])); return { correct: true, matched: 1, expected: 1, extra: 0 }; },
+  gradeMended: () => null,
+  gradeAsWritten: strokes => { mockGraded.push(strokes.map(stroke => stroke[0][1])); return { correct: true, matched: 1, expected: 1, extra: 0 }; },
 }));
 
 // 只留和作答有关的：外壳照原样摆出里面的东西，结果面板记下收到什么

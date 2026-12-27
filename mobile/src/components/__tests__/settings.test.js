@@ -35,7 +35,7 @@ const open = hsk => {
   return { levels: levels.props, intro: intro.props, text: read(root.container).replace(/\u00a0/g, ' ') };
 };
 
-test.each([[1, '300 words · new HSK (2025)'], [2, '197 words · new HSK (2025)'], [3, '300 words · old HSK (2012)'], [4, '600 words · old HSK (2012)']])('学 %i 级', (level, note) => {
+test.each([[1, '300 words · new HSK (2025)'], [2, '197 words · new HSK (2025)'], [3, '300 words · new HSK (2025)'], [4, '600 words · new HSK (2025)']])('学 %i 级', (level, note) => {
   const page = open({ level });
   expect([page.levels.value, page.levels.options.map(({ value }) => value)]).toEqual([level, [1, 2, 3, 4]]);
   expect(page.text).toContain(note);

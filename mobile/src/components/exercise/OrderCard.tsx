@@ -53,17 +53,19 @@ function Face({ tile, pinyin, sizes: { font, small } }: { tile: string; pinyin: 
 }
 
 /** 第一次排错以后的提示，旁边一个喇叭：放一遍整句，词块多半没学过的人能听着排（说了听不了的不放） */
-function Hint({ puzzle, wrong, right, onPlay }: { puzzle: OrderPuzzle; wrong: number; right: number; onPlay?: () => void }) {
+function Hint({ puzzle, wrong, right, down, total, onPlay }: { puzzle: OrderPuzzle; wrong: number; right: number; down: number; total: number; onPlay?: () => void }) {
   const { short, narrow } = useScreenClass();
   // 出来的那一刻定下：渲染时不直接读模块里的变量（见移植计划第 8 节）
   const [silent] = useState(isQuiet);
   const [auto] = useState(autoPlayOn);
   const others = `The other ${right === 1 ? 'word is' : 'words are'} in the right place.`;
   const more = right > 0 && wrong > 0 && !narrow;
+  // 红的都挪走以后不再说「Not quite」：已经改对了、还没点 Check 的，看着像还是不对。一块都没放时照旧
+  const notice = wrong > 0 ? 'Not quite. Move the red words.' : down === total ? 'Now check it again.' : down > 0 ? 'Now fill in the rest.' : 'Not quite. Try again.';
   return (
     <View style={[styles.hint, short && styles.hintShort]}>
       <NoticeLine style={styles.hintText} detail={more && <Text style={styles.others} {...tidyText}>{others}</Text>} detailLabel={more ? others : undefined}>
-        {`Not quite. ${wrong > 0 ? 'Move the red words.' : 'Try again.'}`}
+        {notice}
       </NoticeLine>
       {!silent && <AudioPlayer text={puzzle.sentence} audioUrl={puzzle.audio || undefined} language="zh-CN" variant="soft" label="Play the sentence" onPlay={onPlay} autoPlay={auto} />}
     </View>
@@ -208,7 +210,7 @@ export default function OrderCard({ turn, puzzle, tiles, placed, onPlace, wrongA
           );
         })}
       </View>
-      {wrongAnswer && !revealed && <Hint puzzle={puzzle} wrong={wrongNow.length} right={wrongAnswer.length - wrongBefore.length} onPlay={onPlay} />}
+      {wrongAnswer && !revealed && <Hint puzzle={puzzle} wrong={wrongNow.length} right={wrongAnswer.length - wrongBefore.length} down={placed.filter(isTile).length} total={tiles.length} onPlay={onPlay} />}
       {children}
     </View>
   );

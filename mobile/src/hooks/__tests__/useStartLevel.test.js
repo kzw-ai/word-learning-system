@@ -190,8 +190,8 @@ describe.each([['编译前', false], ['编译后', true]])('%s', (_name, compile
     const plain = text => text.replace(/\u00a0/g, ' ');
     const stats = { levels: { 1: { words: 300 }, 4: { words: 600 } } };
     expect(plain(hooks.levelNote(1, stats))).toBe('300 words · new HSK (2025)');
-    expect(plain(hooks.levelNote(4, stats))).toBe('600 words · old HSK (2012)');
-    expect(plain(hooks.levelNote(4, null, true))).toBe('Old HSK (2012)');
+    expect(plain(hooks.levelNote(4, stats))).toBe('600 words · new HSK (2025)');
+    expect(plain(hooks.levelNote(4, null, true))).toBe('New HSK (2025)');
     expect(plain(hooks.levelNote(4, null))).toBe(' ');
     expect(plain(hooks.finishedTitle({ level: 1, words: 300, next: 2 }))).toBe('You’ve learned all 300 HSK 1 words');
   });

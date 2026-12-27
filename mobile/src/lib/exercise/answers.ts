@@ -2,7 +2,7 @@
 import { fillPinyin } from '@/lib/exercise/kinds';
 import { prefetchLookAlikes, wroteLookAlike } from '@/lib/exercise/lookAlikes';
 import { prefetchSoundAlikes, wroteInstead, type WroteInstead } from '@/lib/exercise/soundAlikes';
-import { gradeHandwriting, type HandwritingResult, type Stroke } from '@/lib/handwriting';
+import { gradeAsWritten, gradeMended, type CharacterData, type HandwritingResult, type Stroke } from '@/lib/handwriting';
 import { loadCharacterData } from '@/lib/strokeData';
 import type { PracticeQuestion } from '@/lib/types';
 
@@ -55,6 +55,7 @@ export type WrittenGrade =
 
 /**
  * 手写判分：按笔画和答案字的标准笔画配对（不限笔顺）；没对上时再和也算对的字比。
+ * 几种写法都照原样比过、都不对，才把抬过笔的接起来、误碰的点去掉再比一遍（见 handwriting.ts 的 gradeMended）：照原样就对的，不能因为补了一下变成别的字。
  * 没对上答案字、另一种也对的写法的笔画又取不到时，判不了是不是写的它，不能按错记，算 unavailable。
  * 对上了再看是不是写成了形近的另一个字，是的话判错；照着描、照着写的也一样看：字就在眼前，写得只会更准，
  * 还像另一个字就是漏了、多了一笔。形近字的笔画有没取到的就不看，按写对算。
@@ -64,24 +65,34 @@ export const gradeWritten = async (strokes: Stroke[], correctAnswer: string, als
   const data = await loadCharacterData(correctAnswer).catch(() => null);
   if (!stillHere()) return { status: 'stale' };
   if (!data) return { status: 'unavailable' };
-  let result = gradeHandwriting(strokes, data);
+  let result = gradeAsWritten(strokes, data);
   let writtenAs = correctAnswer;
   let altMissing = false;
+  const accepted: { char: string; data: CharacterData }[] = [{ char: correctAnswer, data }];
   for (const alt of alsoCorrect) {
     if (result.correct) break;
     const altData = await loadCharacterData(alt).catch(() => null);
     if (!stillHere()) return { status: 'stale' };
     if (!altData) altMissing = true;
-    const altResult = altData && gradeHandwriting(strokes, altData);
+    else accepted.push({ char: alt, data: altData });
+    const altResult = altData && gradeAsWritten(strokes, altData);
     if (altResult?.correct) {
       result = altResult;
       writtenAs = alt;
     }
   }
+  for (const item of accepted) {
+    if (result.correct) break;
+    const mended = gradeMended(strokes, item.data);
+    if (mended) {
+      result = mended;
+      writtenAs = item.char;
+    }
+  }
   if (!result.correct && altMissing) return { status: 'unavailable' };
   let instead: WroteInstead | null = null;
   if (result.correct) {
-    instead = await wroteLookAlike(strokes, writtenAs, [correctAnswer, ...alsoCorrect], pinyin);
+    instead = await wroteLookAlike(strokes, writtenAs, [correctAnswer, ...alsoCorrect], pinyin, result.mended);
     if (instead) result = { ...result, correct: false };
   } else if (pinyin) instead = await wroteInstead(strokes, correctAnswer, pinyin);
   return stillHere() ? { status: 'graded', result, writtenAs, instead } : { status: 'stale' };

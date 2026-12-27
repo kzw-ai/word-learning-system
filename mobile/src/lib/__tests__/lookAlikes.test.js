@@ -211,10 +211,10 @@ test('形近字的笔画取不到、来得太慢：按写对算，不多等，�
   const slow = await grade(written('白'), '百', { late: '白' });
   assert.deepEqual([slow.status, slow.correct, slow.wrote], ['graded', true, null]);
   assert.ok(performance.now() - from < 2000, '最多等一秒');
-  // 份：写的是扮，扮到了、价没到
-  assert.deepEqual(lookAlikes('份').map(({ char }) => char), ['扮', '价']);
-  assert.equal((await grade(written('扮'), '份')).wrote, '扮');
-  assert.equal((await grade(written('扮'), '份', { missing: '价' })).wrote, null);
+  // 天：写的是无，无到了、文没到
+  assert.deepEqual(lookAlikes('天').map(({ char }) => char), ['无', '文']);
+  assert.equal((await grade(written('无'), '天')).wrote, '无');
+  assert.equal((await grade(written('无'), '天', { missing: '文' })).wrote, null);
 });
 
 test('笔画数据不完整：当没取到，下次重新取，不出错', async () => {

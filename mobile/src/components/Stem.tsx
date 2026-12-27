@@ -28,6 +28,18 @@ const cut = (glued: string, chars: number, skip: number): [string, string] => {
 };
 
 /**
+ * 题干按空位切成两半。叠字词（爷爷、常常）的填字题只空一个字的话，旁边那个就是答案：两个字一起空、一起填（twin），同一、二级的 RubyStem
+ */
+const split = (text: string, at: number, fill: boolean, word?: string | null) => {
+  let before = text.slice(0, at);
+  let after = text.slice(at).replace(BLANK, '');
+  const twin = Boolean(fill && word && word.length === 2 && word[0] === word[1] && (before.endsWith(word[0]) || after.startsWith(word[0])));
+  if (twin && before.endsWith(word![0])) before = before.slice(0, -1);
+  else if (twin) after = after.slice(1);
+  return { before, after, twin };
+};
+
+/**
  * 题干：括号「( )」画成虚线框。填进去的字词（answer）就放在框原来的地方，学习者看到的是一个完整的句子。没有空位的题干照原样显示。
  * 放在 Text 里面用（同网页 Stem）。size：题干的字号。
  * tone：填的是选中还没交的（picked，和「正在学的词」一样是蓝圈）还是正确答案（right，绿圈），不写就是正确答案。字都是黑的。
@@ -52,12 +64,12 @@ export default function Stem({ text, answer, tone = 'right', word, size: base, o
   const size = base * useTextScale(base);
   const at = text.search(BLANK);
   if (at < 0) return <>{text}</>;
-  let before = text.slice(0, at);
-  let after = text.slice(at).replace(BLANK, '');
+  const parts = split(text, at, fill, word);
+  let { before, after } = parts;
   // 空位两边属于同一个词的字
   let left = 0;
   let right = 0;
-  if (word && word.length > 1) {
+  if (word && word.length > 1 && !parts.twin) {
     for (let n = word.length - 1; n > 0 && !left; n -= 1) if (before.endsWith(word.slice(0, n))) left = n;
     for (let n = word.length - 1; n > 0 && !right; n -= 1) if (after.startsWith(word.slice(-n))) right = n;
     if (left + right >= word.length) right = 0;
@@ -75,28 +87,38 @@ export default function Stem({ text, answer, tone = 'right', word, size: base, o
   }
   const width = size * (oneChar ? 1.2 : Math.max(2, chars, Array.from(answer ?? '').length) + 0.6);
   const box = { width, height: size * 1.3, borderRadius: Math.min(8, size * 0.35) };
+  // 外面这层宽出来的是框两边的空：写在行内方块上的外边距不起作用
+  const slot = (
+    <View style={[styles.box, { width: width + size * 0.24, height: size * 1.3, transform: [{ translateY: size * DROP }] }]}>
+      {/* 两种框各有 key，换的时候重建：安卓上同一个框从虚线改成实线，画出来还是虚线 */}
+      {answer ? (
+        <View key="answer" style={[styles.box, box, tone === 'right' ? RIGHT : TARGET]}>
+          {/* 行高不小于黑体自己的 1.4，再小的话 iOS 上字会往下沉；比框高出来的用负边距收掉，不然排不到正中间 */}
+          <Text style={[styles.answer, { fontSize: base, lineHeight: base * 1.5, marginVertical: size * -0.25 }]} maxFontSizeMultiplier={textLimit(base)}>{answer}</Text>
+        </View>
+      ) : <View key="blank" style={[box, styles.blank, fill && styles.blankFill]} />}
+    </View>
+  );
   return (
     <>
       {before}
       {stickBefore && JOINER}
-      {/* 外面这层宽出来的是框两边的空：写在行内方块上的外边距不起作用 */}
-      <View style={[styles.box, { width: width + size * 0.24, height: size * 1.3, transform: [{ translateY: size * DROP }] }]}>
-        {/* 两种框各有 key，换的时候重建：安卓上同一个框从虚线改成实线，画出来还是虚线 */}
-        {answer ? (
-          <View key="answer" style={[styles.box, box, tone === 'right' ? RIGHT : TARGET]}>
-            {/* 行高不小于黑体自己的 1.4，再小的话 iOS 上字会往下沉；比框高出来的用负边距收掉，不然排不到正中间 */}
-            <Text style={[styles.answer, { fontSize: base, lineHeight: base * 1.5, marginVertical: size * -0.25 }]} maxFontSizeMultiplier={textLimit(base)}>{answer}</Text>
-          </View>
-        ) : <View key="blank" style={[box, styles.blank, fill && styles.blankFill]} />}
-      </View>
+      {slot}
+      {parts.twin && <>{JOINER}{slot}</>}
       {stickAfter && JOINER}
       {after}
     </>
   );
 }
 
-/** 读屏器念的题干：空位念「blank」 */
-export const stemLabel = (text: string, answer?: string | null) => text.replace(BLANK, answer ?? ' blank ');
+/** 读屏器念的题干：空位念「blank」。填字题给 word：叠字词的两个字都念 blank，不把旁边那个念出来 */
+export const stemLabel = (text: string, answer?: string | null, word?: string | null) => {
+  const at = text.search(BLANK);
+  if (at < 0) return text;
+  const { before, after, twin } = split(text, at, Boolean(word), word);
+  const said = answer ?? ' blank ';
+  return `${before}${said}${twin ? said : ''}${after}`;
+};
 
 const styles = StyleSheet.create({
   box: { alignItems: 'center', justifyContent: 'center' },

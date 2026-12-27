@@ -67,6 +67,20 @@ describe('题干', () => {
     expect(page.all().filter(({ props }) => [props.style].flat(9).some(style => style?.borderStyle === 'dashed'))).toHaveLength(2);
   });
 
+  test('三、四级的叠字词（常常）也是两个字一起空、一起填，读屏器也不念旁边那个字；别的词照旧只空一个', async () => {
+    const plain = { ...FILL, question: '他工作很忙，常 ( ) 很晚才回家。', correctAnswer: '常', reading: undefined };
+    const dashed = page => page.all().filter(({ props }) => [props.style].flat(9).some(style => style?.borderStyle === 'dashed'));
+    const twins = await show(card({ question: plain, word: '常常', sentence: null, beginner: false }));
+    expect(dashed(twins)).toHaveLength(2);
+    expect(twins.text()).not.toContain('常');
+    expect(twins.labels()).toContain('他工作很忙， blank  blank 很晚才回家。');
+    await twins.again(card({ question: plain, word: '常常', sentence: null, beginner: false, revealed: true }));
+    expect(twins.text()).toContain('他工作很忙，常常很晚才回家。');
+    const other = await show(card({ question: { ...plain, question: '他在银 ( ) 工作。', correctAnswer: '行' }, word: '银行', sentence: null, beginner: false }));
+    expect(dashed(other)).toHaveLength(1);
+    expect(other.labels()).toContain('他在银 blank 工作。');
+  });
+
   test('揭晓：两处都填上，空位和填上一样宽一样高，拼音写出来', async () => {
     const boxes = page => page.all().map(({ props }) => Object.assign({}, ...[props.style].flat(9).filter(Boolean))).filter(({ borderRadius, borderWidth }) => borderRadius === 8 && borderWidth === 2).map(({ width, height }) => [width, height]);
     const page = await show(card());
