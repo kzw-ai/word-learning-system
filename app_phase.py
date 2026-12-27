@@ -1481,7 +1481,7 @@ def words_on_side(beginner):
 
 # 单字词里另有一个常用读音的（得 děi / de，还 huán / hái）：自评页只给字的话，学习者会按更熟的那个读音自评，
 # 说「会用」，接着第一题就错，入口和复习次数从这里就定错了。这些字自评时带上拼音
-AMBIGUOUS_READINGS = frozenset('得还地为过长发差教种角当干倒行重转假空脏省场着背数弹量待')
+AMBIGUOUS_READINGS = frozenset('得还地为过长发差教种角当干倒行重转假空脏省场着背数弹量待只啊')
 
 
 @app.route('/word/<int:id>', methods=['GET'])
@@ -1501,6 +1501,8 @@ def get_word(id):
         'definition': word.definition,
         'hanzi': hanzi,
         'ambiguousReading': hanzi in AMBIGUOUS_READINGS,
+        # 写法、读音都一样的另一个词（会：can）是什么意思：自评页说清问的不是它
+        'notMeaning': None if beginner else same_words.OTHER_MEANING.get(hanzi),
         'audio': word.audio or '',
         'examples': [
             {
@@ -1680,7 +1682,7 @@ def shown_options(options, correct_answer, audio):
 
 def option_meanings(options, correct_answer, beginner=False):
     """选项里别的词是什么意思 {选项: 短释义}：选错了告诉学习者选的那个词的意思，光说「不对」学不到东西。
-    素材里没有的词（四级以外的、没有词义的虚词）、多音字（短释义只对得上一个读音，看不出选项指哪个）不带；
+    素材里没有的词（没有词义的虚词）、多音字（短释义只对得上一个读音，看不出选项指哪个）不带；
     素材文件不在时一个也不带，题照常出。beginner：一、二级的题，意思用一、二级词库里的"""
     if beginner:
         known = beginner_extras()
@@ -1689,8 +1691,8 @@ def option_meanings(options, correct_answer, beginner=False):
     if materials is None:
         return {}
     names = {o: _OPTION_NOTE.sub('', o) for o in options if isinstance(o, str) and o != correct_answer}
-    return {option: materials.gloss[name] for option, name in names.items()
-            if name in materials.gloss and name not in materials.pinyin_hint}
+    return {option: materials.as_option(name) for option, name in names.items()
+            if materials.as_option(name) and (name in materials.option_gloss or name not in materials.pinyin_hint)}
 
 
 _LEVEL_NOTE = re.compile(r'（[^）]*）')

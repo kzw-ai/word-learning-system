@@ -402,7 +402,7 @@ const LearningDashboardBody = () => {
                 {/* 「know well」是最近 10 题第一次就答对八成以上，不叫 mastered：今日复习里的 Mastered 是计划的次数都做完了，两回事 */}
                 {outsideLevel > 0 && (
                   <p className="mt-3 text-note text-tidy text-ios-secondary">
-                    {`Including ${outsideLevel} ${outsideLevel === 1 ? 'word' : 'words'} outside HSK\u00a0${hskLevel}.`}
+                    {`These also count your ${outsideLevel} ${outsideLevel === 1 ? 'word' : 'words'} outside HSK\u00a0${hskLevel}.`}
                   </p>
                 )}
               </>

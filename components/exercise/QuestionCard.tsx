@@ -2,7 +2,7 @@ import React from 'react';
 import AudioPlayer from '@/components/AudioPlayer';
 import { Panel } from '@/components/app/Section';
 import { Phrases } from '@/components/ZhText';
-import PhraseStem, { fitsTiles } from '@/components/exercise/PhraseStem';
+import PhraseStem, { fitsTiles, joined } from '@/components/exercise/PhraseStem';
 import Stem, { FILLED } from '@/components/learning/Stem';
 import { RubyText } from '@/components/learning/WordBlocks';
 import { curly, definitionSenses, splitLastAside } from '@/src/lib/definition';
@@ -184,7 +184,7 @@ export default function QuestionCard({ question, word, mode, revealed, selected,
         {prompt || ruby ? <div data-stem="">{prompt?.stem ?? <RubyStem stem={ruby!} missing={question.correctAnswer} filled={filled} tone={tone} className={RUBY_SIZE} />}</div> : <p lang={isDefinition ? 'en' : 'zh-CN'} data-stem="" className={tiles || isDefinition ? '' : 'text-[24px] short:text-[22px] leading-[1.6] font-medium text-balance'}>
           {isDefinition ? <DefinitionStem definition={question.question} asideBelow={beginner} />
             : tiles ? <PhraseStem stem={question.question} options={question.options} filled={filled} tone={tone} pinyin={tilePinyin(question, word, revealed)} />
-              : <Stem text={question.question} answer={filled} tone={tone} word={word} />}
+              : <Stem text={question.type === 'collocation' ? joined(question.question) : question.question} answer={filled} tone={tone} word={word} />}
         </p>}
         {/* 搭配的英文意思：「知道 ( )」后面几乎什么词都能接上，按意思选才只有一个答案 */}
         {question.type === 'collocation' && question.gloss && <p className="text-[20px] short:text-[18px] leading-snug font-medium tracking-[-0.015em] text-tidy" lang="en">{curly(question.gloss)}</p>}

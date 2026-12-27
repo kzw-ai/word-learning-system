@@ -11,8 +11,9 @@ import time
 from review_round import sound_key, spellings_of
 
 # 2025 年大纲里读音一样、分在两级的不同的词：会（can）和会（meeting），两（two）和两（50 克），等（wait）和等（etc.），过去（go over）和过去（the past）。
-# 当成同一个词的话，学过前一个，后一个就永远不推荐，进度却算学过
-OTHER_MEANING = frozenset({'会', '两', '等', '过去'})
+# 当成同一个词的话，学过前一个，后一个就永远不推荐，进度却算学过。
+# {词: 一、二级那个的意思}：三、四级的自评页只给字，学过前一个的会按它来自评，所以写上「不是这个意思的那个」
+OTHER_MEANING = {'会': 'can', '两': 'two', '等': 'to wait', '过去': 'to go over'}
 # 对照表在内存里留多久（秒）。同 app_phase.REVIEW_LEXICON_SECONDS：词库只在启动时和手动跑脚本时变
 KEEP_SECONDS = 600
 _cache = {}

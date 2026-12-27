@@ -203,6 +203,27 @@ def test_one_distractor_starts_like_the_answer():
     assert _questions(rows=lonely).for_word(3)['listen']
 
 
+def test_words_with_a_twin_say_both_meanings_when_they_are_the_wrong_choice():
+    """大纲按意思分成两个词的（两：two、50 grams）：考它自己写要考的那个意思，当别的词的错误选项时两个都写，
+    不然只学过前一个的以为自己记错了。两个意思都要和别的选项分得开"""
+    both = {'optionGloss': {'水平': 'life; level', '好看': 'good-looking; fine', '没有': 'not in the pool'}}
+    question = _questions(**both).for_word(3)['meaning']
+    assert question['answer'] == 'level' and 'level' in _texts(question)
+    seen = set()
+    for word_id in (1, 2, 5, 6):
+        for texts in _many(word_id, 'meaning', **both):
+            assert 'level' not in texts and 'not in the pool' not in texts
+            assert not {'life', 'life; level'} <= set(texts), '「life; level」和「life」不能同题'
+            seen |= set(texts)
+    assert 'life; level' in seen
+    # 听音题的选项选错以后告诉学习者的意思也一样；答案自己的不变
+    for seed in range(60):
+        for option in _questions(seed=seed, **both).for_word(3)['listen']['options']:
+            assert option['text'] != '水平' or option['meaning'] == 'level'
+        for option in _questions(seed=seed, **both).for_word(1)['listen']['options']:
+            assert option['text'] != '水平' or option['meaning'] == 'life; level'
+
+
 def test_meaning_prefers_learned_words_of_the_same_kind():
     """选意思：先用学过的同词性的词，再用现成的干扰项；学过、但词性不同的排在后面，不然只有答案的词性对得上"""
     # 意思、意见是易混淆词对里的一对，只能放一个；睡觉是动词
@@ -296,6 +317,9 @@ def test_materials_in_the_repository():
         assert {word for pair in data[key] for word in pair} <= known, key
         assert all(a != b for a, b in data[key]), key
     assert set(data['pinyinHint']) <= known
+    # 同音同形的另一个词：两个意思都写
+    from same_words import OTHER_MEANING
+    assert all(data['optionGloss'][word].startswith(first) and data['optionGloss'][word] != data['gloss'][word] for word, first in OTHER_MEANING.items())
 
 
 # ---- 一、二级 ----

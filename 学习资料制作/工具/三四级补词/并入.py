@@ -125,6 +125,11 @@ def by_hand(words):
     words['生意'].update(pinyin='shēngyi'); words['生意'].pop('audio', None); words['号码'].update(definition='n. number (of a phone, room, ID card, etc.)')
     w = words['发展']; w.update(definition='v. to develop; to grow | n. development'); question(w, 'develop ; advance; expand; grow', stem='to develop; to grow')
     w['collocations'] = [col('发展 很快', 'grow fast')] + [c for c in w['collocations'] if not c['collocation'].startswith('城市')]; w['collocations'][1]['translation'] = 'history of development'
+    # 旧搭配的英文：有的是另一个意思（方法简单：Simple method），有的首字母大写，和别的不一致
+    for h, old, en in (('方法', '注意方法', 'pay attention to the method'), ('方法', '方法简单', 'the method is simple'), ('难过', '别难过', 'don’t be sad'), ('办法', '解决办法', 'solution'),
+                       ('降低', '降低到', 'drop to; be lowered to'), ('味道', '味道怎么样', 'how does it taste?'), ('生活', '生活方便了', 'life has become convenient')):
+        next(c for c in words[h]['collocations'] if re.sub(r'（[^）]*）|\s', '', c['collocation']).startswith(old))['translation'] = en
+    question(words['俩'], 'two (spoken short form of 两个)', options=['俩', '双', '三', '半'])  # 不和「两」放在一起：它也是 two
     with_one(words)
     # 填字题用的是另一句、词超了级别的，和例句一起换成新的；搭配题答题前看不到英文的，补上那条搭配
     sentence(words['页'], '如果3分钟', ('今天的作业在书的第十二页。', '今天/jīntiān 的/de 作业/zuòyè 在/zài 书/shū 的/de 第/dì 十二/shí’èr 页/yè 。', 'Today’s homework is on page twelve of the book.'), '今天的作业在书的第十二 ( y ) 。', '页', '每天花')

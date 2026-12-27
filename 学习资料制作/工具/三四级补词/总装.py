@@ -99,7 +99,7 @@ for w in words:
         key = c['collocation'].replace(' ', '')
         c['audio'] = sound[key] = g.add(sentence_tokens(key, lines[key]))
     for e in w['examples']:
-        e['pinyin'] = e['pinyin'].replace('’', "'").replace('王/wáng', '王/Wáng').replace('李/lǐ ', '李/Lǐ ').replace('张/zhāng ', '张/Zhāng ')
+        e['pinyin'] = e['pinyin'].replace('’', "'").replace('王/wáng', '王/Wáng').replace('李/lǐ ', '李/Lǐ ')  # 「张」都是量词
         e['audio'] = sound[e['sentence']] = g.add(sentence_tokens(e['sentence'], e['pinyin']))
     for s in w['senses']:
         s['example'] = next(e for e in w['examples'] if e['sentence'] == s['example']['sentence'])

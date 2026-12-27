@@ -855,6 +855,18 @@ def t_other_levels(browser):
     ok('HSK 4: the same three kinds as before', {q['type'] for q in questions} == {'definition', 'collocation', 'fill_word'} and all('part' not in q and 'reading' not in q for q in questions))
     done = practice(page, questions)
     ok('HSK 4: no new kinds on the page', {now for _, now, _ in done} == {'definition', 'collocation', 'write'})
+    # 排不下词块的搭配题写成一行：分词用的空格不露出来
+    long_id = rows("SELECT word_id FROM exercise_item WHERE stem = '( ) 的 红绿灯'")[0][0]
+    seed(page, guest, long_id, '十字路口', 'exercise', when='2031-01-01T00:00:00.000Z', extra={'entryModule': 'exercise', 'vksLevel': 'B'})
+    page.goto(BASE + '/exercise')
+    page.wait_for_selector('[data-round-progress]')
+    page.wait_for_timeout(700)
+    for question in list(questions):
+        if question['question'] == '( ) 的 红绿灯':
+            break
+        solve(page, question)
+        go_on(page)
+    ok('HSK 4: no spaces between the words of a long phrase', '的红绿灯' in page.locator('[data-stem]').inner_text())
     # 画板里最多两行、写不全：小结里错过的意思题照旧写着意思
     page.set_viewport_size({'width': 320, 'height': 568})
     ids = {name: word_id for word_id, name in rows("SELECT w.id, group_concat(c.character, '') FROM word w JOIN character c ON c.word_id = w.id WHERE w.hsk_level > 2 GROUP BY w.id")}

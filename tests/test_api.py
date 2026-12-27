@@ -5974,6 +5974,11 @@ class TestAudio:
         monkeypatch.setattr(mod, 'REVIEW_QUESTIONS_PATH', str(path))
         options = ['顺利', '难', '书（名词）', '得', '把', '没有的词']
         assert mod.option_meanings(options, '顺利') == {'难': 'difficult', '书（名词）': 'book'}
+        # 干扰项用了素材以外的低级词、一个写法是两个词的：另外写的意思优先，多音字写全了也带
+        materials = json.loads(path.read_text(encoding='utf-8'))
+        path.write_text(json.dumps({**materials, 'version': 'v1b', 'optionGloss': {'难': 'difficult; disaster', '得': 'must; to get', '没有的词': 'a word', '顺利': 'x'}}, ensure_ascii=False), encoding='utf-8')
+        assert mod.option_meanings(options, '顺利') == {'难': 'difficult; disaster', '书（名词）': 'book', '得': 'must; to get', '没有的词': 'a word'}
+        path.write_text(json.dumps(materials, ensure_ascii=False), encoding='utf-8')
         url = '/api/learning/word/1/exercises?limit=10'
         questions = client.get(url).get_json()['data']['questions']
         assert all(isinstance(q['optionMeaning'], dict) and q['correctAnswer'] not in q['optionMeaning'] for q in questions)
@@ -6072,8 +6077,8 @@ class TestAudio:
         import app_phase as mod
         with app.app_context():
             ids = []
-            for hanzi in ('得', '猫', '得到'):
-                word = mod.Word(pinyin='p', definition='d')
+            for hanzi, level in (('得', 3), ('猫', 3), ('得到', 4), ('会', 3), ('会', 1)):
+                word = mod.Word(pinyin='p', definition='d', hsk_level=level)
                 mod.db.session.add(word)
                 mod.db.session.flush()
                 for char in hanzi:
@@ -6081,7 +6086,9 @@ class TestAudio:
                 ids.append(word.id)
             mod.db.session.commit()
         try:
-            assert [client.get(f'/word/{i}').get_json()['ambiguousReading'] for i in ids] == [True, False, False]
+            assert [client.get(f'/word/{i}').get_json()['ambiguousReading'] for i in ids] == [True, False, False, False, False]
+            # 写法、读音都一样的另一个词（会：can）是什么意思；一、二级那个不用说
+            assert [client.get(f'/word/{i}').get_json()['notMeaning'] for i in ids] == [None, None, None, 'can', None]
         finally:
             with app.app_context():
                 mod.Character.query.filter(mod.Character.word_id.in_(ids)).delete()

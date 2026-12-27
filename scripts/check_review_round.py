@@ -82,6 +82,10 @@ class Rules:
         self.by_gloss = {}
         for word, gloss in self.gloss.items():
             self.by_gloss.setdefault(gloss.strip(), []).append(word)
+        # 当错误选项时写得更全的（两：two; 50 grams）
+        for word, text in data.get('optionGloss', {}).items():
+            if word in self.gloss:
+                self.by_gloss.setdefault(text, []).append(word)
 
     @staticmethod
     def fragments(gloss):

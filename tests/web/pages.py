@@ -68,6 +68,22 @@ def stats_body(studied=3, reviewed=5):
         'recommendations': [], 'dueReviews': 0, 'strengths': [], 'weaknesses': []}}
 
 
+def t_a_different_word(browser):
+    """写法、读音都和一级的一样、意思不同的词（会：can 和 meeting）：自评页说清问的不是学过的那个；别的词不说"""
+    for word, note in (('会', 'Not “can”'), ('生活', None)):
+        ctx, page, guest = ready(browser, clock=False)
+        con = sqlite3.connect(DB)
+        word_id = con.execute("select w.id from word w where hsk_level = 3 and (select group_concat(character, '') from (select character from character where word_id = w.id order by id)) = ?", (word,)).fetchone()[0]
+        con.close()
+        serve(page, '**/api/adaptive/recommendation/*', {'now': recommendation(word_id, word)})
+        page.goto(BASE + '/word-learning-entrance')
+        page.locator('[data-target-word]').wait_for(state='attached')
+        page.wait_for_timeout(900)
+        said = page.get_by_text('A different word')
+        ok(f'self-check: {word} says which word it is not', page.get_by_text(note).is_visible() and said.is_visible() if note else said.count() == 0)
+        ctx.close()
+
+
 def recommendation(word_id, word):
     return {'success': True, 'data': {'type': 'new_learning', 'priority': 'medium', 'word_id': word_id, 'word': word, 'reason': '',
                                       'recommended_module': 'word', 'confidence': 1, 'estimated_time': 300, 'recommendationId': None}}
