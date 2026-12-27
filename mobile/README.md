@@ -47,6 +47,17 @@ npx expo run:android
 
 **正式包**（Release）默认连线上网站，不连本地后端。别在模拟器上用正式包做测试，作答会写进线上数据。
 
+## 打安卓安装包
+
+```bash
+npx expo prebuild --no-install -p android   # 第一次，或者改了 app.json、plugins/ 以后；会清空 android/ 重新生成
+scripts/build_android_release.sh            # 编完核对签名，放进 dist/
+```
+
+- 要有正式签名：一个文件夹，里面是密钥和 `keystore.properties`（`storeFile`、`keyAlias`、`storePassword`、`keyPassword`），默认找 `~/Documents/wordlearning-android-signing`，放在别处时设 `WORD_LEARNING_SIGNING`。**它不进仓库，丢了就没法再给已经装了 App 的人发更新。**
+- 发新版本前把 `app.json` 的 `version` 和 `android.versionCode`（现在没写，等于 1）加大。
+- 直接跑 `./gradlew :app:assembleRelease` 编出来的是公开的调试签名，只能自己测试用。
+
 ## 检查
 
 ```bash
@@ -65,7 +76,7 @@ src/hooks/            学习时长统计、步骤切换、取词数据等
 src/lib/              接口调用、身份与存储、手写判分、笔画数据等
 assets/fonts/         WordSans（英文、拼音，四个字重，授权见 OFL-WordSans.txt）和楷体，启动画面期间加载
 assets/hanzi-data/    打包进 App 的笔画数据
-scripts/              生成笔画数据子集
-plugins/              Expo config plugin（安卓 Gradle 设置、安卓 15 的文字宽度算法）
+scripts/              生成笔画数据子集、打安卓安装包
+plugins/              Expo config plugin（安卓 Gradle 设置、正式签名、安卓 15 的文字宽度算法等）
 patches/              第三方库补丁（安卓端 expo-secure-store 改在 IO 线程读写，钥匙串卡住时不连带卡住网络请求）
 ```
