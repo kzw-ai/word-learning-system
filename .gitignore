@@ -4,6 +4,7 @@ __pycache__
 *.pyc
 .venv/
 *.db
+*.db.before-*
 *.log
 *.bak
 *.tsbuildinfo

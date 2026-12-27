@@ -29,7 +29,7 @@ CREATE TABLE learning_session (id INTEGER PRIMARY KEY, session_id TEXT, user_id 
 CREATE TABLE exercise_record (id INTEGER PRIMARY KEY, session_id TEXT, question_id TEXT);
 CREATE TABLE learning_event (id INTEGER PRIMARY KEY, session_id TEXT);
 CREATE TABLE extra_exercise_record (id INTEGER PRIMARY KEY, session_id TEXT, word_id INTEGER);
-CREATE TABLE adaptive_recommendation (id INTEGER PRIMARY KEY, target_word_id INTEGER);
+CREATE TABLE adaptive_recommendation (id INTEGER PRIMARY KEY, user_id TEXT, target_word_id INTEGER);
 '''
 
 
@@ -109,13 +109,13 @@ def library(tmp_path, monkeypatch):
 @pytest.fixture
 def old(library):
     """换大纲以前：批次里的 考虑（留下）、熊猫（撤掉）、两（换了意思），论文的 发生，没有等级的搭档 想；一、二级的 想、两"""
-    ids = {name: library.add(name, level, owner) for name, level, owner in (
-        ('考虑', 4, '第01批'), ('熊猫', 3, 'HSK3 第01批'), ('两', None, '第53批'), ('想', None, '第01批'))}
+    ids = {name: library.add(name, level, owner, deck) for name, level, owner, deck in (
+        ('考虑', 4, '第01批', 'HSK4 第01批'), ('熊猫', 3, 'HSK3 第01批', 'HSK3 第01批'), ('两', None, '第53批', 'HSK4 第53批'), ('想', None, '第01批', 'HSK4 第01批'))}
     ids['发生'] = library.add('发生', 4, None, 'the answer of the first time of learning', ('留着的题', '撤掉的题'))
     ids['想1'] = library.add('想', 1, 'HSK12 一二级', 'HSK12')
     ids['两1'] = library.add('两', 1, 'HSK12 一二级', 'HSK12')
     with library.connect() as conn:
-        for a, b, owner in ((ids['考虑'], ids['想'], '第01批'), (ids['两1'], ids['想1'], 'HSK12 辨析')):
+        for a, b, owner in ((ids['考虑'], ids['想'], '第01批'), (ids['两1'], ids['想1'], 'HSK12 辨析'), (ids['考虑'], ids['发生'], '第01批')):
             pair_id = conn.execute("INSERT INTO confusable_pairs (word1_id, word2_id, reason, difference, examples, tips, difficulty_level, questions, word2_level) VALUES (?, ?, 'r', 'd', 'e', 't', 1, '[]', 1)", (a, b)).lastrowid
             library.batches.claim(conn, 'pair', pair_id, owner)
             conn.execute("INSERT INTO confusable_exercise_records (user_id, pair_id) VALUES ('u', ?)", (pair_id,))
@@ -123,6 +123,9 @@ def old(library):
             conn.execute("INSERT INTO user_progress (user_id, word_id, first_studied) VALUES ('u', ?, '2026-01-01')", (ids[name],))
             conn.execute("INSERT INTO learning_session (session_id, user_id, word_id) VALUES (?, 'u', ?)", (f's-{name}', ids[name]))
             conn.execute("INSERT INTO exercise_record (session_id, question_id) VALUES (?, '1')", (f's-{name}',))
+            conn.execute('INSERT INTO learning_event (session_id) VALUES (?)', (f's-{name}',))
+            conn.execute('INSERT INTO extra_exercise_record (session_id, word_id) VALUES (?, ?)', (f's-{name}', ids['考虑']))  # 会话是这个词的，题是混进来的「考虑」的
+            conn.execute("INSERT INTO adaptive_recommendation (user_id, target_word_id) VALUES ('w', ?)", (ids[name],))
         conn.execute("INSERT INTO user_profile VALUES ('u', ?, '熊猫', 'word', 'A', 1, 3)", (ids['熊猫'],))
         conn.execute("INSERT INTO user_profile VALUES ('v', ?, '考虑', 'word', 'A', 1, 4)", (ids['考虑'],))
     library.materials(4, '第01批', [lesson('考虑')], [pair('考虑', '想', 1)])
@@ -141,9 +144,12 @@ def test_dry_run_changes_nothing(old):
 
 def test_switch(old, capsys):
     library, ids = old
+    questions = dict(library.rows('SELECT stem, id FROM exercise_item WHERE word_id = ?', ids['发生']))
     assert library.script.main(['--db', str(library.db), '--apply']) == 0
     said = capsys.readouterr().out
-    assert '撤掉 3 个，论文原有、收进批次 1 个，新加 2 个' in said and '1 个人' in said and 'user_progress 1' in said
+    # 两个人：u 学过「熊猫」、做过「考虑/想」的辨析，w 只被推荐过「熊猫」
+    assert '撤掉 3 个，论文原有、收进批次 1 个，新加 2 个' in said and '（2 个人）' in said
+    assert 'user_progress 1，learning_session 1，exercise_record 1，extra_exercise_record 1，learning_event 1，adaptive_recommendation 1，confusable_exercise_records 1' in said
     words = library.words()
     assert set(words) == {'考虑', '发生', '两', '线上'}
     assert words['考虑'] == ids['考虑'] and words['发生'] == ids['发生'], '留下的词词号不变'
@@ -153,17 +159,22 @@ def test_switch(old, capsys):
     # 撤掉的词什么都不留，别的词的记录一条不少
     for table in ('character', 'collocation', 'example', 'exercise_item', 'user_progress', 'learning_session'):
         assert {w for (w,) in library.rows(f'SELECT DISTINCT word_id FROM {table}')} <= {*words.values(), ids['想1'], ids['两1']}, table
-    assert library.rows('SELECT session_id FROM exercise_record ORDER BY 1') == [('s-想1',), ('s-考虑',)]
+    for table in ('exercise_record', 'learning_event', 'extra_exercise_record', 'learning_session'):
+        assert library.rows(f'SELECT session_id FROM {table} ORDER BY 1') == [('s-想1',), ('s-考虑',)], table
+    assert library.rows('SELECT target_word_id FROM adaptive_recommendation ORDER BY id') == [(ids['考虑'],), (ids['想1'],)]
+    assert library.rows('SELECT word_id FROM user_progress ORDER BY id') == [(ids['考虑'],), (ids['想1'],)]
     assert library.rows("SELECT current_word_id, current_module FROM user_profile WHERE user_id = 'u'") == [(None, None)]
     assert library.rows("SELECT current_word_id, current_module FROM user_profile WHERE user_id = 'v'") == [(ids['考虑'], 'word')]
-    # 搭档换成一级那一行；一、二级自己的词对不动
-    pairs = library.rows('SELECT word1_id, word2_id FROM confusable_pairs ORDER BY id')
-    assert pairs == [(ids['两1'], ids['想1']), (ids['考虑'], ids['想1'])]
-    assert len(library.rows('SELECT * FROM confusable_exercise_records')) == 1
+    # 搭档换成一级那一行；素材里没有了的「考虑/发生」删掉，虽然两个词都留下；一、二级自己的词对不动
+    pairs = library.rows('SELECT id, word1_id, word2_id FROM confusable_pairs ORDER BY id')
+    assert [row[1:] for row in pairs] == [(ids['两1'], ids['想1']), (ids['考虑'], ids['想1'])]
+    assert library.rows('SELECT pair_id FROM confusable_exercise_records') == [(pairs[0][0],)]
+    assert {ref for (ref,) in library.rows("SELECT ref_id FROM hsk4_batch_owner WHERE kind = 'pair'")} == {pair_id for pair_id, *_ in pairs}
     # 论文词：题干没变的题号不变，撤掉的删了，新的加上
     items = library.rows('SELECT id, stem, source_deck FROM exercise_item WHERE word_id = ? ORDER BY source_slide', ids['发生'])
     assert [row[1:] for row in items] == [('留着的题', 'HSK3 论文词 发生'), ('新加的题', 'HSK3 论文词 发生')]
-    assert items[0][0] in {i for (i,) in library.rows('SELECT id FROM exercise_item')} and items[0][0] < items[1][0]
+    assert items[0][0] == questions['留着的题'] and questions['撤掉的题'] not in {i for (i,) in library.rows('SELECT id FROM exercise_item')}
+    assert items[1][0] not in questions.values(), '新题不能用撤掉的题的号，以前的作答会算到它头上'
     # 备份是换以前的样子；再跑一遍什么都不改，备份也不覆盖
     backup = library.home / 'words.db.before-2025-syllabus'
     with sqlite3.connect(backup) as conn:
@@ -190,6 +201,11 @@ def test_starting_the_server_afterwards_changes_nothing(old):
     counts, unmatched = library.decks.sync_database(library.db, slides)
     assert counts == (0, 0, 0) and unmatched == [] and dump() == before
     assert library.batches.unsourced_words(library.db) == []
+    # 收进批次以前课件留下的题：不留着，不然一道题出两遍
+    with library.connect() as conn:
+        conn.execute("""INSERT INTO exercise_item (word_id, question_type, stem, options_json, correct_answer, source_deck, source_slide)
+            VALUES (?, 'definition', '撤掉的题', '[]', '发生', 'the answer of the first time of learning', 1)""", (library.words()['发生'],))
+    assert library.decks.sync_database(library.db, slides)[0] == (0, 0, 1) and dump() == before
 
 
 def test_decks_still_supply_words_the_batches_do_not_own(library):
@@ -214,14 +230,93 @@ def test_wrong_files_stop_it_before_anything_changes(old, spoil, message):
     assert library.db.read_bytes() == before
 
 
+def everything(library):
+    return {table: library.rows(f'SELECT * FROM {table}') for (table,) in library.rows("SELECT name FROM sqlite_master WHERE type = 'table'")}
+
+
+def problems(library):
+    loaded = {level: library.batches.load_batches(level=level) for level in (3, 4)}
+    sources = {w['hanzi']: library.batches.owner_name(level, b['batch']) for level in (3, 4) for b in loaded[level] for w in b['words']}
+    with library.connect() as conn:
+        return library.script.problems(conn, sources, loaded, {})
+
+
 def test_a_failed_check_puts_everything_back(old, capsys):
-    """换完核对不对（素材里有一对的搭档哪边都没有）：整个退回"""
-    library, _ = old
+    """换完核对不对（素材里有一对的搭档哪边都没有）：整个退回，也不留这次的备份；素材改对了可以再跑，备份是那时候的"""
+    library, ids = old
     library.materials(4, '第01批', [lesson('考虑')], [pair('考虑', '想', 1), pair('考虑', '没有的', 1)])
-    before = library.rows('SELECT * FROM word'), library.rows('SELECT * FROM user_progress')
+    before, backup = everything(library), library.home / 'words.db.before-2025-syllabus'
     assert library.script.main(['--db', str(library.db), '--apply']) == 1
-    assert (library.rows('SELECT * FROM word'), library.rows('SELECT * FROM user_progress')) == before
+    assert everything(library) == before and not backup.exists()
     assert '没有的' in capsys.readouterr().err
+    library.materials(4, '第01批', [lesson('考虑')], [pair('考虑', '想', 1)])
+    with library.connect() as conn:
+        conn.execute("INSERT INTO user_progress (user_id, word_id, first_studied) VALUES ('later', ?, '2026-01-02')", (ids['考虑'],))
+    assert library.script.main(['--db', str(library.db), '--apply']) == 0
+    with sqlite3.connect(backup) as conn:
+        assert conn.execute("SELECT COUNT(*) FROM user_progress WHERE user_id = 'later'").fetchone()[0] == 1
+
+
+@pytest.mark.parametrize('table, condition', [
+    ('user_progress', "user_id = 'u'"), ('learning_session', "session_id = 's-考虑'"), ('exercise_record', "session_id = 's-考虑'"), ('learning_event', "session_id = 's-考虑'"),
+    ('extra_exercise_record', "session_id = 's-考虑'"), ('adaptive_recommendation', "user_id = 'w'"), ('confusable_exercise_records', "user_id = 'u'")])
+def test_losing_records_of_other_words_puts_everything_back(old, monkeypatch, capsys, table, condition):
+    """撤词时误删了别的词上的记录：核对得出来，整个退回"""
+    library, _ = old
+    before, retire = everything(library), library.script.retire
+
+    def careless(conn, word_ids):
+        retire(conn, word_ids)
+        conn.execute(f'DELETE FROM {table} WHERE {condition}')
+
+    monkeypatch.setattr(library.script, 'retire', careless)
+    assert library.script.main(['--db', str(library.db), '--apply']) == 1
+    assert everything(library) == before and f'别的词上的学习记录对不上：{table}' in capsys.readouterr().err
+
+
+def test_a_partner_on_both_sides_is_the_beginner_row(old):
+    """「俩/两」的「两」是一级的 two，不是四级的 50 克：连一级那一行。连成了四级的，核对要报"""
+    library, ids = old
+    library.materials(4, '新大纲01', [lesson('两', 'measure word: 50 grams'), lesson('线上'), lesson('俩')], [pair('俩', '两', 1)])
+    library.tiers(l3='发生', l4='考虑 两 线上 俩')
+    assert library.script.main(['--db', str(library.db), '--apply']) == 0
+    words = library.words()
+    assert library.rows('SELECT word2_id FROM confusable_pairs WHERE word1_id = ?', words['俩']) == [(ids['两1'],)]
+    assert problems(library) == []
+    with library.connect() as conn:
+        conn.execute('UPDATE confusable_pairs SET word2_id = ? WHERE word1_id = ?', (words['两'], words['俩']))
+    assert any('连错了行' in text and '俩/两' in text for text in problems(library))
+
+
+def test_leftover_questions_are_reported(old):
+    """论文词的旧题没清干净：一道题会出两遍，核对要报"""
+    library, _ = old
+    assert library.script.main(['--db', str(library.db), '--apply']) == 0
+    with library.connect() as conn:
+        conn.execute("""INSERT INTO exercise_item (word_id, question_type, stem, options_json, correct_answer, source_deck, source_slide)
+            VALUES (?, 'definition', '撤掉的题', '[]', '发生', 'the answer of the first time of learning', 1)""", (library.words()['发生'],))
+    assert problems(library) == ['还留着别的来源的题：发生']
+
+
+def test_words_that_only_look_the_same_are_learned_separately(old):
+    """一级的「两」（two）和四级的「两」（50 克）读音也一样，是两个词：学过前一个，后一个照样要学。「想」只有一个意思，学过一次就算学过"""
+    import same_words
+    from adaptive_engine import AdaptiveRecommendationEngine
+    library, ids = old
+    library.materials(4, '新大纲01', [lesson('两', 'measure word: 50 grams'), lesson('线上'), lesson('想')])
+    library.tiers(l3='发生', l4='两 想 线上 考虑')
+    assert library.script.main(['--db', str(library.db), '--apply']) == 0
+    words = library.words()
+    with library.connect() as conn:
+        for name in ('两1', '想1'):
+            conn.execute("INSERT INTO user_progress (user_id, word_id, first_studied) VALUES ('n', ?, '2026-01-01')", (ids[name],))
+        conn.execute("INSERT INTO user_profile (user_id, hsk_level) VALUES ('n', 4)")
+        assert same_words.learned_elsewhere(conn.cursor(), 'n') == {words['想']}
+    engine = AdaptiveRecommendationEngine(str(library.db))
+    with library.connect() as conn:
+        assert engine.next_new_word(conn.cursor(), 'n')[0] == words['两']
+        conn.execute("INSERT INTO user_progress (user_id, word_id, first_studied) VALUES ('n', ?, '2026-01-01')", (words['两'],))
+        assert engine.next_new_word(conn.cursor(), 'n')[0] == words['线上']
 
 
 def test_beginner_partners_are_not_recommended_as_new_words(old):

@@ -343,8 +343,9 @@ def sync_items(conn, slides, resolved):
     # 只清理本次成功解析出题的课件。课件文件缺失或整份解析失败时，
     # 它的题保持原样——缺输入不能被当成「这些题都该删」。
     parsed_decks = {s['deck'] for s in slides}
+    # 只算配到词的：收进批次的词，题改由批次管，课件留下的那份也清掉
     current = {(s['deck'], s['slide'], it['question_type'], it['stem'])
-               for s in slides for it in s['items']}
+               for s in resolved for it in s['items']}
     stale = [row[0] for row in conn.execute(
         "SELECT id, source_deck, source_slide, question_type, stem FROM exercise_item"
     ) if row[1] in parsed_decks and tuple(row[1:]) not in current]
