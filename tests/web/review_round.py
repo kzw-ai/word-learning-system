@@ -488,17 +488,17 @@ def t_cards_to_look_at(browser):
 
 
 def t_long_meanings(browser):
-    """释义第一条就很长的词（被、口）：小结和结果面板里去掉括号里的补充，不铺成好几行，也不截断"""
+    """释义第一条就很长的词（被、双）：小结和结果面板里去掉括号里的补充，不铺成好几行，也不截断"""
     con = sqlite3.connect(DB)
     ids = [con.execute("select w.id from word w where (select group_concat(character, '') from (select character from character where word_id = w.id order by id)) = ?", (hanzi,)).fetchone()[0]
-           for hanzi in ('被', '口')]
+           for hanzi in ('被', '双')]
     con.close()
     ctx, page, guest, _ = reviewer(browser, words=ids, options=dict(MOBILE, viewport={'width': 375, 'height': 667}))
     page.goto(BASE + '/review')
     finish(page)
     summary_ready(page)
     rows = {row['word']: row for row in summary_rows(page)}
-    ok('long meanings: shortened to a whole phrase', rows['被']['meaning'] == 'used to indicate passive voice' and rows['口']['meaning'] == 'classifier for things with mouths'
+    ok('long meanings: shortened to a whole phrase', rows['被']['meaning'] == 'used to indicate passive voice' and rows['双']['meaning'] == 'pair'
        and all(row['lines'] == 1 for row in rows.values()))
     ctx.close()
 

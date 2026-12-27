@@ -132,16 +132,20 @@ def make_due(guest, word_id=1):
     return [d['word_id'] for d in api('GET', f'/api/review/user/{guest}/due', guest)['data']]
 
 
-def prepare_multichar(guest):
-    """Learn single-character recommendations until the next new word has two or more characters."""
+def prepare_word(guest, fits):
+    """Learn what is recommended until the next new word has the number of characters asked for."""
     import urllib.parse
     ctx = urllib.parse.quote(json.dumps({'new_only': True}))
-    for _ in range(15):
+    for _ in range(40):
         rec = api('GET', f'/api/adaptive/recommendation/{guest}?context={ctx}', guest)['data']
-        if len(rec.get('word') or '') >= 2:
+        if fits(len(rec.get('word') or '')):
             return rec['word']
         learn_now(guest, rec['word_id'])
-    raise SystemExit('no multi-character word recommended')
+    raise SystemExit('no word of that length recommended')
+
+
+def prepare_multichar(guest):
+    return prepare_word(guest, lambda length: length >= 2)
 
 
 def start_new_word(page):
@@ -391,9 +395,9 @@ with sync_playwright() as p:
     if not ONLY or 'T1' in ONLY:
         guest = new_guest()
         page = context(browser, guest).new_page()
+        print('T1 single-character word:', prepare_word(guest, lambda length: length == 1))
         start_new_word(page)
-        # 新访客的第一个推荐目前是单字词（得）：推荐变了这一项会失败，提醒改用别的办法造单字词
-        check('T1 first recommendation is a single-character word (precondition)', '/word-learning' in page.url, page.url)
+        check('T1 a single-character word skips the character page (precondition)', '/word-learning' in page.url, page.url)
         if '/word-learning' in page.url:
             page.get_by_role('region', name='Meaning').wait_for()
             page.wait_for_timeout(800)
