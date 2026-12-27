@@ -1,6 +1,6 @@
 {
   "name": "word-learning-system",
-  "version": "2.3.0",
+  "version": "3.0.0",
   "description": "A word learning system",
   "main": "index.js",
   "scripts": {
