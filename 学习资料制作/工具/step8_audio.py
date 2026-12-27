@@ -113,8 +113,8 @@ class Generator:
         chars = sum(billable(d) for d in todo.values())
         print(f'共 {len(self.jobs)} 个音频，要新生成 {len(todo)} 个，约 {chars} 个计费字符'
               f'（免费档每月 50 万），请求间隔 {tts.MIN_INTERVAL} 秒', flush=True)
-        # 免费档要按间隔一个一个来；S0 没有间隔，几个请求同时发
-        workers = 1 if tts.MIN_INTERVAL > 0 else PARALLEL
+        # 免费档按间隔一条一条发（tts.synthesize 管），回复常要等十来秒，等的时候先发下面几条；S0 没有间隔，几个请求同时发
+        workers = 6 if tts.MIN_INTERVAL > 0 else PARALLEL
         with concurrent.futures.ThreadPoolExecutor(workers) as pool:
             futures = [pool.submit(tts.synthesize, doc, AUDIO / name) for name, doc in todo.items()]
             for i, f in enumerate(concurrent.futures.as_completed(futures), 1):
