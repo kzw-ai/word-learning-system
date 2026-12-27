@@ -48,6 +48,9 @@ RE_SENTENCE_END = re.compile(r'(?<=[。？！?!])')
 
 BLANK = ' ( ) '
 
+# 三、四级换成新大纲时，论文原有的词也收进了批次素材（学习资料制作/工具/三四级补词/并入.py），归属表里是这两个名字
+THESIS_BATCHES = {'论文词', 'HSK3 论文词'}
+
 # 选择题重挑的干扰项（2026-12-24）：课件里的多是随机抽的词（「正式」配 船、觉得、种），不认识答案也能排除，
 # 换成和答案同类、意思不同的。课件原文（the answer*.json）不动，导入时整组换上
 OPTIONS_PATH = os.path.join(os.path.dirname(DATA_DIR), 'answer_deck_options.json')
@@ -289,13 +292,18 @@ def parse_all():
 
 
 def resolve_word_ids(conn, slides):
-    """把目标词的汉字映射到 word.id（词形由 character 表拼接得出）。课件是三、四级的，不认一、二级里同一个词的那一行"""
+    """把目标词的汉字映射到 word.id（词形由 character 表拼接得出）。课件是三、四级的，不认一、二级里同一个词的那一行。
+    内容已经改由批次素材管的词（「论文词」批次）、换成新大纲以后撤掉的词跳过，它们的题不从课件来，也不算找不到"""
     # 用到才加载：它一加载就定下批次目录，测试里目录要先换掉
     import import_hsk4_batches
     hanzi_to_id = import_hsk4_batches.hanzi_map(conn)
+    owned = import_hsk4_batches.owners(conn, 'word')
+    switched = THESIS_BATCHES & set(owned.values())
     resolved, unmatched = [], []
     for s in slides:
         wid = hanzi_to_id.get(s['word'])
+        if switched and (wid is None or owned.get(wid) in THESIS_BATCHES):
+            continue
         if wid is None:
             unmatched.append(s['word'])
         else:

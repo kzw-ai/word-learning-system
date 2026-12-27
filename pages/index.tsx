@@ -306,7 +306,7 @@ const HomeBody = () => {
   const hasDue = openRound !== null || ((dueCount ?? 0) > 0 && !onlyCurrentDue);
   // firstWord：新用户页的「Start my first word」。到期列表还没回来或没取到时也直接去自评页（自评页会再查一遍，
   // 有到期的先提示复习），不送去复习页看「复习都做完了」
-  // toLevel：一、二级学完了，换到下一级学新词
+  // toLevel：这一级学完了，换到下一级学新词
   const handleStartLearning = async (firstWord = false, toLevel?: Level) => {
     const start = ++startRef.current;
     if (toLevel) chooseLevel(toLevel);
@@ -361,7 +361,7 @@ const HomeBody = () => {
   const otherLevel = (level === 4 ? 3 : level + 1) as Level;
   const other = stats?.levels?.[String(otherLevel)];
 
-  // 一、二级学完了、没有新词了：带到下一级，不让人点进「Learn a new word」却什么都没有。刚换了等级、统计还是旧的时不算
+  // 这一级学完了、没有新词了：带到下一级，不让人点进「Learn a new word」却什么都没有。刚换了等级、统计还是旧的时不算
   const finished = levelKnown && !partway && stats?.finishedLevel?.level === level ? stats.finishedLevel : null;
   const toNextLevel = useCarriedClickGuard(() => {
     if (finished) void handleStartLearning(false, finished.next);
@@ -453,7 +453,7 @@ const HomeBody = () => {
       // 下一个新词：和自评页问的是同一个。第一次来的人换了等级、还没重取回来时不拿上一级的
       : nextWord && levelKnown && !firstWordHidden ? (returning ? wordOnly(nextWord.word, 'Up next')
         : level === 1 && nextWord.word === FIRST_WORDS[0] ? wordOnly(FIRST_WORDS, 'Your first words') : wordOnly(nextWord.word, 'Your first word'))
-        // 一、二级学完了，主按钮是去下一级：摆下一级的词，不摆刚学过的
+        // 这一级学完了，主按钮是去下一级：摆下一级的词，不摆刚学过的
         : startsNextLevel && finished ? wordOnly(EXAMPLES[finished.next].chars, finished.next === 2 && stats?.levels['2']?.studied === 0 ? 'First word in HSK\u00a02' : `A word from HSK\u00a0${finished.next}`)
         : waiting || (firstWordHidden && !levelError) ? <Panel tone="brand" className={`${FACE} min-h-[186px] roomy:min-h-[216px] [@media(max-height:600px)]:min-h-[158px]`} aria-hidden="true" />
           : returning && lastFace ? <Panel tone="brand" className={FACE}><WordFace {...lastFace} caption="Last studied" /></Panel>

@@ -223,7 +223,7 @@ class AdaptiveRecommendationEngine:
 
         三、四级（没选过等级的按四级），顺序固定，刷新不会换词：
         1. 易混淆词：它的目标词已经学过、且不是今天才学的（论文 2.2.4：先分开学，排在目标词之后）；
-           只带比目标词低级的（四级词对里的一至三级词、三级词对里的一二级词），同级的按下一条轮到。
+           只带比目标词低级的（四级词对里的三级词），同级的按下一条轮到。一、二级的搭档（想、对、也）不带：选了三、四级就是学过了；
            只看三、四级自己的词对：换到三级以后，不再回头带以前学的二级词的搭档；
         2. 学习者所选等级（user_profile.hsk_level，没选过按四级）的词按高、中、低频轮流
            （论文 5.3.1：每次学习安排相当比例的三档词）：从学过的词最少的一档里取词频排名最靠前的。
@@ -248,7 +248,7 @@ class AdaptiveRecommendationEngine:
                     JOIN user_progress up ON up.word_id = json_extract(same.value, '$[1]') AND up.user_id = ?
                   ) GROUP BY word_id) t ON t.word_id = p.word1_id
             WHERE p.word2_level < COALESCE(target.hsk_level, 4) AND date(t.first_studied) < date('now') AND {unstudied}
-                AND COALESCE(target.hsk_level, 4) NOT IN (1, 2)
+                AND COALESCE(target.hsk_level, 4) NOT IN (1, 2) AND COALESCE(w.hsk_level, 0) NOT IN (1, 2)
             ORDER BY t.first_studied, p.id
             LIMIT 1
         """, (user_id, same, user_id, user_id))

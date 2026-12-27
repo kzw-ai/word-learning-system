@@ -7,6 +7,7 @@
   python3 tests/mobile/level.py android [名字]
 """
 import os
+import re
 import sys
 import time
 from pathlib import Path
@@ -17,7 +18,7 @@ from walk import ONBOARDING_JS, ROOT, WORD_JS, Walk
 H1_JS = "() => (document.querySelector('h1')?.innerText || '').replace(/\\s+/g, ' ').trim()"
 LEVEL_JS = """() => document.querySelector('[role=radiogroup][aria-label="Your level"] [role=radio][aria-checked=true]')
   ?.innerText.split('\\n')[0].trim() || ''"""
-# 首页的进度行（整行能点，去看板）：「Progress: 1 of 300 HSK 3 words studied」
+# 首页的进度行（整行能点，去看板）：「Progress: 1 of 498 HSK 3 words studied」
 PROGRESS_JS = """() => document.querySelector('button[aria-label^="Progress: "]')?.getAttribute('aria-label') || ''"""
 TAB = 'nav[aria-label="Main"] a[href="%s"]'
 
@@ -52,7 +53,7 @@ class LevelWalk(Walk):
         d.goto('/')
         time.sleep(3)
         progress = d.eval(PROGRESS_JS)
-        self.check('returning learner sees HSK 3 progress', 'of 300 HSK 3 words' in progress, progress)
+        self.check('returning learner sees HSK 3 progress', re.search(r'of \d+ HSK 3 words', progress) is not None, progress)
         self.shot('l4-returning-hsk3')
         self.tap('css', TAB % '/settings', 2)
         self.check('settings still has HSK 3', self.path() == '/settings' and d.eval(LEVEL_JS) == 'HSK 3',
@@ -62,7 +63,7 @@ class LevelWalk(Walk):
         self.shot('l5-settings-hsk4')
         self.tap('css', TAB % '/', 2)
         progress = d.eval(PROGRESS_JS)
-        self.check('home shows HSK 4 progress', self.path() == '/' and 'of 600 HSK 4 words' in progress, f'{self.path()} {progress}')
+        self.check('home shows HSK 4 progress', self.path() == '/' and re.search(r'of \d+ HSK 4 words', progress) is not None, f'{self.path()} {progress}')
         self.shot('l6-returning-hsk4')
         d.goto('/settings')
         time.sleep(3)

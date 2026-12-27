@@ -133,7 +133,8 @@ class Rules:
 
     def is_measure(self, word):
         if word in self.words:
-            return self.words[word][1].startswith('m.')
+            # 两种写法：旧词的「m. kind; type」，2026-12-27 按新大纲补的词的「measure word for sentences」
+            return self.words[word][1].startswith(('m.', 'measure word'))
         return 'measure word' in self.fillers.get(word, '')
 
     def check_meaning(self, word, question):
