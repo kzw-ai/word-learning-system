@@ -48,12 +48,33 @@ print('total minutes', round(sum(length.values()) / 60, 1), 'odd length', odd, f
 if '--files' in sys.argv: sys.exit()
 poly = [n for n in have if any(ch in POLY for a, _ in todo[n][1] for ch in a)]
 print('to listen to', len(poly), 'minutes', round(sum(length[n] for n in poly) / 60, 1), flush=True); bad = 0
+def by_sound(n, tokens):
+    """评测额度用完时（每月 5 小时）：多音字全按应读的音标死，另合成一遍，和录音比声音。一样就没读错；不一样再一个一个字比。
+    三声连着读时前一个变二声，标死了反而不变，这种也合一个变了调的来比"""
+    mp3, want, wrong = AUDIO / n, c.expected(tokens), []
+    each = [(i, ch, c.tts.to_sapi(f'{base}{tone}')) for i, (ch, base, tone) in enumerate(want) if ch in POLY and c.tts.is_polyphonic(ch)]
+    for i, ch, right in each:
+        accept = [right] + ([right[:-1] + '2'] if right.endswith('3') else [])
+        others = {c.tts.to_sapi(r) for r in c.tts.readings(ch) if c.tts.split_tone(r)[1] != 5} - set(accept)
+        ok = min(c.distance(mp3, c.version(tokens, i, x)) for x in accept[:1])
+        if ok > c.DIFFERENT and len(accept) > 1: ok = min(ok, c.distance(mp3, c.version(tokens, i, accept[1])))
+        if ok <= c.DIFFERENT: continue
+        near = min(((c.distance(mp3, c.version(tokens, i, x)), x) for x in others), default=(99, ''))
+        # 两个都不像多半是标死音标以后整句的快慢变了，不是读错；轻声念成本来的声调（看过 guò）也对
+        if near[0] <= c.DIFFERENT and not right.endswith('5'): wrong.append((ch, right, near[1], round(ok, 2), round(near[0], 2)))
+        else: print('UNSURE', ''.join(a for a, _ in tokens), ch, right, round(ok, 2), n, flush=True)
+    return wrong
+
+
+over = False
 for i, n in enumerate(poly):
     k, t = todo[n]
-    try: wrong = c.check(n, t)
-    except urllib.error.HTTPError as e:  # 有的录音评测服务不收（太短、只有「嗯」），记下来自己听
-        if e.code != 400: raise
-        print('NOT CHECKED', k, ''.join(a for a, _ in t), n, flush=True); continue
+    if over and not (c.CACHE / (Path(n).stem + '.json')).exists(): wrong = by_sound(n, t)
+    else:
+        try: wrong = c.check(n, t)
+        except urllib.error.HTTPError as e:
+            if e.code != 400 or b'Quota' not in e.read(): raise
+            print('assessment quota used up, comparing sounds from', i, flush=True); over = True; wrong = by_sound(n, t)
     for x in wrong: bad += 1; print('MISREAD', k, ''.join(a for a, _ in t), x, n, flush=True)
-    if i % 100 == 99: print('done', i + 1, flush=True)
+    if i % 50 == 49: print('done', i + 1, flush=True)
 print('CHECKED', len(poly), 'BAD', bad)
