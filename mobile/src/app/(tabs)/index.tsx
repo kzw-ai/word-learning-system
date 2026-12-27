@@ -558,7 +558,8 @@ function Home() {
                 >
                   <Text style={styles.subLink}>{subLink.link}</Text>
                 </Pressable>
-                {subLink.after ? <Text style={styles.subText}>{subLink.after}</Text> : null}
+                {/* 只有一个句点：单独念出来是「Period」，读屏时跳过 */}
+                {subLink.after ? <Text style={styles.subText} accessibilityElementsHidden importantForAccessibility="no">{subLink.after}</Text> : null}
               </View>
             )}
 

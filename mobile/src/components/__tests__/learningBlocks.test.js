@@ -227,6 +227,10 @@ describe('词页', () => {
     const page = await definition({ definition: 'n. restaurant', characters: [NI], photo: '/word-photos/a.webp' });
     expect(page.all('Photo').length).toBe(1);
     expect(page.box.queryAll(node => style(node)?.flexDirection === 'row').length).toBe(0);
+    // 照片外面那层不跟着拉满一行：那圈边是照它画的
+    const [photo] = page.all('Photo');
+    const frame = page.box.queryAll(node => node.children?.includes(photo)).at(-1);
+    expect([style(frame)?.width, style(frame)?.height]).toEqual([style(photo).width, style(photo).height]);
   });
 
   test('一、二级最后那句补充另起一行；三、四级（没有讲解、或没给 characters）照旧一整段', async () => {

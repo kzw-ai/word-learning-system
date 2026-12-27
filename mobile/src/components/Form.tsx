@@ -1,4 +1,4 @@
-import { useRef, useState, type ComponentRef, type Ref, type RefObject } from 'react';
+import { useImperativeHandle, useRef, useState, type ComponentRef, type Ref, type RefObject } from 'react';
 import { Platform, Pressable, StyleSheet, Switch, TextInput, View, type ScrollView, type TextInputProps } from 'react-native';
 import Animated, { useAnimatedStyle, withTiming } from 'react-native-reanimated';
 import NoticeLine from './NoticeLine';
@@ -26,7 +26,9 @@ export function FormField({
   const [shown, setShown] = useState(false);
   const [focused, setFocused] = useState(false);
   const field = useRef<ComponentRef<typeof View>>(null);
-  useShowError(field, scroll, Boolean(error) && focused);
+  const input = useRef<ComponentRef<typeof TextInput>>(null);
+  useImperativeHandle(ref, () => input.current!, []);
+  useShowError(field, input, scroll, Boolean(error) && focused);
   return (
     <View ref={field} style={styles.field}>
       {/* 输入框自己念标签和要求，这一行读屏时跳过，不念两遍 */}
@@ -39,7 +41,7 @@ export function FormField({
       <View style={[styles.box, focused && styles.boxFocused, error ? styles.boxWrong : null, error && focused ? styles.boxWrongFocused : null]}>
         <TextInput
           {...caret}
-          ref={ref}
+          ref={input}
           style={styles.input}
           placeholderTextColor={ios.secondary}
           autoCapitalize="none"

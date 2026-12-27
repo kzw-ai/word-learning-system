@@ -83,8 +83,9 @@ const senseSize = (text: string, first: boolean, narrow = false) => {
 
 /** 词页的照片（一、二级能拍出来的词）：意思就在旁边写着，读屏器不念。取不到时整块不显示，意思占满一行。存在本机，取过的断网也有 */
 function WordPhoto({ path, size, onMissing }: { path: string; size: number; onMissing: () => void }) {
+  // 外面这层也要写大小：照片在意思下面时（系统字号调大）它会被拉满一行，那圈边跟着变成一个空框
   return (
-    <View>
+    <View style={{ width: size, height: size }}>
       <Image source={{ uri: buildApiUrl(path) }} style={[styles.photo, { width: size, height: size }]} contentFit="cover" onError={onMissing} accessible={false} />
       <View style={styles.photoEdge} pointerEvents="none" />
     </View>

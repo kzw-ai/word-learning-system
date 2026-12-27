@@ -35,11 +35,15 @@ const mount = async () => {
   const scrollTo = jest.fn();
   const scroll = { current: { scrollTo, getBoundingClientRect: () => ({ top: 100, height: 300 }), getInnerViewRef: () => ({ getBoundingClientRect: () => ({ top: 100, height: 700 }) }) } };
   const root = createRoot();
-  const show = error => React.act(async () => root.render(<FormField label="Confirm password" value="" scroll={scroll} error={error} />));
+  const field = { current: null };
+  const show = error => React.act(async () => root.render(<FormField ref={field} label="Confirm password" value="" scroll={scroll} error={error} />));
   await show(undefined);
+  // 光标在不在：App 里 focus() 一调就变，移走、移来的消息（onBlur、onFocus）晚一点才到
+  let here = false;
+  field.current.isFocused = () => here;
   const input = root.container.queryAll(({ props }) => props.accessibilityLabel === 'Confirm password')[0];
   const settle = () => React.act(async () => jest.advanceTimersByTime(100));
-  return { scrollTo, show, settle, focus: () => React.act(async () => input.props.onFocus({ nativeEvent: {} })), blur: () => React.act(async () => input.props.onBlur({ nativeEvent: {} })) };
+  return { scrollTo, show, settle, leave: () => { here = false; }, focus: () => React.act(async () => { here = true; input.props.onFocus({ nativeEvent: {} }); }), blur: () => React.act(async () => { here = false; input.props.onBlur({ nativeEvent: {} }); }) };
 };
 beforeEach(async () => {
   let node = null;
@@ -59,6 +63,15 @@ test('光标已经在这一格：出错时把说明滚进来；没出错、光�
   page.scrollTo.mockClear();
   await page.show(undefined);
   await page.show('The passwords don’t match.');
+  await page.settle();
+  expect(page.scrollTo).not.toHaveBeenCalled();
+});
+
+test('几格一起标错、光标马上移到第一处：原来那一格还没收到「光标走了」，也不把页面带走', async () => {
+  const page = await mount();
+  await page.focus();
+  await page.show('The passwords don’t match.');
+  page.leave();
   await page.settle();
   expect(page.scrollTo).not.toHaveBeenCalled();
 });
