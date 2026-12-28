@@ -128,11 +128,9 @@ class Word(db.Model):
     hsk_level = db.Column(db.Integer)
 
 class ExerciseItem(db.Model):
-    """论文 6 套答案课件里的人工命题。
+    """每个词自己的练习题，随素材导入（scripts/import_hsk4_batches.py、import_hsk12.py）。
 
-    由 scripts/parse_answer_decks.py 从 data/learning_materials/the answer*.json
-    解析入库。这些题的干扰项是作者按教学设计挑的（形近、义近、同音），
-    远优于从词库随机抽词拼凑出来的选项。
+    干扰项是出题时一道道挑的（同类、形近、义近），远优于从词库随机抽词拼凑出来的选项。
     """
     __tablename__ = 'exercise_item'
     __table_args__ = (
@@ -2612,7 +2610,7 @@ def word_exercise_set(word, review_types, question_limit=EXERCISE_QUESTION_LIMIT
 
     base_hanzi = get_word_hanzi(word)
 
-    # 优先使用现成的题（论文课件、四级三级批次）：干扰项逐题挑过，
+    # 优先使用现成的题（随素材导入的）：干扰项逐题挑过，
     # 填词题挖的也是词中一个字。查不到才回落到下面的程序生成逻辑。
     authored = (
         ExerciseItem.query.filter_by(word_id=word.id)
@@ -5230,6 +5228,36 @@ def ensure_confusable_pair_columns():
         conn.close()
 
 
+DEMO_WORD_SOURCE = '示范词'
+
+
+def add_demo_word():
+    """空库里的示范词「发生」：词、字、搭配、例句和四道练习题，内容和正式词库里的一样"""
+    word = Word(pinyin='fāshēng', definition='v. to happen; to occur; to take place')
+    db.session.add(word)
+    db.session.flush()
+    db.session.add_all([
+        Character(character='发', pinyin='fā', definition='v. to send out; to happen; to develop', audio='', word_id=word.id),
+        Character(character='生', pinyin='shēng', definition='v. to be born; to grow; to arise', audio='', word_id=word.id),
+        Collocation(collocation='容易（三级）发生', translation='likely to happen', audio='', word_id=word.id),
+        Collocation(collocation='事情（二级）发生', translation='things happen', audio='', word_id=word.id),
+        Example(sentence='你怎么哭了？发生了什么事？',
+                pinyin='你/nǐ 怎么/zěnme 哭/kū 了/le ？ 发生/fāshēng 了/le 什么/shénme 事/shì ？',
+                translation='Why are you crying? What happened?', audio='', word_id=word.id),
+    ])
+    questions = (
+        ('definition', 'happen; occur; take place', ['开始', '变化', '离开', '发生'], '发生'),
+        ('collocation', '容易 ( )', ['忘记', '感冒', '迟到', '发生'], '发生'),
+        ('collocation', '事情 ( )', ['解决', '发生', '结束', '完成'], '发生'),
+        ('fill_word', '你怎么哭了？发 ( sh ) 了什么事？', None, '生'),
+    )
+    db.session.add_all([
+        ExerciseItem(word_id=word.id, question_type=kind, stem=stem, correct_answer=answer, source_deck=DEMO_WORD_SOURCE, source_slide=index,
+                     options_json=json.dumps(options, ensure_ascii=False) if options else None)
+        for index, (kind, stem, options, answer) in enumerate(questions, 1)])
+    db.session.commit()
+
+
 def initialize_database():
     """初始化数据库和测试数据"""
     global LEARNING_SESSION_SCHEMA_READY, EXERCISE_RECORD_SCHEMA_READY, EXTRA_EXERCISE_SCHEMA_READY
@@ -5265,71 +5293,13 @@ def initialize_database():
             elif auth_ready:
                 print("✅ 数据库表创建成功")
             
-            # 检查是否需要添加初始数据
+            # 空库先放一个示范词，没有素材也能打开页面。装样例（scripts/import_sample_materials.py）时会把它拿掉
             if Word.query.count() == 0:
-                print("📝 添加初始词汇数据...")
-                word = Word(pinyin='fāshēng', definition='happen; occur; take place')
-                db.session.add(word)
-                db.session.commit()
-                
-                # 添加词汇组件
-                example = Example(
-                    sentence='不愿意发生的事情终于出现了。',
-                    pinyin='不/bù 愿意/yuànyì 发生/fāshēng 的/de 事情/shìqíng 终于/zhōngyú 出现/chūxiàn 了/le 。',
-                    translation="What I didn't want to happen finally happened.",
-                    audio='/audio/example1.mp3',
-                    word_id=word.id
-                )
-                db.session.add(example)
-                
-                collocation1 = Collocation(
-                    collocation='容易（三级）发生',
-                    translation='easy to happen',
-                    audio='/audio/collocation1.mp3',
-                    word_id=word.id
-                )
-                collocation2 = Collocation(
-                    collocation='事情（二级）发生',
-                    translation='things happen',
-                    audio='/audio/collocation2.mp3',
-                    word_id=word.id
-                )
-                db.session.add(collocation1)
-                db.session.add(collocation2)
-                
-                character1 = Character(
-                    character='发',
-                    pinyin='fā',
-                    definition='come or bring into existence; generate',
-                    audio='/audio/character1.mp3',
-                    word_id=word.id
-                )
-                character2 = Character(
-                    character='生',
-                    pinyin='shēng',
-                    definition='bear; generate',
-                    audio='/audio/character2.mp3',
-                    word_id=word.id
-                )
-                db.session.add(character1)
-                db.session.add(character2)
-                
-                db.session.commit()
-                print("✅ 初始数据添加完成")
-            
+                print("📝 词库是空的，放入示范词「发生」")
+                add_demo_word()
+
             # 易混淆词对只来自学习资料流水线（语料库确认、易混淆词限一至三级，作者 2026-10-29 定），
             # 由下面的 HSK4 批次导入写入；不再写入手写的种子词对
-
-            # 修复已入库素材的已知缺陷（拼音混在释义里、缺拼音、搭配丢了目标词等）。
-            # 导入脚本只插入不更新，修好它不会改正旧数据；这里幂等，改过一次后不再动
-            try:
-                sys.path.insert(0, os.path.join(basedir, 'scripts'))
-                import clean_materials  # pyrefly: ignore  # 运行时动态路径
-                fixed = clean_materials.clean_database(_db_path)
-                if fixed:
-                    print(f"🧹 学习素材修复 {fixed} 行")
-            except Exception as e:
-                print(f"⚠️  学习素材修复失败: {str(e)}")
 
             # 批次导入脚本：后面几步（两级批次、词对同步、归属检查、词频档位）都用它，只导入一次；
             # 导入失败时报一次、跳过这几步（以前每步各报一个 UnboundLocalError）
@@ -5366,23 +5336,8 @@ def initialize_database():
                 except Exception as e:
                     print(f"⚠️  四级易混淆词对补入失败: {str(e)}")
 
-            # 论文课件里的人工命题。每次启动都与课件同步，而不是「表空才导」：
-            # 先只有示范词、后导入教材的库，以及解析器修正过的题，都要靠这一步
-            # 补齐或更正，否则练习会静默回落到随机干扰项。同步是幂等的。
-            # 放在两级批次导入之后：按汉字找词，批次这次才新增的词（论文课件里也有）同一次启动就能配上题
-            try:
-                sys.path.insert(0, os.path.join(basedir, 'scripts'))
-                import parse_answer_decks  # pyrefly: ignore  # 运行时动态路径
-                inserted, updated, pruned, unmatched = parse_answer_decks.import_into(_db_path)
-                if inserted or updated or pruned:
-                    print(f"📝 论文练习题同步：新增 {inserted} 条，更新 {updated} 条，删除过期 {pruned} 条")
-                if unmatched:
-                    print(f"⚠️  论文练习题有 {unmatched} 组在词库中找不到对应词")
-            except Exception as e:
-                print(f"⚠️  论文练习题同步失败: {str(e)}")
-
             # 归属批次、却在审核通过的批次素材里找不到的词（素材没传到服务器、批次撤回或改名、词从批次里删了）：
-            # 勘误不动它们（clean_materials 跳过批次词），批次导入也不再同步，只能人工处理，所以每次启动都提示
+            # 批次导入不再同步它们，只能人工处理，所以每次启动都提示
             if import_hsk4_batches is not None:
                 try:
                     orphans = import_hsk4_batches.unsourced_words(_db_path)
@@ -5463,7 +5418,7 @@ if __name__ == '__main__':
     print("🚀 启动第二阶段自适应学习API服务...")
 
     # 数据库初始化（建表、迁移、素材同步、推荐引擎）在导入本模块时已经做过（见上面模块级的
-    # initialize_database()）；这里再调一次，每次启动导入和勘误都要跑两遍
+    # initialize_database()）；这里再调一次，每次启动导入都要跑两遍
 
     print("\n📍 第二阶段API服务信息:")
     print("   🎯 智能推荐引擎: ", "✅ 已启用" if recommendation_engine else "⚠️  简化模式")

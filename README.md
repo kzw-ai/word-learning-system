@@ -149,20 +149,13 @@ node scripts/copy_hanzi_data.js       # stroke data for handwriting; without it,
 
 ### Learning materials
 
-The [live site](https://learnchinese.kzwbelieve.top) has 1,989 words. The repository contains only a 60-word sample (`data/learning_materials/`), so that you can run the project locally: the words of the thesis teaching experiment plus four added later. These are the original versions; some of them have since been revised on the live site.
-
-The full HSK 1 to 4 materials and the audio recordings are not included, because some of the sentences come from published textbooks. A local copy therefore reads words aloud with the browser's speech synthesis and has no confusable-word contrast.
-
 ```bash
-# 1. Start the backend once to create the database (words_extended.db);
-#    press Ctrl-C after "Running on http://127.0.0.1:5004"
-ALLOW_USER_ID_PARAM=1 python3 app_phase.py
-
-# 2. Import the thesis materials
-python3 scripts/import_learning_materials.py
+python3 scripts/import_sample_materials.py   # creates words_extended.db with 100 sample words
 ```
 
-When the backend starts again it syncs the thesis exercises and fixes known problems in the materials.
+The sample (`data/sample_materials/`) has 100 words from all four levels and 12 pairs of confusable words, with the same text as the live site: enough to try learning, practice, review and contrast locally.
+
+The [live site](https://learnchinese.kzwbelieve.top) has 1,989 words. The full materials and the audio recordings are not in the repository, because some of the sentences come from published textbooks. Without the recordings, the speaker buttons use the browser's speech synthesis, and there are no listening questions.
 
 ### Starting
 
@@ -177,7 +170,7 @@ ALLOW_USER_ID_PARAM=1 python3 app_phase.py   # backend, port 5004
 npm run dev                                  # frontend, port 3000; /api requests are proxied to 5004
 ```
 
-Then open <http://localhost:3000> and **choose HSK 4 or HSK 3**. The local copy has no HSK 1 or 2 words, so those levels say there is nothing new to learn.
+Then open <http://localhost:3000> and choose a level.
 
 `ALLOW_USER_ID_PARAM=1` lets the test-user switcher in the bottom-right corner (shown only in development) change users. **Local use only; never set it in production**: with it set, anyone can read and write another user's data by putting their `user_id` in a request.
 
@@ -259,8 +252,8 @@ confusable_api.py      confusable-word API
 auth.py                sign-up, sign-in, sessions
 models_extended.py     database tables
 gunicorn.conf.py       production gunicorn settings
-scripts/               material import and fixes, backend switch script, etc.
-data/                  thesis experiment materials, HSK 3 and 4 frequency tiers, character parts and picture credits (HSK 1 and 2), review questions
+scripts/               material import, backend switch script, etc.
+data/                  sample learning materials, HSK 3 and 4 frequency tiers, character parts and picture credits (HSK 1 and 2), review questions
 学习资料制作/           pipeline and tools for producing learning materials
 tests/                 pytest, end-to-end tests, browser regression
 docs/                  development and testing docs, screenshots

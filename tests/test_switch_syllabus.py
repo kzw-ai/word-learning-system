@@ -53,10 +53,9 @@ class Library:
             monkeypatch.setenv(f'HSK{level}_BATCH_DIR', str(home / f'hsk{level}'))
             monkeypatch.setenv(f'HSK{level}_TIERS', str(home / f'tiers{level}.csv'))
         # 批次目录在加载时定下来：换了环境变量要重新加载
-        for name in ('import_hsk4_batches', 'parse_answer_decks', 'switch_syllabus'):
+        for name in ('import_hsk4_batches', 'switch_syllabus'):
             sys.modules.pop(name, None)
         self.batches = importlib.import_module('import_hsk4_batches')
-        self.decks = importlib.import_module('parse_answer_decks')
         self.script = importlib.import_module('switch_syllabus')
         with self.connect() as conn:
             conn.executescript(SCHEMA)
@@ -102,7 +101,7 @@ class Library:
 @pytest.fixture
 def library(tmp_path, monkeypatch):
     yield Library(tmp_path, monkeypatch)
-    for name in ('import_hsk4_batches', 'parse_answer_decks', 'switch_syllabus'):
+    for name in ('import_hsk4_batches', 'switch_syllabus'):
         sys.modules.pop(name, None)
 
 
@@ -187,7 +186,7 @@ def test_switch(old, capsys):
 
 
 def test_starting_the_server_afterwards_changes_nothing(old):
-    """启动时的批次导入、词频等级、课件的题：换完以后都不再改；课件里撤掉的词不算找不到，收进批次的词题不从课件来"""
+    """启动时的批次导入、词频等级：换完以后都不再改"""
     library, _ = old
     library.script.main(['--db', str(library.db), '--apply'])
     dump = lambda: [library.rows(f'SELECT * FROM {t}') for t in ('word', 'character', 'collocation', 'example', 'exercise_item', 'confusable_pairs', 'hsk4_batch_owner')]
@@ -196,25 +195,8 @@ def test_starting_the_server_afterwards_changes_nothing(old):
     library.batches.import_into(library.db, level=3)
     library.batches.import_pairs_into(library.db)
     assert library.batches.apply_frequency_tiers(library.db) == 0
-    slides = [{'deck': 'the answer of the first time of learning', 'slide': 1, 'word': word, 'items': [
-        {'question_type': 'definition', 'stem': '撤掉的题', 'options': [], 'correct_answer': word}]} for word in ('发生', '熊猫')]
-    counts, unmatched = library.decks.sync_database(library.db, slides)
-    assert counts == (0, 0, 0) and unmatched == [] and dump() == before
+    assert dump() == before
     assert library.batches.unsourced_words(library.db) == []
-    # 收进批次以前课件留下的题：不留着，不然一道题出两遍
-    with library.connect() as conn:
-        conn.execute("""INSERT INTO exercise_item (word_id, question_type, stem, options_json, correct_answer, source_deck, source_slide)
-            VALUES (?, 'definition', '撤掉的题', '[]', '发生', 'the answer of the first time of learning', 1)""", (library.words()['发生'],))
-    assert library.decks.sync_database(library.db, slides)[0] == (0, 0, 1) and dump() == before
-
-
-def test_decks_still_supply_words_the_batches_do_not_own(library):
-    """没换大纲、没有论文词批次的库（刚建的）：课件的题照旧导入，找不到的照旧报"""
-    word_id = library.add('发生', 4)
-    slides = [{'deck': 'd', 'slide': 1, 'word': word, 'items': [{'question_type': 'definition', 'stem': 's', 'options': [], 'correct_answer': word}]} for word in ('发生', '没有的')]
-    counts, unmatched = library.decks.sync_database(library.db, slides)
-    assert counts[0] == 1 and unmatched == ['没有的']
-    assert library.rows("SELECT word_id FROM exercise_item WHERE source_deck = 'd'") == [(word_id,)]
 
 
 @pytest.mark.parametrize('spoil, message', [

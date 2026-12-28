@@ -6,9 +6,8 @@ cd "$(dirname "$0")"
 echo "🚀 启动自适应学习系统（本地开发）..."
 echo "=================================="
 
-# 后端首次启动会自动建表、写入示范数据、导入论文练习题并修复素材，
-# 不需要单独跑种子脚本。ALLOW_USER_ID_PARAM=1 让右下角的 UserSwitcher
-# 能切换测试用户——只用于本地，生产环境绝不能设置。
+# 第一次用先装样例素材（100 个词）：python3 scripts/import_sample_materials.py。没装的话词库里只有一个示范词。
+# ALLOW_USER_ID_PARAM=1 让右下角的 UserSwitcher 能切换测试用户——只用于本地，生产环境绝不能设置。
 echo "🔧 启动后端 (端口 5004)..."
 ALLOW_USER_ID_PARAM=1 python3 app_phase.py &
 API_PID=$!
@@ -35,8 +34,8 @@ echo "   主页:           http://localhost:3000/"
 echo "   学习看板:       http://localhost:3000/learning-dashboard"
 echo "   今日复习:       http://localhost:3000/today-review"
 echo ""
-echo "📚 词库为空时导入论文学习素材："
-echo "   python3 scripts/import_learning_materials.py"
+echo "📚 词库里只有一个词？先装样例素材："
+echo "   python3 scripts/import_sample_materials.py"
 echo ""
 echo "按 Ctrl+C 停止前后端..."
 wait

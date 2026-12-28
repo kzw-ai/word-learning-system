@@ -1462,20 +1462,18 @@ class TestGuestIdentity:
             mod.ensure_learning_session_columns()
 
     def test_startup_skips_steps_that_need_the_batch_script_when_it_fails_to_load(self, app, monkeypatch, capsys):
-        """批次导入脚本加载失败：只报一次，依赖它的几步（含发音音频）跳过，不各报一个错；独立的论文题同步照常跑"""
+        """批次导入脚本加载失败：只报一次，依赖它的几步（含发音音频）跳过，不各报一个错；后面的步骤照常跑"""
         import builtins
         import app_phase as mod
-        sys.path.insert(0, str(PROJECT_ROOT / 'scripts'))
-        import parse_answer_decks as decks  # pyrefly: ignore  # 运行时动态路径
         real_import = builtins.__import__
-        synced, attempted = [], []
+        later, attempted = [], []
 
         def failing_import(name, *args, **kwargs):
             attempted.append(name)
             if name == 'import_hsk4_batches':
                 raise ImportError(f'simulated: {name}')
             return real_import(name, *args, **kwargs)
-        monkeypatch.setattr(decks, 'import_into', lambda db: synced.append(1) or (0, 0, 0, 0))
+        monkeypatch.setattr(mod, 'check_word_questions', lambda: later.append(1))
         monkeypatch.setattr(mod, 'init_recommendation_engine', lambda: None)
         monkeypatch.setattr(builtins, '__import__', failing_import)
         try:
@@ -1490,7 +1488,7 @@ class TestGuestIdentity:
                      '词频档位补入失败', '发音音频补入失败'):
             assert step not in text, text
         assert 'apply_audio_manifest' not in attempted
-        assert synced == [1]
+        assert later == [1]
 
     def test_learning_session_column_added_by_another_process_is_not_an_error(self, tmp_path, monkeypatch, capsys):
         """补列时别的进程刚把这一列加上（ALTER 报 duplicate column）：不算失败、不报错，标记为齐"""
@@ -1531,21 +1529,17 @@ class TestGuestIdentity:
             monkeypatch.undo()
             mod.ensure_learning_session_columns()
 
-    def test_startup_syncs_thesis_questions_after_batches(self, app, monkeypatch, capsys):
-        """论文题按汉字找词：放在两级批次导入之后，批次这次才新增的词同一次启动就能配上题
-        （以前在批次之前，要靠 python app_phase.py 跑的第二遍初始化才补上）。
-        归属批次却找不到审核素材的词，启动时报出来"""
+    def test_startup_imports_both_levels_before_pairs(self, app, monkeypatch, capsys):
+        """四级的词对要等两级的词都进库再连一遍；归属批次却找不到审核素材的词，启动时报出来"""
         import app_phase as mod
         sys.path.insert(0, str(PROJECT_ROOT / 'scripts'))
         import import_hsk4_batches as imp  # pyrefly: ignore  # 运行时动态路径
-        import parse_answer_decks as decks  # pyrefly: ignore  # 运行时动态路径
         calls = []
         monkeypatch.setattr(imp, 'import_into', lambda db, level=4: calls.append(f'HSK{level}') or (0, 0, 0, 0))
         monkeypatch.setattr(imp, 'import_pairs_into', lambda db, level=4: calls.append(f'HSK{level} pairs') or 0)
-        monkeypatch.setattr(decks, 'import_into', lambda db: calls.append('thesis') or (0, 0, 0, 0))
         monkeypatch.setattr(imp, 'unsourced_words', lambda db: [(7, '壬癸', '第09批')])
         mod.initialize_database()
-        assert calls == ['HSK4', 'HSK3', 'HSK4 pairs', 'thesis']
+        assert calls == ['HSK4', 'HSK3', 'HSK4 pairs']
         assert '有 1 个归属批次的词找不到审核通过的批次素材，不会再同步：壬癸（第09批）' in capsys.readouterr().out
 
     def test_register_blocks_late_saves_of_a_guest_without_a_profile(self, app):
@@ -5687,7 +5681,7 @@ class TestHsk4BatchImport:
 
     def test_owned_words_without_approved_source_are_reported(self, app, tmp_path, monkeypatch):
         """归属批次的词在审核通过的素材里找不到（素材没传、撤回审核、从批次里删了）：
-        导入不再同步、勘误也不动，启动时要报出来"""
+        导入不再同步，启动时要报出来"""
         import sqlite3
         sys.path.insert(0, str(PROJECT_ROOT / 'scripts'))
         import import_hsk4_batches as imp  # pyrefly: ignore  # 运行时动态路径
@@ -8075,9 +8069,7 @@ class TestBeginnerLevels:
             imp.import_words(imp.db, {'batch': '试', 'words': [self._word('癸', 3)]})
 
     def test_other_scripts_only_see_their_own_row(self, app, imp):
-        """启动时的词频等级同步、课件解析、录音清单都按汉字找词：不能写到一、二级那一行上，也不把它当成没有来源的词"""
-        import sqlite3
-        import parse_answer_decks  # pyrefly: ignore  # 运行时动态路径
+        """启动时的词频等级同步、录音清单都按汉字找词：不能写到一、二级那一行上，也不把它当成没有来源的词"""
         old_id = self._ids(imp, beginner=False)['发生']
         imp.import_words(imp.db, {'batch': '试', 'words': [self._word('发生', order=5), self._word('壬水', order=6)]})
         ids = self._ids(imp)
@@ -8086,13 +8078,6 @@ class TestBeginnerLevels:
         assert self._rows(imp, 'SELECT hsk_level, freq_rank FROM word WHERE id = ?', ids['壬水']) == [(1, 6)]
         assert self._rows(imp, 'SELECT hsk_level FROM word WHERE id = ?', old_id)[0][0] == 4
         assert not {ids['发生'], ids['壬水']} & {row[0] for row in imp.batches.unsourced_words(imp.db)}
-        conn = sqlite3.connect(imp.db)
-        try:
-            resolved, unmatched = parse_answer_decks.resolve_word_ids(conn, [{'word': '发生'}, {'word': '壬水'}])
-        finally:
-            conn.close()
-        assert '发生' in str(resolved) and str(old_id) in str(resolved) and str(ids['发生']) not in str(resolved)
-        assert '壬水' in str(unmatched), '只有一、二级有的词，课件里算没找到'
 
     PAIR = {'word1': '壬水', 'word2': '发生', 'reason': 'r', 'difference': 'd', 'examples': '✓ 壬水。', 'tips': 't', 'difficulty_level': 1, 'word2_level': 1,
             'questions': [{'question_type': 'confusable', 'stem': '( ) 。', 'options': ['壬水', '发生'], 'correct_answer': '壬水', 'explanation': 'e'}]}
@@ -8313,7 +8298,7 @@ class TestBeginnerLevels:
         for name in ('CHARACTER_PARTS', 'WORD_BUILDS', 'WORD_QUESTIONS'):
             assert getattr(import_hsk12, name) == Path(getattr(mod, f'{name}_MANIFEST')), name
         ignored = (PROJECT_ROOT / '.gitignore').read_text(encoding='utf-8').splitlines()
-        assert f'/{import_hsk12.WORD_QUESTIONS.parent.relative_to(PROJECT_ROOT)}/' in ignored
+        assert any(f'/{folder.relative_to(PROJECT_ROOT)}/' in ignored for folder in import_hsk12.WORD_QUESTIONS.parents if folder.is_relative_to(PROJECT_ROOT))
 
     # ---- 单词接口、推荐 ----
 

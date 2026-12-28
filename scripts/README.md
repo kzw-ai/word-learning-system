@@ -18,8 +18,8 @@
 ### 数据导入
 | 脚本名 | 功能 | 说明 |
 |--------|------|------|
-| `import_learning_materials.py` | 导入学习材料 | 批量导入词汇和学习资料 |
-| `parse_learning_materials.py` | 解析学习材料 | 解析PPT和其他格式的学习资料 |
+| `import_sample_materials.py` | 装上仓库里带的样例（100 个词） | 本地第一次用时跑，建库、导入一次完成；已经有正式素材、或者库里有别的词时什么都不动。样例由 `学习资料制作/工具/生成样例.py` 从正式素材里挑出来 |
+| `import_hsk4_batches.py` | 导入三、四级词的批次 | 后端每次启动都会跑，一般不用手动跑；素材在 `data/learning_materials/hsk3/`、`hsk4/`，不提交 |
 | `import_hsk12.py` | 导入 HSK 一、二级词 | 词、题、易混淆词进库，部件、带出的词写成 `data/` 下的两份清单，两种新题写到 `data/learning_materials/hsk12/词的题目.json`（含教材原句，不提交）；可以重复运行，只同步改过的，最后列出库里有、素材里没有的词，用法见文件开头。导入以后不能再跑分不清一、二级的旧版后端（见 `docs/core/开发文档.md`「一、二级和三、四级」） |
 
 ### 工具脚本
@@ -104,38 +104,14 @@ node scripts/simulate_learning_records.js
 
 ### 数据导入脚本
 
-#### import_learning_materials.py - 导入学习材料
-**用途**: 批量导入词汇和学习资料
+#### import_sample_materials.py - 装上样例素材
+**用途**: 刚下载代码、还没有词库时，装上 100 个词的样例
 
 ```bash
-# 基本用法
-python scripts/import_learning_materials.py
-
-# 指定文件
-python scripts/import_learning_materials.py --file data/words.json
+python3 scripts/import_sample_materials.py
 ```
 
-**支持格式**:
-- JSON格式词汇数据
-- 学习材料包
-
----
-
-#### parse_learning_materials.py - 解析学习材料
-**用途**: 从PPT等格式解析学习材料
-
-```bash
-# 解析PPT文件
-python scripts/parse_learning_materials.py --input 词汇学习资料/第一次学习.pptx
-
-# 解析并导入数据库
-python scripts/parse_learning_materials.py --input 词汇学习资料/*.pptx --import
-```
-
-**支持格式**:
-- PowerPoint (.pptx)
-- JSON
-- 其他学习材料格式
+可以重复运行，样例更新以后再跑一遍就会同步；样例里撤掉的词留在本地的词库里，不删。
 
 ---
 
@@ -173,26 +149,12 @@ python scripts/pdf_to_md_advanced.py input.pdf --preserve-images --extract-table
 
 ### 场景1: 首次设置项目
 ```bash
-# 1. 运行数据库迁移
-python scripts/migrate_auth.py
-python scripts/migrate_database.py
-
-# 2. 生成测试数据
-python scripts/generate_test_data.py
-
-# 3. 导入学习材料
-python scripts/import_learning_materials.py
+# 建库、装上样例素材（需要的表后端会自己建）
+python3 scripts/import_sample_materials.py
 ```
 
 ### 场景2: 添加新词汇
-```bash
-# 1. 准备词汇数据（JSON或PPT）
-# 2. 解析材料
-python scripts/parse_learning_materials.py --input new_words.pptx
-
-# 3. 导入数据库
-python scripts/import_learning_materials.py --file parsed_data.json
-```
+按 `学习资料制作/制作流程.md` 做成批次素材，放进 `data/learning_materials/` 后重启后端（三、四级），或者跑 `import_hsk12.py`（一、二级）。
 
 ### 场景3: 重置测试环境
 ```bash
@@ -217,8 +179,8 @@ python scripts/generate_test_data.py
 
 ### 数据路径
 学习材料默认路径：
-- `data/learning_materials/`
-- `词汇学习资料/`
+- `data/learning_materials/`（正式素材，不提交）
+- `data/sample_materials/`（样例，在仓库里）
 
 ---
 

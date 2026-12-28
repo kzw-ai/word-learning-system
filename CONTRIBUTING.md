@@ -38,7 +38,7 @@ The mobile app lives on the [`feat/react-native`](https://github.com/kzw-ai/word
 
 ### What is not in the repository
 
-The word materials for HSK 1 to 4 and the audio recordings are not public, so a local copy has about 60 words. Corrections to other words are best sent as issues.
+The full word materials for HSK 1 to 4 and the audio recordings are not public; a local copy has a sample of 100 words (`data/sample_materials/`). The sample is generated from the full materials, so please send corrections to any word as an issue rather than a change to the sample files.
 
 ## License
 

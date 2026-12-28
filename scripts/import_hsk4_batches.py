@@ -10,7 +10,7 @@
 素材文件放在 data/learning_materials/hsk4/<批>.json，格式见 学习资料制作/制作流程.md 第 7 步。
 这个目录不提交到仓库（素材里有教材例句，仓库是公开的），部署时单独复制到服务器的同一位置。
 
-只导入 status 为「作者已审核」的批次；应用启动时自动同步（同 parse_answer_decks），重复运行是幂等的。
+只导入 status 为「作者已审核」的批次；应用启动时自动同步，重复运行是幂等的。
 批次插入的词和易混淆词对记在 hsk4_batch_owner 表里（归属），之后按归属同步：
 - 词库里还没有的词：插入词、字、搭配、例句和练习题（来源记为「HSK4 <批> <词>」），记下归属。
 - 归属这个批次的词：与素材同步——拼音、释义更新；字、搭配、例句有变化时整组替换；
@@ -321,7 +321,7 @@ def import_pairs_into(db_path=DB_PATH, level=4):
 def unsourced_words(db_path=DB_PATH):
     """归属批次的词里，在审核通过的批次素材中找不到的：[(word_id, 汉字, 归属批次)]（一、二级的另有脚本导入，不看）。
     素材没传到服务器、批次撤回审核或改了名、词从批次里删掉，都会这样。批次导入不再同步它们，
-    勘误也不动（clean_materials 跳过批次词），要人工处理，所以启动时报出来。"""
+    要人工处理，所以启动时报出来。"""
     sourced = {(owner_name(level, b['batch']), w['hanzi'])
                for level in (4, 3) for b in load_batches(level=level) for w in b['words']}
     conn = sqlite3.connect(db_path, timeout=30)

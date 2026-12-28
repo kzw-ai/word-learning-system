@@ -149,19 +149,13 @@ node scripts/copy_hanzi_data.js       # 手写要用的笔画数据；没有的�
 
 ### 准备学习素材
 
-[线上网站](https://learnchinese.kzwbelieve.top)有 1,989 个词。仓库里只带 60 个词的样例（`data/learning_materials/`），方便在本地把项目跑起来：论文教学实验用的词，加上后来补写的 4 个。这些是最初的版本，其中一部分在网站上已经修改过。
-
-一到四级的完整素材和发音录音没有放进来，因为有些句子出自已出版的教材，所以本地用浏览器自带的语音朗读，也没有易混淆词辨析。
-
 ```bash
-# 1. 先启动一次后端，建好数据库 words_extended.db；看到 Running on http://127.0.0.1:5004 后按 Ctrl-C
-ALLOW_USER_ID_PARAM=1 python3 app_phase.py
-
-# 2. 导入论文素材
-python3 scripts/import_learning_materials.py
+python3 scripts/import_sample_materials.py   # 建好数据库 words_extended.db，装上 100 个词的样例
 ```
 
-导入以后再启动后端，它会同步论文练习题、修正素材里的已知问题。
+样例（`data/sample_materials/`）有四个级别的 100 个词和 12 对易混淆词，文字内容和线上网站一样，学习、练习、复习、辨析在本地都能试。
+
+[线上网站](https://learnchinese.kzwbelieve.top)有 1,989 个词。完整素材和发音录音没有放进仓库，因为有些句子出自已出版的教材。本地没有录音，点喇叭时用浏览器自带的语音朗读，也不出听音题。
 
 ### 启动
 
@@ -176,7 +170,7 @@ ALLOW_USER_ID_PARAM=1 python3 app_phase.py   # 后端，端口 5004
 npm run dev                                  # 前端，端口 3000，/api 请求自动转给 5004
 ```
 
-然后打开 <http://localhost:3000>，**选 HSK 4 或 HSK 3**：本地没有一、二级的词，选这两级会显示没有新词可学。
+然后打开 <http://localhost:3000>，选一个级别就能开始学。
 
 `ALLOW_USER_ID_PARAM=1` 让右下角的测试用户切换器（只在开发模式显示）可以换用户。**只用于本地，线上绝不能设置**：设了以后，任何人在请求里填上别人的 `user_id`，就能读写对方的数据。
 
@@ -258,8 +252,8 @@ confusable_api.py      易混淆词接口
 auth.py                注册、登录、session
 models_extended.py     数据表
 gunicorn.conf.py       线上 gunicorn 配置
-scripts/               素材导入与修正、后端切换脚本等
-data/                  论文实验素材、三四级词词频分档、一二级的部件和图片出处、复习题素材
+scripts/               素材导入、后端切换脚本等
+data/                  样例素材、三四级词词频分档、一二级的部件和图片出处、复习题素材
 学习资料制作/           批量制作学习资料的流程和工具
 tests/                 pytest、端到端测试、浏览器回归
 docs/                  开发文档、测试文档、截图
