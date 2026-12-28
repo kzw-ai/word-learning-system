@@ -149,7 +149,9 @@ node scripts/copy_hanzi_data.js       # stroke data for handwriting; without it,
 
 ### Learning materials
 
-The repository includes the materials from the thesis teaching experiment (`data/learning_materials/`, about 60 words). The materials for HSK 1 to 4 and the audio recordings are not in the repository, so a local copy has only these words and no confusable-word contrast; use the [live site](https://learnchinese.kzwbelieve.top) for the full content.
+The [live site](https://learnchinese.kzwbelieve.top) has 1,989 words. The repository contains only a 60-word sample (`data/learning_materials/`), so that you can run the project locally: the words of the thesis teaching experiment plus four added later. These are the original versions; some of them have since been revised on the live site.
+
+The full HSK 1 to 4 materials and the audio recordings are not included, because some of the sentences come from published textbooks. A local copy therefore reads words aloud with the browser's speech synthesis and has no confusable-word contrast.
 
 ```bash
 # 1. Start the backend once to create the database (words_extended.db);

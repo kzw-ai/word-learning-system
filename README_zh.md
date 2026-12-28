@@ -149,7 +149,9 @@ node scripts/copy_hanzi_data.js       # 手写要用的笔画数据；没有的�
 
 ### 准备学习素材
 
-仓库里带着论文教学实验用的素材（`data/learning_materials/`，约 60 个词）。一到四级词的批次素材和发音录音不在仓库里，所以本地只有这批词，也没有易混淆词辨析；完整内容请用[线上网站](https://learnchinese.kzwbelieve.top)。
+[线上网站](https://learnchinese.kzwbelieve.top)有 1,989 个词。仓库里只带 60 个词的样例（`data/learning_materials/`），方便在本地把项目跑起来：论文教学实验用的词，加上后来补写的 4 个。这些是最初的版本，其中一部分在网站上已经修改过。
+
+一到四级的完整素材和发音录音没有放进来，因为有些句子出自已出版的教材，所以本地用浏览器自带的语音朗读，也没有易混淆词辨析。
 
 ```bash
 # 1. 先启动一次后端，建好数据库 words_extended.db；看到 Running on http://127.0.0.1:5004 后按 Ctrl-C
