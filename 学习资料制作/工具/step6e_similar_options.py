@@ -9,7 +9,7 @@ old 是第 6c 步复查以后的选项，options 是现在用的；题干也改�
 搭配本身也换掉的（「笨 学生」）加 swap：{"old": "笨 学生（一级）", "collocation": …, "translation": …, "source": …, "mutual_information": …}，
 素材里那条搭配一起换，换完要重跑第 8 步配音。写回 data/learning_materials/hsk4/<批>.json 和 3_审核/<批>/素材.json；
 第 7 步重新生成时先用第 6c 步的结果、再用这一份。选项和 old 对不上（素材重做过）就不换，提醒重新挑。
-拼音的写法在 scripts/pinyin_style.py，论文词库的例句由 scripts/clean_materials.py 用同一份规则改。
+拼音的写法在 scripts/pinyin_style.py。
 """
 import json
 import pathlib

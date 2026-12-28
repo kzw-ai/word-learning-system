@@ -146,7 +146,7 @@ def tables(db):
 
 
 def test_starting_the_server_leaves_beginner_words_alone(databases, tmp_path):
-    """启动时的素材勘误、批次导入、词对同步、课件的题、词频等级、录音清单都按汉字找词：不能写到一、二级那一行上。
+    """启动时的批次导入、词对同步、词频等级、录音清单都按汉字找词：不能写到一、二级那一行上。
     一、二级的词曾经整批被抹掉等级，还多出几十对一头是三、四级、一头是一、二级的词对"""
     _, both, env = databases
     db = tmp_path / 'words.db'
@@ -172,18 +172,3 @@ def test_other_learners_see_no_difference(databases, tmp_path):
     assert seen[0].keys() == seen[1].keys()
     assert {key: (seen[0][key], seen[1][key]) for key in seen[0] if seen[0][key] != seen[1][key]} == {}
     assert seen[0]['lexicon'].keys() == {'发生', '考虑', '讨论', '安排', '要', '自己', '跟'}
-
-
-def test_importing_course_words_finds_its_own_row(databases, tmp_path, monkeypatch):
-    """手动跑的课件导入：只有一、二级才有的词算还没导入，照样新增；三、四级那边有的才跳过"""
-    _, both, _ = databases
-    db = tmp_path / 'words.db'
-    shutil.copy(both, db)
-    monkeypatch.syspath_prepend(str(PROJECT_ROOT / 'scripts'))
-    import import_learning_materials  # pyrefly: ignore  # 运行时动态路径
-    monkeypatch.setattr(import_learning_materials, 'DB_PATH', str(db))
-    before = len(tables(db)['word'])
-    import_learning_materials.import_words([lesson('壬水', 'x'), lesson('发生', 'x')])
-    after = tables(db)
-    assert len(after['word']) == before + 1
-    assert [row for row in after['character'] if row[1] in '发生'] == [row for row in tables(both)['character'] if row[1] in '发生']

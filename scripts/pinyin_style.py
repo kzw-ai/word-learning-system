@@ -11,7 +11,7 @@
 4. 数字写出读法（5 分钟 → wǔ）。
 5. 标点和例句一样（fill_punctuation）：23 条论文例句的拼音行整句没有标点，照例句补上。
 
-scripts/clean_materials.py 对论文词库的例句用它，学习资料制作/工具/step7_build.py 对批次素材用它。重复跑结果不变。
+学习资料制作/工具/step7_build.py 对批次素材用它。重复跑结果不变。
 """
 import re
 import unicodedata

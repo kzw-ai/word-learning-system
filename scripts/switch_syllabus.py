@@ -28,9 +28,10 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import import_hsk4_batches as batches  # noqa: E402
-from parse_answer_decks import THESIS_BATCHES  # noqa: E402
 
 LEVELS = (3, 4)
+# 论文原有的词收进的批次（归属名）
+THESIS_BATCHES = {'论文词', 'HSK3 论文词'}
 BACKUP = '.before-2025-syllabus'
 
 
