@@ -7833,6 +7833,9 @@ class TestExtraExerciseRecord(_RoundCase):
             mod.db.create_all()
             mod.ensure_extra_exercise_table()
             mod.ensure_extra_exercise_table()
+            # 换新连接再查：池里别的连接用 PRAGMA 看到的可能还是改之前的表结构
+            mod.db.session.remove()
+            mod.db.engine.dispose()
             indexes = {row[1]: row[2] for row in mod.db.session.execute(mod.text('PRAGMA index_list(extra_exercise_record)'))}
             assert indexes == {'uq_extra_exercise_attempt': 1, 'ix_extra_exercise_session': 0}
             mod.db.session.execute(mod.text('DROP TABLE extra_away'))
@@ -9044,11 +9047,16 @@ def _rows_of(app, user_id, sessions):
 
 class TestGuestDeletion:
     @pytest.fixture(autouse=True)
-    def _forget_blocked_guests(self):
+    def _start_and_end_clean(self, app):
+        import app_phase as mod
         import user_data_isolation
         user_data_isolation._deleted_users.clear()
         yield
         user_data_isolation._deleted_users.clear()
+        # 这一组在请求里套请求、开线程，连接池里会多出几个连接。留着的话，后面改表结构的测试用 PRAGMA 查，
+        # 恰好轮到旧连接时看到的还是改之前的
+        with app.app_context():
+            mod.db.engine.dispose()
 
     def _study(self, app, client, user_id, headers, session_id):
         """在每张存用户数据的表里都留下记录（登录态表只有账号有）"""
@@ -9072,16 +9080,16 @@ class TestGuestDeletion:
 
     def test_guest_can_delete_everything(self, app, anon_client):
         guest, other = 'guest_' + 'd3l3t3m3d3l3t3m3', 'guest_' + 'k33pm3k33pm3k33p'
-        self._study(app, anon_client, guest, guest_headers(guest), 's-del-1')
-        self._study(app, anon_client, other, guest_headers(other), 's-keep-1')
-        before = _rows_of(app, guest, ['s-del-1'])
+        self._study(app, anon_client, guest, guest_headers(guest), 'gone-s-del-1')
+        self._study(app, anon_client, other, guest_headers(other), 'gone-s-keep-1')
+        before = _rows_of(app, guest, ['gone-s-del-1'])
         assert all(n > 0 for table, n in before.items() if table != 'user_session'), f'(前提) 每张表都有记录：{before}'
-        kept = _rows_of(app, other, ['s-keep-1'])
+        kept = _rows_of(app, other, ['gone-s-keep-1'])
 
         r = anon_client.post('/api/guest/delete', json={'confirm_user_id': guest}, headers=guest_headers(guest))
         assert r.status_code == 200 and r.get_json()['success'] is True, r.get_json()
-        assert not any(_rows_of(app, guest, ['s-del-1']).values()), _rows_of(app, guest, ['s-del-1'])
-        assert _rows_of(app, other, ['s-keep-1']) == kept, '别人的一条不少'
+        assert not any(_rows_of(app, guest, ['gone-s-del-1']).values()), _rows_of(app, guest, ['gone-s-del-1'])
+        assert _rows_of(app, other, ['gone-s-keep-1']) == kept, '别人的一条不少'
         # 响应丢了再点一次：同样答成功
         again = anon_client.post('/api/guest/delete', json={'confirm_user_id': guest}, headers=guest_headers(guest))
         assert again.status_code == 200 and again.get_json()['success'] is True
@@ -9091,16 +9099,16 @@ class TestGuestDeletion:
         user_id = client.post('/api/auth/register', json=name).get_json()['data']['user_id']
         headers = {'X-Session-Token': client.post('/api/auth/login', json=name).get_json()['data']['session_token']}
         client.delete_cookie('session_token')
-        self._study(app, client, user_id, headers, 's-del-acc')
-        before = _rows_of(app, user_id, ['s-del-acc'])
+        self._study(app, client, user_id, headers, 'gone-s-del-acc')
+        before = _rows_of(app, user_id, ['gone-s-del-acc'])
         assert all(before.values()), f'(前提) 每张表都有记录：{before}'
         assert client.post('/api/auth/account/delete', json={'confirm_user_id': user_id}, headers=headers).status_code == 200
-        assert not any(_rows_of(app, user_id, ['s-del-acc']).values())
+        assert not any(_rows_of(app, user_id, ['gone-s-del-acc']).values())
 
     def test_only_the_guest_in_the_header_and_only_when_confirmed(self, app, auth_session):
         guest = 'guest_' + 'c0nf1rmc0nf1rm00'
         c = app.test_client()
-        self._study(app, c, guest, guest_headers(guest), 's-conf-1')
+        self._study(app, c, guest, guest_headers(guest), 'gone-s-conf-1')
         ok = {'confirm_user_id': guest}
         # 只带 cookie 的（别的网站用表单发来的也会带上）不算数
         c.set_cookie('guest_id', guest)
@@ -9111,13 +9119,13 @@ class TestGuestDeletion:
         # 界面上确认的和请求头对不上（别的标签页已经换了访客）、没带确认的
         for body in ({'confirm_user_id': OTHER_GUEST}, {}, None, [guest]):
             assert c.post('/api/guest/delete', json=body, headers=guest_headers(guest)).status_code == 409, body
-        assert _rows_of(app, guest, ['s-conf-1'])['learning_session'] == 1
+        assert _rows_of(app, guest, ['gone-s-conf-1'])['learning_session'] == 1
 
     def test_failing_half_way_deletes_nothing_and_can_be_retried(self, app, anon_client):
         import app_phase as mod
         guest = 'guest_' + 'ha1fwayha1fway00'
-        self._study(app, anon_client, guest, guest_headers(guest), 's-half-1')
-        before = _rows_of(app, guest, ['s-half-1'])
+        self._study(app, anon_client, guest, guest_headers(guest), 'gone-s-half-1')
+        before = _rows_of(app, guest, ['gone-s-half-1'])
         with app.app_context():
             # 删到最后一张表时出错
             mod.db.session.execute(mod.text("CREATE TRIGGER no_delete BEFORE DELETE ON user_profile BEGIN SELECT RAISE(ABORT, 'no'); END"))
@@ -9129,7 +9137,7 @@ class TestGuestDeletion:
             with app.app_context():
                 mod.db.session.execute(mod.text('DROP TRIGGER no_delete'))
                 mod.db.session.commit()
-        assert _rows_of(app, guest, ['s-half-1']) == before, '前面几张表也退回来了'
+        assert _rows_of(app, guest, ['gone-s-half-1']) == before, '前面几张表也退回来了'
         assert anon_client.get(f'/api/review/user/{guest}/due', headers=guest_headers(guest)).status_code == 200, '没删成，照常能学'
         assert anon_client.post('/api/guest/delete', json={'confirm_user_id': guest}, headers=guest_headers(guest)).status_code == 200
 
@@ -9142,7 +9150,7 @@ class TestGuestDeletion:
         delete = lambda: app.test_client().post('/api/guest/delete', json={'confirm_user_id': guest}, headers=headers)
         assert delete().status_code == 200
         # 删完才到的
-        assert anon_client.post('/api/learning/session/start', json={**start, 'sessionId': 's-late-1'}, headers=headers).status_code == 401
+        assert anon_client.post('/api/learning/session/start', json={**start, 'sessionId': 'gone-s-late-1'}, headers=headers).status_code == 401
         assert anon_client.put(f'/api/users/{guest}/hsk-level', json={'level': 1}, headers=headers).status_code == 401
         # 两分钟以后照常：响应丢了、客户端还在用这个编号的，不能一直学不了
         monkeypatch.setattr(isolation, 'DELETED_USER_SECONDS', 0)
@@ -9158,12 +9166,12 @@ class TestGuestDeletion:
             return found
         monkeypatch.setattr(isolation, 'get_guest_id', deleted_meanwhile)
         for send in (
-                lambda: anon_client.post('/api/learning/session/start', json={**start, 'sessionId': 's-late-2'}, headers=headers),
+                lambda: anon_client.post('/api/learning/session/start', json={**start, 'sessionId': 'gone-s-late-2'}, headers=headers),
                 lambda: anon_client.put(f'/api/users/{guest}/learning-state', json={
                     'wordId': 1, 'module': 'word', 'clientId': 'tab', 'seq': 1}, headers=headers)):
             isolation._deleted_users.clear()
             assert send().status_code == 500
-            assert not any(_rows_of(app, guest, ['s-late-2']).values()), _rows_of(app, guest, ['s-late-2'])
+            assert not any(_rows_of(app, guest, ['gone-s-late-2']).values()), _rows_of(app, guest, ['gone-s-late-2'])
 
     def test_writes_waiting_for_the_lock_are_dropped_too(self, app):
         """删除在这次写入等写锁的时候完成：拿到锁以后再核对一次。直接执行 SQL 的在提交前核对，ORM 的在 flush 以后核对"""
@@ -9239,11 +9247,11 @@ class TestGuestDeletion:
             return found
         monkeypatch.setattr(isolation, 'get_current_user_from_request', deleted_meanwhile)
         r = app.test_client().post('/api/learning/session/start', json={
-            'sessionId': 's-late-acc', 'wordId': 1, 'sessionType': 'exercise', 'moduleType': 'exercise',
+            'sessionId': 'gone-s-late-acc', 'wordId': 1, 'sessionType': 'exercise', 'moduleType': 'exercise',
             'startTime': '2026-01-01T10:00:00'}, headers=headers)
         assert r.status_code == 500
         monkeypatch.undo()
-        assert not any(_rows_of(app, user_id, ['s-late-acc']).values()), _rows_of(app, user_id, ['s-late-acc'])
+        assert not any(_rows_of(app, user_id, ['gone-s-late-acc']).values()), _rows_of(app, user_id, ['gone-s-late-acc'])
 
         user_id, headers = self._account(app, 'late_login')
         check = auth.check_password_hash
@@ -9287,7 +9295,7 @@ class TestGuestDeletion:
                 client, n = app.test_client(), 0
                 while not stop.is_set():
                     n += 1
-                    sid = f's-stress-{turn}-{worker}-{n}'
+                    sid = f'gone-s-stress-{turn}-{worker}-{n}'
                     sessions.append(sid)
                     for method, path, body in (
                             ('post', '/api/learning/session/start', {'sessionId': sid, 'wordId': 1, 'sessionType': 'exercise',
@@ -9366,15 +9374,15 @@ class TestGuestIdStaysOutOfAddressesAndLogs:
         guest = 'guest_' + 'b0dyb0dyb0dyb0dy'
         headers, question = guest_headers(guest), _word_questions(1)[0]
         assert anon_client.post('/api/learning/session/start', json={
-            'sessionId': 's-body-1', 'wordId': 1, 'sessionType': 'exercise', 'moduleType': 'exercise',
+            'sessionId': 'gone-s-body-1', 'wordId': 1, 'sessionType': 'exercise', 'moduleType': 'exercise',
             'startTime': '2026-01-01T10:00:00'}, headers=headers).status_code == 200
-        assert anon_client.post('/api/learning/exercise/record', json=_answer_body('s-body-1', question, True), headers=headers
+        assert anon_client.post('/api/learning/exercise/record', json=_answer_body('gone-s-body-1', question, True), headers=headers
                                 ).status_code == 200
         since = '2025-12-31T00:00:00Z'
         def ask(sessions, **changed):
             return anon_client.post('/api/review/user/me/round/status', headers=headers,
                                     json={'since': since, 'sessions': sessions, **changed})
-        assert ask({'1': 's-body-1', '2': ''}).get_json()['data'] == {'1': {'superseded': False}, '2': {'superseded': False}}
+        assert ask({'1': 'gone-s-body-1', '2': ''}).get_json()['data'] == {'1': {'superseded': False}, '2': {'superseded': False}}
         assert ask({'1': 'another'}).get_json()['data'] == {'1': {'superseded': True}}, '在别的会话里答过'
         old = anon_client.get('/api/review/user/me/round/status', query_string={'since': since, 'sessions': '1:another'}, headers=headers)
         assert old.get_json() == ask({'1': 'another'}).get_json(), '和旧写法一样'
