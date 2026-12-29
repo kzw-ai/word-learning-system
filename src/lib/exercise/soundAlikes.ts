@@ -1,5 +1,5 @@
 // 一、二级的写字题写错了：是不是写成了读音相同的另一个字（他、她，在、再）。是的话说出写的是哪个，不说「笔画不对」
-import { gradeHandwriting, loadCharacterData, type CharacterData, type Stroke } from '@/src/lib/handwriting';
+import { gradeHandwriting, isMedians, loadCharacterData, type CharacterData, type Stroke } from '@/src/lib/handwriting';
 import homophones from './homophones.json';
 
 /** 一个字、它的拼音、很短的意思（形近字里没写的就没有）。虚字没有对应的英文，写的是说明，放在括号里 */
@@ -21,6 +21,25 @@ const WAIT_MS = 800;
 export const strokesInTime = (chars: string[]): Promise<(CharacterData | null)[]> => {
   const late = new Promise<null>(resolve => setTimeout(() => resolve(null), WAIT_MS));
   return Promise.all(chars.map(char => Promise.race([loadCharacterData(char).catch(() => null), late])));
+};
+
+/** 跟着 answer 的笔画一起来的 char 的（见 CharacterData.close）。以前存下来的旧文件里没有，坏了的也当没有 */
+const beside = (answer: CharacterData, char: string): CharacterData | null => {
+  const medians: unknown = answer.close?.[char];
+  return isMedians(medians) ? { strokes: [], medians } : null;
+};
+
+/** 答案一取到，要和它比的字里没有一起来的马上另外取，不等到判分：旧文件才会缺 */
+export const fillBeside = (answer: CharacterData, chars: string[]): void =>
+  chars.filter(char => !beside(answer, char)).forEach(char => void loadCharacterData(char).catch(() => undefined));
+
+/** 要和 answer 比的几个字的笔画：一起来了的不用等、不受网络影响，缺的另外取。没取到的是 null */
+export const strokesBeside = async (answer: CharacterData, chars: string[]): Promise<(CharacterData | null)[]> => {
+  const found = chars.map(char => beside(answer, char));
+  const rest = chars.filter((_, i) => !found[i]);
+  if (rest.length === 0) return found;
+  const fetched = await strokesInTime(rest);
+  return found.map((item, i) => item ?? fetched[rest.indexOf(chars[i])]);
 };
 
 /** 去掉声调（ü 留着两点） */
