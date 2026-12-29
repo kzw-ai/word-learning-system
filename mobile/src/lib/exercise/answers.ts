@@ -1,8 +1,10 @@
 // 网页版 src/lib/exercise/answers.ts 的移植，改动两边要一起改
+import { closeCharacters } from '@/lib/exercise/closeCharacters';
 import { fillPinyin } from '@/lib/exercise/kinds';
 import { prefetchLookAlikes, wroteLookAlike } from '@/lib/exercise/lookAlikes';
 import { prefetchSoundAlikes, wroteInstead, type WroteInstead } from '@/lib/exercise/soundAlikes';
 import { gradeAsWritten, gradeMended, type CharacterData, type HandwritingResult, type Stroke } from '@/lib/handwriting';
+import { gradeLoosely, looksLike } from '@/lib/handwritingLoose';
 import { loadCharacterData } from '@/lib/strokeData';
 import type { PracticeQuestion } from '@/lib/types';
 
@@ -56,6 +58,7 @@ export type WrittenGrade =
 /**
  * 手写判分：按笔画和答案字的标准笔画配对（不限笔顺）；没对上时再和也算对的字比。
  * 几种写法都照原样比过、都不对，才把抬过笔的接起来、误碰的点去掉再比一遍（见 handwriting.ts 的 gradeMended）：照原样就对的，不能因为补了一下变成别的字。
+ * 还不对的，看是不是写对了、只是比例和标准的不一样（三横一样长、写得高或扁），见 handwritingLoose.ts。
  * 没对上答案字、另一种也对的写法的笔画又取不到时，判不了是不是写的它，不能按错记，算 unavailable。
  * 对上了再看是不是写成了形近的另一个字，是的话判错；照着描、照着写的也一样看：字就在眼前，写得只会更准，
  * 还像另一个字就是漏了、多了一笔。形近字的笔画有没取到的就不看，按写对算。
@@ -86,6 +89,18 @@ export const gradeWritten = async (strokes: Stroke[], correctAnswer: string, als
     const mended = gradeMended(strokes, item.data);
     if (mended) {
       result = mended;
+      writtenAs = item.char;
+    }
+  }
+  for (const item of accepted) {
+    if (result.correct) break;
+    // 不像的不去取别的字：写错了的不多等
+    if (!looksLike(strokes, item.data)) continue;
+    const others = await closeCharacters(item.char, [correctAnswer, ...alsoCorrect], strokes);
+    if (!stillHere()) return { status: 'stale' };
+    const cost = gradeLoosely(strokes, item.data, others);
+    if (cost !== null) {
+      result = { correct: true, expected: item.data.medians.length, matched: item.data.medians.length, extra: 0, meanCost: cost };
       writtenAs = item.char;
     }
   }
