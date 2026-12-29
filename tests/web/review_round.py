@@ -1351,29 +1351,9 @@ def received(user, right=None):
     return total
 
 
-def t_sign_up_race(browser):
-    """断网答过题再注册：服务器已经并完号、响应还没回来时，另一个标签页恢复联网来补交。都在新账号名下，不多不少"""
+def t_sign_up_waiting(browser):
+    """断网答过题再注册：没连上不注册、说清楚；连上以后先交完再注册，都在新账号名下，不多不少"""
     ctx, page, guest, _ = reviewer(browser, count=2)
-    waiting = answer_offline(ctx, page, guest)
-    other = ctx.new_page()
-    other.goto(BASE + '/settings')
-
-    def slow(route):
-        reply = route.fetch()  # 服务器已经并完
-        ctx.unroute('**/api/learning/**')
-        for tab in (other, page):
-            tab.evaluate("window.dispatchEvent(new Event('online'))")
-        other.wait_for_timeout(2500)
-        route.fulfill(response=reply)
-    page.route('**/api/auth/register', slow)
-    _, account = sign_up(page)
-    ok('sign up race: every answer lands in the new account, once',
-       wait_until(page, lambda: queued(page) == 0 and received(account) == 1 + waiting, 15000) and received(guest) == 0)
-    ctx.close()
-
-
-def answer_offline(ctx, page, guest):
-    """交上一题，再断网答两题。返回几条没交上"""
     page.goto(BASE + '/review')
     reach(page, 'question')
     solve(page)
@@ -1383,32 +1363,23 @@ def answer_offline(ctx, page, guest):
     solve(page)
     go_on(page)
     solve(page)
-    return queued(page)
-
-
-def t_sign_up_lost(browser):
-    """注册成功了、响应却丢了，页面还是访客：之前答的照样补交进账号，用它登录看得到"""
-    ctx, page, guest, _ = reviewer(browser, count=2)
-    waiting = answer_offline(ctx, page, guest)
-
-    def lost(route):
-        route.fetch()
-        route.abort()
-    page.route('**/api/auth/register', lost)
-    user = new_user()
+    waiting = queued(page)
+    asked = []
+    page.on('request', lambda r: asked.append(r.url) if r.url.endswith('/api/auth/register') else None)
     page.goto(BASE + '/register')
-    for field, text in (('username', user), ('password', PASSWORD), ('confirmPassword', PASSWORD)):
+    for field, text in (('username', new_user()), ('password', PASSWORD), ('confirmPassword', PASSWORD)):
         page.fill('#' + field, text)
     page.wait_for_timeout(600)
     page.locator('button[type="submit"]').click()
-    page.get_by_text('We couldn’t confirm your sign-up').wait_for()
+    page.get_by_text('Some of your answers haven’t been saved yet. Check your connection and try again.').wait_for()
+    ok('sign up waiting: does not sign up while answers can’t be sent', asked == [] and queued(page) == waiting >= 2)
+    if os.environ.get('SHOTS'):
+        page.screenshot(path=os.path.join(os.environ['SHOTS'], 'sign-up-waiting.png'))
     ctx.unroute('**/api/learning/**')
-    page.evaluate("window.dispatchEvent(new Event('online'))")
-    con = sqlite3.connect(DB)
-    account = con.execute('select user_id from user_profile where username = ?', (user,)).fetchone()[0]
-    con.close()
-    ok('sign up, reply lost: what was answered before goes to the account',
-       wait_until(page, lambda: queued(page) == 0 and received(account) == 1 + waiting, 15000) and received(guest) == 0)
+    page.locator('button[type="submit"]').click()
+    page.wait_for_function("() => localStorage.getItem('session_token')", timeout=20000)
+    account = page.evaluate("localStorage.getItem('user_id')")
+    ok('sign up waiting: every answer is in the new account, once', queued(page) == 0 and received(account) == 1 + waiting and received(guest) == 0)
     ctx.close()
 
 
