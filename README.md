@@ -1,7 +1,7 @@
 # Zici: Learn Chinese Words
 
 [![中文文档](https://img.shields.io/badge/文档-中文版-blue)](./README_zh.md)
-[![CI](https://github.com/kzw-ai/zici/actions/workflows/ci.yml/badge.svg?branch=main)](https://github.com/kzw-ai/zici/actions/workflows/ci.yml)
+[![CI](https://github.com/kzw-ai/zici-learn-chinese/actions/workflows/ci.yml/badge.svg?branch=main)](https://github.com/kzw-ai/zici-learn-chinese/actions/workflows/ci.yml)
 [![License: MIT](https://img.shields.io/badge/License-MIT-green.svg)](./LICENSE)
 
 Zici (字词, *zìcí*, “characters and words”) teaches the 1,989 words of HSK 1 to 4 (the 2025 syllabus) one at a time: how the characters are built, what the word means, which words go with it, and how to use it in a sentence. Then you practice it, write it by hand, and see it again just before you would forget it.
@@ -12,13 +12,13 @@ Zici (字词, *zìcí*, “characters and words”) teaches the 1,989 words of H
 
 - **Five short steps for each word**: characters, word, phrases, sentences, practice. You rate how well you know a word first, and start at the step you need.
 - **Handwriting** graded stroke by stroke, on a phone or with a mouse.
-- **Reviews that adapt to you**: how often a word comes back depends on how well you knew it at first and how you have answered since.
+- **It adapts to you**: your own rating of a word sets where you start; whether you answer right, how long you take and how often you change your mind decide when the word comes back. See [How it adapts to each learner](#how-it-adapts-to-each-learner).
 - **Easily confused words**, such as 适合 and 合适, side by side, with an explanation of why they get mixed up.
 - **Audio** for every word, character, phrase and sentence.
 
 The system comes from a master's thesis at **Peking University**, *"Research and Design of an Adaptive Intermediate Chinese Vocabulary Learning System"*. The review rules, the way materials are chosen and the learning steps follow the thesis; see [Research foundation](#research-foundation).
 
-There is also a React Native app for iOS and Android, in the `mobile/` folder on the [`feat/react-native`](https://github.com/kzw-ai/zici/tree/feat/react-native/mobile) branch. It is not in the app stores yet.
+There is also a React Native app for iOS and Android, in the `mobile/` folder on the [`feat/react-native`](https://github.com/kzw-ai/zici-learn-chinese/tree/feat/react-native/mobile) branch. It is not in the app stores yet.
 
 <details>
 <summary><b>More screenshots (12)</b></summary>
@@ -88,6 +88,23 @@ There is also a React Native app for iOS and Android, in the `mobile/` folder on
 5. **Mixed review rounds**: words due for review are practiced up to four at a time, with their questions mixed together. A word answered wrong last time shows its study material first, and missed questions come back at the end of the round. The first dozen words each day also get one extra question that does not count toward their schedule: pick the word you hear, or pick what a word means (HSK 1 and 2 words also ask for a missing part or the order of a sentence). A round can be left at any point and picked up later.
 6. **Today's review and the dashboard**: words due for review are listed under Today's Review; the dashboard shows progress and the recommended next step. Due reviews come first, then new words, balanced across high-, mid- and low-frequency words.
 
+## How it adapts to each learner
+
+For every question the site records whether the answer was right, how long it took and how many times the learner changed their choice. Together with the self-rating, this history decides what comes next:
+
+| What the site knows about a learner | What it decides |
+|---|---|
+| Self-rating before a new word, on five levels | The step to start from, and how many reviews follow |
+| First practice: right or wrong, for each question type | How many times that question type is reviewed |
+| Question types missed last time | Which study material is shown again before the review |
+| Time per question | How long the next interval is in the consolidation phase: quick answers lengthen it, slow answers shorten it |
+| Changed choices | Whether the word moves on to a longer interval or stays where it is once more |
+| Recent accuracy, mistakes in a row, days overdue | Which of the due words comes first |
+| Words already learned | Which new word comes next (HSK 3 and 4 balance high-, mid- and low-frequency words), and when a pair of confusable words opens |
+| Characters already learned in other words | Which characters still need explaining (HSK 1 and 2) |
+
+Typing and handwriting take longer than choosing an option, so their times are scaled before they are compared. Time spent on each learning step, idle time and audio plays are recorded too, but they do not affect the schedule.
+
 ## How reviews are scheduled
 
 - **Learning phase** (thesis Table 4.2): definition, collocation and fill-in questions are counted separately.
@@ -98,7 +115,7 @@ There is also a React Native app for iOS and Android, in the `mobile/` folder on
 - **Consolidation phase**: after the learning-phase reviews, intervals grow following a modified SM-2 algorithm, starting at about 9 to 14 days and moving up one step with each passed session.
   - A session with one wrong answer out of four still passes, but the word stays on the same step until a session with no mistakes. Anything worse is a failed session.
   - A failed session is scheduled for the next day. The next pass goes to a relearning step (one more review three days later); passing that restarts consolidation from the first step.
-  - A pass that was a struggle (slow answers, many changed answers) holds the current step once before moving up.
+  - A pass with many changed choices holds the current step once before moving up. An average under 3 seconds per question makes the next interval about 15 to 25% longer, an average over 10 seconds about 20% shorter.
 - **The schedule is derived entirely from the answer history**: answers uploaded late, arriving out of order, or given on several devices all produce the same schedule.
 
 ## Accounts and multiple devices
@@ -138,8 +155,8 @@ The NLP pipeline that prepares the learning materials (jieba segmentation, corpu
 Requires Python 3.11 or 3.12 and Node.js 22 (the versions CI uses).
 
 ```bash
-git clone https://github.com/kzw-ai/zici.git
-cd zici
+git clone https://github.com/kzw-ai/zici-learn-chinese.git
+cd zici-learn-chinese
 
 python3 -m venv .venv && source .venv/bin/activate
 pip install -r requirements-dev.txt   # backend dependencies plus pytest
