@@ -124,7 +124,7 @@ def test_install_from_a_fresh_copy(copy):
     assert result.returncode == 0, result.stderr
     assert 'Ready: 100 sample words (HSK 1: 33, HSK 2: 22, HSK 3: 21, HSK 4: 24) and 13 pairs' in result.stdout
     before = content(copy)
-    assert len(before['word']) == 100 and len(before['confusable_pairs']) == 12
+    assert len(before['word']) == 100 and len(before['confusable_pairs']) == 13
     assert {row[-1] for row in before['word']} == {1, 2, 3, 4}, '每个词都有级别，示范词不留下'
     # 再装一遍、启动后端，都不再改
     assert install(copy).returncode == 0 and content(copy) == before
