@@ -39,7 +39,7 @@ export type Post = (path: string, body: Record<string, unknown>, keepalive?: boo
 export interface OutboxDeps {
   store: LocalStore;
   post: Post;
-  /** 现在的登录凭证还是这个人的（别的标签页换了号、退出了就不是） */
+  /** 现在的登录凭证还是这个人的（别的标签页换了号、退出了、正在注册交接就不是） */
   isCurrent: (userId: string) => boolean;
   now: () => number;
   /** 过一阵再跑一次，返回取消的函数 */
@@ -165,6 +165,11 @@ export class AnswerOutbox {
     return this.running;
   }
 
+  /** 等在路上的停下：不再是这个人的（isCurrent）以后，它停在下一条之前 */
+  async idle(): Promise<void> {
+    await this.running;
+  }
+
   /** 页面要关了：作答都交上的那几节，时长用 keepalive 马上发，不等结果。作答不这么发，保证不了先后，下次打开再补 */
   flushOnExit(): void {
     if (!this.deps.isCurrent(this.userId)) return;
@@ -178,8 +183,12 @@ export class AnswerOutbox {
     return `${ANSWER}${this.userId}:`;
   }
 
-  private get isGuest(): boolean {
-    return this.userId.indexOf('guest_') === 0;
+  /**
+   * 收到 403 时这节会话还可能是他的：登录的人可能是登录刚失效、请求被当成了访客；访客只认访客 ID，403 就是真的不归他，
+   * 除非正在注册——服务器已经把这节并进新账号了，改名以后按新账号交
+   */
+  private mayBeMine(): boolean {
+    return this.userId.indexOf('guest_') !== 0 || !this.deps.isCurrent(this.userId);
   }
 
   private endKey(sessionId: string): string {
@@ -223,8 +232,7 @@ export class AnswerOutbox {
   private async deliver(): Promise<FlushResult> {
     const { store, isCurrent } = this.deps;
     this.dropExpired();
-    // 登录的人收到 403：可能是登录刚失效、请求被当成访客，不能当真删掉。这一节先放着，不挡别的节，下次再试。
-    // 访客只认访客 ID，403 就是真的不归他
+    // 收到 403 不能当真的（见 mayBeMine），这一节先放着，不挡别的节，下次再试
     const held = new Set<string>();
     const recreated = new Set<string>();
     for (;;) {
@@ -260,7 +268,7 @@ export class AnswerOutbox {
         this.started.delete(sessionId);
         continue;
       }
-      if (verdict === 'forbidden' && !this.isGuest) {
+      if (verdict === 'forbidden' && this.mayBeMine()) {
         held.add(sessionId);
         continue;
       }
@@ -278,7 +286,7 @@ export class AnswerOutbox {
       if (!isCurrent(this.userId)) return 'stopped';
       const verdict = await this.sendEnd(sessionId);
       if (verdict === 'later') return 'stopped';
-      if (verdict === 'forbidden' && !this.isGuest) held.add(sessionId);
+      if (verdict === 'forbidden' && this.mayBeMine()) held.add(sessionId);
     }
     return held.size > 0 ? 'stopped' : 'done';
   }
@@ -296,7 +304,7 @@ export class AnswerOutbox {
     const verdict = verdictOf(await this.deps.post(FINISH, {
       sessionId, userId: this.userId, endTime, durationSeconds, activeTimeSeconds, completed
     }, keepalive));
-    if (verdict === 'later' || (verdict === 'forbidden' && !this.isGuest)) return verdict;
+    if (verdict === 'later' || (verdict === 'forbidden' && this.mayBeMine())) return verdict;
     // 会话不存在（作答都被拒收了）：时长没处记，不再发。发的时候又记了新的累计值：留着新的，下次发
     if (store.get(key) === raw) {
       store.remove(key);

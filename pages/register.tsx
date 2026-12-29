@@ -11,7 +11,7 @@ import { useSignIn } from '@/src/hooks/useSignIn';
 import { canGoBackInApp } from '@/src/lib/inAppHistory';
 import { storedGuestId } from '@/src/lib/guestIdentity';
 import { getLoginItem, isLoginExpiredWithBrowser } from '@/src/lib/loginStore';
-import { moveReviewData } from '@/src/lib/reviewRound';
+import { holdReviewAnswers, moveReviewData } from '@/src/lib/reviewRound';
 import { wasSignedInWhenSignUpStarted } from '@/src/context/LearningContext';
 
 type Field = 'username' | 'email' | 'password' | 'confirmPassword';
@@ -89,7 +89,10 @@ const Register = () => {
     // 点 Sign up 这一刻的登录状态：注册回来时别的标签页登录了别的账号，就不自动登录，请人自己去登
     const signInAtSubmit = signInState();
 
+    let release: () => void = () => undefined;
     try {
+      // 注册期间不按访客补交：服务器并完、响应还没回来时交的会被拒收，或者落在没人用的访客名下
+      if (guest) release = await holdReviewAnswers(guest);
       const response = await authenticatedFetch('/api/auth/register', {
         method: 'POST',
         body: JSON.stringify({
@@ -101,11 +104,13 @@ const Register = () => {
       });
 
       const result = await response.json();
+      const merged = result.success && ['done', 'none'].includes(result.data?.guest_merge) && result.data?.user_id;
+      // 已经离开这一页也要改：服务器那边并完了，留在访客名下的再也交不上
+      if (guest && merged) moveReviewData(guest, String(merged));
       if (!mountedRef.current) return;
 
       if (result.success) {
         const mergeFailed = result.data?.guest_merge === 'failed';
-        if (guest && ['done', 'none'].includes(result.data?.guest_merge) && result.data?.user_id) moveReviewData(guest, String(result.data.user_id));
         // 直接登录，不用把刚填的再填一遍。访客记录没并进去的先说清楚：登录以后看不到它，会以为丢了
         if (!mergeFailed) {
           const signedInNowWith = await signIn({ username: formData.username, password: formData.password, remember_me: formData.remember_me }, signInAtSubmit);
@@ -128,6 +133,7 @@ const Register = () => {
       // 超时、断网：请求可能已经到了服务器、账号已经建好（只是响应没回来），再点注册会说用户名已被占用
       setError('We couldn’t confirm your sign-up. Check your connection. If the account was created, sign in with this username and password.');
     } finally {
+      release();
       busyRef.current = false;
       setLoading(false);
     }

@@ -204,6 +204,26 @@ test('403：访客的真不归他，删掉；登录的人可能只是登录失�
   }
 });
 
+test('访客正在注册时收到的 403 不当真：服务器已经并完号了，留着，不挡后来的', async () => {
+  const env = setup();
+  env.server.override = () => {
+    env.current = null; // 交接开始了
+    return { status: 403, body: { success: false, code: 'PERMISSION_DENIED' } };
+  };
+  env.outbox.end('s1', { endTime: 't', durationSeconds: 5, activeTimeSeconds: 5, completed: false });
+  env.server.sessions.s1 = { sessionId: 's1', userId: 'guest_a', wordId: 1 };
+  assert.equal(await env.outbox.flush(), 'stopped', '只有时长没报上的也留着');
+  env.current = 'guest_a';
+  env.add('s1', 'q1');
+  await settle();
+  assert.equal(env.outbox.pending(), 1);
+  env.server.override = null;
+  env.current = 'guest_a';
+  assert.equal(await env.outbox.flush(), 'done');
+  assert.deepEqual(got(env.server), ['s1/q1']);
+  assert.equal(env.server.ends.s1.activeTimeSeconds, 5);
+});
+
 test('别的标签页换了号：一条都不发', async () => {
   const env = setup({ userId: 'user_9' });
   env.current = 'user_10';
