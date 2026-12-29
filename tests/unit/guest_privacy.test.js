@@ -25,7 +25,7 @@ const browser = (t, { reply, stored = {} } = {}) => {
     sessionStorage: session,
     document: { get cookie() { return ''; }, set cookie(value) { env.cookies.push(value); }, addEventListener() {}, hidden: false, visibilityState: 'visible' },
     fetch: async (url, init = {}) => {
-      const request = { url, method: init.method ?? 'GET', headers: init.headers, body: init.body ? JSON.parse(init.body) : null };
+      const request = { url, method: init.method ?? 'GET', cache: init.cache, headers: init.headers, body: init.body ? JSON.parse(init.body) : null };
       sent.push(request);
       const [status, body] = await env.reply(request);
       return new Response(JSON.stringify(body), { status });
@@ -72,6 +72,7 @@ test('两种请求（fetchJson、authenticatedFetch）和混合复习的接口�
     assert.equal(headers['X-Guest-Id'], GUEST);
     assert.equal(headers['X-User-Id'], GUEST);
   });
+  assert.ok(env.sent.every(({ cache }) => cache === 'no-store'), '网址都一样了，不能用浏览器替上一个访客留着的');
   assert.deepEqual(env.sent[5].body, { since: '2026-01-01T00:00:00Z', sessions: { 3: `${GUEST}_3_17_ab` } });
 });
 
@@ -171,4 +172,32 @@ test('隐私政策覆盖网站和 App，联系邮箱只有一处', () => {
     .filter(name => /\.tsx?$/.test(name)).map(name => path.join(ROOT, dir, name)))
     .filter(file => fs.readFileSync(file, 'utf8').includes(CONTACT_EMAIL));
   assert.deepEqual(elsewhere.map(file => path.relative(ROOT, file)), [path.join('src', 'lib', 'contact.ts')]);
+});
+
+test('联系邮箱还是占位：正式构建报错并说明怎么改；测试构建要明说才放行；开发、启动不查', () => {
+  const { isPlaceholder, requireRealContact } = require('../../scripts/check_contact');
+  const contact = email => `export const CONTACT_EMAIL = '${email}';`;
+  ['privacy@zici.example', 'a@example.com', 'a@b.test', 'someone', ''].forEach(email => {
+    assert.ok(isPlaceholder(email), email);
+    assert.throws(() => requireRealContact(contact(email), {}), /src\/lib\/contact\.ts/, email);
+  });
+  ['help@zici.app', 'my.name+zici@gmail.com', 'a@examples.com'].forEach(email => {
+    assert.ok(!isPlaceholder(email), email);
+    requireRealContact(contact(email), {});
+  });
+  assert.throws(() => requireRealContact('没有这一行', {}), /contact\.ts/);
+
+  const env = process.env.PLACEHOLDER_CONTACT_OK;
+  const config = require('../../next.config.js');
+  const { CONTACT_EMAIL } = loader()('src/lib/contact');
+  try {
+    delete process.env.PLACEHOLDER_CONTACT_OK;
+    ['phase-development-server', 'phase-production-server'].forEach(phase => assert.equal(typeof config(phase).rewrites, 'function'));
+    if (isPlaceholder(CONTACT_EMAIL)) assert.throws(() => config('phase-production-build'), /占位/);
+    process.env.PLACEHOLDER_CONTACT_OK = '1';
+    assert.equal(typeof config('phase-production-build').rewrites, 'function');
+  } finally {
+    if (env === undefined) delete process.env.PLACEHOLDER_CONTACT_OK;
+    else process.env.PLACEHOLDER_CONTACT_OK = env;
+  }
 });
