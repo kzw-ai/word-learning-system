@@ -1,10 +1,10 @@
-# Adaptive Chinese Vocabulary Learning System
+# Zici: Learn Chinese Words
 
 [![中文文档](https://img.shields.io/badge/文档-中文版-blue)](./README_zh.md)
-[![CI](https://github.com/kzw-ai/word-learning-system/actions/workflows/ci.yml/badge.svg?branch=main)](https://github.com/kzw-ai/word-learning-system/actions/workflows/ci.yml)
+[![CI](https://github.com/kzw-ai/zici/actions/workflows/ci.yml/badge.svg?branch=main)](https://github.com/kzw-ai/zici/actions/workflows/ci.yml)
 [![License: MIT](https://img.shields.io/badge/License-MIT-green.svg)](./LICENSE)
 
-Learn the 1,989 words of HSK 1 to 4 (the 2025 syllabus) one at a time: how the characters are built, what the word means, which words go with it, and how to use it in a sentence. Then practice it, write it by hand, and see it again just before you would forget it.
+Zici (字词, *zìcí*, “characters and words”) teaches the 1,989 words of HSK 1 to 4 (the 2025 syllabus) one at a time: how the characters are built, what the word means, which words go with it, and how to use it in a sentence. Then you practice it, write it by hand, and see it again just before you would forget it.
 
 **[Start learning at learnchinese.kzwbelieve.top](https://learnchinese.kzwbelieve.top)**. It is free, works on phones and computers, and needs no sign-up.
 
@@ -18,7 +18,7 @@ Learn the 1,989 words of HSK 1 to 4 (the 2025 syllabus) one at a time: how the c
 
 The system comes from a master's thesis at **Peking University**, *"Research and Design of an Adaptive Intermediate Chinese Vocabulary Learning System"*. The review rules, the way materials are chosen and the learning steps follow the thesis; see [Research foundation](#research-foundation).
 
-There is also a React Native app for iOS and Android, in the `mobile/` folder on the [`feat/react-native`](https://github.com/kzw-ai/word-learning-system/tree/feat/react-native/mobile) branch. It is not in the app stores yet.
+There is also a React Native app for iOS and Android, in the `mobile/` folder on the [`feat/react-native`](https://github.com/kzw-ai/zici/tree/feat/react-native/mobile) branch. It is not in the app stores yet.
 
 <details>
 <summary><b>More screenshots (12)</b></summary>
@@ -31,7 +31,7 @@ There is also a React Native app for iOS and Android, in the `mobile/` folder on
     <td align="center"><b>Word</b></td>
   </tr>
   <tr>
-    <td><img src="docs/screenshots/01-homepage.png?v=8" width="200" alt="Home"></td>
+    <td><img src="docs/screenshots/01-homepage.png?v=9" width="200" alt="Home"></td>
     <td><img src="docs/screenshots/02-vks-entrance.png?v=8" width="200" alt="Self-rating"></td>
     <td><img src="docs/screenshots/03-character-learning.png?v=8" width="200" alt="Characters"></td>
     <td><img src="docs/screenshots/04-word-learning.png?v=8" width="200" alt="Word"></td>
@@ -138,8 +138,8 @@ The NLP pipeline that prepares the learning materials (jieba segmentation, corpu
 Requires Python 3.11 or 3.12 and Node.js 22 (the versions CI uses).
 
 ```bash
-git clone https://github.com/kzw-ai/word-learning-system.git
-cd word-learning-system
+git clone https://github.com/kzw-ai/zici.git
+cd zici
 
 python3 -m venv .venv && source .venv/bin/activate
 pip install -r requirements-dev.txt   # backend dependencies plus pytest

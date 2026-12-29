@@ -1,6 +1,8 @@
-# Word Learning System — 项目指令 (Claude Code Custom Instructions)
+# Zici（字词）— 项目指令 (Claude Code Custom Instructions)
 
 ## 项目概述
+
+2026-12-29 起对外的名字是 **Zici**（字词，zìcí），完整写法 `Zici: Learn Chinese Words`，以前叫 Word Learning。本机和服务器上的文件夹、PM2 进程、网址、App 包名、本机存储的键都保持原来的名字，不要跟着改。
 
 这是一个面向中文作为外语 (CFL) 学习者的**自适应词汇学习系统**，源自北京大学硕士论文研究。
 前端使用 Next.js + React + TypeScript + Tailwind CSS，后端使用 Python Flask，通过 Nginx 反向代理对外暴露。

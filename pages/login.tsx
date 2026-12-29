@@ -24,7 +24,7 @@ import { forgetReviewData } from '@/src/lib/reviewRound';
  */
 const TabTitle = ({ children }: { children: string }) => {
   useLearningSession();
-  return <Head><title>{`${children} · Word Learning`}</title></Head>;
+  return <Head><title>{`${children} · Zici`}</title></Head>;
 };
 
 const Login = () => {

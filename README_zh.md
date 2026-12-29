@@ -1,10 +1,10 @@
-# 自适应对外汉语中级词汇学习系统
+# Zici 字词：学汉语词汇
 
 [![English](https://img.shields.io/badge/README-English-blue)](./README.md)
-[![CI](https://github.com/kzw-ai/word-learning-system/actions/workflows/ci.yml/badge.svg?branch=main)](https://github.com/kzw-ai/word-learning-system/actions/workflows/ci.yml)
+[![CI](https://github.com/kzw-ai/zici/actions/workflows/ci.yml/badge.svg?branch=main)](https://github.com/kzw-ai/zici/actions/workflows/ci.yml)
 [![License: MIT](https://img.shields.io/badge/License-MIT-green.svg)](./LICENSE)
 
-给外国学习者用的汉语词汇网站，收了 HSK 一到四级（2025 年版大纲）的 1,989 个词。一次学一个词：字怎么构成、词是什么意思、常和哪些词搭配、在句子里怎么用；然后做练习、动手写，快要忘的时候再复习。
+Zici（字词）是给外国学习者用的汉语词汇网站，收了 HSK 一到四级（2025 年版大纲）的 1,989 个词。一次学一个词：字怎么构成、词是什么意思、常和哪些词搭配、在句子里怎么用；然后做练习、动手写，快要忘的时候再复习。
 
 **[打开就能学：learnchinese.kzwbelieve.top](https://learnchinese.kzwbelieve.top)**。免费，手机、电脑都能用，不用注册。界面是英文的。
 
@@ -18,7 +18,7 @@
 
 系统源自**北京大学**硕士论文《自适应对外汉语中级词汇学习系统研究与设计》，复习规则、选材办法和学习步骤都照论文来，见[研究基础](#研究基础)。
 
-另有 iOS 和安卓的 App（React Native），在 [`feat/react-native`](https://github.com/kzw-ai/word-learning-system/tree/feat/react-native/mobile) 分支的 `mobile/` 目录，还没有上架应用商店。
+另有 iOS 和安卓的 App（React Native），在 [`feat/react-native`](https://github.com/kzw-ai/zici/tree/feat/react-native/mobile) 分支的 `mobile/` 目录，还没有上架应用商店。
 
 <details>
 <summary><b>更多截图（12 张）</b></summary>
@@ -31,7 +31,7 @@
     <td align="center"><b>词</b></td>
   </tr>
   <tr>
-    <td><img src="docs/screenshots/01-homepage.png?v=8" width="200" alt="首页"></td>
+    <td><img src="docs/screenshots/01-homepage.png?v=9" width="200" alt="首页"></td>
     <td><img src="docs/screenshots/02-vks-entrance.png?v=8" width="200" alt="自评"></td>
     <td><img src="docs/screenshots/03-character-learning.png?v=8" width="200" alt="字"></td>
     <td><img src="docs/screenshots/04-word-learning.png?v=8" width="200" alt="词"></td>
@@ -138,8 +138,8 @@
 需要 Python 3.11 或 3.12、Node.js 22（CI 用的就是这几个版本）。
 
 ```bash
-git clone https://github.com/kzw-ai/word-learning-system.git
-cd word-learning-system
+git clone https://github.com/kzw-ai/zici.git
+cd zici
 
 python3 -m venv .venv && source .venv/bin/activate
 pip install -r requirements-dev.txt   # 后端依赖，外加测试用的 pytest

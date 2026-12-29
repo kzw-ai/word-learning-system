@@ -473,7 +473,7 @@ const HomeBody = () => {
               <span className="pl-2 flex items-center gap-2 text-note font-bold text-ios-label whitespace-nowrap">
                 {/* eslint-disable-next-line @next/next/no-img-element */}
                 <img src="/app-icon.png" alt="" width={28} height={28} className="rounded-[7px]" />
-                Word Learning
+                Zici
               </span>
             }
             right={hydrated && <NavButton onClick={() => setShowOnboarding(true)}>How it works</NavButton>}

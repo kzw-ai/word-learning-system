@@ -28,7 +28,7 @@ npm run build      # production build
 
 For changes to the interface, attach screenshots at phone size (390 × 844), and read the design rules at the top of the [UI review log](./docs/core/界面检查记录.md) (in Chinese) first.
 
-The mobile app lives on the [`feat/react-native`](https://github.com/kzw-ai/word-learning-system/tree/feat/react-native/mobile) branch; open pull requests for it against that branch.
+The mobile app lives on the [`feat/react-native`](https://github.com/kzw-ai/zici/tree/feat/react-native/mobile) branch; open pull requests for it against that branch.
 
 ### Style
 

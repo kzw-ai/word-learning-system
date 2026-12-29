@@ -1,7 +1,7 @@
 {
-  "name": "word-learning-system",
+  "name": "zici",
   "version": "3.0.0",
-  "description": "A word learning system",
+  "description": "Zici: learn the words of HSK 1 to 4",
   "main": "index.js",
   "scripts": {
     "prebuild": "node scripts/copy_hanzi_data.js",

@@ -931,7 +931,7 @@ def t_titles(browser):
     for route in ROUTES:
         page.goto(BASE + route)
         titles.append(page.title())
-    ok('titles: every page has its own name', all('Word Learning' in t for t in titles) and len(set(titles)) == len(ROUTES))
+    ok('titles: every page has its own name', all('Zici' in t for t in titles) and len(set(titles)) == len(ROUTES))
     status = page.goto(BASE + '/no-such-page').status
     ok('not found: says so', status == 404 and P.text(page, 'Page not found'))
     page.get_by_role('button', name='Back to home').click()
