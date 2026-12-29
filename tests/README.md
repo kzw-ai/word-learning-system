@@ -78,7 +78,7 @@ WORDS_DB_PATH=/tmp/webtests.db DISABLE_AUTH_RATE_LIMIT=1 \
 npm run build && npx next start -H 127.0.0.1 -p 3100
 
 # 3. 运行（第三个终端）
-python3 tests/web/learning_position.py              # 全部场景，最后一行应为 76/76 passed，退出码 0
+python3 tests/web/learning_position.py              # 全部场景，最后一行应为 78/78 passed，退出码 0
 python3 tests/web/learning_position.py --list       # 列出场景
 python3 tests/web/learning_position.py signup 401   # 只跑名字里含 signup 或 401 的场景
 python3 tests/web/learning_flow.py                  # 学习流程，最后一行应为 98/98 passed
