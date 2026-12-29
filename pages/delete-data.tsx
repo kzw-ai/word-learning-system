@@ -5,9 +5,11 @@ import NavBar, { NavIconButton } from '@/components/app/NavBar';
 import { PageTitle } from '@/components/app/PageTitle';
 import { PrimaryButton, SecondaryButton } from '@/components/app/PillButton';
 import Screen from '@/components/app/Screen';
+import TabTitle from '@/components/app/TabTitle';
 import { useLearningContext } from '@/src/context/LearningContext';
 import { useNotStudyingPage } from '@/src/context/LearningSessionContext';
 import { useClickSettle } from '@/src/hooks/useClickSettle';
+import { useDeletionFocus } from '@/src/hooks/useDeletionFocus';
 import { deleteGuestData } from '@/src/lib/guestDeletion';
 import { isGuestId } from '@/src/lib/guestIdentity';
 import { canGoBackInApp } from '@/src/lib/inAppHistory';
@@ -32,6 +34,7 @@ const DeleteData = () => {
   const guest = isGuestId(userId);
   // 撤不回来的操作：刚出现的片刻里不收，设置页上连点两下不会直接删掉
   const settle = useClickSettle(guest && !deleted);
+  const { doneRef, buttonRef } = useDeletionFocus({ deleted, failed: error !== null && !deleting });
   const goBack = () => (canGoBackInApp() ? router.back() : router.push('/settings'));
 
   const handleDelete = async () => {
@@ -53,7 +56,8 @@ const DeleteData = () => {
   if (deleted) {
     return (
       <Screen center nav={<NavBar />} footer={<PrimaryButton onClick={() => router.push('/')}>Back to home</PrimaryButton>}>
-        <main>
+        <TabTitle>Learning data deleted</TabTitle>
+        <main ref={doneRef} tabIndex={-1} className="outline-none">
           <PageTitle sub="Your learning records are gone. You can start again whenever you like.">Learning data deleted</PageTitle>
         </main>
       </Screen>
@@ -79,7 +83,7 @@ const DeleteData = () => {
             </PageTitle>
             {error && <FormError>{error}</FormError>}
             <div className="flex flex-col gap-2.5">
-              <SecondaryButton destructive loading={deleting} {...settle(handleDelete)}>Delete permanently</SecondaryButton>
+              <SecondaryButton ref={buttonRef} destructive loading={deleting} {...settle(handleDelete)}>Delete permanently</SecondaryButton>
               <SecondaryButton disabled={deleting} onClick={goBack}>Cancel</SecondaryButton>
             </div>
           </>
