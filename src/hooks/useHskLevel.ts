@@ -70,7 +70,7 @@ export interface ChosenLevel {
 const CHOSEN_KEY = 'learningSystem.chosenLevel';
 let chosenInMemory: ChosenLevel | null = null;
 
-const rememberChosen = (chosen: ChosenLevel) => {
+export const rememberChosen = (chosen: ChosenLevel) => {
   const value = JSON.stringify(chosen);
   safeSetItem(CHOSEN_KEY, value);
   chosenInMemory = safeGetItem(CHOSEN_KEY) === value ? null : chosen;

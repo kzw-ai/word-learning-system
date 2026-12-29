@@ -9,7 +9,7 @@
  * 访客名下的学习数据并入新账号。
  */
 
-const GUEST_STORAGE_KEY = 'learningSystem.guestId';
+export const GUEST_STORAGE_KEY = 'learningSystem.guestId';
 const GUEST_COOKIE = 'guest_id';
 const GUEST_ID_PATTERN = /^guest_[A-Za-z0-9]{16,64}$/;
 const ALPHABET = 'ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789';
@@ -85,6 +85,18 @@ export const ensureGuestId = (): string => {
     safeSetItem(GUEST_STORAGE_KEY, id);
   }
   guestIdPersisted = safeGetItem(GUEST_STORAGE_KEY) === id;
+  cachedGuestId = id;
+  writeGuestCookie(id);
+  return id;
+};
+
+/** 换一个新的访客 ID（删掉了访客的数据以后调）：旧的不再用，别的标签页随 storage 事件跟上 */
+export const rotateGuestId = (): string => {
+  const id = generateGuestId();
+  safeSetItem(GUEST_STORAGE_KEY, id);
+  guestIdPersisted = safeGetItem(GUEST_STORAGE_KEY) === id;
+  // 新的写不进去：旧的也不留着，不然刷新以后又回到删掉的那个
+  if (!guestIdPersisted) safeRemoveItem(GUEST_STORAGE_KEY);
   cachedGuestId = id;
   writeGuestCookie(id);
   return id;

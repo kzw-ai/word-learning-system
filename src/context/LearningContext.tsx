@@ -9,7 +9,7 @@ import {
   setApiBaseUrlOverride
 } from '@/src/lib/apiClient';
 import type { UserProfileSummary } from '@/src/lib/types';
-import { ensureGuestId, hasStoredGuestId, safeGetItem, safeRemoveItem, safeSetItem, storedGuestId } from '@/src/lib/guestIdentity';
+import { ensureGuestId, GUEST_STORAGE_KEY, hasStoredGuestId, isGuestId, safeGetItem, safeRemoveItem, safeSetItem, storedGuestId } from '@/src/lib/guestIdentity';
 import { authenticatedFetch } from '@/src/lib/authClient';
 import { LOGIN_CHECK_EVENT } from '@/src/lib/loginCheck';
 import { clearLoginStorage, getLoginItem, isLoginExpiredWithBrowser, isLoginRemembered, setCookieSafely } from '@/src/lib/loginStore';
@@ -646,14 +646,16 @@ export const LearningProvider: React.FC<React.PropsWithChildren<{}>> = ({ childr
   // 账号），所以不切：盖一层提示挡住操作，请用户刷新，整页按新身份重新加载
   const userIdRef = useRef(userId);
   userIdRef.current = userId;
-  const [identityChange, setIdentityChange] = useState<null | { signedIn: boolean; username: string | null }>(null);
+  const [identityChange, setIdentityChange] = useState<null | { signedIn: boolean; username: string | null; newGuest?: boolean }>(null);
   const reloadButtonRef = useRef<HTMLButtonElement>(null);
   // 提示层是本页自己登录 / 退出（setUserId）收起的：马上要跳走或重建页面，不还焦点
   const closedByThisPageRef = useRef(false);
   useEffect(() => {
     const onStorage = (e: StorageEvent) => {
       if (e.storageArea !== window.localStorage) return;
-      if (e.key !== null && e.key !== 'session_token' && e.key !== 'user_id') return;
+      // 访客 ID 换了：别的标签页删掉了访客的数据。这一页还是原来那个访客的样子，记什么都会被拒
+      const guestChanged = e.key === GUEST_STORAGE_KEY && isGuestId(userIdRef.current);
+      if (e.key !== null && e.key !== 'session_token' && e.key !== 'user_id' && !guestChanged) return;
       const token = getLoginItem('session_token');
       const account = getLoginItem('user_id');
       // 别的标签页重新登录、退出了：失效的那个凭证已经不在，「登录已过期」的提示不再适用（同一账号重新登录，
@@ -670,7 +672,7 @@ export const LearningProvider: React.FC<React.PropsWithChildren<{}>> = ({ childr
       // 别的标签页换了号、要盖上（或换成另一个号）：这时才复位「本页自己收起」的标记。放在这里而不是 effect 里，
       // 免得本页登录和这次换号挤在同一帧、或合成一批时，标记被 effect 覆盖或残留
       closedByThisPageRef.current = false;
-      setIdentityChange({ signedIn: Boolean(token && account), username: token && account ? getLoginItem('username') : null });
+      setIdentityChange({ signedIn: Boolean(token && account), username: token && account ? getLoginItem('username') : null, newGuest: guestChanged });
     };
     window.addEventListener('storage', onStorage);
     return () => window.removeEventListener('storage', onStorage);
@@ -929,12 +931,12 @@ export const LearningProvider: React.FC<React.PropsWithChildren<{}>> = ({ childr
                       ? identityChange.username
                         ? <>Signed in as <span className={`[overflow-wrap:anywhere] ${identityChange.username.length > 16 ? 'block text-body' : ''}`}>{identityChange.username}</span> in another tab</>
                         : 'Signed in to another account in another tab'
-                      : 'Signed out in another tab'}
+                      : identityChange.newGuest ? 'Learning data deleted in another tab' : 'Signed out in another tab'}
                   </h2>
                   <p id="identity-change-body" className="text-body text-balance text-ios-secondary">
                     {identityChange.signedIn
                       ? 'Reload this page to continue with that account.'
-                      : 'Reload this page to continue as a guest.'}
+                      : identityChange.newGuest ? 'Reload this page to start fresh.' : 'Reload this page to continue as a guest.'}
                   </p>
                   <PrimaryButton ref={reloadButtonRef} className={`mt-4 ${NO_TOUCH_RING}`} onClick={() => window.location.reload()}>Reload page</PrimaryButton>
                 </>
