@@ -127,7 +127,8 @@ def write_content(conn, word_id, w):
 
 
 def sync_exercises(conn, word_id, deck, exercises, now):
-    """这个词的练习题与素材对齐：同键更新答案和选项，新题插入，撤下的删除。返回 (新增, 更新, 删除)。"""
+    """这个词的练习题与素材对齐：同键更新答案和选项，新题插入，撤下的删除。返回 (新增, 更新, 删除)。
+    同一个位置、同一种题型换了题干的，改原来那一行、题号不变：正在复习的人交上来的旧题，后端才认得出（见 app_phase 的 note_unjudged）"""
     current = {}
     for index, q in enumerate(exercises, 1):
         options = json.dumps(q['options'], ensure_ascii=False) if q['options'] else None
@@ -135,6 +136,12 @@ def sync_exercises(conn, word_id, deck, exercises, now):
     existing = {(slide, qtype, stem): (item_id, options, answer) for item_id, slide, qtype, stem, options, answer in conn.execute(
         'SELECT id, source_slide, question_type, stem, options_json, correct_answer FROM exercise_item WHERE source_deck = ?',
         (deck,))}
+    places = {key[:2]: key for key in existing if key not in current}
+    for key in current:
+        if key not in existing and key[:2] in places:
+            item_id = existing.pop(places.pop(key[:2]))[0]
+            conn.execute('UPDATE exercise_item SET stem = ? WHERE id = ?', (key[2], item_id))
+            existing[key] = (item_id, None, None)  # 选项、答案下面一起更新
     stale = [v[0] for k, v in existing.items() if k not in current]
     conn.executemany('DELETE FROM exercise_item WHERE id = ?', [(i,) for i in stale])
     inserted = updated = 0

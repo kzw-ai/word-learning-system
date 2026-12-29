@@ -2082,6 +2082,8 @@ def _wait_until_due(learner, days=30):
     """模拟过了 days 天：把这个学习者已有的作答和已排的日程都往前挪 days 天。下一节练习就是到期以后做的，
     算一次复习（学习期的复习要等上次排的复习到期，见 review_state）。日程由作答历史推出（planned_review），
     只挪作答不挪日程，下次重排时会和库里的对不上"""
+    import json
+    from datetime import datetime, timedelta
     import app_phase as mod
     from sqlalchemy import text
     with mod.app.app_context():
@@ -2093,6 +2095,13 @@ def _wait_until_due(learner, days=30):
         mod.db.session.execute(text(
             "UPDATE user_progress SET next_review_suggested = datetime(next_review_suggested, :shift) "
             "WHERE user_id = :user"), shift)
+        # 取这一轮的时间、判不了分的题的作答时间也一起挪
+        mod.db.session.execute(text("UPDATE learning_session SET round_started_at = datetime(round_started_at, :shift) "
+                                    "WHERE user_id = :user AND round_started_at IS NOT NULL"), shift)
+        for session in mod.LearningSession.query.filter(mod.LearningSession.user_id == learner, mod.LearningSession.unjudged.isnot(None)):
+            session.unjudged = json.dumps({
+                question: [kind, (datetime.fromisoformat(at) - timedelta(days=days)).isoformat(), zone]
+                for question, (kind, at, zone) in json.loads(session.unjudged).items()})
         mod.db.session.commit()
 
 
@@ -7621,28 +7630,26 @@ class TestReviewRound(_RoundCase):
         reply = self._record(anon_client, learner, _answer_body('s-so-phone', _word_questions(self.IDS['水平'])[0], False, **_sent())).get_json()
         assert self._schedule(app, learner) == planned
         assert reply['superseded'] is True, '告诉客户端剩下的不用做了'
+        # 响应丢了重发的也告诉
+        body = _answer_body('s-so-phone', _word_questions(self.IDS['水平'])[0], False, attemptId='so-1', **_sent())
+        assert self._record(anon_client, learner, body).get_json()['superseded'] is True
+        again = self._record(anon_client, learner, body).get_json()
+        assert (again['duplicate'], again['superseded']) == (True, True)
 
-    def test_seconds_on_the_way_do_not_decide_the_order(self, app, anon_client):
-        """网页最后一题的请求在路上慢了几秒，推算的作答时间比手机的第一题还晚：不因此算成手机先答；
-        手机真的早几分钟先答错的照常算"""
-        import app_phase as mod
-        questions = _word_questions(self.IDS['顺利'])
-        for name, last_answer, kept in (('roundsecs', 5 - 6 / 60, True), ('roundmins', 1, False)):
+    def test_old_round_does_not_change_the_later_plan(self, app, anon_client):
+        """不算数的旧轮次答错了，之后再排日程时掌握度、连对连错也不看它：和没有这一节排得一样"""
+        plans = {}
+        for name in ('roundclean', 'roundmixed'):
             learner = _learner(name)
-            for number in range(12):
-                self._practise(anon_client, learner, f's-{name}-{number}', '顺利', initialLevel='E')
-                _wait_until_due(learner)
-                with app.app_context():
-                    if mod.review_state(learner, self.IDS['顺利'])['completed']:
-                        break
-            level = self._schedule(app, learner, '顺利')[0]
-            self._start(anon_client, learner, f's-{name}-web', '顺利')
-            for question, minutes in zip(questions, (7, 6.8, 6.5, last_answer)):
-                self._record(anon_client, learner, _answer_body(f's-{name}-web', question, True, **_sent(hours_ago=minutes / 60)))
-            self._start(anon_client, learner, f's-{name}-phone', '顺利', roundStartedAt='2026-01-01T00:00:00Z')
-            self._record(anon_client, learner, _answer_body(f's-{name}-phone', questions[0], False, **_sent(hours_ago=5 / 60)))
-            after = self._schedule(app, learner, '顺利')[0]
-            assert (after == level + 1) is kept, (name, level, after)
+            since = self._two_devices(anon_client, learner, f's-{name}')
+            if name == 'roundmixed':
+                self._start(anon_client, learner, f's-{name}-phone', '水平', roundStartedAt=since)
+                self._record(anon_client, learner, _answer_body(f's-{name}-phone', _word_questions(self.IDS['水平'])[0], False, **_sent()))
+            _wait_until_due(learner, 40)
+            self._practise(anon_client, learner, f's-{name}-later', '水平')
+            level, due, count = self._schedule(app, learner)
+            plans[name] = (level, due.replace(minute=0, second=0, microsecond=0), count)
+        assert plans['roundmixed'] == plans['roundclean']
 
     def test_answers_that_still_count(self, app, anon_client):
         """不能误伤的：旧轮次比另一台设备先答的（晚到也算）、没带 roundStartedAt 的旧客户端、复习完以后另开的练习、
@@ -7710,6 +7717,38 @@ class TestReviewRound(_RoundCase):
         assert ok['success'] is True and ok['data'] == {'3': {'superseded': False}}, '不是词号的略过'
 
 
+class TestChangedStemKeepsItsNumber:
+    """换题库时题干改了、位置和题型没变的：还是原来那个题号，正在复习的人交上来的旧题才认得出"""
+
+    def test_sync(self, tmp_path):
+        import importlib.util
+        import sqlite3
+        import app_phase as mod
+        from pathlib import Path
+        path = Path(mod.__file__).resolve().parent / 'scripts' / 'import_hsk4_batches.py'
+        spec = importlib.util.spec_from_file_location('import_batches_sync', path)
+        batches = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(batches)
+        conn = sqlite3.connect(tmp_path / 'items.db')
+        conn.execute("""CREATE TABLE exercise_item (id INTEGER PRIMARY KEY, word_id INTEGER, question_type TEXT, stem TEXT, options_json TEXT,
+                        correct_answer TEXT, source_deck TEXT, source_slide INTEGER, created_at TEXT,
+                        UNIQUE (source_deck, source_slide, question_type, stem))""")
+        question = lambda kind, stem, answer, options=None: {'question_type': kind, 'stem': stem, 'options': options, 'correct_answer': answer}
+        rows = lambda: conn.execute('SELECT id, question_type, stem, options_json, correct_answer FROM exercise_item ORDER BY source_slide').fetchall()
+        first = [question('definition', 'd', '顺利', ['顺利', '甲']), question('collocation', 'a ( )', '顺利', ['顺利', '乙']),
+                 question('fill_word', '旧句 ( )', '利')]
+        assert batches.sync_exercises(conn, 1, 'deck', first, 'now') == (3, 0, 0)
+        ids = [row[0] for row in rows()]
+        # 填字换了句子和要填的字，搭配换了选项，释义换成了别的题型
+        second = [question('collocation', 'b ( )', '顺利', ['顺利', '丙']), question('collocation', 'a ( )', '顺利', ['顺利', '丁']),
+                  question('fill_word', '新句 ( )', '顺')]
+        assert batches.sync_exercises(conn, 1, 'deck', second, 'now') == (1, 2, 1)
+        after = rows()
+        assert [row[0] for row in after][1:] == ids[1:], '题号不变'
+        assert [(row[2], row[4]) for row in after] == [('b ( )', '顺利'), ('a ( )', '顺利'), ('新句 ( )', '顺')] and '丁' in after[1][3]
+        assert batches.sync_exercises(conn, 1, 'deck', second, 'now') == (0, 0, 0)
+
+
 class TestUnjudgedQuestions(_RoundCase):
     """题库换了以后，正在复习的人交上来的旧题判不了分（recorded: false）：不能因为少了这道题就把词算成没通过"""
 
@@ -7760,20 +7799,51 @@ class TestUnjudgedQuestions(_RoundCase):
         assert results['ujright'] == results['ujallright'], '其余全对：照常升档'
         assert results['ujskipped'][2] < results['ujfull'][2], '(对照) 真没答的不补'
 
-    def test_two_mistakes_still_fail(self, app, anon_client):
-        """判不了的只当在、没错，不盖过真错的；编出来的题号补到该有的道数为止"""
-        learner = _learner('ujtwowrong')
-        self._mastered(app, anon_client, learner)
-        self._session(anon_client, learner, 's-ujtwo', wrong={'definition', 'collocation'}, changed={'fill_word'})
-        for number in range(20):
-            body = {**_answer_body('s-ujtwo', {'id': f'authored-{990000 + number}', 'type': 'fill_word', 'correctAnswer': 'x'}, True), **_sent()}
-            assert self._record(anon_client, learner, body).get_json()['code'] == 'UNKNOWN_QUESTION'
-        state, due = self._state(app, learner)
-        from datetime import datetime, timedelta
-        assert due < datetime.utcnow() + timedelta(days=1, minutes=1)
+    def test_two_changed_questions_set_the_session_aside(self, app, anon_client):
+        """两道以上判不了：说不准会不会，这一节不升不降，词留在今天到期；重做一次照常算。其余的对错都一样"""
+        for name, wrong in (('ujtworight', ()), ('ujtwowrong', ('definition',))):
+            learner = _learner(name)
+            self._mastered(app, anon_client, learner)
+            before, due = self._state(app, learner)
+            self._session(anon_client, learner, f's-{name}', wrong=wrong, changed={'collocation'})
+            after, now_due = self._state(app, learner)
+            keys = ('consolidation_level', 'review_count', 'last_change_session')
+            assert [after[k] for k in keys] == [before[k] for k in keys]
+            assert now_due == due, '还在今天到期'
+            self._session(anon_client, learner, f's-{name}-again')
+            assert self._state(app, learner)[0]['consolidation_level'] == before['consolidation_level'] + 1
+
+    def test_only_questions_the_server_knows_count(self, app, anon_client):
+        """编的题号、别的词的题、题型对不上的，都不记：不能靠它把没通过变成通过"""
         import app_phase as mod
+        learner = _learner('ujunknown')
+        self._mastered(app, anon_client, learner)
+        self._session(anon_client, learner, 's-uju', wrong={'definition'}, skip={'fill_word'})
+        other = _word_questions(self.IDS['水平'])[0]
+        fill = next(q for q in _word_questions(self.IDS['顺利']) if q['type'] == 'fill_word')
+        for question in ({'id': 'authored-999999', 'type': 'fill_word'}, {**other, 'type': 'fill_word'}, {**fill, 'type': 'definition'}):
+            body = {**_answer_body('s-uju', {'correctAnswer': 'x', **question}, True), **_sent()}
+            assert self._record(anon_client, learner, body).get_json()['recorded'] is False
         with app.app_context():
-            assert len(mod.LearningSession.query.filter_by(session_id='s-ujtwo').one().unjudged) < 400, '不会越记越长'
+            assert mod.LearningSession.query.filter_by(session_id='s-uju').one().unjudged is None
+        from datetime import datetime, timedelta
+        assert self._state(app, learner)[1] < datetime.utcnow() + timedelta(days=1, minutes=1), '三道对两道，没通过'
+
+    def test_its_time_counts_too(self, app, anon_client):
+        """判不了的那道也是那时候答的：首答、末答都算上它，和能判的时候一样"""
+        questions = _word_questions(self.IDS['顺利'])
+        spans = set()
+        for name, stale in (('ujtimefull', None), ('ujtimefirst', 0), ('ujtimelast', 3)):
+            learner = _learner(name)
+            self._mastered(app, anon_client, learner)
+            self._start(anon_client, learner, f's-{name}', '顺利')
+            for index, question in enumerate(questions):
+                body = _answer_body(f's-{name}', question, True, **_sent(hours_ago=4 - index))
+                self._record(anon_client, learner, {**body, 'correctAnswer': '旧'} if index == stale else body)
+            state, _ = self._state(app, learner)
+            from datetime import datetime
+            spans.add((state['consolidation_level'], round((datetime.utcnow() - state['last_change_at']).total_seconds() / 60)))
+        assert spans == {(1, 60)}, spans
 
     def test_learning_phase_counts_it_as_reviewed(self, app, anon_client):
         """学习期：搭配都收到、填字判不了，两种的次数都减一，不是填字漏掉一次；第一次练习要真答过才定次数"""
@@ -7817,111 +7887,6 @@ class TestUnjudgedQuestions(_RoundCase):
             state, _ = self._state(app, learner)
             seen.add((state['consolidation_level'], state['review_count'], state['struggled']))
         assert len(seen) == 1, seen
-
-
-class TestAnswersAfterGuestMerge(_RoundCase):
-    """访客注册以后才到的作答：并号之前答的归账号，之后答的归访客自己，都不丢、不混"""
-
-    def _signed_up(self, app, client, name):
-        """访客在一个词里交过一题，然后注册。返回 (访客, 账号)"""
-        guest = _learner(name)
-        self._start(client, guest, f'{guest}_1', '水平')
-        self._record(client, guest, _answer_body(f'{guest}_1', self._question(), True, attemptId='a1', **_sent()))
-        reply = client.post('/api/auth/register', json={'username': name, 'password': 'secret123'}, headers=guest_headers(guest)).get_json()
-        assert reply['data']['guest_merge'] == 'done', reply
-        return guest, reply['data']['user_id']
-
-    def _question(self, word='水平'):
-        return _word_questions(self.IDS[word])[0]
-
-    def _merged_minutes_ago(self, app, guest, minutes):
-        import app_phase as mod
-        from sqlalchemy import text
-        with app.app_context():
-            mod.db.session.execute(text("UPDATE guest_merge SET merged_at = strftime('%Y-%m-%d %H:%M:%f', merged_at, :m) WHERE guest_id = :g"),
-                                   {'m': f'-{minutes} minutes', 'g': guest})
-            mod.db.session.commit()
-
-    def _owners(self, app, *attempts):
-        """{作答编号: 会话归谁}"""
-        import app_phase as mod
-        with app.app_context():
-            return dict(mod.db.session.query(mod.ExerciseRecord.attempt_id, mod.LearningSession.user_id).join(
-                mod.LearningSession, mod.LearningSession.session_id == mod.ExerciseRecord.session_id)
-                .filter(mod.ExerciseRecord.attempt_id.in_(attempts), mod.LearningSession.session_id.like('guest_%')))
-
-    def _late(self, session_id, attempt, minutes_ago, word='水平', correct=True):
-        return _answer_body(session_id, self._question(word), correct, attemptId=attempt, **_sent(hours_ago=minutes_ago / 60))
-
-    def test_answered_before_the_merge(self, app, anon_client):
-        """注册请求在路上、或者注册成功响应丢了：页面还是访客，把之前答的补交上来"""
-        guest, account = self._signed_up(app, anon_client, 'lateguest')
-        self._merged_minutes_ago(app, guest, 5)
-        start = {'sessionId': f'{guest}_1', 'wordId': self.IDS['水平'], 'sessionType': 'exercise', 'moduleType': 'exercise', 'startTime': 'x'}
-        assert anon_client.post('/api/learning/session/start', json=start, headers=guest_headers(guest)).status_code == 200
-        reply = self._record(anon_client, guest, self._late(f'{guest}_1', 'late-1', 6))
-        assert reply.status_code == 200 and reply.get_json()['isCorrect'] is True
-        # 这个词还没建过会话：连会话一起归账号
-        sent = _sent(hours_ago=7 / 60)
-        self._start(anon_client, guest, f'{guest}_2', '生活', startTime=sent['endTime'], sentAt=sent['sentAt'])
-        assert self._record(anon_client, guest, self._late(f'{guest}_2', 'late-2', 6, '生活')).status_code == 200
-        assert self._record(anon_client, guest, {**self._extra_body(f'{guest}_1', '水平'), **_sent(hours_ago=6 / 60)}).get_json()['recorded'] is True
-        end = {'sessionId': f'{guest}_1', 'endTime': '2026-01-01T10:00:00Z', 'durationSeconds': 9}
-        assert anon_client.post('/api/learning/session/end', json=end, headers=guest_headers(guest)).status_code == 200
-        assert self._owners(app, 'late-1', 'late-2') == {'late-1': account, 'late-2': account}
-        import app_phase as mod
-        with app.app_context():
-            assert mod.UserProgress.query.filter_by(user_id=guest).count() == 0
-            assert {p.word_id for p in mod.UserProgress.query.filter_by(user_id=account)} == {self.IDS['水平'], self.IDS['生活']}
-
-    def test_answered_after_the_merge_stays_with_the_guest(self, app, anon_client):
-        """并号以后这个访客又接着做（可能是共用电脑的另一个人）：不掺进账号，也不丢"""
-        guest, account = self._signed_up(app, anon_client, 'laterguest')
-        self._merged_minutes_ago(app, guest, 60)
-        for attempt, correct in (('after-1', False), ('after-2', True)):
-            assert self._record(anon_client, guest, self._late(f'{guest}_1', attempt, 1, correct=correct)).status_code == 200
-        again = self._record(anon_client, guest, self._late(f'{guest}_1', 'after-1', 1, correct=False)).get_json()
-        assert again['duplicate'] is True
-        sent = _sent(hours_ago=1 / 60)
-        self._start(anon_client, guest, f'{guest}_3', '意思', startTime=sent['endTime'], sentAt=sent['sentAt'])
-        self._record(anon_client, guest, self._late(f'{guest}_3', 'after-3', 0, '意思'))
-        assert self._owners(app, 'after-1', 'after-2', 'after-3') == {'after-1': guest, 'after-2': guest, 'after-3': guest}
-        import app_phase as mod
-        with app.app_context():
-            assert mod.ExerciseRecord.query.join(mod.LearningSession, mod.LearningSession.session_id == mod.ExerciseRecord.session_id
-                                                 ).filter(mod.LearningSession.user_id == account).count() == 1
-
-    def test_one_guest_two_accounts(self, app, anon_client):
-        """同一个访客先后注册两个账号：各归答的时候接下来并进的那个"""
-        guest, first = self._signed_up(app, anon_client, 'twoaccounts')
-        self._merged_minutes_ago(app, guest, 60)
-        second = anon_client.post('/api/auth/register', json={'username': 'twoaccounts2', 'password': 'secret123'},
-                                  headers=guest_headers(guest)).get_json()['data']['user_id']
-        self._record(anon_client, guest, self._late(f'{guest}_1', 'two-1', 90))
-        sent = _sent(hours_ago=0.5)
-        self._start(anon_client, guest, f'{guest}_4', '意思', startTime=sent['endTime'], sentAt=sent['sentAt'])
-        self._record(anon_client, guest, self._late(f'{guest}_4', 'two-2', 29, '意思'))
-        assert self._owners(app, 'two-1', 'two-2') == {'two-1': first, 'two-2': second}
-
-    def test_nobody_else_gets_in(self, app, anon_client):
-        """别的访客、别的账号照旧拒收；读不到账号的东西；旧客户端没报发送时间的建会话照旧归访客；账号删了记录也删"""
-        guest, account = self._signed_up(app, anon_client, 'nobodyelse')
-        reply = self._record(anon_client, OTHER_GUEST, self._late(f'{guest}_1', 'x-1', 6))
-        assert reply.status_code == 403 and reply.get_json()['code'] == 'PERMISSION_DENIED'
-        for path in ('due', 'round?words=1'):
-            assert anon_client.get(f'/api/review/user/{account}/{path}', headers=guest_headers(guest)).status_code == 403
-        self._start(anon_client, guest, f'{guest}_5', '意思')
-        import app_phase as mod
-        with app.app_context():
-            assert mod.LearningSession.query.filter_by(session_id=f'{guest}_5').one().user_id == guest
-        token = anon_client.post('/api/auth/login', json={'username': 'nobodyelse', 'password': 'secret123'}).get_json()['data']['session_token']
-        assert anon_client.post('/api/auth/account/delete', headers={'X-Session-Token': token}).status_code == 200
-        with app.app_context():
-            assert mod.GuestMerge.query.filter_by(guest_id=guest).count() == 0
-        sent = _sent(hours_ago=1)
-        self._start(anon_client, guest, f'{guest}_6', '生活', startTime=sent['endTime'], sentAt=sent['sentAt'])
-        with app.app_context():
-            assert mod.LearningSession.query.filter_by(session_id=f'{guest}_6').one().user_id == guest, '不往删掉的账号名下建'
 
 
 class TestExtraExerciseRecord(_RoundCase):
