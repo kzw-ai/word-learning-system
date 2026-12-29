@@ -106,6 +106,7 @@ const SettingsBody = () => {
               <ListRow icon={HelpCircle} label="How it works" onClick={() => setShowOnboarding(true)} />
               <ListRow icon={Shield} label="Privacy policy" onClick={go('/privacy')} />
             </Panel>
+            <p className="text-note text-ios-secondary text-balance">Zici (<span lang="zh-CN" className="font-zh">字词</span>, zìcí) means “characters and words”.</p>
           </Section>
 
           {process.env.NODE_ENV !== 'production' && (

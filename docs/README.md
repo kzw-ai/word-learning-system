@@ -12,7 +12,7 @@
 | [学习资料制作](../学习资料制作/README.md) | 词表、搭配、例句、练习题、录音怎么做出来的 |
 | [CLAUDE.md](../CLAUDE.md) | 线上部署步骤和注意事项 |
 
-手机 App 的文档在 [`feat/react-native`](https://github.com/kzw-ai/word-learning-system/tree/feat/react-native/mobile) 分支。
+手机 App 的文档在 [`feat/react-native`](https://github.com/kzw-ai/zici/tree/feat/react-native/mobile) 分支。
 
 ## 论文
 

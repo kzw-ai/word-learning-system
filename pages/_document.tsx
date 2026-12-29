@@ -23,7 +23,7 @@ export default function Document() {
         <meta name="theme-color" content="#ffffff" />
         <meta name="apple-mobile-web-app-capable" content="yes" />
         <meta name="apple-mobile-web-app-status-bar-style" content="default" />
-        <meta name="apple-mobile-web-app-title" content="Word Learning" />
+        <meta name="apple-mobile-web-app-title" content="Zici" />
         
         {/* PWA 描述 */}
         <meta name="description" content={DESCRIPTION} />
@@ -31,8 +31,8 @@ export default function Document() {
         
         {/* 分享网址时的标题卡（微信、WhatsApp、Slack 等）。图是绝对地址，1200×630，由 scripts/make_share_image.py 生成 */}
         <meta property="og:type" content="website" />
-        <meta property="og:site_name" content="Word Learning" />
-        <meta property="og:title" content="Word Learning: HSK 1 to 4 vocabulary" />
+        <meta property="og:site_name" content="Zici" />
+        <meta property="og:title" content="Zici: Learn Chinese Words" />
         <meta property="og:description" content={DESCRIPTION} />
         <meta property="og:url" content={`${SITE}/`} />
         <meta property="og:image" content={`${SITE}/share.png`} />

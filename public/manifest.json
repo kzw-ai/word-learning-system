@@ -1,6 +1,6 @@
 {
-  "name": "Word Learning",
-  "short_name": "Word Learning",
+  "name": "Zici: Learn Chinese Words",
+  "short_name": "Zici",
   "description": "Adaptive Chinese vocabulary learning for beginner and intermediate learners",
   "start_url": "/",
   "display": "standalone",
