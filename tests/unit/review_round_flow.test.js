@@ -565,6 +565,27 @@ test('离开超过 10 分钟回来：别处做过的词去掉。正在做别的�
   assert.deepEqual(wordsOf(page.view()), [here.word.wordId]);
 });
 
+test('手机切走几分钟，同一个词在网页上复习完了，回来才答第一题、答错：作答照记，刚排好的日程不变', async () => {
+  const { time, server, device } = setup([1], { word: () => ({ phase: 'consolidation', remaining: KNOWN }) });
+  const web = fakeDevice(load, { time, server });
+  const page = await device.open();
+  time.isHidden = true;
+  page.handlers.onHide();
+  await time.pass(MINUTE);
+  await play(await web.open(), time);
+  const planned = server.state(1).due;
+  assert.ok(planned > time.real + 5 * DAY);
+  time.isHidden = false;
+  page.handlers.onShow();
+  await settle();
+  await act(page, time, { right: () => false });
+  page.round.leave();
+  await settle();
+  const mine = server.records.filter(r => !r.ok);
+  assert.equal(mine.length, 1);
+  assert.equal(server.state(1).due, planned);
+});
+
 test('断网时留在这一页接着做，连上以后马上查：这期间在别处做过的词去掉', async () => {
   const { time, server, device } = setup([1, 2]);
   const phone = fakeDevice(load, { time, server });

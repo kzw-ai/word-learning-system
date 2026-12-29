@@ -123,6 +123,7 @@ exports.fakeServer = (time, words) => {
     let lastWrong = word.wrong ?? null;
     let reviews = 0;
     let level = 0;
+    let passedAt = null;
     const bySession = {};
     server.records.filter(r => r.wordId === Number(id) && r.questionType in NEED).forEach(r => {
       const answers = bySession[r.sessionId] ??= {};
@@ -148,12 +149,17 @@ exports.fakeServer = (time, words) => {
       }
       // 同后端 SESSION_PASS_ACCURACY：4 道错 1 道算通过，留在原档；全对才升
       if (answers.filter(r => r.ok).length / answers.length < 0.75) {
+        // 旧轮次：取了这一轮以后，别的设备先复习完、通过了，才回来答第一题
+        const since = Date.parse(server.sessions[answers[0].sessionId]?.roundStartedAt);
+        if (passedAt !== null && since <= passedAt && passedAt <= first && first < dueAt(passedAt, 1)) return;
         level = -1;
+        passedAt = null;
         due = dueAt(last, 1);
       } else if (first >= due && answers.length >= 4) {
         // 没通过之后的第一次通过：不管错没错一道，隔 3 天再来
         const relearning = level < 0;
         if (relearning || answers.every(r => r.ok)) level += 1;
+        passedAt = last;
         due = dueAt(last, relearning ? 3 : 7 * (level + 1));
       }
     });

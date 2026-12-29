@@ -236,6 +236,9 @@ class LearningSession(db.Model):
     # 以前的节前日程快照（这节没让进度变化时恢复成它）。12-20 起日程完全由作答历史推出（planned_review），两列不再读写，留着兼容旧库
     prior_next_review = db.Column(db.DateTime)
     prior_review_count = db.Column(db.Integer)
+    # 混合复习：取这一轮时的服务器时间（/round 的 startedAt），没带的（练习页、旧版 App）为空。
+    # 看这一轮开始以后，这个词有没有先在别的设备上复习完（见 review_state）
+    round_started_at = db.Column(db.DateTime)
     created_at = db.Column(db.DateTime, default=datetime.utcnow)
     updated_at = db.Column(db.DateTime, default=datetime.utcnow, onupdate=datetime.utcnow)
 
@@ -709,7 +712,7 @@ def prefetch_review_inputs(user_id, word_ids):
                              ExerciseRecord.question_id,
                              ExerciseRecord.question_type, ExerciseRecord.is_correct, answer_time_column(),
                              ExerciseRecord.hesitation_count, ExerciseRecord.response_time_seconds,
-                             ExerciseRecord.confidence_level, ExerciseRecord.tz_offset)
+                             ExerciseRecord.confidence_level, ExerciseRecord.tz_offset, LearningSession.round_started_at)
             .join(ExerciseRecord, ExerciseRecord.session_id == LearningSession.session_id)
             .filter(LearningSession.user_id == user_id, LearningSession.word_id.in_(chunk))
             .order_by(LearningSession.id, ExerciseRecord.id)
@@ -781,7 +784,7 @@ def review_state(user_id, word_id):
             db.session.query(LearningSession.id, ExerciseRecord.id, ExerciseRecord.question_id,
                              ExerciseRecord.question_type, ExerciseRecord.is_correct, answer_time_column(),
                              ExerciseRecord.hesitation_count, ExerciseRecord.response_time_seconds,
-                             ExerciseRecord.confidence_level, ExerciseRecord.tz_offset)
+                             ExerciseRecord.confidence_level, ExerciseRecord.tz_offset, LearningSession.round_started_at)
             .join(ExerciseRecord, ExerciseRecord.session_id == LearningSession.session_id)
             .filter(LearningSession.user_id == user_id, LearningSession.word_id == word_id)
             .order_by(LearningSession.id, ExerciseRecord.id)
@@ -797,9 +800,11 @@ def review_state(user_id, word_id):
     # 时间相同（旧数据、秒级截断）的按题号，不按到达顺序（同 recent_accuracy、history_first_answers）
     firsts = []
     zones = {}  # 会话 id → 每题第一次作答的 (作答时间, 时差)；下次复习按当地日期排用（见 review_due_at）
+    round_starts = {}  # 会话 id → 混合复习取这一轮的时间，没带的为 None
     for session_pk, record_id, question_id, question_type, is_correct, answered, hesitation, seconds, confidence, \
-            tz_offset in rows:
+            tz_offset, round_started_at in rows:
         answers = sessions.setdefault(session_pk, {})
+        round_starts[session_pk] = round_started_at
         times.setdefault(session_pk, [])
         if question_id in answers:
             # 同一题再交（照写、重选、重传）：对错、作答时间、改选次数都按第一次（一节之内按到达顺序，
@@ -845,20 +850,24 @@ def review_state(user_id, word_id):
     # 见 schedule_review_from_session）。没通过的一律回底。
     # 算数的通过里吃力的（不是全对，或选择题改选多，见 session_struggled）在本台阶停留一次、不升，
     # 仍算一次有效复习（按本台阶重排日程）；同一台阶最多停 MAX_STRUGGLE_HOLDS 次，之后再吃力也升。
-    # 巩固期里有错题的通过不受这个次数限制，一直停在本档：总写不出那个字的词，不能一路升到几个月才见一次
+    # 巩固期里有错题的通过不受这个次数限制，一直停在本档：总写不出那个字的词，不能一路升到几个月才见一次。
+    # 没通过的有一种不回底：混合复习的旧轮次——取了这一轮、一题没答，这个词先在别的设备上复习完、通过了，回到这一轮才答
+    # 第一题（round_started_at ≤ 那节最后一次作答 ≤ 这节第一次作答），又没到下一次能算数的时候。这时通过本来就不算，
+    # 没通过也不算，不然刚排到几天后的词又回到明天。作答照记；只看作答时间，先到后到都一样
     consolidation_level = 0
     held = 0  # 在当前台阶因吃力已经停留的次数
     last_change_session, last_change_at, last_change_struggled = None, None, False
+    last_change_passed = False
     last_change_zone = None  # last_change_at 那次作答的时差
     # 复习次数（列表里显示）也由历史推出
     review_count = 0
 
-    def mark_change(session_pk, last_answer, struggled):
-        nonlocal last_change_session, last_change_at, last_change_struggled, last_change_zone
+    def mark_change(session_pk, last_answer, passed, struggled):
+        nonlocal last_change_session, last_change_at, last_change_passed, last_change_struggled, last_change_zone
         # 日程从这节最后一次作答排；会话时间交叉（两台设备）时不往回退到更早的变化之前
         if last_change_at is None or (last_answer is not None and last_answer > last_change_at):
             last_change_at, last_change_zone = last_answer, last_zone.get(session_pk)
-        last_change_session, last_change_struggled = session_pk, struggled
+        last_change_session, last_change_passed, last_change_struggled = session_pk, passed, struggled
 
     for index, (session_pk, answers) in enumerate(sessions.items()):
         first_answer, last_answer = answered_at[session_pk]
@@ -870,13 +879,16 @@ def review_state(user_id, word_id):
             after_completion += 1
             min_gap, gap_days = ((RELEARNING_MIN_GAP, RELEARNING_INTERVAL_DAYS)
                                  if consolidation_level == CONSOLIDATION_RELEARNING else (CONSOLIDATION_MIN_GAP, 1))
+            spaced = (last_change_at is None or first_answer is None
+                      # 按当地日期排到那天清早的（见 review_due_at），到了就算，不用再等满 min_gap
+                      or first_answer >= min(last_change_at + min_gap,
+                                             review_due_at(last_change_at, gap_days, last_change_zone)))
             if not passed:
+                round_start = round_starts[session_pk]
+                if not spaced and last_change_passed and round_start and round_start <= last_change_at <= first_answer:
+                    continue  # 旧轮次，见上
                 consolidation_level, held = CONSOLIDATION_FAILED, 0
-            elif (all(sum(1 for t, _ in answers.values() if t == kind) >= required.get(kind, 1) for kind in available)
-                  and (last_change_at is None or first_answer is None
-                       # 按当地日期排到那天清早的（见 review_due_at），到了就算，不用再等满 min_gap
-                       or first_answer >= min(last_change_at + min_gap,
-                                              review_due_at(last_change_at, gap_days, last_change_zone)))):
+            elif spaced and all(sum(1 for t, _ in answers.values() if t == kind) >= required.get(kind, 1) for kind in available):
                 if consolidation_level == CONSOLIDATION_FAILED:
                     consolidation_level, held = CONSOLIDATION_RELEARNING, 0  # 没通过之后的通过：吃力与否都先重学
                 elif struggled and (held < MAX_STRUGGLE_HOLDS or (consolidation_level >= 0 and not all(outcomes))):
@@ -886,7 +898,7 @@ def review_state(user_id, word_id):
             else:
                 continue
             review_count += 1  # 巩固期算数的一节（没通过的也算）
-            mark_change(session_pk, last_answer, struggled)
+            mark_change(session_pk, last_answer, passed, struggled)
             continue
         due_at = None
         if last_change_at is not None:
@@ -917,7 +929,7 @@ def review_state(user_id, word_id):
             reviews_done += 1
         if changed:
             review_count = index + 1  # 学习期（含达标那节）：这节之前有作答的节数加一（同以前的口径）
-            mark_change(session_pk, last_answer, struggled)
+            mark_change(session_pk, last_answer, passed, struggled)
         # 只看现在还出得了的题型：素材删掉的题型复习不了，剩下的次数不能挡住达标
         completed = available <= set(targets) and not any(remaining.get(t, 0) for t in available)
         if completed and not passed:
@@ -1809,6 +1821,7 @@ def start_learning_session(current_user_id=None, **kwargs):
             start_time=client_time_value(data.get('startTime')) or datetime.utcnow(),
             device_type=data.get('deviceType', 'web'),
             recommendation_id=recommendation.id if recommendation else None,
+            round_started_at=client_time_value(data.get('roundStartedAt')),
         )
         
         try:
@@ -4960,7 +4973,7 @@ def ensure_user_profile_columns(db_path=None):
 
 
 LEARNING_SESSION_COLUMNS = (('recommendation_id', 'INTEGER'), ('prior_next_review', 'DATETIME'),
-                            ('prior_review_count', 'INTEGER'))
+                            ('prior_review_count', 'INTEGER'), ('round_started_at', 'DATETIME'))
 EXERCISE_RECORD_COLUMNS = (('attempt_id', 'VARCHAR(64)'), ('answered_at', 'DATETIME'), ('tz_offset', 'INTEGER'))
 # learning_session、exercise_record 的列齐不齐（见 ensure_learning_session_columns、ensure_exercise_record_columns）：
 # /api/stats 的 learningSessionSchema 报两者都齐，部署时和两个引擎一起核对。

@@ -10,6 +10,8 @@ export interface SessionStart {
   moduleType: string;
   startTime: string;
   deviceType: string;
+  /** 取这一轮时的服务器时间：后端看这以后同一个词有没有先在别的设备上复习完。以前存下的作答没有 */
+  roundStartedAt?: string;
 }
 
 /** 一节会话的累计时长（POST /api/learning/session/end，后端是覆盖写） */

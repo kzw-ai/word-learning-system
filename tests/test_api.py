@@ -1267,7 +1267,7 @@ class TestGuestIdentity:
         conn = sqlite3.connect(db)
         columns = {row[1] for row in conn.execute("PRAGMA table_info(learning_session)")}
         conn.close()
-        assert {'recommendation_id', 'prior_next_review', 'prior_review_count'} <= columns
+        assert {'recommendation_id', 'prior_next_review', 'prior_review_count', 'round_started_at'} <= columns
 
     def test_exercise_record_columns_migrate_old_databases(self, app, tmp_path, capsys):
         """旧库的 exercise_record 补上 attempt_id、answered_at 两列和作答编号的唯一索引；重复跑不出错。
@@ -7542,6 +7542,123 @@ class TestReviewRound(_RoundCase):
         self._start(anon_client, learner, 's-ros-2', '水平')
         self._record(anon_client, learner, _answer_body('s-ros-2', _word_questions(self.IDS['水平'])[0], True))
         assert self._status(anon_client, learner, since, 水平='s-ros-round') == {'水平': True}
+
+    def _two_devices(self, client, learner, prefix, word='水平'):
+        """巩固期的词到期，手机先取了一轮、还没答；这时在网页上把它复习完、全对。返回手机那一轮的 startedAt"""
+        self._practise(client, learner, f'{prefix}-first', word)
+        _wait_until_due(learner)
+        time.sleep(0.01)
+        started = self._round(client, learner, word)
+        assert started['data'][0]['phase'] == 'consolidation', '(前提) 已达标'
+        self._practise(client, learner, f'{prefix}-web', word)
+        return started['startedAt']
+
+    def _schedule(self, app, learner, word='水平'):
+        import app_phase as mod
+        with app.app_context():
+            state = mod.review_state(learner, self.IDS[word])
+            row = mod.UserProgress.query.filter_by(user_id=learner, word_id=self.IDS[word]).one()
+            return state['consolidation_level'], row.next_review_suggested, row.review_count
+
+    def test_old_round_does_not_undo_a_review_finished_on_another_device(self, app, anon_client):
+        """手机上早先取的一轮，等网页复习完同一个词才答第一题、答错：作答照存，不把刚排好的日程打回明天"""
+        learner = _learner('roundstale')
+        since = self._two_devices(anon_client, learner, 's-st')
+        planned = self._schedule(app, learner)
+        self._start(anon_client, learner, 's-st-phone', '水平', roundStartedAt=since)
+        question = _word_questions(self.IDS['水平'])[0]
+        body = _answer_body('s-st-phone', question, False, attemptId='st-1', tzOffset=-480, **_sent())
+        reply = self._record(anon_client, learner, body).get_json()
+        assert reply['success'] is True and reply['isCorrect'] is False
+        import app_phase as mod
+        with app.app_context():
+            assert mod.ExerciseRecord.query.filter_by(session_id='s-st-phone').count() == 1, '答了什么照样记下'
+        assert self._schedule(app, learner) == planned
+        due = anon_client.get(f'/api/review/user/{learner}/due?limit=50', headers=guest_headers(learner)).get_json()['data']
+        assert due == []
+        # 到期列表那条路（一次查齐）算出来的也一样
+        item = next(r for r in anon_client.get(f'/api/analytics/user/{learner}/progress', headers=guest_headers(learner)
+                                               ).get_json()['data'] if r['wordId'] == self.IDS['水平'])
+        assert item['nextReview'].startswith(planned[1].strftime('%Y-%m-%d %H:%M:%S'))
+        # 过了一阵再到期，在新的一轮里答错：照常打回底档
+        _wait_until_due(learner, 60)
+        since = self._round(anon_client, learner, '水平')['startedAt']
+        self._start(anon_client, learner, 's-st-later', '水平', roundStartedAt=since)
+        self._record(anon_client, learner, _answer_body('s-st-later', question, False, **_sent()))
+        assert self._schedule(app, learner)[1] < planned[1]
+
+    def test_old_round_order_of_arrival_makes_no_difference(self, app, anon_client):
+        """网页那节断网、比手机的作答还晚传到：日程也一样（先后只看真正答的时间）"""
+        from datetime import datetime, timedelta
+        import app_phase as mod
+        learner = _learner('roundstalelate')
+        self._practise(anon_client, learner, 's-sl-first', '水平')
+        _wait_until_due(learner)
+        since = '2026-01-01T00:00:00Z'  # 远早于下面两节
+        question = _word_questions(self.IDS['水平'])[0]
+        self._start(anon_client, learner, 's-sl-phone', '水平', roundStartedAt=since)
+        self._record(anon_client, learner, _answer_body('s-sl-phone', question, False, **_sent(hours_ago=1)))
+        assert self._schedule(app, learner)[0] == 0
+        with app.app_context():
+            assert mod.review_state(learner, self.IDS['水平'])['last_wrong_types'] == ['definition']
+        self._start(anon_client, learner, 's-sl-web', '水平')
+        self._record(anon_client, learner, _answer_body('s-sl-web', question, True, **_sent(hours_ago=2)))
+        level, due, _ = self._schedule(app, learner)
+        assert level == 1 and due > datetime.utcnow() + timedelta(days=5)
+
+    def test_answers_that_still_count(self, app, anon_client):
+        """不能误伤的：旧轮次比另一台设备先答的（晚到也算）、没带 roundStartedAt 的旧客户端、复习完以后另开的练习、
+        隔到下一次能算的时候才答的、另一台设备没通过的"""
+        from datetime import datetime, timedelta
+        tomorrow = lambda learner: self._schedule(app, learner)[0] == 0 and \
+            self._schedule(app, learner)[1] < datetime.utcnow() + timedelta(days=1, minutes=1)
+        question = _word_questions(self.IDS['水平'])[0]
+
+        def wrong(name, *, session, since=None, hours_ago=0.0):
+            learner = _learner(name)
+            self._start(anon_client, learner, session, '水平', **({'roundStartedAt': since} if since else {}))
+            self._record(anon_client, learner, _answer_body(session, question, False, **_sent(hours_ago=hours_ago)))
+
+        # 旧 App：不带，照旧
+        self._two_devices(anon_client, _learner('stcountold'), 's-sc-old')
+        wrong('stcountold', session='s-sc-old-phone')
+        assert tomorrow(_learner('stcountold'))
+        # 复习完以后才取的一轮（比如那节没排好、又到期了）
+        self._two_devices(anon_client, _learner('stcountnew'), 's-sc-new')
+        time.sleep(0.01)
+        since = self._round(anon_client, _learner('stcountnew'), '水平')['startedAt']
+        wrong('stcountnew', session='s-sc-new-phone', since=since)
+        assert tomorrow(_learner('stcountnew'))
+        # 隔了几天、已经到了下一次能算的时候才答的旧轮次：是真忘了
+        learner = _learner('stcountdays')
+        since = self._two_devices(anon_client, learner, 's-sc-days')
+        _wait_until_due(learner, 3)
+        wrong('stcountdays', session='s-sc-days-phone', since='2026-01-01T00:00:00Z')
+        assert tomorrow(learner)
+        # 旧轮次的第一题比网页那节还早答，只是晚传到：按作答时间在前，打回底档；网页那节同一天，不算升档
+        learner = _learner('stcountearly')
+        self._practise(anon_client, learner, 's-sc-early-first', '水平')
+        _wait_until_due(learner)
+        self._practise(anon_client, learner, 's-sc-early-web', '水平')
+        wrong('stcountearly', session='s-sc-early-phone', since='2026-01-01T00:00:00Z', hours_ago=1)
+        assert self._schedule(app, learner)[0] == 0
+        # 另一台设备那节没通过：两节都没通过
+        learner = _learner('stcountfail')
+        self._practise(anon_client, learner, 's-sc-fail-first', '水平')
+        _wait_until_due(learner)
+        since = self._round(anon_client, learner, '水平')['startedAt']
+        self._practise(anon_client, learner, 's-sc-fail-web', '水平', wrong={'definition'})
+        before = self._schedule(app, learner)
+        wrong('stcountfail', session='s-sc-fail-phone', since=since)
+        assert tomorrow(learner) and self._schedule(app, learner)[2] == before[2] + 1
+
+    def test_bad_round_start_is_ignored(self, app, anon_client):
+        import app_phase as mod
+        learner = _learner('roundstalebad')
+        for number, value in enumerate((None, '', 'yesterday', 5, ['x'])):
+            self._start(anon_client, learner, f's-sb-{number}', '水平', roundStartedAt=value)
+        with app.app_context():
+            assert {s.round_started_at for s in mod.LearningSession.query.filter_by(user_id=learner)} == {None}
 
     def test_status_needs_a_time(self, anon_client):
         learner = _learner('roundstatusbad')

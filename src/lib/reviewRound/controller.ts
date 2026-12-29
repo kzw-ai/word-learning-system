@@ -599,7 +599,8 @@ export class ReviewRoundController {
       sessionType: 'exercise',
       moduleType: 'exercise',
       startTime: openedAt ?? new Date(this.deps.now()).toISOString(),
-      deviceType: this.deps.deviceType()
+      deviceType: this.deps.deviceType(),
+      roundStartedAt: this.round!.startedAt
     };
   }
 
