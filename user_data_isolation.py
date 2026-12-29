@@ -36,28 +36,30 @@ class AuthBackendUnavailable(Exception):
 # 现在的网页和 App 都写 me，旧版 App（1.0.1、1.0.2）仍把编号写在网址里，照样能用
 SELF = 'me'
 
-# 刚删掉的访客：编号 → 到什么时候为止不认（time.monotonic）。删除时还在路上的请求（别的标签页刚发的、超时重发的）
-# 晚到了会把这个访客又建出来。客户端的请求 20 秒超时，两分钟足够；只有一个工作进程，记在进程内存里就行。
-# 过后不再拦：删除的响应丢了、客户端还在用原来编号的，这之后照常能学
-DELETED_GUEST_SECONDS = 120
-_deleted_guests = {}
+# 刚删掉的访客和账号：编号 → 到什么时候为止不认（time.monotonic）。删除时还在路上、还在处理的请求（别的标签页刚发的、
+# 超时重发的）晚一步写库，会把这个人又建出来。客户端的请求 20 秒超时，两分钟足够；只有一个工作进程，记在进程内存里就行。
+# 过后不再拦：删除的响应丢了、客户端还在用原来编号的访客，这之后照常能学。
+# 所有给这个人写库的地方，拿到写锁以后、提交之前都要再看一次 is_deleted_user：走 db.session 的统一在
+# app_phase._refuse_deleted_user；自己开连接的（推荐记录、注册归并）各自看
+DELETED_USER_SECONDS = 120
+_deleted_users = {}
 
 
-def block_deleted_guest(guest_id):
-    """要删这个访客了：从现在起不认它（删之前调，见 app_phase.delete_guest_data）"""
+def block_deleted_user(user_id):
+    """要删这个人了：从现在起不替他写库，访客的请求也不再认（开始删之前调，见 app_phase._delete_user）"""
     now = time.monotonic()
-    for old in [key for key, until in list(_deleted_guests.items()) if until <= now]:
-        _deleted_guests.pop(old, None)
-    _deleted_guests[guest_id] = now + DELETED_GUEST_SECONDS
+    for old in [key for key, until in list(_deleted_users.items()) if until <= now]:
+        _deleted_users.pop(old, None)
+    _deleted_users[user_id] = now + DELETED_USER_SECONDS
 
 
-def unblock_deleted_guest(guest_id):
-    """没删成：照常认它"""
-    _deleted_guests.pop(guest_id, None)
+def unblock_deleted_user(user_id):
+    """没删成：照常"""
+    _deleted_users.pop(user_id, None)
 
 
-def is_deleted_guest(guest_id):
-    until = _deleted_guests.get(guest_id)
+def is_deleted_user(user_id):
+    until = _deleted_users.get(user_id)
     return until is not None and time.monotonic() < until
 
 
@@ -74,7 +76,7 @@ def user_id_param_allowed():
 def get_guest_id():
     """请求携带的、格式合法的访客 ID；没有则为 None"""
     guest_id = request.headers.get('X-Guest-Id') or request.cookies.get('guest_id')
-    if guest_id and GUEST_ID_PATTERN.match(guest_id) and not is_deleted_guest(guest_id):
+    if guest_id and GUEST_ID_PATTERN.match(guest_id) and not is_deleted_user(guest_id):
         return guest_id
     return None
 
@@ -157,7 +159,7 @@ def get_current_user_from_request():
 
     guest_id = get_guest_id()
     if guest_id:
-        # 写库时再核对一次它没被删掉（见 app_phase._refuse_deleted_guest）
+        # 写库时再核对一次它没被删掉（见 app_phase._refuse_deleted_user）
         g.guest_user_id = guest_id
         return guest_id, True
 

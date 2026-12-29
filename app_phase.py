@@ -55,9 +55,9 @@ try:
         get_guest_id,
         user_id_param_allowed,
         GUEST_ID_PATTERN,
-        block_deleted_guest,
-        unblock_deleted_guest,
-        is_deleted_guest,
+        block_deleted_user,
+        unblock_deleted_user,
+        is_deleted_user,
         AuthBackendUnavailable,
     )
 except ImportError:
@@ -70,8 +70,8 @@ except ImportError:
     get_guest_id = lambda: None
     user_id_param_allowed = lambda: True
     GUEST_ID_PATTERN = re.compile(r'(?!)')  # 认不了访客，也就删不了
-    block_deleted_guest = unblock_deleted_guest = lambda _guest_id: None
-    is_deleted_guest = lambda _guest_id: False
+    block_deleted_user = unblock_deleted_user = lambda _guest_id: None
+    is_deleted_user = lambda _guest_id: False
 
 # 导入易混淆词API模块
 try:
@@ -111,6 +111,16 @@ def _auth_backend_unavailable(_e):
         'code': 'AUTH_UNAVAILABLE'
     }), 503
 
+
+@app.after_request
+def _never_cache_answers(response):
+    """接口的响应不许缓存。访客的网址现在都一样（/api/…/me/…，/word/<id> 也因人而异：里面有学过哪些字）：浏览器、中间的
+    代理要是留着上一个人的，下一个访客会看到，删掉数据以后也还看得见。发音音频自己写了长缓存，不动"""
+    if 'Cache-Control' not in response.headers:
+        response.headers['Cache-Control'] = 'private, no-store'
+    return response
+
+
 # 配置Session
 app.config['SECRET_KEY'] = os.environ.get('SECRET_KEY', 'dev-secret-key-change-in-production')
 app.config['SESSION_COOKIE_HTTPONLY'] = True
@@ -124,20 +134,20 @@ app.config['SQLALCHEMY_TRACK_MODIFICATIONS'] = False
 db = SQLAlchemy(app)
 
 
-class GuestDeleted(Exception):
-    """这个访客在请求处理到一半时被删掉了：这次写入作废"""
+class UserDeleted(Exception):
+    """这个访客或账号在请求处理到一半时被删掉了：这次写入作废"""
 
 
-def _refuse_deleted_guest(*_args):
-    """验过身份以后、写库以前，访客可能刚好删掉了自己的数据（另一个请求）。拿到写锁再看一次，不把删掉的人又写回来：
-    删除是先记下不认它、再等写锁删，所以晚于删除拿到锁的写入在这里一定看得到"""
-    if has_request_context() and is_deleted_guest(g.get('guest_user_id')):
-        raise GuestDeleted()
+def _refuse_deleted_user(*_args):
+    """验过身份以后、写库以前，这个人可能刚好删掉了自己的数据或账号（另一个请求）。拿到写锁再看一次，不把删掉的人又写回来：
+    删除是先记下不认他、再等写锁删，所以晚于删除拿到锁的写入在这里一定看得到"""
+    if has_request_context() and (is_deleted_user(g.get('guest_user_id')) or is_deleted_user(g.get('session_user_id'))):
+        raise UserDeleted()
 
 
 # ORM 的写入在 flush 以后持有写锁；直接执行 SQL 的在提交前已经持有
-db_event.listen(db.session, 'after_flush', _refuse_deleted_guest)
-db_event.listen(db.session, 'before_commit', _refuse_deleted_guest)
+db_event.listen(db.session, 'after_flush', _refuse_deleted_user)
+db_event.listen(db.session, 'before_commit', _refuse_deleted_user)
 
 # 数据库模型定义
 class Word(db.Model):
@@ -4403,6 +4413,7 @@ def merge_guest_into_user(guest_id, user_id):
         return None
     try:
         moved = 0
+        # 第一条语句起就持有写锁；提交前再看一次两边都没被删掉（见 is_deleted_user）
         for table in ('learning_session', 'user_progress', 'adaptive_recommendation',
                       'confusable_exercise_records'):
             moved += conn.execute(
@@ -4458,6 +4469,10 @@ def merge_guest_into_user(guest_id, user_id):
               'ahead': now.strftime(fmt),
               'bad': (now + timedelta(minutes=10)).strftime(fmt),
               'now_us': int(datetime.now(timezone.utc).timestamp() * 1_000_000)})
+        if is_deleted_user(guest_id) or is_deleted_user(user_id):
+            # 访客在别的标签页删掉了数据：没有可并的，也不给他留空档案。刚建好的账号就删了的，同样不写
+            conn.rollback()
+            return 0
         conn.commit()
         return moved
     except sqlite3.Error as e:
@@ -4783,6 +4798,16 @@ def _delete_all_records(user_id):
         conn.close()
 
 
+def _delete_user(user_id):
+    """删掉一个账号或访客。先不再替他写库、再删：正在处理的请求（算到一半的推荐之类）晚一步写不进来。没删成恢复原样"""
+    block_deleted_user(user_id)
+    try:
+        _delete_all_records(user_id)
+    except BaseException:
+        unblock_deleted_user(user_id)
+        raise
+
+
 @app.route('/api/auth/account/delete', methods=['POST'])
 def delete_account():
     """删除账号：删除该账号及其全部学习记录。仅登录用户可调用（访客没有账号）。"""
@@ -4824,7 +4849,7 @@ def delete_account():
                 'code': 'ACCOUNT_MISMATCH'
             }), 409
 
-        _delete_all_records(user_id)
+        _delete_user(user_id)
 
         # 账号已删除：像退出登录一样清掉 session_token cookie，避免浏览器还带着已失效的会话
         response = make_response(jsonify({'success': True, 'message': 'Account deleted'}))
@@ -4859,12 +4884,9 @@ def delete_guest_data():
             'error': 'Your learning data has changed since this page opened. Reload and try again.',
             'code': 'GUEST_MISMATCH'
         }), 409
-    # 先不认这个访客、再删：删的时候还在路上的请求（别的标签页刚发的）晚到了，不会把它又建出来
-    block_deleted_guest(guest_id)
     try:
-        _delete_all_records(guest_id)
+        _delete_user(guest_id)
     except Exception as e:
-        unblock_deleted_guest(guest_id)
         print(f"❌ 删除访客数据失败（{hide_guest_ids(guest_id)}）: {_error_summary(e)}", file=sys.stderr)
         return jsonify({'success': False, 'error': 'The server is busy. Please try again in a moment.', 'code': 'DELETE_FAILED'}), 503
     return jsonify({'success': True, 'message': 'Guest data deleted'})

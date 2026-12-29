@@ -9046,9 +9046,9 @@ class TestGuestDeletion:
     @pytest.fixture(autouse=True)
     def _forget_blocked_guests(self):
         import user_data_isolation
-        user_data_isolation._deleted_guests.clear()
+        user_data_isolation._deleted_users.clear()
         yield
-        user_data_isolation._deleted_guests.clear()
+        user_data_isolation._deleted_users.clear()
 
     def _study(self, app, client, user_id, headers, session_id):
         """在每张存用户数据的表里都留下记录（登录态表只有账号有）"""
@@ -9145,7 +9145,7 @@ class TestGuestDeletion:
         assert anon_client.post('/api/learning/session/start', json={**start, 'sessionId': 's-late-1'}, headers=headers).status_code == 401
         assert anon_client.put(f'/api/users/{guest}/hsk-level', json={'level': 1}, headers=headers).status_code == 401
         # 两分钟以后照常：响应丢了、客户端还在用这个编号的，不能一直学不了
-        monkeypatch.setattr(isolation, 'DELETED_GUEST_SECONDS', 0)
+        monkeypatch.setattr(isolation, 'DELETED_USER_SECONDS', 0)
         assert delete().status_code == 200
         assert anon_client.put(f'/api/users/{guest}/hsk-level', json={'level': 1}, headers=headers).status_code == 200
         monkeypatch.undo()
@@ -9161,7 +9161,7 @@ class TestGuestDeletion:
                 lambda: anon_client.post('/api/learning/session/start', json={**start, 'sessionId': 's-late-2'}, headers=headers),
                 lambda: anon_client.put(f'/api/users/{guest}/learning-state', json={
                     'wordId': 1, 'module': 'word', 'clientId': 'tab', 'seq': 1}, headers=headers)):
-            isolation._deleted_guests.clear()
+            isolation._deleted_users.clear()
             assert send().status_code == 500
             assert not any(_rows_of(app, guest, ['s-late-2']).values()), _rows_of(app, guest, ['s-late-2'])
 
@@ -9176,24 +9176,140 @@ class TestGuestDeletion:
                 try:
                     work()
                     mod.db.session.commit()
-                except mod.GuestDeleted:
+                except mod.UserDeleted:
                     mod.db.session.rollback()
                     return 'dropped'
                 return 'written'
         def raw_sql():
             mod.db.session.execute(mod.text("INSERT INTO user_profile (user_id) VALUES (:u)"), {'u': guest})
-            isolation.block_deleted_guest(guest)
+            isolation.block_deleted_user(guest)
         assert write(raw_sql) == 'dropped'
-        isolation.unblock_deleted_guest(guest)
-        deleted_while_waiting = lambda *_: isolation.block_deleted_guest(guest)
+        isolation.unblock_deleted_user(guest)
+        deleted_while_waiting = lambda *_: isolation.block_deleted_user(guest)
         mod.db_event.listen(mod.db.session, 'before_flush', deleted_while_waiting)
         try:
             assert write(lambda: mod.db.session.add(mod.UserProfile(user_id=guest))) == 'dropped'
         finally:
             mod.db_event.remove(mod.db.session, 'before_flush', deleted_while_waiting)
         assert _rows_of(app, guest, [])['user_profile'] == 0
-        isolation.unblock_deleted_guest(guest)
+        isolation.unblock_deleted_user(guest)
         assert write(lambda: mod.db.session.add(mod.UserProfile(user_id=guest))) == 'written', '没删的照常写'
+
+    def _account(self, app, name):
+        """新账号：(编号, 请求头)"""
+        body = {'username': name, 'password': 'secret123'}
+        user_id = app.test_client().post('/api/auth/register', json=body).get_json()['data']['user_id']
+        return user_id, {'X-Session-Token': app.test_client().post('/api/auth/login', json=body).get_json()['data']['session_token']}
+
+    def _delete(self, app, user_id, headers):
+        path = '/api/guest/delete' if user_id.startswith('guest_') else '/api/auth/account/delete'
+        r = app.test_client().post(path, json={'confirm_user_id': user_id}, headers=headers)
+        assert r.status_code == 200, r.get_json()
+
+    def test_a_recommendation_still_being_worked_out_is_not_saved(self, app, monkeypatch):
+        """推荐引擎自己开连接写库，不经过 db.session：推荐算好了、还没存的时候删掉了，也不能存进去。访客和账号都一样"""
+        import app_phase as mod
+        if mod.recommendation_engine is None:
+            pytest.skip('没有推荐引擎（缺 numpy）')
+        real = mod.recommendation_engine.save_recommendation
+        guest = 'guest_' + 'rec0mmendrec0mme'
+        for user_id, headers in ((guest, guest_headers(guest)), self._account(app, 'late_recommendation')):
+            get = lambda: app.test_client().get('/api/adaptive/recommendation/me', headers=headers)
+            assert get().get_json()['data']['recommendationId'], '(前提) 平时存得进去'
+            assert _rows_of(app, user_id, [])['adaptive_recommendation'] == 1
+            def deleted_meanwhile(*args):
+                self._delete(app, user_id, headers)
+                return real(*args)
+            monkeypatch.setattr(mod.recommendation_engine, 'save_recommendation', deleted_meanwhile)
+            late = get()
+            assert late.status_code == 200 and late.get_json()['data']['recommendationId'] is None, late.get_json()
+            monkeypatch.setattr(mod.recommendation_engine, 'save_recommendation', real)
+            assert not any(_rows_of(app, user_id, []).values()), _rows_of(app, user_id, [])
+
+    def test_late_writes_do_not_bring_a_deleted_account_back(self, app, monkeypatch):
+        """账号：验过登录以后、写库以前删掉的，写入作废；正在登录的时候删掉的，不留没有主人的登录"""
+        import app_phase as mod
+        import auth
+        import user_data_isolation as isolation
+        user_id, headers = self._account(app, 'late_account')
+        real = isolation.get_current_user_from_request
+        def deleted_meanwhile():
+            found = real()
+            self._delete(app, user_id, headers)
+            return found
+        monkeypatch.setattr(isolation, 'get_current_user_from_request', deleted_meanwhile)
+        r = app.test_client().post('/api/learning/session/start', json={
+            'sessionId': 's-late-acc', 'wordId': 1, 'sessionType': 'exercise', 'moduleType': 'exercise',
+            'startTime': '2026-01-01T10:00:00'}, headers=headers)
+        assert r.status_code == 500
+        monkeypatch.undo()
+        assert not any(_rows_of(app, user_id, ['s-late-acc']).values()), _rows_of(app, user_id, ['s-late-acc'])
+
+        user_id, headers = self._account(app, 'late_login')
+        check = auth.check_password_hash
+        def deleted_while_checking(*args):
+            if not isolation.is_deleted_user(user_id):
+                self._delete(app, user_id, headers)
+            return check(*args)
+        monkeypatch.setattr(auth, 'check_password_hash', deleted_while_checking)
+        r = app.test_client().post('/api/auth/login', json={'username': 'late_login', 'password': 'secret123'})
+        assert r.status_code == 401
+        assert not any(_rows_of(app, user_id, []).values()), _rows_of(app, user_id, [])
+
+    def test_signing_up_while_the_guest_is_deleted_leaves_no_empty_profile(self, app, monkeypatch):
+        """注册归并也是自己开的连接：归并前访客在别的标签页删掉了数据，不能再给他留一条空档案"""
+        import app_phase as mod
+        guest = 'guest_' + 'mergemergemerge0'
+        assert app.test_client().put('/api/users/me/hsk-level', json={'level': 2}, headers=guest_headers(guest)).status_code == 200
+        real = mod.merge_guest_into_user
+        def deleted_meanwhile(guest_id, user_id):
+            self._delete(app, guest, guest_headers(guest))
+            return real(guest_id, user_id)
+        monkeypatch.setattr(mod, 'merge_guest_into_user', deleted_meanwhile)
+        reg = app.test_client().post('/api/auth/register', json={'username': 'late_merge', 'password': 'secret123'},
+                                     headers=guest_headers(guest)).get_json()
+        assert reg['success'] and reg['data']['guest_merge'] == 'none', reg
+        assert not any(_rows_of(app, guest, []).values()), _rows_of(app, guest, [])
+        assert _rows_of(app, reg['data']['user_id'], [])['user_profile'] == 1
+
+    def test_deleting_while_everything_keeps_writing_leaves_nothing(self, app):
+        """几个线程不停地写（开会话、交作答、事件、位置、等级、推荐），中间删掉：一行不剩。访客、账号各几轮"""
+        import threading
+        question = _word_questions(1)[0]
+        for turn in range(6):
+            if turn % 2:
+                user_id, headers = self._account(app, f'stress_{turn}')
+            else:
+                user_id = f'guest_str3ss{turn}' + 'x' * 12
+                headers = guest_headers(user_id)
+            stop, sessions, answers = threading.Event(), [], []
+            def write(worker):
+                client, n = app.test_client(), 0
+                while not stop.is_set():
+                    n += 1
+                    sid = f's-stress-{turn}-{worker}-{n}'
+                    sessions.append(sid)
+                    for method, path, body in (
+                            ('post', '/api/learning/session/start', {'sessionId': sid, 'wordId': 1, 'sessionType': 'exercise',
+                                                                     'moduleType': 'exercise', 'startTime': '2026-01-01T10:00:00'}),
+                            ('post', '/api/learning/exercise/record', _answer_body(sid, question, True)),
+                            ('post', '/api/learning/events/batch', {'sessionId': sid, 'events': [{'type': 'click'}]}),
+                            ('put', '/api/users/me/learning-state', {'wordId': 1, 'module': 'word', 'clientId': f'c{worker}', 'seq': n}),
+                            ('put', '/api/users/me/hsk-level', {'level': 1}),
+                            ('get', '/api/adaptive/recommendation/me', None)):
+                        answers.append(getattr(client, method)(path, json=body, headers=headers).status_code)
+            threads = [threading.Thread(target=write, args=(k,)) for k in range(5)]
+            for thread in threads:
+                thread.start()
+            time.sleep(0.25)
+            self._delete(app, user_id, headers)
+            time.sleep(0.15)
+            stop.set()
+            for thread in threads:
+                thread.join()
+            assert answers.count(200) > 5, f'(前提) 删之前真的写进去了：{answers[:20]}'
+            left = _rows_of(app, user_id, sessions)
+            assert not any(left.values()), (turn, left)
 
 
 class TestGuestIdStaysOutOfAddressesAndLogs:
@@ -9215,6 +9331,21 @@ class TestGuestIdStaysOutOfAddressesAndLogs:
         assert stolen.status_code == 403 and stolen.get_json()['code'] == 'PERMISSION_DENIED'
         assert anon_client.get(path.format('me'), headers={**guest_headers(), 'X-User-Id': GUEST}).status_code == 200
         assert anon_client.get(path.format('me')).status_code == 401
+
+    def test_answers_are_never_cached(self, app, anon_client, tmp_path, monkeypatch):
+        """访客的网址都一样以后，浏览器或代理留着上一个人的响应，下一个访客就会看到。因人而异但网址里没有编号的也一样；
+        发音音频的长缓存不能丢"""
+        import app_phase as mod
+        others = ('/word/1', '/words', '/api/learning/word/1/exercises', '/api/confusable/for-word/1', '/api/confusable/pairs', '/api/auth/validate')
+        for path in [p.format('me') for p in self.PATHS] + [p.format(GUEST) for p in self.PATHS] + list(others):
+            r = anon_client.get(path, headers=guest_headers())
+            assert r.headers.get('Cache-Control') == 'private, no-store', (path, r.status_code, r.headers.get('Cache-Control'))
+        assert anon_client.get('/api/users/me/learning-state').headers['Cache-Control'] == 'private, no-store', '出错的响应也一样'
+        name = 'a' * 16 + '.mp3'
+        (tmp_path / name).write_bytes(b'ID3')
+        monkeypatch.setattr(mod, 'AUDIO_DIR', str(tmp_path))
+        audio = anon_client.get(f'/api/audio/{name}')
+        assert audio.status_code == 200 and 'max-age=31536000' in audio.headers['Cache-Control'] and 'no-store' not in audio.headers['Cache-Control']
 
     def test_every_user_route_understands_me(self, app):
         """新加的带 <user_id> 的接口也要列进上面，都试一遍"""
