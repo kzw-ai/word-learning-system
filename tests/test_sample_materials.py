@@ -72,7 +72,7 @@ def copy(tmp_path):
 
 
 def run(home, *args, **extra):
-    dropped = ('WORDS_DB_PATH', 'SEED_TEST_DATA', 'FLASK_DEBUG', 'HSK3_BATCH_DIR', 'HSK4_BATCH_DIR', 'HSK3_TIERS', 'HSK4_TIERS', 'AUDIO_MANIFEST')
+    dropped = ('WORDS_DB_PATH', 'SEED_TEST_DATA', 'FLASK_DEBUG', 'HSK3_BATCH_DIR', 'HSK4_BATCH_DIR', 'HSK5_BATCH_DIR', 'HSK3_TIERS', 'HSK4_TIERS', 'HSK5_TIERS', 'AUDIO_MANIFEST')
     env = {**{k: v for k, v in os.environ.items() if k not in dropped}, 'PYTHONDONTWRITEBYTECODE': '1', 'ALLOW_USER_ID_PARAM': '1', **extra}
     return subprocess.run([sys.executable, *args], cwd=home, env=env, capture_output=True, text=True, timeout=120)
 
@@ -125,7 +125,7 @@ def test_install_from_a_fresh_copy(copy):
     assert 'Ready: 100 sample words (HSK 1: 33, HSK 2: 22, HSK 3: 21, HSK 4: 24) and 13 pairs' in result.stdout
     before = content(copy)
     assert len(before['word']) == 100 and len(before['confusable_pairs']) == 13
-    assert {row[-1] for row in before['word']} == {1, 2, 3, 4}, '每个词都有级别，示范词不留下'
+    assert {row[-2] for row in before['word']} == {1, 2, 3, 4}, '每个词都有级别，示范词不留下'
     # 再装一遍、启动后端，都不再改
     assert install(copy).returncode == 0 and content(copy) == before
     started = run(copy, '-c', PROBE)

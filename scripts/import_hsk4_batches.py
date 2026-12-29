@@ -7,6 +7,9 @@
 目录里，级别变了的词没有搬家：hsk3/ 里也有现在是四级的词。每个词在哪一级只看 data/hsk3_frequency_tiers.csv、hsk4_frequency_tiers.csv。
 词库第一次换成新大纲要跑 scripts/switch_syllabus.py：导入只加词、改词，不删词。
 
+五级（--level 5）的素材在 data/learning_materials/hsk5/，由 学习资料制作/工具/五六级/合成.py 合成，status 是「审核通过」的才导入，归属记作
+「HSK5 五级01」。写法和低级词一样的（喂：一级是接电话，五级是喂饭）也各是一行，见 hanzi_map。比三、四级多存的见 upper_exercises、upper_notes。
+
 素材文件放在 data/learning_materials/hsk4/<批>.json，格式见 学习资料制作/制作流程.md 第 7 步。
 这个目录不提交到仓库（素材里有教材例句，仓库是公开的），部署时单独复制到服务器的同一位置。
 
@@ -26,6 +29,7 @@ from __future__ import annotations
 import csv
 import json
 import os
+import re
 import sqlite3
 import sys
 from datetime import datetime
@@ -35,36 +39,41 @@ PROJECT_ROOT = Path(__file__).resolve().parent.parent
 # HSK4_BATCH_DIR 可覆盖（测试指向空目录，免得导入真实的审核批次）
 BATCH_DIR = Path(os.environ.get('HSK4_BATCH_DIR') or PROJECT_ROOT / 'data' / 'learning_materials' / 'hsk4')
 HSK3_BATCH_DIR = Path(os.environ.get('HSK3_BATCH_DIR') or PROJECT_ROOT / 'data' / 'learning_materials' / 'hsk3')
+HSK5_BATCH_DIR = Path(os.environ.get('HSK5_BATCH_DIR') or PROJECT_ROOT / 'data' / 'learning_materials' / 'hsk5')
 DB_PATH = PROJECT_ROOT / 'words_extended.db'
 APPROVED = '作者已审核'
 # 一、二级词归属的批次名都以它开头（scripts/import_hsk12.py 导入，不在三、四级的批次目录里）。
 # 一、二级的词总是自己的一行：和三、四级的同一个词（要、得、可以……）汉字一样，内容和级别不同，见 hanzi_map
 HSK12_OWNER = 'HSK12 '
+# 五级及以上：素材、题型、按汉字找词都另算一边
+UPPER_LEVEL = 5
+UPPER_APPROVED = ('审核通过', APPROVED)
 
 
 def load_batches(include_unreviewed=False, level=4):
     batches = []
-    for path in sorted((BATCH_DIR if level == 4 else HSK3_BATCH_DIR).glob('*.json')):
+    approved = UPPER_APPROVED if level >= UPPER_LEVEL else (APPROVED,)
+    for path in sorted({3: HSK3_BATCH_DIR, 4: BATCH_DIR, 5: HSK5_BATCH_DIR}[level].glob('*.json')):
         data = json.loads(path.read_text(encoding='utf-8'))
-        if data.get('status') == APPROVED or include_unreviewed:
+        if data.get('status') in approved or include_unreviewed:
             batches.append(data)
     return batches
 
 
 def ensure_schema(conn):
     """归属表；confusable_pairs 加 questions（辨析题，论文 3.2.4）、word2_level（易混淆词等级）列，
-    word 加 audio（整词发音地址）列。应用启动时已补过列，这里给单独运行时兜底。"""
+    word 加 audio（整词发音地址）列；五级的词要用的几列。应用启动时已补过列，这里给单独运行时兜底。"""
     conn.execute('''CREATE TABLE IF NOT EXISTS hsk4_batch_owner (
         kind TEXT NOT NULL, ref_id INTEGER NOT NULL, batch TEXT NOT NULL, PRIMARY KEY (kind, ref_id))''')
-    word_columns = {row[1] for row in conn.execute('PRAGMA table_info(word)')}
-    for column, ddl in (('audio', 'VARCHAR(200)'), ('freq_rank', 'INTEGER'), ('freq_tier', 'VARCHAR(10)'),
-                        ('hsk_level', 'INTEGER')):
-        if word_columns and column not in word_columns:
-            conn.execute(f'ALTER TABLE word ADD COLUMN {column} {ddl}')
-    columns = {row[1] for row in conn.execute('PRAGMA table_info(confusable_pairs)')}
-    for column, ddl in (('questions', 'TEXT'), ('word2_level', 'INTEGER')):
-        if columns and column not in columns:
-            conn.execute(f'ALTER TABLE confusable_pairs ADD COLUMN {column} {ddl}')
+    for table, wanted in (('word', (('audio', 'VARCHAR(200)'), ('freq_rank', 'INTEGER'), ('freq_tier', 'VARCHAR(10)'),
+                                    ('hsk_level', 'INTEGER'), ('notes', 'TEXT'))),
+                          ('character', (('new_sense', 'BOOLEAN'),)),
+                          ('exercise_item', (('face', 'VARCHAR(10)'), ('detail', 'TEXT'))),
+                          ('confusable_pairs', (('questions', 'TEXT'), ('word2_level', 'INTEGER')))):
+        columns = {row[1] for row in conn.execute(f'PRAGMA table_info({table})')}
+        for column, ddl in wanted:
+            if columns and column not in columns:
+                conn.execute(f'ALTER TABLE {table} ADD COLUMN {column} {ddl}')
 
 
 def owners(conn, kind):
@@ -90,11 +99,18 @@ def beginner_ids(conn):
     return {word_id for word_id, batch in owners(conn, 'word').items() if batch.startswith(HSK12_OWNER)}
 
 
-def hanzi_map(conn, beginner=False):
+def upper_ids(conn):
+    """五级及以上的词的 word_id。看归属的批次名（「HSK5 五级01」），不看 hsk_level：等级被改坏了也认得出"""
+    return {word_id for word_id, batch in owners(conn, 'word').items()
+            if (match := re.match(r'HSK(\d) ', batch)) and int(match[1]) >= UPPER_LEVEL}
+
+
+def hanzi_map(conn, beginner=False, upper=False):
     """汉字 -> word_id。按汉字找词都用它：一、二级的词和三、四级的同一个词各是一行，平时只找三、四级的
-    （和一、二级词导入以前完全一样），beginner 为真只找一、二级的，两边的内容不会写串"""
-    beginners = beginner_ids(conn)
-    return {hanzi: word_id for word_id, hanzi in word_hanzi(conn).items() if (word_id in beginners) == beginner}
+    （和一、二级词导入以前完全一样），beginner 为真只找一、二级的，upper 为真只找五级及以上的，几边的内容不会写串"""
+    beginners, uppers = beginner_ids(conn), upper_ids(conn)
+    return {hanzi: word_id for word_id, hanzi in word_hanzi(conn).items()
+            if (word_id in beginners, word_id in uppers) == (beginner, upper)}
 
 
 # 发音地址（audio）由学习资料制作第 8 步写进素材；没跑第 8 步的素材为空，前端改用浏览器朗读
@@ -103,6 +119,53 @@ CONTENT = {
     'collocation': ('collocations', ('collocation', 'translation', 'audio')),
     'example': ('examples', ('sentence', 'pinyin', 'translation', 'audio')),
 }
+
+
+# 五级及以上的词：词页、答错的讲解里多出来的几样，和复习题用的短释义、不能同题的词
+NOTE_KEYS = ('tier', 'tone', 'use', 'unlike', 'gloss', 'near')
+# 只在复习里出的题排在平常的题后面，各从一个固定的序号起：平常的题多一道少一道，它们的题号不变
+FACE_SLIDES = {'sentence': 101, 'typed': 201}
+
+
+def blanked(hanzi, sentence):
+    """句子里把这个词挖空：不看得出几个字"""
+    if sentence.count(hanzi) != 1:
+        raise ValueError(f'「{hanzi}」在这句话里要正好出现一次：{sentence}')
+    return sentence.replace(hanzi, ' ( ) ').strip()
+
+
+def upper_exercises(w):
+    """五级及以上的词的题：平常的几道，加上只在复习里出的两种（exercise_item.face）——sentence 没见过的句子里选词，
+    算搭配题；typed 打出整个词，算填词题。句子、英文、录音放在 detail 里，不进例句表：例句页只显示学过的那一句"""
+    hanzi, asks = w['hanzi'], list(w['exercises'])
+    for i, r in enumerate(w['reviews']):
+        if hanzi not in r['options'] or len(set(r['options'])) != 4:
+            raise ValueError(f'「{hanzi}」的复习句要有四个不同的、含答案的选项：{r["sentence"]}')
+        asks.append({'question_type': 'collocation', 'face': 'sentence', 'slide': FACE_SLIDES['sentence'] + i,
+                     'stem': blanked(hanzi, r['sentence']), 'options': r['options'], 'correct_answer': hanzi,
+                     'detail': {'sentence': r['sentence'], 'translation': r['translation'], 'audio': r.get('audio', ''), 'index': i}})
+    for i, t in enumerate(w['typing']):
+        asks.append({'question_type': 'fill_word', 'face': 'typed', 'slide': FACE_SLIDES['typed'] + i,
+                     'stem': blanked(hanzi, t['sentence']), 'options': [], 'correct_answer': hanzi,
+                     'detail': {'sentence': t['sentence'], 'translation': t['translation'], 'audio': t.get('audio', ''),
+                                'also': t['also'], 'from': t['from'], 'index': t['index']}})
+    return asks
+
+
+def upper_notes(w):
+    """五级及以上的词存进 word.notes 的 JSON，没有的不存"""
+    return json.dumps({key: w[key] for key in NOTE_KEYS if w.get(key)}, ensure_ascii=False)
+
+
+def write_upper(conn, word_id, deck, w, exercises, level):
+    """五级及以上的词多出来的几列：等级（导入时就写，不等词频表：没有等级的词会混进三、四级那边）、讲解、字是不是新的意思、题的 face。
+    和 write_content、sync_exercises 分开写，三、四级的词一列也不碰"""
+    conn.execute('UPDATE word SET hsk_level = ?, notes = ? WHERE id = ?', (level, upper_notes(w), word_id))
+    ids = [row[0] for row in conn.execute('SELECT id FROM character WHERE word_id = ? ORDER BY id', (word_id,))]
+    conn.executemany('UPDATE character SET new_sense = ? WHERE id = ?', [(bool(c.get('new', True)), i) for c, i in zip(w['characters'], ids)])
+    conn.executemany('UPDATE exercise_item SET face = ?, detail = ? WHERE source_deck = ? AND source_slide = ? AND question_type = ?',
+                     [(q.get('face'), json.dumps(q['detail'], ensure_ascii=False) if 'detail' in q else None, deck, q.get('slide', index), q['question_type'])
+                      for index, q in enumerate(exercises, 1)])
 
 
 def write_content(conn, word_id, w):
@@ -132,7 +195,7 @@ def sync_exercises(conn, word_id, deck, exercises, now):
     current = {}
     for index, q in enumerate(exercises, 1):
         options = json.dumps(q['options'], ensure_ascii=False) if q['options'] else None
-        current[(index, q['question_type'], q['stem'])] = (options, q['correct_answer'])
+        current[(q.get('slide', index), q['question_type'], q['stem'])] = (options, q['correct_answer'])
     existing = {(slide, qtype, stem): (item_id, options, answer) for item_id, slide, qtype, stem, options, answer in conn.execute(
         'SELECT id, source_slide, question_type, stem, options_json, correct_answer FROM exercise_item WHERE source_deck = ?',
         (deck,))}
@@ -225,7 +288,8 @@ def import_batch(conn, batch, now, level=4):
     """这个批次的词：字、搭配、例句和练习题。返回 [新增词, 跳过的已有词, 同步的已有词, 新增题, 更新题, 删除题]"""
     counts = [0] * 6
     name = owner_name(level, batch['batch'])
-    known = hanzi_map(conn)
+    upper = level >= UPPER_LEVEL
+    known = hanzi_map(conn, upper=upper)
     word_owners = owners(conn, 'word')
     for w in batch['words']:
         hanzi = w['hanzi']
@@ -244,8 +308,11 @@ def import_batch(conn, batch, now, level=4):
             word_owners[word_id] = name
             known[hanzi] = word_id
             counts[0] += 1
-        for i, n in enumerate(sync_exercises(conn, word_id, f"HSK{level} {batch['batch']} {hanzi}", w['exercises'], now)):
+        deck, exercises = f"HSK{level} {batch['batch']} {hanzi}", upper_exercises(w) if upper else w['exercises']
+        for i, n in enumerate(sync_exercises(conn, word_id, deck, exercises, now)):
             counts[3 + i] += n
+        if upper:
+            write_upper(conn, word_id, deck, w, exercises, level)
     return counts
 
 
@@ -330,7 +397,7 @@ def unsourced_words(db_path=DB_PATH):
     素材没传到服务器、批次撤回审核或改了名、词从批次里删掉，都会这样。批次导入不再同步它们，
     要人工处理，所以启动时报出来。"""
     sourced = {(owner_name(level, b['batch']), w['hanzi'])
-               for level in (4, 3) for b in load_batches(level=level) for w in b['words']}
+               for level in (5, 4, 3) for b in load_batches(level=level) for w in b['words']}
     conn = sqlite3.connect(db_path, timeout=30)
     try:
         if not conn.execute("SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'hsk4_batch_owner'").fetchone():
@@ -342,9 +409,10 @@ def unsourced_words(db_path=DB_PATH):
         conn.close()
 
 
-# HSK4_TIERS、HSK3_TIERS 可覆盖（测试用自己的小词表，不跟着大纲变）
+# HSK5_TIERS、HSK4_TIERS、HSK3_TIERS 可覆盖（测试用自己的小词表，不跟着大纲变）
 FREQUENCY_TIERS = Path(os.environ.get('HSK4_TIERS') or PROJECT_ROOT / 'data' / 'hsk4_frequency_tiers.csv')
 HSK3_FREQUENCY_TIERS = Path(os.environ.get('HSK3_TIERS') or PROJECT_ROOT / 'data' / 'hsk3_frequency_tiers.csv')
+HSK5_FREQUENCY_TIERS = Path(os.environ.get('HSK5_TIERS') or PROJECT_ROOT / 'data' / 'hsk5_frequency_tiers.csv')
 
 
 def read_tiers(path, level):
@@ -358,10 +426,11 @@ def read_tiers(path, level):
     return tiers
 
 
-def apply_frequency_tiers(db_path=DB_PATH, tiers_path=FREQUENCY_TIERS, hsk3_tiers_path=HSK3_FREQUENCY_TIERS):
+def apply_frequency_tiers(db_path=DB_PATH, tiers_path=FREQUENCY_TIERS, hsk3_tiers_path=HSK3_FREQUENCY_TIERS, hsk5_tiers_path=HSK5_FREQUENCY_TIERS):
     """按汉字给词库里的新 HSK 四级、三级词写上加权词频排名、档位和等级（学习资料制作第 1 步的产出，论文 5.3.1），
     推荐新词时只看学习者所选的等级，按档位轮流。批次的词和论文词库里的旧词一样处理：排名、档位、等级是词表信息，
     不是学习内容。不在两张词表里的词清空；一、二级词的顺序和等级由 import_hsk12.py 写，不归这两张表管（hanzi_map 里没有它们）。
+    五级的词只照五级那张表，两边写法一样的（四级的当 dāng、五级的当 dàng）不会互相盖；表里没有的留着等级，只清排名和档位。
     返回改动的词数，重复运行是幂等的。"""
     hsk3_tiers, hsk4_tiers = read_tiers(hsk3_tiers_path, 3), read_tiers(tiers_path, 4)
     # 哪张表没了或是空的（部署漏了文件）：不同步。照常往下走会把那一级所有词的排名、档位、等级都清空，
@@ -372,6 +441,7 @@ def apply_frequency_tiers(db_path=DB_PATH, tiers_path=FREQUENCY_TIERS, hsk3_tier
         return 0
     tiers = dict(hsk3_tiers)
     tiers.update(hsk4_tiers)  # 汉办三级、四级词表没有重复的词
+    hsk5_tiers = read_tiers(hsk5_tiers_path, 5)
     conn = sqlite3.connect(db_path, timeout=30)
     try:
         ensure_schema(conn)
@@ -380,6 +450,13 @@ def apply_frequency_tiers(db_path=DB_PATH, tiers_path=FREQUENCY_TIERS, hsk3_tier
         for hanzi, word_id in hanzi_map(conn).items():
             wanted = tiers.get(hanzi, (None, None, None))
             if current.get(word_id) != wanted:
+                changes.append((*wanted, word_id))
+        uppers = hanzi_map(conn, upper=True)
+        if uppers and not hsk5_tiers:
+            print(f'⚠️  五级的词频分级表缺失或为空，五级的词不分先后：{hsk5_tiers_path}')
+        for hanzi, word_id in uppers.items() if hsk5_tiers else ():
+            wanted = hsk5_tiers.get(hanzi, (None, None, current[word_id][2]))
+            if current[word_id] != wanted:
                 changes.append((*wanted, word_id))
         conn.executemany('UPDATE word SET freq_rank = ?, freq_tier = ?, hsk_level = ? WHERE id = ?', changes)
         conn.commit()

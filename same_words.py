@@ -4,6 +4,8 @@
 同一个词，学过哪一行都算学过：另一行不再当新词推荐，「学了几个」把它算上，辨析解锁也认它的练习记录。
 读音不同的（得 de / děi，还 hái / huán，只，长）是两个词，照常各学各的。读音也相同、大纲却按意思分开列的（OTHER_MEANING）同样各学各的：
 会（能力）和会（会议）。复习不归这里管：仍按行排期。
+
+五级及以上和低级写法一样的词（喂：接电话、喂饭；看 kàn、看 kān）教的都是另一个意思，读音一样也是两个词，各学各的，不在这里配对。
 """
 import threading
 import time
@@ -14,6 +16,8 @@ from review_round import sound_key, spellings_of
 # 当成同一个词的话，学过前一个，后一个就永远不推荐，进度却算学过。
 # {词: 一、二级那个的意思}：三、四级的自评页只给字，学过前一个的会按它来自评，所以写上「不是这个意思的那个」
 OTHER_MEANING = {'会': 'can', '两': 'two', '等': 'wait', '过去': 'go over'}
+# 五级及以上的词自成一边（见上）
+UPPER_LEVEL = 5
 # 对照表在内存里留多久（秒）。同 app_phase.REVIEW_LEXICON_SECONDS：词库只在启动时和手动跑脚本时变
 KEEP_SECONDS = 600
 _cache = {}
@@ -42,6 +46,8 @@ def _find(cursor):
         hanzi[word_id] = hanzi.get(word_id, '') + character
     sides = {}  # (汉字, 读音) → (三、四级的词号, 一、二级的词号)
     for word_id, pinyin, level in cursor.execute('SELECT id, pinyin, hsk_level FROM word ORDER BY id').fetchall():
+        if (level or 0) >= UPPER_LEVEL:
+            continue
         readings = frozenset(map(sound_key, spellings_of(pinyin)))
         if word_id in hanzi and readings and hanzi[word_id] not in OTHER_MEANING:
             sides.setdefault((hanzi[word_id], readings), ([], []))[level in (1, 2)].append(word_id)

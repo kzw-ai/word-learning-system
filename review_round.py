@@ -15,6 +15,8 @@
   三个都不像，听第一个音就选出来了。只保证一个：保证两个的话，学过的词用得太少。
 - 凑不够 3 个就不出，不放宽规则；上面「尽量」「先保证」的找不到就算了，照样出。
 
+五级及以上的词规则和三、四级的一样，词库和素材是三、四级加五级的（with_upper_words）；三、四级的词不拿五级的当干扰项。
+
 一、二级的词是另一套（BeginnerMaterials、BeginnerQuestions）：词库、释义都用它们自己的，和三、四级互不掺和；
 干扰项只用不比答案级别高的词，先用学过的，再用同一级里排在它前面的，刚开始学的那几个词才用后面紧接着的。
 """
@@ -190,6 +192,7 @@ class Materials:
             return table
 
         check(isinstance(data, dict), '不是 JSON 对象')
+        self.data = data  # 五级的词在它上面加自己的（with_upper_words）
         self.version = data.get('version')
         check(isinstance(self.version, str) and self.version, 'version')
         check(data.get('gloss'), 'gloss')
@@ -214,6 +217,31 @@ class Materials:
     def as_option(self, word):
         """这个词当别的词的错误选项时写什么意思，没有的是 None"""
         return self.option_gloss.get(word) or self.gloss.get(word)
+
+
+def with_upper_words(data, words, taught):
+    """五级及以上的词用的素材：三、四级素材文件的内容，加上这些词自己的短释义和近义词。三、四级的词照旧能当干扰项：
+    五级的学习者学过的、释义题里现成的干扰项多半是它们。
+    words：[(汉字, 拼音, 短释义, [不能同题的词])]；taught：{写法一样的低级词: [拼音]}"""
+    own = {word for word, *_ in words}
+    keep = lambda key: {word: text for word, text in data.get(key, {}).items() if word not in own}
+    hints, options = keep('pinyinHint'), keep('optionGloss')
+    lower = {**data.get('fillerGloss', {}), **data['gloss'], **data.get('optionGloss', {})}
+    for word, pinyin, gloss, _ in words:
+        spellings, before = spellings_of(pinyin), [reading for text in taught.get(word, ()) for reading in spellings_of(text)]
+        # 自己有两个读音（调 tiáo / diào），或低级学的是另一个读音（看 kàn）：题干带拼音。短释义对的是第一个读音
+        if spellings and set(map(sound_key, spellings + before)) != {sound_key(spellings[0])}:
+            hints[word] = spellings[0]
+        # 读音一样、低级学的是另一个意思（别：don’t）：当错误选项时两个意思都写，不然以为自己记错了
+        elif before and lower.get(word):
+            options[word] = f'{lower[word]}; {gloss}'
+    return Materials({
+        **data, 'gloss': {**data['gloss'], **{word: gloss for word, _, gloss, _ in words}},
+        'pinyinHint': hints, 'optionGloss': options,
+        # 这几份名单说的是低级的那个词（之、倒）
+        'noMeaning': [word for word in data.get('noMeaning', []) if word not in own],
+        'noExtra': [word for word in data.get('noExtra', []) if word not in own],
+        'meaningConflicts': [*data.get('meaningConflicts', []), *([word, other] for word, *_, near in words for other in near)]})
 
 
 def first_meaning(definition):

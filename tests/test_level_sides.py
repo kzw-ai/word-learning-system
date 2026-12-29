@@ -37,7 +37,7 @@ if len(sys.argv) > 1:
 
     with mod.app.app_context():
         words = {mod.get_word_hanzi(w.id): w.id for w in mod.Word.query.order_by(mod.Word.id)
-                 if w.hsk_level not in (1, 2)}
+                 if w.hsk_level not in (1, 2, 5)}
         for level in (3, 4):
             for count in (0, 3, len(words)):
                 user = f'guest_side{level}x{count:04d}xxxxxxxxxx'
@@ -103,7 +103,7 @@ def databases(tmp_path_factory):
         (home / name / '第01批.json').write_text(json.dumps(batch, ensure_ascii=False), encoding='utf-8')
     for level, words in ((4, '发生 考虑 讨论 安排'), (3, '自己 跟')):
         (home / f'tiers{level}.csv').write_text('rank,word,tier\n' + ''.join(f'{i},{w},高频\n' for i, w in enumerate(words.split(), 1)), encoding='utf-8')
-    env = {'PYTHONHASHSEED': '0', 'HSK4_TIERS': str(home / 'tiers4.csv'), 'HSK3_TIERS': str(home / 'tiers3.csv'), 'HSK4_BATCH_DIR': str(home / 'hsk4'), 'HSK3_BATCH_DIR': str(home / 'hsk3'), 'AUDIO_MANIFEST': str(home / '论文词库.json')}
+    env = {'PYTHONHASHSEED': '0', 'HSK4_TIERS': str(home / 'tiers4.csv'), 'HSK3_TIERS': str(home / 'tiers3.csv'), 'HSK4_BATCH_DIR': str(home / 'hsk4'), 'HSK3_BATCH_DIR': str(home / 'hsk3'), 'HSK5_BATCH_DIR': str(home / 'none'), 'AUDIO_MANIFEST': str(home / '论文词库.json')}
     (home / '论文词库.json').write_text(json.dumps({'words': [{'hanzi': '发生', 'audio': '/api/audio/f.mp3', 'characters': [], 'collocations': [], 'examples': []}]}), encoding='utf-8')
     plain, both = home / 'plain.db', home / 'both.db'
     start(plain, env)
@@ -160,15 +160,24 @@ def test_starting_the_server_leaves_beginner_words_alone(databases, tmp_path):
 
 
 def test_other_learners_see_no_difference(databases, tmp_path):
-    """三、四级学习者的推荐（含退路）、到期列表、看板、复习的一轮题、辨析列表、单词和练习，有没有一、二级的词都一样"""
+    """三、四级学习者的推荐（含退路）、到期列表、看板、复习的一轮题、辨析列表、单词和练习，有没有一、二级的词、五级的词都一样"""
     plain, both, env = databases
+    # 五级：写法和三、四级一样的（考虑、要）和五级才有的
+    words = [{**lesson(hanzi, 'x'), 'tier': 'use', 'gloss': f'to {hanzi}', 'near': ['讨论'], 'exercises': lesson(hanzi, 'x')['exercises'][:1],
+              'reviews': [{'sentence': f'他{hanzi}了。', 'translation': 'x', 'options': [hanzi, '甲', '乙', '丙']}],
+              'typing': [{'sentence': f'他{hanzi}了。', 'translation': 'x', 'also': [], 'from': 'review', 'index': 0}]} for hanzi in ('考虑', '要', '采购', '发生')]
+    (tmp_path / 'hsk5').mkdir()
+    (tmp_path / 'hsk5' / '五级01.json').write_text(json.dumps({'batch': '五级01', 'status': '审核通过', 'words': words, 'confusable_pairs': []}, ensure_ascii=False), encoding='utf-8')
     seen = []
-    for source in (plain, both):
-        db = tmp_path / source.name
+    for name, source, more in (('plain', plain, {}), ('both', both, {}), ('five', both, {'HSK5_BATCH_DIR': str(tmp_path / 'hsk5')})):
+        db, output = tmp_path / f'{name}.db', tmp_path / f'{name}.json'
         shutil.copy(source, db)
-        output = tmp_path / f'{source.stem}.json'
-        start(db, env, output)
+        start(db, {**env, **more}, output)
         seen.append(json.loads(output.read_text(encoding='utf-8')))
-    assert seen[0].keys() == seen[1].keys()
-    assert {key: (seen[0][key], seen[1][key]) for key in seen[0] if seen[0][key] != seen[1][key]} == {}
+    conn = sqlite3.connect(tmp_path / 'five.db')
+    assert conn.execute('SELECT COUNT(*) FROM word WHERE hsk_level = 5').fetchone() == (4,)
+    conn.close()
+    for other in seen[1:]:
+        assert seen[0].keys() == other.keys()
+        assert {key: (seen[0][key], other[key]) for key in seen[0] if seen[0][key] != other[key]} == {}
     assert seen[0]['lexicon'].keys() == {'发生', '考虑', '讨论', '安排', '要', '自己', '跟'}

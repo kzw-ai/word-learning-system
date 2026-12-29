@@ -157,11 +157,14 @@ class Word(db.Model):
     # 整词发音的地址（/api/audio/<指纹>.mp3）；字、搭配、例句的 audio 列同此。音频文件见 AUDIO_DIR
     audio = db.Column(db.String(200))
     # 新 HSK 四级、三级词的加权词频排名和档位（高频/中频/低频，论文 5.3.1），见 data/hsk4_frequency_tiers.csv、
-    # data/hsk3_frequency_tiers.csv；hsk_level 是它在哪一级的词表里（1 到 4），学习者选了等级后只推荐这一级的新词。
+    # data/hsk3_frequency_tiers.csv、data/hsk5_frequency_tiers.csv；hsk_level 是它在哪一级的词表里（1 到 5），学习者选了等级后只推荐这一级的新词。
     # 不在两张词表里的词（一二级易混淆词、论文词库里的低等级词）都为空
     freq_rank = db.Column(db.Integer)
     freq_tier = db.Column(db.String(10))
     hsk_level = db.Column(db.Integer)
+    # 五级及以上的词才有，JSON：tier（use 会用／know 认得）、tone 语体、use 用法、unlike 和学过的哪个词不同、
+    # gloss 看词选意思的短释义、near 不能同题的词；没有的不带（scripts/import_hsk4_batches.py 的 upper_notes）
+    notes = db.Column(db.Text)
 
 class ExerciseItem(db.Model):
     """每个词自己的练习题，随素材导入（scripts/import_hsk4_batches.py、import_hsk12.py）。
@@ -182,6 +185,10 @@ class ExerciseItem(db.Model):
     source_deck = db.Column(db.String(100), nullable=False)
     source_slide = db.Column(db.Integer)
     created_at = db.Column(db.DateTime, default=datetime.utcnow)
+    # 只在五级及以上的词的复习里出的两种：sentence 没见过的句子里选词（collocation）、typed 打出整个词（fill_word）；平常的题为空。
+    # 按词取题的地方都只要为空的（plain_items），这两种只由 upper_items 取。detail 是整句、英文、录音等，JSON
+    face = db.Column(db.String(10))
+    detail = db.Column(db.Text)
 
 
 class Example(db.Model):
@@ -206,6 +213,8 @@ class Character(db.Model):
     definition = db.Column(db.String(200), nullable=False)
     audio = db.Column(db.String(200), nullable=False)
     word_id = db.Column(db.Integer, db.ForeignKey('word.id'), nullable=False)
+    # 五级及以上：低级没教过这个字，或教的是别的意思。学过这个字也要看单字页（见 known_characters）；别的词为空
+    new_sense = db.Column(db.Boolean)
 
 class UserProfile(db.Model):
     __tablename__ = 'user_profile'
@@ -222,7 +231,7 @@ class UserProfile(db.Model):
     # 当前这一轮是照哪条推荐在学：随学习位置一起跨设备同步，换设备续学时
     # 学习会话仍能绑定到这条推荐（推荐效果按绑定算）
     current_recommendation_id = db.Column(db.Integer)
-    # 学习者选的等级：3（三级词）或 4（四级词），没选过为空，按 4。推荐新词、首页进度只看这一级
+    # 学习者选的等级（1 到 5），没选过为空，按 4。推荐新词、首页进度只看这一级
     hsk_level = db.Column(db.Integer)
     # 学习位置最后一次保存的时间（不带时区的 UTC）。两台设备比谁的位置新就看它；不能用 updated_at：
     # 改等级、用户名等档案里的别的字段也会刷新 updated_at，服务器上旧的位置就被当成新的，盖掉本机更新的进度
@@ -308,6 +317,9 @@ class ExerciseRecord(db.Model):
     # 作答时学习者当地和 UTC 差几分钟（getTimezoneOffset()：UTC 减本地，北京是 -480）：下次复习按当地的日期排
     # （见 review_due_at）。旧版客户端没报时为空，按整天数排
     tz_offset = db.Column(db.Integer)
+    # 答的是只在复习里出的哪一种（ExerciseItem.face），平常的题为空；打整词时点没点过「给第一个字」
+    face = db.Column(db.String(10))
+    hint_used = db.Column(db.Boolean)
 
 class ExtraExerciseRecord(db.Model):
     """混合复习里两种新题（听音选词 listen、看词选意思 meaning）的作答。单独一张表：复习次数、掌握度、排期、看板
@@ -687,6 +699,12 @@ def review_target(question_type, all_correct, vks_level):
     return THESIS_BASE_REVIEWS.get(vks_level, DEFAULT_BASE_REVIEWS)
 
 
+def plain_items(word_ids=None):
+    """平常的题：论文的三种。只在复习里出的两种（ExerciseItem.face）不在内，它们不决定这个词出得了哪些题型、一节要几道"""
+    query = ExerciseItem.query.filter(ExerciseItem.face.is_(None))
+    return query if word_ids is None else query.filter(ExerciseItem.word_id.in_(word_ids))
+
+
 def question_requirements(word_id):
     """这个词出得了哪些计次的题型，以及一节里每种要答满几道才算练过一次。
 
@@ -710,8 +728,8 @@ def question_requirements(word_id):
     if hanzi is None:
         return {}
     if authored is None:
-        authored = dict(db.session.query(ExerciseItem.question_type, func.count(ExerciseItem.id))
-                        .filter_by(word_id=word_id).group_by(ExerciseItem.question_type).all())
+        authored = dict(plain_items([word_id]).with_entities(ExerciseItem.question_type, func.count(ExerciseItem.id))
+                        .group_by(ExerciseItem.question_type).all())
     if authored:
         counts = {t: n for t, n in authored.items() if t in REVIEW_QUESTION_TYPES}
     else:
@@ -751,7 +769,7 @@ def prefetch_review_inputs(user_id, word_ids):
                              ExerciseRecord.question_type, ExerciseRecord.is_correct, answer_time_column(),
                              ExerciseRecord.hesitation_count, ExerciseRecord.response_time_seconds,
                              ExerciseRecord.confidence_level, ExerciseRecord.tz_offset, LearningSession.round_started_at,
-                             LearningSession.unjudged)
+                             LearningSession.unjudged, ExerciseRecord.face)
             .join(ExerciseRecord, ExerciseRecord.session_id == LearningSession.session_id)
             .filter(LearningSession.user_id == user_id, LearningSession.word_id.in_(chunk))
             .order_by(LearningSession.id, ExerciseRecord.id)
@@ -785,8 +803,7 @@ def prefetch_review_inputs(user_id, word_ids):
         pre['first_example'].update(
             db.session.query(Example.word_id, Example.sentence).filter(Example.id.in_(first_ids)).all())
         for word_id, question_type, count in (
-            db.session.query(ExerciseItem.word_id, ExerciseItem.question_type, func.count(ExerciseItem.id))
-            .filter(ExerciseItem.word_id.in_(chunk))
+            plain_items(chunk).with_entities(ExerciseItem.word_id, ExerciseItem.question_type, func.count(ExerciseItem.id))
             .group_by(ExerciseItem.word_id, ExerciseItem.question_type)
             .all()
         ):
@@ -833,7 +850,7 @@ def review_state(user_id, word_id):
                              ExerciseRecord.question_type, ExerciseRecord.is_correct, answer_time_column(),
                              ExerciseRecord.hesitation_count, ExerciseRecord.response_time_seconds,
                              ExerciseRecord.confidence_level, ExerciseRecord.tz_offset, LearningSession.round_started_at,
-                             LearningSession.unjudged)
+                             LearningSession.unjudged, ExerciseRecord.face)
             .join(ExerciseRecord, ExerciseRecord.session_id == LearningSession.session_id)
             .filter(LearningSession.user_id == user_id, LearningSession.word_id == word_id)
             .order_by(LearningSession.id, ExerciseRecord.id)
@@ -851,9 +868,12 @@ def review_state(user_id, word_id):
     zones = {}  # 会话 id → 每题第一次作答的 (作答时间, 时差)；下次复习按当地日期排用（见 review_due_at）
     round_starts = {}  # 会话 id → 混合复习取这一轮的时间，没带的为 None
     unjudged = {}  # 会话 id → 判不了分、没入库的题（LearningSession.unjudged），没有的为 None
+    faced = set()  # 答过只在复习里出的那两种（ExerciseItem.face）的题型
     for session_pk, record_id, question_id, question_type, is_correct, answered, hesitation, seconds, confidence, \
-            tz_offset, round_started_at, unjudged_json in rows:
+            tz_offset, round_started_at, unjudged_json, face in rows:
         answers = sessions.setdefault(session_pk, {})
+        if face:
+            faced.add(question_type)
         round_starts[session_pk], unjudged[session_pk] = round_started_at, unjudged_json
         times.setdefault(session_pk, [])
         if question_id in answers:
@@ -870,6 +890,9 @@ def review_state(user_id, word_id):
             zones.setdefault(session_pk, []).append((answered, tz_offset))
     required = question_requirements(word_id)
     available = set(required)
+    # 没有搭配的词（反而），复习时考两道没见过的句子：平常的题里没有搭配题，不给它定次数、也不让它动日程，
+    # 不然提前加练一次，它的「第一次练习」就把整个词的日程往后推了。对错照算进这一节通过没有
+    unplanned = faced - available
     # 判不了分的题也是那时候答的：首答、末答的时间一起算
     lost = {pk: unjudged_questions(unjudged[pk], answers, required) for pk, answers in sessions.items()}
     for pk, questions in lost.items():
@@ -976,7 +999,7 @@ def review_state(user_id, word_id):
         reviewed = changed = False
         for question_type in REVIEW_QUESTION_TYPES:
             type_answers = by_type.get(question_type, [])
-            if not counts[question_type]:
+            if not counts[question_type] or question_type in unplanned:
                 continue
             # 两道搭配题算一个整体：都答了才算练过；但只要错了一道就已经是「错」
             finished = len(type_answers) >= required.get(question_type, 1)
@@ -1163,11 +1186,11 @@ def review_summary(state):
 
 def study_module(user_id, word_id, module):
     """没有搭配的词没有搭配这一步（网页和 App 都跳过）：该从搭配开始的改从例句开始。
-    一、二级的词，字全在以前的词里学过的（学过你、好，再学「你好」），没有字页这一步，改从词页开始。
+    一、二级和五级的词，字全在以前的词里学过的（学过你、好，再学「你好」），没有字页这一步，改从词页开始。
     复习列表、看板会写出从哪一步开始，不改的话写着 Phrases、打开的却是例句"""
     if module == 'character' and word_id:
         word = db.session.get(Word, word_id)
-        if word is not None and word.hsk_level in BEGINNER_LEVELS:
+        if word is not None and (word.hsk_level in BEGINNER_LEVELS or is_upper(word.hsk_level)):
             characters = Character.query.filter_by(word_id=word_id).all()
             if characters and all(known_characters(user_id, word_id, characters)):
                 return 'word'
@@ -1552,10 +1575,23 @@ def home():
 BEGINNER_LEVELS = (1, 2)
 
 
-def words_on_side(beginner):
-    """（查 Word 用的条件）一、二级的词；beginner 为假时是三、四级和没有等级的词"""
-    inside = func.coalesce(Word.hsk_level, 0).in_(BEGINNER_LEVELS)
-    return inside if beginner else ~inside
+# 五级及以上又是一边：和低级词写法一样的（喂：接电话、喂饭）各是一行，三、四级的学习者看不到五级的词
+UPPER_LEVEL = same_words.UPPER_LEVEL
+
+
+def is_upper(level):
+    return (level or 0) >= UPPER_LEVEL
+
+
+def words_on_side(beginner, upper=False):
+    """（查 Word 用的条件）一、二级的词；beginner 为假时是三、四级和没有等级的词；upper 为真时是五级及以上的"""
+    level = func.coalesce(Word.hsk_level, 0)
+    return level >= UPPER_LEVEL if upper else level.in_(BEGINNER_LEVELS) if beginner else and_(~level.in_(BEGINNER_LEVELS), level < UPPER_LEVEL)
+
+
+def same_side(level):
+    """（查 Word 用的条件）和这一级在同一边的词"""
+    return words_on_side(level in BEGINNER_LEVELS, is_upper(level))
 
 
 # 单字词里另有一个常用读音的（得 děi / de，还 huán / hái）：自评页只给字的话，学习者会按更熟的那个读音自评，
@@ -1571,17 +1607,21 @@ def get_word(id):
     characters = Character.query.filter_by(word_id=id).all()
     
     hanzi = ''.join([char.character for char in characters]) if characters else None
-    beginner = word.hsk_level in BEGINNER_LEVELS
-    known = known_characters(viewer_or_none(), id, characters) if beginner else []
+    beginner, upper = word.hsk_level in BEGINNER_LEVELS, is_upper(word.hsk_level)
+    known = known_characters(viewer_or_none(), id, characters) if beginner or upper else []
+    twins = lower_twins(hanzi) if upper and hanzi else []
+    readings = lambda pinyin: set(map(review_round.sound_key, review_round.spellings_of(pinyin)))
 
     word_data = {
         'id': word.id,
         'pinyin': word.pinyin,
         'definition': word.definition,
         'hanzi': hanzi,
-        'ambiguousReading': hanzi in AMBIGUOUS_READINGS,
+        # 五级的词，低级学过这个字的另一个读音（看 kàn、看 kān）也算
+        'ambiguousReading': hanzi in AMBIGUOUS_READINGS or any(not readings(pinyin) & readings(word.pinyin) for pinyin, _ in twins),
         # 写法、读音都一样的另一个词（会：can）是什么意思：自评页说清问的不是它
-        'notMeaning': None if beginner else same_words.OTHER_MEANING.get(hanzi),
+        'notMeaning': (None if beginner else same_words.OTHER_MEANING.get(hanzi) if not upper
+                       else next((review_round.first_meaning(meaning) for pinyin, meaning in twins if readings(pinyin) & readings(word.pinyin)), None)),
         'audio': word.audio or '',
         'examples': [
             {
@@ -1607,7 +1647,7 @@ def get_word(id):
                 'pinyin': char.pinyin,
                 'definition': char.definition,
                 'audio': char.audio,
-                **({**character_notes(char.character), 'known': known[i]} if beginner else {})
+                **({**character_notes(char.character), 'known': known[i]} if beginner else {'known': known[i]} if upper else {})
             }
             for i, char in enumerate(characters)
         ]
@@ -1618,7 +1658,30 @@ def get_word(id):
     photo = word_photo(hanzi) if beginner else None
     if photo:
         word_data['photo'] = photo
+    notes = word_notes(word)
+    if notes:
+        word_data['notes'] = notes
     return jsonify(word_data)
+
+
+def lower_twins(hanzi):
+    """一到四级里写法一样的词 [(拼音, 释义)]，给五级的词用：教的都是另一个读音或意思，自评时要说清问的不是它"""
+    starts = db.session.query(Character.word_id).filter(Character.character == hanzi[0])
+    spelled = {}
+    for word_id, character in db.session.query(Character.word_id, Character.character).filter(Character.word_id.in_(starts)).order_by(Character.id):
+        spelled[word_id] = spelled.get(word_id, '') + character
+    return [(pinyin, meaning) for pinyin, meaning in db.session.query(Word.pinyin, Word.definition).filter(
+        Word.id.in_([word_id for word_id, text in spelled.items() if text == hanzi]), ~words_on_side(False, True)).order_by(Word.id)]
+
+
+def stored_notes(word):
+    """五级及以上的词的 word.notes，别的词为空"""
+    return json.loads(word.notes) if word.notes else {}
+
+
+def word_notes(word):
+    """给学习者看的讲解：tone 语体、use 用法、unlike 和学过的哪个词不同，没有的不带。词页、搭配页、例句页、答错的讲解都用它"""
+    return {key: value for key, value in stored_notes(word).items() if key in ('tone', 'use', 'unlike')}
 
 # 发音音频：学习资料制作第 8 步用 Azure 语音生成的 mp3，文件名是内容指纹。不提交（含教材例句的朗读），
 # 部署时连同批次素材复制到服务器。库里只存地址，文件按地址从这里读
@@ -1693,6 +1756,7 @@ def viewer_or_none():
 def known_characters(user_id, word_id, characters):
     """这个词的各个字（Character 行）是不是在以前学的别的词里学过了 [True/False]，和 characters 一一对应：
     同一个字、读音也相同（觉得的觉 jué、睡觉的觉 jiào 不算）。一、二级的字页只细讲没学过的字，全学过的跳过。
+    五级的字标了新意思的（new_sense）还要学过的那个词里释义一字不差才算：书包的包、承包的包是两回事。
     「以前」：这个词自己也学过的，只算比它先学的。学完「你」再学「你好」，两个词互相都有「你」，都算的话，
     回头看哪个词都没有「你」的讲解了"""
     if user_id is None or not characters:
@@ -1700,13 +1764,15 @@ def known_characters(user_id, word_id, characters):
     started = func.coalesce(UserProgress.first_studied, UserProgress.created_at)
     mine = db.session.query(started, UserProgress.id).filter_by(user_id=user_id, word_id=word_id).first()
     learned = set()
-    for character, pinyin, *when in (
-            db.session.query(Character.character, Character.pinyin, started, UserProgress.id)
+    for character, pinyin, definition, *when in (
+            db.session.query(Character.character, Character.pinyin, Character.definition, started, UserProgress.id)
             .join(UserProgress, UserProgress.word_id == Character.word_id)
             .filter(UserProgress.user_id == user_id, Character.character.in_({char.character for char in characters}))):
         if mine is None or (when[0] or datetime.min, when[1]) < (mine[0] or datetime.min, mine[1]):
-            learned.add((character, review_round.character_readings(pinyin)))
-    return [(char.character, review_round.character_readings(char.pinyin)) in learned for char in characters]
+            readings = review_round.character_readings(pinyin)
+            learned |= {(character, readings), (character, readings, definition)}
+    return [(char.character, review_round.character_readings(char.pinyin), *([char.definition] if char.new_sense else [])) in learned
+            for char in characters]
 
 
 def word_builds(hanzi):
@@ -1759,14 +1825,14 @@ def shown_options(options, correct_answer, audio):
     return [name for name, _ in named], {name: audio[o] for name, o in named if isinstance(o, str) and o in audio}
 
 
-def option_meanings(options, correct_answer, beginner=False):
+def option_meanings(options, correct_answer, beginner=False, upper=False):
     """选项里别的词是什么意思 {选项: 短释义}：选错了告诉学习者选的那个词的意思，光说「不对」学不到东西。
     素材里没有的词（没有词义的虚词）、多音字（短释义只对得上一个读音，看不出选项指哪个）不带；
-    素材文件不在时一个也不带，题照常出。beginner：一、二级的题，意思用一、二级词库里的"""
+    素材文件不在时一个也不带，题照常出。beginner：一、二级的题，意思用一、二级词库里的；upper：五级的题"""
     if beginner:
         known = beginner_extras()
         return {o: known[1].meanings[o] for o in options if o != correct_answer and known[1].meanings.get(o)} if known else {}
-    materials = review_round.load_materials(REVIEW_QUESTIONS_PATH)
+    materials = round_materials(UPPER_LEVEL if upper else None)
     if materials is None:
         return {}
     names = {o: _OPTION_NOTE.sub('', o) for o in options if isinstance(o, str) and o != correct_answer}
@@ -2088,12 +2154,25 @@ def blanked_fill_char(word_id, base_hanzi):
     return '', base_hanzi
 
 
+# 打出整个词时，带上了旁边的字的（随时 → 随时都）最多多几个字还算对
+TYPED_EXTRA_CHARACTERS = 2
+
+
+def question_face(question_id):
+    """这道题是只在复习里出的哪一种（ExerciseItem.face），平常的题为 None"""
+    match = _AUTHORED_QUESTION_ID.fullmatch(question_id)
+    item = db.session.get(ExerciseItem, int(match.group(1))) if match else None
+    return item.face if item is not None else None
+
+
 def grade_exercise_answer(word_id, question_id, user_answer):
     """按出题时的答案判一次作答，返回 (题型, 正确答案, 对错)；题号认不出、或不是这个词的题时返回 None。
 
     选择题和前端一样要与答案完全相同。填词题（打字或手写）按 normalise_answer 比，另一种也对的写法
     （人工填词题的 options，如「师傅 / 师父」的「父」）也算对：手写在前端按笔画判，判对时提交的就是写成的字，
-    判错时提交的是笔画配对说明，同样按这条规则判。"""
+    判错时提交的是笔画配对说明，同样按这条规则判。
+    打出整个词的（face 为 typed）空格不管；素材里列的也说得通的词（also）算对，前端本来会请他换一个词、不交上来；
+    打的里面含着完整的这个词、最多多出 2 个字的（随时都、采取了）也算对。"""
     match = _AUTHORED_QUESTION_ID.fullmatch(question_id)
     if match:
         item = db.session.get(ExerciseItem, int(match.group(1)))
@@ -2103,6 +2182,11 @@ def grade_exercise_answer(word_id, question_id, user_answer):
         accepted = [correct_answer]
         if question_type == 'fill_word' and item.options_json:
             accepted += [o for o in json.loads(item.options_json) if isinstance(o, str)]
+        if item.face == 'typed':
+            typed = re.sub(r'\s+', '', normalise_answer(user_answer))
+            is_correct = (typed in json.loads(item.detail)['also']
+                          or correct_answer in typed and len(typed) - len(correct_answer) <= TYPED_EXTRA_CHARACTERS)
+            return question_type, correct_answer, is_correct
     else:
         match = _GENERATED_QUESTION_ID.fullmatch(question_id)
         if not match or int(match.group(2)) != word_id:
@@ -2193,11 +2277,7 @@ def record_extra_answer(session, data, received_at):
 
         word = db.session.get(Word, word_id)
         beginner = word.hsk_level in BEGINNER_LEVELS
-        if beginner:
-            known = beginner_extras()
-            materials = known[1] if known else None
-        else:
-            materials = review_round.load_materials(REVIEW_QUESTIONS_PATH)
+        materials = round_materials(word.hsk_level)
         current = word_questions(word, hanzi)
         accepted = []
         if question_type == 'listen':
@@ -2378,6 +2458,8 @@ def record_exercise_result(current_user_id=None, **kwargs):
             # 补传、乱序到达的作答按它排先后、算到期（见 review_state）；客户端没报发送时间时为空
             answered_at=answered_at_value(data.get('endTime'), data.get('sentAt'), received_at),
             tz_offset=tz_offset_value(data.get('tzOffset')),
+            face=(face := question_face(question_id)),
+            hint_used=data.get('hintUsed') is True if face == 'typed' else None,
         )
         exercise = ExerciseRecord(**record_fields)
         
@@ -2619,8 +2701,10 @@ def get_word_exercises(word_id):
     # （登录或访客 cookie）且这个词有未完成的复习计划时才筛选
     review_types = None
     seen = []  # 这个词以前考过的新题
+    plan = None  # 五级及以上的词这次怎么出
     try:
         viewer_id, _ = get_current_user_from_request()
+        plan = upper_plan(viewer_id, word, can)
         if viewer_id:
             review_types = remaining_review_types(viewer_id, word.id)
             if can and word.hsk_level in BEGINNER_LEVELS:
@@ -2633,19 +2717,22 @@ def get_word_exercises(word_id):
     except Exception as e:
         print(f"⚠️  读取复习计划失败: {_error_summary(e)}")
 
-    data = word_exercise_set(word, review_types, question_limit, desired_option_count, can)
+    data = word_exercise_set(word, review_types, question_limit, desired_option_count, can, plan)
     if data is None:
         return jsonify({'success': False, 'error': 'No exercises available for this word'}), 404
     if word.hsk_level in BEGINNER_LEVELS and 'questions' in data:
         data['questions'] = first_practice(word, data['word'], data['questions'], can - {kind for kind, _ in seen})
         # 整词的拼音：词条接口出错时，补部件的题面要用
         data['pinyin'] = word.pinyin
+    if is_upper(word.hsk_level):
+        # 打出整个词答错以后要给拼音，答错的讲解里有 notes：同样不等词条接口
+        data.update(pinyin=word.pinyin, notes=word_notes(word))
     return jsonify({'success': True, 'data': data})
 
 
 def declared_types():
-    """请求里 can= 列出的、客户端认得的新题。不认得的名字不管"""
-    return {kind for kind in request.args.get('can', '').split(',') if kind in review_round.BEGINNER_QUESTION_TYPES}
+    """请求里 can= 列出的、客户端认得的新题。sentence、typed 是五级及以上的。不认得的名字不管"""
+    return {kind for kind in request.args.get('can', '').split(',') if kind in review_round.BEGINNER_QUESTION_TYPES or kind in UPPER_FACES}
 
 
 def quiet_now():
@@ -2731,10 +2818,75 @@ def first_practice(word, hanzi, questions, can):
         return questions
 
 
+# 五级及以上的词只在复习里出的两种题（ExerciseItem.face），客户端用 can= 报了认得才出
+UPPER_FACES = frozenset(('sentence', 'typed'))
+
+
+def upper_plan(user_id, word, can):
+    """五级及以上的词这次按第几次复习出题。低级的词、两种新题都不认得的客户端（旧版 App）为 None：按旧题型出。
+    reviews：这个词做完过几次复习（学习期的加巩固期的），第一次练习还没做完的为 None；
+    missed：上一次打整词，第一下就打错了，这次一开始就给第一个字"""
+    if not is_upper(word.hsk_level) or not can & UPPER_FACES:
+        return None
+    state = review_state(user_id, word.id) if user_id else None
+    if state is None or state['pending']:
+        return {'can': can, 'reviews': None, 'missed': False}
+    firsts = {}
+    for session_id, is_correct in (
+            db.session.query(ExerciseRecord.session_id, ExerciseRecord.is_correct)
+            .join(LearningSession, LearningSession.session_id == ExerciseRecord.session_id)
+            .filter(LearningSession.user_id == user_id, LearningSession.word_id == word.id, ExerciseRecord.face == 'typed')
+            .order_by(answer_time_column(), ExerciseRecord.id)):
+        firsts.setdefault(session_id, is_correct)
+    return {'can': can, 'reviews': state['reviews_done'] + state['after_completion'],
+            'missed': bool(firsts) and not list(firsts.values())[-1]}
+
+
+def upper_items(word, review_types, plan):
+    """五级及以上的词这次出哪几道（ExerciseItem），按出题的先后。
+    第一次练习：意思 1、搭配 2、补字 1（第三条搭配只在词的搭配页和以后的复习里）。
+    复习：搭配题位一道没见过的句子、一道搭配，填空题位会用的词改成打出整个词；都随复习次数轮着来。打整词和句子选词不能是同一句：
+    选项里就有答案。要自己想的排在前面，选项才不会先把答案露出来"""
+    rows = {}
+    for item in ExerciseItem.query.filter_by(word_id=word.id).order_by(ExerciseItem.source_slide, ExerciseItem.id):
+        rows.setdefault(item.face or item.question_type, []).append(item)
+    plain = {kind: rows.get(kind, []) for kind in REVIEW_QUESTION_TYPES}
+    sentences = rows.get('sentence', []) if 'sentence' in plan['can'] else []
+    turn = plan['reviews']
+    # 平常的题里没有的题型（反而没有搭配）不在复习计划里，每次复习都可以出；计划里的只出还要复习的
+    wanted = lambda kind: not review_types or kind in review_types or (turn is not None and not plain[kind])
+
+    def in_turn(items, start):
+        return [items[(start + i) % len(items)] for i in range(len(items))]
+
+    definition, fill = plain['definition'][:1], plain['fill_word'][:1]
+    if turn is None:
+        typed, collocation = [], plain['collocation'][:2]
+    else:
+        typed = rows.get('typed', []) if 'typed' in plan['can'] and turn >= 1 and stored_notes(word).get('tier') == 'use' and wanted('fill_word') else []
+        typed = in_turn(typed, turn - 1)[:1]
+        same = [json.loads(item.detail)['sentence'] for item in typed]
+        fresh = [item for item in in_turn(sentences, turn) if json.loads(item.detail)['sentence'] not in same]
+        collocation = (fresh[:1] + in_turn(plain['collocation'], turn + 2) + fresh[1:])[:2]
+    picked = [*typed, *(item for kind, items in (('definition', definition), ('collocation', collocation), ('fill_word', [] if typed else fill))
+                        if wanted(kind) for item in items)]
+    return picked or [*definition, *collocation, *fill]
+
+
+def face_fields(item, plan):
+    """只在复习里出的两种题比平常的多带的：face、整句、英文、录音。句子选词的英文答完才显示（题面不给英文）；
+    打整词的 also 是也说得通的词（请他换一个，不算错），startWithHint 为真时一开始就给第一个字"""
+    detail = json.loads(item.detail)
+    fields = {'face': item.face, 'sentence': detail['sentence'], 'translation': detail['translation'], 'audio': detail['audio']}
+    if item.face == 'typed':
+        fields.update(also=detail['also'], startWithHint=plan['missed'])
+    return fields
+
+
 def word_exercise_set(word, review_types, question_limit=EXERCISE_QUESTION_LIMIT,
-                      desired_option_count=EXERCISE_OPTION_COUNT, can=frozenset()):
+                      desired_option_count=EXERCISE_OPTION_COUNT, can=frozenset(), plan=None):
     """这个词的一组练习题（单词练习接口和混合复习共用）。review_types：只出这些题型，None 是全出。
-    can：客户端认得的新题，一、二级的字形题按它带不带补部件。
+    can：客户端认得的新题，一、二级的字形题按它带不带补部件。plan：五级及以上的词这次怎么出（upper_plan）。
     调用前先确认词有单字记录；一道题也出不了时返回 None"""
     def get_word_hanzi(w):
         chars = Character.query.filter_by(word_id=w.id).order_by(Character.id.asc()).all()
@@ -2745,7 +2897,7 @@ def word_exercise_set(word, review_types, question_limit=EXERCISE_QUESTION_LIMIT
     # 优先使用现成的题（随素材导入的）：干扰项逐题挑过，
     # 填词题挖的也是词中一个字。查不到才回落到下面的程序生成逻辑。
     authored = (
-        ExerciseItem.query.filter_by(word_id=word.id)
+        plain_items([word.id])
         .order_by(ExerciseItem.question_type.desc(), ExerciseItem.id.asc())
         .all()
     )
@@ -2755,9 +2907,9 @@ def word_exercise_set(word, review_types, question_limit=EXERCISE_QUESTION_LIMIT
         type_order = {'definition': 0, 'collocation': 1, 'fill_word': 2}
         sort_key = lambda it: (type_order.get(it.question_type, 9), it.id)
         authored.sort(key=sort_key)
-        selected = pick_questions(authored, question_limit, lambda it: it.question_type)
+        selected = pick_questions(upper_items(word, review_types, plan) if plan else authored, question_limit, lambda it: it.question_type)
         glosses = collocation_glosses(word.id)
-        beginner = word.hsk_level in BEGINNER_LEVELS
+        beginner, upper = word.hsk_level in BEGINNER_LEVELS, is_upper(word.hsk_level)
         glyph = word_questions(word, base_hanzi)
         # 一、二级：题干里的每个词上面标拼音，用例句、搭配现成的拼音行
         sentences = {_collocation_key(e.sentence): e for e in Example.query.filter_by(word_id=word.id)} if beginner else {}
@@ -2775,7 +2927,7 @@ def word_exercise_set(word, review_types, question_limit=EXERCISE_QUESTION_LIMIT
                              if item.question_type == 'definition' else item.stem),
                 'options': options,
                 'optionAudio': audio,
-                'optionMeaning': {} if item.question_type == 'fill_word' else option_meanings(options, item.correct_answer, beginner),
+                'optionMeaning': {} if item.question_type == 'fill_word' else option_meanings(options, item.correct_answer, beginner, upper),
                 'correctAnswer': item.correct_answer,
                 'feedback': f"正确答案：{item.correct_answer}（选自{item.source_deck}）"
             }
@@ -2791,6 +2943,8 @@ def word_exercise_set(word, review_types, question_limit=EXERCISE_QUESTION_LIMIT
             if 'part' in can and item.question_type == 'fill_word' and 'part' in glyph and glyph['glyph'] == {
                     'char': item.correct_answer, 'mode': 'part'}:
                 question['part'] = shown_part(glyph['part'])
+            if item.face:
+                question.update(face_fields(item, plan))
             questions.append(question)
         return {
             'wordId': word.id,
@@ -2812,7 +2966,7 @@ def word_exercise_set(word, review_types, question_limit=EXERCISE_QUESTION_LIMIT
         # 答案，会把四选一退化成二三选一，损害测量效度。
         words_with_chars = db.session.query(Character.word_id).distinct()
         random_candidates = (
-            Word.query.filter(Word.id != word.id, Word.id.in_(words_with_chars), words_on_side(word.hsk_level in BEGINNER_LEVELS))
+            Word.query.filter(Word.id != word.id, Word.id.in_(words_with_chars), same_side(word.hsk_level))
             .order_by(db.func.random())
             .limit(desired_option_count * 2)
             .all()
@@ -3087,10 +3241,21 @@ def get_recent_sessions(user_id, current_user_id=None, **kwargs):
 
 
 # ================================================
-# 学习者选的等级（一到四级）
+# 学习者选的等级（一到五级）
 # ================================================
 
-HSK_LEVELS = (1, 2, 3, 4)
+HSK_LEVELS = (1, 2, 3, 4, 5)
+
+
+def client_top_level():
+    """客户端认得的最高一级（maxLevel=5）。没说的按 4：旧版 App 的首页给每一级都备了一个示例词，叫它「Start HSK 5」会崩"""
+    top = request.args.get('maxLevel', 4, type=int) if has_request_context() else HSK_LEVELS[-1]
+    return max(4, min(top, HSK_LEVELS[-1]))
+
+
+def level_has_words(level):
+    """词库里有没有这一级的词。只对五级及以上的问：服务器上还没放素材时选不了，一到四级照旧"""
+    return not is_upper(level) or db.session.query(Word.id).filter(Word.hsk_level == level).first() is not None
 
 
 def chosen_hsk_level(user_id):
@@ -3107,12 +3272,12 @@ def user_hsk_level(user_id):
 @app.route('/api/users/<user_id>/hsk-level', methods=['PUT'])
 @require_authentication(allow_url_param=True)
 def save_hsk_level(user_id, current_user_id=None, **kwargs):
-    """选等级：{"level": 1 | 2 | 3 | 4}。之后推荐的新词、首页的进度都只看这一级；已经学过的词照常复习"""
+    """选等级：{"level": 1 | 2 | 3 | 4 | 5}，五级要词库里有五级的词。之后推荐的新词、首页的进度都只看这一级；已经学过的词照常复习"""
     if user_id != current_user_id:
         return jsonify({'success': False, 'error': 'You can only change your own data', 'code': 'PERMISSION_DENIED'}), 403
     level = (request.get_json(silent=True) or {}).get('level')
-    if type(level) is not int or level not in HSK_LEVELS:
-        return jsonify({'success': False, 'error': 'level must be 1, 2, 3 or 4'}), 400
+    if type(level) is not int or level not in HSK_LEVELS or not level_has_words(level):
+        return jsonify({'success': False, 'error': f'level must be {"1, 2, 3, 4 or 5" if level_has_words(5) else "1, 2, 3 or 4"}'}), 400
     try:
         profile = UserProfile.query.filter_by(user_id=user_id).first()
         if not profile and g.get('session_user_id') == user_id:
@@ -3450,7 +3615,7 @@ def get_adaptive_recommendation(user_id, current_user_id=None, **kwargs):
             recommendation = resume_unfinished(user_id, get_simple_recommendation(user_id, context))
 
         # 这一级学完了：告诉前端接着去哪一级
-        finished = finished_level(user_id) if recommendation.get('type') == 'all_caught_up' else None
+        finished = finished_level(user_id, top=client_top_level()) if recommendation.get('type') == 'all_caught_up' else None
         if finished:
             recommendation['finishedLevel'] = finished
         
@@ -3546,13 +3711,13 @@ UNFINISHED_LOOKBACK_WORDS = 200
 
 
 def level_progress(user_id):
-    """一到四级的词各一共几个、学过几个 {'1': {'words', 'studied'}}。没有等级的易混淆词不算。
+    """一到五级的词各一共几个、学过几个 {'1': {'words', 'studied'}}。没有等级的易混淆词不算；库里没有五级的词时没有 '5' 这一项。
     在另一边学过同一个词的也算学过（same_words.py）：推荐新词时会跳过它，不算的话这一级永远学不完"""
     studied = db.session.query(UserProgress.word_id).filter_by(user_id=user_id).distinct().subquery()
     rows = (db.session.query(Word.hsk_level, func.count(Word.id), func.count(studied.c.word_id))
             .outerjoin(studied, studied.c.word_id == Word.id)
             .filter(Word.hsk_level.isnot(None)).group_by(Word.hsk_level).all())
-    levels = {str(level): {'words': 0, 'studied': 0} for level in HSK_LEVELS}
+    levels = {str(level): {'words': 0, 'studied': 0} for level in HSK_LEVELS if not is_upper(level)}
     levels.update({str(level): {'words': words, 'studied': done} for level, words, done in rows if level in HSK_LEVELS})
     elsewhere = words_learned_elsewhere(user_id)
     if elsewhere:
@@ -3561,17 +3726,17 @@ def level_progress(user_id):
     return levels
 
 
-def finished_level(user_id, levels=None):
+def finished_level(user_id, levels=None, top=HSK_LEVELS[-1]):
     """这一级学完了、没有新词了：{'level', 'words', 'next'}，next 是接着该学的那一级（往上第一个还有没学过的词的）。
-    没学完、上面没有更高的一级、上面几级也都学完了时为 None"""
+    没学完、上面没有更高的一级、上面几级也都学完了时为 None。top：客户端认得的最高一级（client_top_level）"""
     level = user_hsk_level(user_id)
-    if level == HSK_LEVELS[-1]:
+    if level >= top:
         return None
     levels = levels or level_progress(user_id)
-    left = lambda n: levels[str(n)]['words'] - levels[str(n)]['studied']
+    left = lambda n: levels[str(n)]['words'] - levels[str(n)]['studied'] if str(n) in levels else 0
     if not levels[str(level)]['words'] or left(level) > 0:
         return None
-    following = next((n for n in HSK_LEVELS if n > level and left(n) > 0), None)
+    following = next((n for n in HSK_LEVELS if level < n <= top and left(n) > 0), None)
     # 推荐还给得出新词，就先别说学完了
     if following is None or upcoming_new_word(user_id):
         return None
@@ -3579,9 +3744,9 @@ def finished_level(user_id, levels=None):
 
 
 def taught_at_level(level):
-    """（查 Word 用的条件）选了这一级的学习者会学到的新词。一、二级只有这一级的；三、四级还有不在各级词表里的，
+    """（查 Word 用的条件）选了这一级的学习者会学到的新词。一、二级和五级只有这一级的；三、四级还有不在各级词表里的，
     和这一级目标词的易混淆词（推荐引擎排在目标词之后带出来，四级词配的多是三级词，见 next_new_word；一、二级的不带）"""
-    if level in BEGINNER_LEVELS:
+    if level in BEGINNER_LEVELS or is_upper(level):
         return Word.hsk_level == level
     target = aliased(Word)
     return or_(
@@ -3746,6 +3911,7 @@ REVIEW_QUESTIONS_PATH = os.path.join(basedir, 'data', 'review_questions.json')
 REVIEW_LEXICON_SECONDS = 600
 _review_lexicon_cache = {'key': None, 'read_at': 0.0, 'lexicon': None}
 _beginner_extras_cache = {'key': None, 'read_at': 0.0, 'extras': None}
+_upper_extras_cache = {'key': None, 'read_at': 0.0, 'extras': None}
 # 一、二级手写的例外（哪些词意思分不开、听着分不开，哪些不考意思），键是汉字词
 BEGINNER_QUESTIONS_PATH = os.path.join(basedir, 'data', 'beginner_questions.json')
 
@@ -3766,15 +3932,53 @@ def review_lexicon():
     cached = _review_lexicon_cache
     if cached['key'] == key and time.monotonic() - cached['read_at'] < REVIEW_LEXICON_SECONDS:
         return cached['lexicon']
+    lexicon = review_round.Lexicon(lexicon_rows(words_on_side(False)), db.session.query(ConfusablePair.word1_id, ConfusablePair.word2_id).all())
+    cached.update(key=key, read_at=time.monotonic(), lexicon=lexicon)
+    return lexicon
+
+
+def lexicon_rows(side):
+    """这一边的词，给 review_round.Lexicon 建索引用"""
     hanzi = {}
     for word_id, character in db.session.query(Character.word_id, Character.character).order_by(Character.id):
         hanzi[word_id] = hanzi.get(word_id, '') + character
-    lexicon = review_round.Lexicon(
-        [(word_id, hanzi[word_id], *rest) for word_id, *rest in db.session.query(
-            Word.id, Word.pinyin, Word.definition, Word.audio, Word.hsk_level).filter(words_on_side(False)) if word_id in hanzi],
-        db.session.query(ConfusablePair.word1_id, ConfusablePair.word2_id).all())
-    cached.update(key=key, read_at=time.monotonic(), lexicon=lexicon)
-    return lexicon
+    return [(word_id, hanzi[word_id], *rest) for word_id, *rest in db.session.query(
+        Word.id, Word.pinyin, Word.definition, Word.audio, Word.hsk_level).filter(side) if word_id in hanzi]
+
+
+def upper_extras():
+    """五级及以上的 (词库索引, 素材)，隔多久重读同 review_lexicon，素材文件换了也重读；没有五级的词、素材文件用不了时为 None。
+    三、四级的词也在里面（学过的、现成的干扰项多半是它们），写法和五级的词一样的（当 dāng、当 dàng）只留五级的"""
+    base = review_round.load_materials(REVIEW_QUESTIONS_PATH)
+    key = db.session.query(func.max(Word.id)).scalar(), base
+    cached = _upper_extras_cache
+    if cached['key'] == key and time.monotonic() - cached['read_at'] < REVIEW_LEXICON_SECONDS:
+        return cached['extras']
+    extras, rows = None, lexicon_rows(words_on_side(False, True)) if base else []
+    if rows:
+        notes = {word.id: stored_notes(word) for word in Word.query.filter(words_on_side(False, True))}
+        own = {row[1] for row in rows}
+        taught = {}
+        for hanzi, pinyin in ((row[1], row[2]) for side in (True, False) for row in lexicon_rows(words_on_side(side))):
+            taught.setdefault(hanzi, []).append(pinyin)
+        try:
+            materials = review_round.with_upper_words(base.data, [
+                (hanzi, pinyin, notes[word_id]['gloss'], notes[word_id].get('near', []))
+                for word_id, hanzi, pinyin, *_ in rows if notes[word_id].get('gloss')], taught)
+            extras = review_round.Lexicon([*(row for row in lexicon_rows(words_on_side(False)) if row[1] not in own), *rows],
+                                          db.session.query(ConfusablePair.word1_id, ConfusablePair.word2_id).all()), materials
+        except ValueError as e:
+            print(f'❌ 五级的词听音选词、看词选意思都不出：短释义、近义词的格式不对（{e}）', file=sys.stderr)
+    cached.update(key=key, read_at=time.monotonic(), extras=extras)
+    return extras
+
+
+def round_materials(level):
+    """这一级的词看词选意思的素材（短释义、不能同题的词）；用不了时为 None"""
+    if level in BEGINNER_LEVELS or is_upper(level):
+        known = beginner_extras() if level in BEGINNER_LEVELS else upper_extras()
+        return known[1] if known else None
+    return review_round.load_materials(REVIEW_QUESTIONS_PATH)
 
 
 def beginner_extras():
@@ -3825,8 +4029,8 @@ def definition_distractors(word_ids):
     """这些词释义题里现成的干扰项 {词号: [汉字词]}"""
     found = {}
     for word_id, options, answer in (
-            db.session.query(ExerciseItem.word_id, ExerciseItem.options_json, ExerciseItem.correct_answer)
-            .filter(ExerciseItem.word_id.in_(word_ids), ExerciseItem.question_type == 'definition')
+            plain_items(word_ids).with_entities(ExerciseItem.word_id, ExerciseItem.options_json, ExerciseItem.correct_answer)
+            .filter(ExerciseItem.question_type == 'definition')
             .order_by(ExerciseItem.id)):
         found.setdefault(word_id, []).extend(
             _OPTION_NOTE.sub('', o) for o in json.loads(options or '[]') if isinstance(o, str) and o != answer)
@@ -3837,8 +4041,10 @@ def round_extras(user_id, items, materials, can=frozenset(), quiet=False):
     """给一轮里的词配新题 {词号: 新题}。新题是附加的：哪里出错都只是这一轮没有新题，论文三种题照常做。
     can：客户端认得的、听音和看词选意思以外的题型；quiet：不出听音（见 quiet_now）"""
     beginners = [item for item in items if item['level'] in BEGINNER_LEVELS]
-    others = [item for item in items if item['level'] not in BEGINNER_LEVELS]
-    return {**standard_extras(user_id, others, materials, quiet), **beginner_round_extras(user_id, beginners, can, quiet)}
+    uppers = [item for item in items if is_upper(item['level'])]
+    others = [item for item in items if item not in beginners and item not in uppers]
+    return {**standard_extras(user_id, others, materials, quiet), **beginner_round_extras(user_id, beginners, can, quiet),
+            **(standard_extras(user_id, uppers, materials, quiet, upper_extras) if uppers else {})}
 
 
 # 连词成句的句子里，要考的词以外最多几个没学过的一、二级词。再多就只能猜（学到第 5 个词，句子里的谢谢、来、看都没学过）
@@ -3897,12 +4103,18 @@ def round_payload(question):
             'options': [{'text': option} for option in question['options']], kind: question[kind]}
 
 
-def standard_extras(user_id, items, materials, quiet):
-    """三、四级的词：听音选词、看词选意思"""
+def standard_extras(user_id, items, materials, quiet, own=None):
+    """三、四级的词：听音选词、看词选意思。own：五级的词换成自己的词库和素材（upper_extras）"""
     if not items or materials is None or not EXTRA_EXERCISE_SCHEMA_READY:
         return {}
     try:
-        lexicon = review_lexicon()
+        if own:
+            known = own()
+            if known is None:
+                return {}
+            lexicon, materials = known
+        else:
+            lexicon = review_lexicon()
         word_ids = [item['wordId'] for item in items]
         learned = [lexicon.by_id[word_id]
                    for (word_id,) in db.session.query(UserProgress.word_id).filter_by(user_id=user_id)
@@ -3930,7 +4142,7 @@ def round_item(user_id, word_id, can=frozenset()):
     state = review_state(user_id, word_id) if word is not None else None
     if state is None or state['pending'] or get_word_hanzi(word_id) is None:
         return None
-    exercises = word_exercise_set(word, remaining_review_types(user_id, word_id), can=can)
+    exercises = word_exercise_set(word, remaining_review_types(user_id, word_id), can=can, plan=upper_plan(user_id, word, can))
     if exercises is None:
         return None
     return {
@@ -3946,6 +4158,7 @@ def round_item(user_id, word_id, can=frozenset()):
         'questions': exercises['questions'],
         'extra': None,
         'level': word.hsk_level,
+        **({'notes': word_notes(word)} if is_upper(word.hsk_level) else {}),
     }
 
 
@@ -4189,6 +4402,8 @@ def get_system_stats():
             'spacedRepetition': spaced_repetition is not None,
             # 学习会话表、作答表的列齐不齐（启动时补列失败为假，开会话、交作答会出错）
             'learningSessionSchema': LEARNING_SESSION_SCHEMA_READY and EXERCISE_RECORD_SCHEMA_READY,
+            # 词、字、题目表的列齐不齐（为假时词条、出题会出错）
+            'materialSchema': MATERIAL_SCHEMA_READY,
             # 新题作答表建好没有（没建好时不出新题，别的不受影响）
             'extraExerciseSchema': EXTRA_EXERCISE_SCHEMA_READY
         }
@@ -4221,8 +4436,8 @@ def get_simple_recommendation(user_id, context):
         or Word.query.filter(Word.id.in_(has_chars)).order_by(Word.id).first()
     )
     level = user_hsk_level(user_id)
-    if word is not None and level in BEGINNER_LEVELS and word.hsk_level != level:
-        word = None  # 一、二级学完就是学完了，同推荐引擎
+    if word is not None and (level in BEGINNER_LEVELS or is_upper(level)) and word.hsk_level != level:
+        word = None  # 一、二级和五级学完就是学完了，同推荐引擎
     if word is None:
         # 没有能学的词（词库不全，或者一、二级学完了）：如实说没有，同推荐引擎的 all_caught_up，不编一个词号出来
         return {
@@ -4416,9 +4631,9 @@ def generate_dashboard_data(user_id, time_range, tz_offset_minutes=0):
         due_word_ids = [row[0] for row in cursor.fetchall()]
         
         # 整体进度。总词数只数学习者这一边的
-        total_words = Word.query.filter(words_on_side(user_hsk_level(user_id) in BEGINNER_LEVELS)).count()
+        total_words = Word.query.filter(same_side(user_hsk_level(user_id))).count()
 
-        # 首页的进度条和等级切换：一到四级的词（三、四级见 data/hsk3_frequency_tiers.csv、hsk4_frequency_tiers.csv）各一共几个、学过几个
+        # 首页的进度条和等级切换：一到五级的词（三级起见 data/hsk3_frequency_tiers.csv 等三张表）各一共几个、学过几个
         levels = level_progress(user_id)
         
         cursor.execute("""
@@ -4430,7 +4645,7 @@ def generate_dashboard_data(user_id, time_range, tz_offset_minutes=0):
         
         avg_mastery = cursor.fetchone()[0] or 0
         # 这一级学完了才有：接着去哪一级
-        finished = finished_level(user_id, levels)
+        finished = finished_level(user_id, levels, client_top_level())
         
         dashboard = {
             'overview': {
@@ -4472,7 +4687,8 @@ def generate_dashboard_data(user_id, time_range, tz_offset_minutes=0):
                 'studiedWords': mastery_dist[3] or 0,
                 'masteredWords': mastery_dist[0] or 0,
                 'averageMastery': avg_mastery,
-                'hskLevel': user_hsk_level(user_id),
+                # 选了五级、一个词都没学过的人打开旧版 App：它不认得 5，当成没选过，会问一遍再存成一级，盖掉他选的。给它 4 就不问
+                'hskLevel': min(user_hsk_level(user_id), HSK_LEVELS[-1] if mastery_dist[3] else client_top_level()),
                 # 没选过的和选了四级的，上面都是 4：网页要分清，没选过的新人从一级学起
                 'levelChosen': chosen_hsk_level(user_id) is not None,
                 'levels': levels,
@@ -5145,12 +5361,15 @@ def ensure_user_profile_columns(db_path=None):
 LEARNING_SESSION_COLUMNS = (('recommendation_id', 'INTEGER'), ('prior_next_review', 'DATETIME'),
                             ('prior_review_count', 'INTEGER'), ('round_started_at', 'DATETIME'),
                             ('unjudged', 'TEXT'))
-EXERCISE_RECORD_COLUMNS = (('attempt_id', 'VARCHAR(64)'), ('answered_at', 'DATETIME'), ('tz_offset', 'INTEGER'))
+EXERCISE_RECORD_COLUMNS = (('attempt_id', 'VARCHAR(64)'), ('answered_at', 'DATETIME'), ('tz_offset', 'INTEGER'),
+                           ('face', 'VARCHAR(10)'), ('hint_used', 'BOOLEAN'))
 # learning_session、exercise_record 的列齐不齐（见 ensure_learning_session_columns、ensure_exercise_record_columns）：
 # /api/stats 的 learningSessionSchema 报两者都齐，部署时和两个引擎一起核对。
 # 默认不就绪：启动时前面的步骤出错、没走到复查时不能报「齐了」
 LEARNING_SESSION_SCHEMA_READY = False
 EXERCISE_RECORD_SCHEMA_READY = False
+# word、character、exercise_item 的列齐不齐（ensure_material_columns）
+MATERIAL_SCHEMA_READY = False
 
 
 def _ensure_columns(table, wanted, db_path=None):
@@ -5349,7 +5568,19 @@ def ensure_username_unique_index():
 CONTRAST_SCHEMA_READY = False
 
 
-WORD_COLUMNS = (('audio', 'VARCHAR(200)'), ('freq_rank', 'INTEGER'), ('freq_tier', 'VARCHAR(10)'), ('hsk_level', 'INTEGER'))
+WORD_COLUMNS = (('audio', 'VARCHAR(200)'), ('freq_rank', 'INTEGER'), ('freq_tier', 'VARCHAR(10)'), ('hsk_level', 'INTEGER'), ('notes', 'TEXT'))
+
+
+def ensure_material_columns(db_path=None):
+    """五级的词用的几列：字是不是新的意思、只在复习里出的题。缺了的话一到四级的词条、出题也会报错（模型里有这些列）。
+    不往上抛，MATERIAL_SCHEMA_READY 为假时 /api/stats 的 materialSchema 看得出来"""
+    global MATERIAL_SCHEMA_READY
+    missing = [f'{table}.{column}' for table, wanted in (('word', WORD_COLUMNS), ('character', (('new_sense', 'BOOLEAN'),)),
+                                                         ('exercise_item', (('face', 'VARCHAR(10)'), ('detail', 'TEXT'))))
+               for column in _ensure_columns(table, wanted, db_path)]
+    MATERIAL_SCHEMA_READY = not missing
+    if missing:
+        print(f"❌ 素材表缺列 {missing}：词条、出题会出错，排除后重启后端", file=sys.stderr)
 
 
 def ensure_word_columns():
@@ -5444,12 +5675,13 @@ def add_demo_word():
 
 def initialize_database():
     """初始化数据库和测试数据"""
-    global LEARNING_SESSION_SCHEMA_READY, EXERCISE_RECORD_SCHEMA_READY, EXTRA_EXERCISE_SCHEMA_READY
+    global LEARNING_SESSION_SCHEMA_READY, EXERCISE_RECORD_SCHEMA_READY, EXTRA_EXERCISE_SCHEMA_READY, MATERIAL_SCHEMA_READY
     # 由 ensure_learning_session_columns、ensure_exercise_record_columns、ensure_extra_exercise_table 复查后置真
-    LEARNING_SESSION_SCHEMA_READY = EXERCISE_RECORD_SCHEMA_READY = EXTRA_EXERCISE_SCHEMA_READY = False
+    LEARNING_SESSION_SCHEMA_READY = EXERCISE_RECORD_SCHEMA_READY = EXTRA_EXERCISE_SCHEMA_READY = MATERIAL_SCHEMA_READY = False
     try:
         with app.app_context():
             db.create_all()
+            ensure_material_columns()
             ensure_word_columns()
             ensure_user_profile_columns()
             ensure_learning_session_columns()
@@ -5520,6 +5752,14 @@ def initialize_database():
                 except Exception as e:
                     print(f"⚠️  四级易混淆词对补入失败: {str(e)}")
 
+                # 五级的词（data/learning_materials/hsk5/）。还没放素材的服务器上什么都不做，选等级里也没有五级
+                try:
+                    added, skipped, items, _ = import_hsk4_batches.import_into(_db_path, level=5)
+                    if added or items or skipped:
+                        print(f"📝 五级词批次导入：新增词 {added}，练习题 {items}" + (f"，已在别的批次里、跳过 {skipped}" if skipped else ''))
+                except Exception as e:
+                    print(f"❌ 五级词批次导入失败，这次一个词也没进库: {str(e)}", file=sys.stderr)
+
             # 归属批次、却在审核通过的批次素材里找不到的词（素材没传到服务器、批次撤回或改名、词从批次里删了）：
             # 批次导入不再同步它们，只能人工处理，所以每次启动都提示
             if import_hsk4_batches is not None:
@@ -5531,11 +5771,11 @@ def initialize_database():
                 except Exception as e:
                     print(f"⚠️  批次归属检查失败: {str(e)}")
 
-                # 三级、四级词的词频排名、档位和等级（推荐新词按所选等级、高中低频轮流），批次导入之后补，幂等
+                # 三到五级词的词频排名、档位和等级（推荐新词按所选等级、高中低频轮流），批次导入之后补，幂等
                 try:
                     changed = import_hsk4_batches.apply_frequency_tiers(_db_path)
                     if changed:
-                        print(f"📝 三级、四级词词频档位补入 {changed} 个词")
+                        print(f"📝 三到五级词词频档位补入 {changed} 个词")
                 except Exception as e:
                     print(f"⚠️  词频档位补入失败: {str(e)}")
 
