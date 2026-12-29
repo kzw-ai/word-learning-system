@@ -9,7 +9,7 @@ const fs = require('fs');
 const path = require('path');
 
 const src = path.dirname(require.resolve('hanzi-writer-data/package.json'));
-const dest = path.join(__dirname, '..', 'public', 'hanzi-data');
+const DEST = path.join(__dirname, '..', 'public', 'hanzi-data');
 
 const lib = path.join(__dirname, '..', 'src/lib/exercise');
 const read = file => JSON.parse(fs.readFileSync(file, 'utf8'));
@@ -24,7 +24,19 @@ const withClose = answer => {
   return JSON.stringify({ ...read(path.join(src, `${answer}.json`)), close: Object.fromEntries(comparedWith(answer).map(char => [char, medians(char)])) });
 };
 
-const run = () => {
+/** 先写在旁边再换过去：正在取的不会取到半个文件。名字带进程号，两个构建同时跑也不抢同一个 */
+const replace = (target, write) => {
+  const beside = `${target}.${process.pid}.new`;
+  try {
+    write(beside);
+    fs.renameSync(beside, target);
+  } finally {
+    fs.rmSync(beside, { force: true });
+  }
+};
+
+/** dest：放到哪里（测试时换成临时文件夹） */
+const run = (dest = DEST) => {
   fs.mkdirSync(dest, { recursive: true });
   let copied = 0;
   let together = 0;
@@ -34,17 +46,17 @@ const run = () => {
     const answer = name.slice(0, -'.json'.length);
     const text = withClose(answer);
     if (text) {
-      // 名单会变，每次都重写；先写在旁边再换过去，正在取的不会取到半个文件
+      // 名单会变，变了的重写
       if (fs.existsSync(target) && fs.readFileSync(target, 'utf8') === text) continue;
-      fs.writeFileSync(`${target}.new`, text);
-      fs.renameSync(`${target}.new`, target);
+      replace(target, beside => fs.writeFileSync(beside, text));
       together += 1;
       continue;
     }
-    if (!fs.existsSync(target)) {
-      fs.copyFileSync(path.join(src, name), target);
-      copied += 1;
-    }
+    // 不用比了的字，以前放进去的要比的字去掉：大小和原来的不一样就换回原来的
+    const original = path.join(src, name);
+    if (fs.existsSync(target) && fs.statSync(target).size === fs.statSync(original).size) continue;
+    replace(target, beside => fs.copyFileSync(original, beside));
+    copied += 1;
   }
   fs.copyFileSync(path.join(src, 'ARPHICPL.TXT'), path.join(dest, 'ARPHICPL.TXT'));
   console.log(`hanzi-data: ${copied} new characters copied to public/hanzi-data, ${together} written with the characters they are compared with`);
@@ -52,4 +64,4 @@ const run = () => {
 
 if (require.main === module) run();
 // 测试里照同一份内容回（tests/unit/handwriting_loose.test.js）
-module.exports = { withClose };
+module.exports = { run, withClose };
