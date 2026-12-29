@@ -410,9 +410,11 @@ test('改名时存不下、之后同一页里存住了或者做完删掉了：�
     storage.renameStored(store, 'guest_a', 'user9');
     disk.full = false;
     then(store);
+    const left = name === '存住了' ? ['reviewRound:user9:r1'] : [];
+    assert.deepEqual(Object.keys(disk.all()), left, `${name}：旧的和记号当场就清`);
     const again = new storage.LocalStore(() => disk);
     storage.resumeMoves(again);
-    assert.deepEqual(Object.keys(disk.all()), name === '存住了' ? ['reviewRound:user9:r1'] : [], name);
+    assert.deepEqual(Object.keys(disk.all()), left, name);
   }
 });
 

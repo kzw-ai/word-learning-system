@@ -39,6 +39,7 @@ test('先建好会话再交作答；同一节只建一次；都交上以后才�
   await env.outbox.flush();
   assert.deepEqual(calls(env.server), ['start s1', 'record q1', 'start s2', 'record q2', 'record q3', 'end s1']);
   assert.deepEqual(env.storage.all(), {}, '交完什么都不留');
+  assert.ok(Object.values(env.server.sessions).every(session => !Number.isNaN(Date.parse(session.sentAt))), '建会话带上发送时间，并号以后才到的才分得清归谁');
   assert.equal(env.server.ends.s1.activeTimeSeconds, 10);
 });
 

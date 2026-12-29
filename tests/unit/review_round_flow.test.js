@@ -466,7 +466,7 @@ const GOOD = () => ({ phase: 'consolidation', remaining: KNOWN });
 
 test('断网答完、这期间题目更新了，一道都没存上：不当成存好了，小结说清楚，这个词马上放回来重做', async () => {
   const { time, server, device } = setup([1, 2], { word: GOOD });
-  const page = await device.open();
+  let page = await device.open();
   server.online = false;
   await play(page, time);
   assert.deepEqual([page.view().saving, page.view().note], ['waiting', null]);
@@ -488,6 +488,11 @@ test('断网答完、这期间题目更新了，一道都没存上：不当成�
   void page.round.nextRound();
   await settle();
   assert.equal(page.view().phase, 'empty');
+  page.round.leave();
+  await time.nextMorning(20);
+  page = await device.open();
+  assert.equal(page.view().phase, 'question');
+  assert.equal(page.view().note, null, '重做过了，下次到期不再说');
 });
 
 test('四道错一道、对的那道题目更新了没存上：照四对三算通过，不打回明天，也不说还要再来', async () => {

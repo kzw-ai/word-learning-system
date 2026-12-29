@@ -952,7 +952,7 @@ def review_state(user_id, word_id):
         reviewed = changed = False
         for question_type in REVIEW_QUESTION_TYPES:
             type_answers = by_type.get(question_type, [])
-            if not type_answers and not (question_type in targets and missing[question_type]):
+            if not type_answers and not missing[question_type]:
                 continue
             # 两道搭配题算一个整体：都答了才算练过；但只要错了一道就已经是「错」
             finished = len(type_answers) >= required.get(question_type, 1)
