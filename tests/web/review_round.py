@@ -1340,6 +1340,214 @@ def t_switch_account(browser):
     ctx.close()
 
 
+def received(user, right=None):
+    """数据库里这个人名下今天的论文题作答条数。right：只数答对的（True）、答错的（False）"""
+    con = sqlite3.connect(DB)
+    since = (datetime.now(timezone.utc) - timedelta(hours=12)).strftime('%Y-%m-%d %H:%M:%S')
+    total = con.execute('select count(*) from exercise_record r join learning_session s on s.session_id = r.session_id '
+                        "where s.user_id = ? and replace(s.start_time, 'T', ' ') > ? and (? is null or r.is_correct = ?)",
+                        (user, since, right, right)).fetchone()[0]
+    con.close()
+    return total
+
+
+def t_sign_up_race(browser):
+    """断网答过题再注册：服务器已经并完号、响应还没回来时，另一个标签页恢复联网来补交。先不交，注册完都在新账号名下"""
+    ctx, page, guest, _ = reviewer(browser, count=2)
+    page.goto(BASE + '/review')
+    reach(page, 'question')
+    solve(page)
+    go_on(page)
+    wait_until(page, lambda: received(guest) == 1)
+    ctx.route('**/api/learning/**', lambda route: route.abort())
+    solve(page)
+    go_on(page)
+    solve(page)
+    waiting = queued(page)
+    other = ctx.new_page()
+    other.goto(BASE + '/settings')
+    posts = []
+    other.on('request', lambda r: posts.append(r.url) if r.method == 'POST' and '/api/learning/' in r.url else None)
+    page.on('request', lambda r: posts.append(r.url) if r.method == 'POST' and '/api/learning/' in r.url else None)
+
+    def slow(route):
+        reply = route.fetch()  # 服务器已经并完
+        ctx.unroute('**/api/learning/**')
+        posts.clear()
+        for tab in (other, page):
+            tab.evaluate("window.dispatchEvent(new Event('online'))")
+        slow.during = None
+        other.wait_for_timeout(2500)
+        slow.during = list(posts)
+        route.fulfill(response=reply)
+    page.route('**/api/auth/register', slow)
+    _, account = sign_up(page)
+    ok('sign up race: nothing is sent as the guest while the account takes over', waiting >= 2 and slow.during == [])
+    ok('sign up race: every answer lands in the new account',
+       wait_until(page, lambda: queued(page) == 0 and received(account) == 1 + waiting, 15000) and received(guest) == 0)
+    ctx.close()
+
+
+def t_sign_out_two_tabs(browser):
+    """一个标签页退出登录、响应慢，另一个标签页正在复习：那边马上停手，不会答了又被清掉；没退成时点一下接着做"""
+    ctx, page, guest, _ = reviewer(browser, count=2)
+    _, account = sign_up(page)
+    page.goto(BASE + '/review')
+    reach(page, 'question')
+    solve(page)
+    go_on(page)
+    wait_until(page, lambda: received(account) == 1)
+    before = state(page)
+    fill_in(page)
+    settings = ctx.new_page()
+    settings.goto(BASE + '/settings')
+    settings.wait_for_timeout(1200)
+    paused = 'Your review is open in another tab'
+    ctx.route('**/api/auth/logout', lambda route: route.fulfill(status=503, body='{}'))
+    settings.get_by_role('button', name='Sign out', exact=True).first.click()
+    ok('sign out, two tabs: the review stops right away', wait_until(page, lambda: paused in body(page), 5000))
+    settings.get_by_text('Couldn’t sign out').wait_for()
+    page.get_by_role('button', name='Continue here').click()
+    reach(page, 'question')
+    now = state(page)
+    ok('sign out, two tabs: when it fails, the review goes on from the same question', (now['id'], now['at']) == (before['id'], before['at']))
+    solve(page)
+    ok('sign out, two tabs: and answers are still sent', wait_until(page, lambda: received(account) == 2, 8000))
+    ctx.unroute('**/api/auth/logout')
+    ctx.route('**/api/auth/logout', lambda route: (settings.wait_for_timeout(1500), route.continue_()))
+    settings.get_by_role('button', name='Sign out', exact=True).first.click()
+    wait_until(page, lambda: paused in body(page), 5000)
+    settings.wait_for_function("() => !localStorage.getItem('session_token')", timeout=15000)
+    ok('sign out, two tabs: nothing is left behind and nothing was lost', wait_until(settings, lambda: rounds_of(settings) == [] and queued(settings) == 0, 3000)
+       and received(account) == 2)
+    ctx.close()
+
+
+def mastered(browser, count=1):
+    """进了巩固期、今天到期的词"""
+    guest = 'guest_rr' + uuid.uuid4().hex[:20]
+    api('PUT', f'/api/users/{guest}/hsk-level', guest, {'level': 4})
+    words = pick_words(guest, count)
+    phases = lambda: [item['phase'] for item in api('GET', f'/api/review/user/{guest}/round?words=' + ','.join(map(str, words)), guest)['data']]
+    # 作答时间最多往前推 31 天。学习期复习完就停，第一次巩固在一周多以后，今天已经到期
+    for days in (30, 28.9, 26.8, 24.7, 21.6, 18.5, 15.4):
+        for word_id in words:
+            study(guest, word_id, days_ago=days)
+        if phases() == ['consolidation'] * count:
+            break
+    assert phases() == ['consolidation'] * count and set(words) <= set(due_words(guest)), (phases(), due_words(guest))
+    return (*device(browser, guest), guest, words)
+
+
+def t_question_changed(browser):
+    """断网做完，这期间题目更新过：不当成存好了，小结说一声，这个词还在今天要复习的里面，再做一次"""
+    ctx, page, guest, words = mastered(browser, 2)
+    page.goto(BASE + '/review')
+    reach(page, 'question', 'material')
+    old = {w['sessionId'] for w in state(page)['words'] if w['wordId'] == words[0]}
+
+    def updated(route):
+        sent = route.request.post_data_json
+        if sent['sessionId'] in old and sent['questionType'] == 'fill_word':
+            route.fulfill(status=200, content_type='application/json', body=json.dumps(
+                {'success': True, 'recorded': False, 'code': 'QUESTION_CHANGED', 'message': 'x'}))
+        else:
+            route.continue_()
+    page.route('**/api/learning/exercise/record', updated)
+    finish(page)
+    summary_ready(page)
+    note = 'We updated 1 word, so some answers weren’t saved. It’ll come up again.'
+    ok('question changed: the summary says so', note in body(page) and queued(page) == 0)
+    if os.environ.get('SHOTS'):
+        page.screenshot(path=os.path.join(os.environ['SHOTS'], 'question-changed-summary.png'), full_page=True)
+    more = page.get_by_role('button', name='Review 1 more word')
+    ok('question changed: the word is still due today', more.count() == 1)
+    page.wait_for_timeout(600)
+    more.click()
+    reach(page, 'question', 'material')
+    now = state(page)
+    ok('question changed: it comes again with fresh questions, and says why', [w['wordId'] for w in now['words']] == [words[0]] and note in body(page))
+    if os.environ.get('SHOTS'):
+        page.screenshot(path=os.path.join(os.environ['SHOTS'], 'question-changed-again.png'))
+    finish(page)
+    summary_ready(page)
+    ok('question changed: once saved, today is done', 'Reviews done for today' in body(page) and note not in body(page) and words[0] not in due_words(guest))
+    ctx.close()
+
+
+def t_other_device_short(browser):
+    """手机停在这个词的第一题，切走三分钟，同一个词在电脑上复习完了；回来答错：作答照记，下次复习的日子不变"""
+    ctx, page, guest, words = mastered(browser)
+    page.add_init_script(SHIFT)
+    page.goto(BASE + '/review')
+    reach(page, 'question')
+    laptop_ctx, laptop = device(browser, guest, DESKTOP)
+    laptop.goto(BASE + '/review')
+    reach(laptop, 'question')
+    finish(laptop)
+    summary_ready(laptop)
+    planned = lambda: next(item for item in api('GET', f'/api/analytics/user/{guest}/progress', guest)['data'] if item['wordId'] == words[0])['nextReview']
+    before = planned()
+    leave_for(page, 3)
+    solve(page, right=False)
+    ok('other device, short: the late wrong answer is kept', wait_until(page, lambda: received(guest, False) >= 1, 8000))
+    ok('other device, short: the new plan stays', before is not None and planned() == before and due_words(guest) == [])
+    laptop_ctx.close()
+    ctx.close()
+
+
+def t_open_overnight(browser):
+    """复习页一直开着没切走，过了清早 4 点：昨天答错的词不接着昨天的做，说一声；同一轮别的词照旧接着做"""
+    ctx, page, guest, words = mastered(browser)
+    study(guest, pick_words(guest, 2)[1])
+    page.add_init_script(SHIFT)
+    page.goto(BASE + '/review')
+    missed = set()
+    while len(missed) < 2:
+        reach(page, 'question')
+        now = state(page)
+        mine = now['question']['wordId'] == words[0]
+        solve(page, right=not mine)
+        missed.update([now['question']['id']] if mine else [])
+        go_on(page)
+    round_id, sent = state(page)['id'], received(guest)
+    page.evaluate("() => localStorage.setItem('__off', Number(localStorage.getItem('__off') || 0) + 24 * 3600 * 1000)")
+    note = 'It’s a new day, so 1 word will start over.'
+    fill_in(page)
+    check(page)
+    page.wait_for_timeout(500)
+    if note not in body(page):  # 正好停在另一个词上：它的作答照收，往下走时才换
+        go_on(page)
+    ok('open overnight: says it’s a new day', wait_until(page, lambda: note in body(page), 5000))
+    if os.environ.get('SHOTS'):
+        page.screenshot(path=os.path.join(os.environ['SHOTS'], 'open-overnight.png'))
+    now = state(page)
+    ok('open overnight: the missed word is gone, the other one goes on', now['id'] == round_id and [w['wordId'] for w in now['words']] != [] and words[0] not in [w['wordId'] for w in now['words']])
+    con = sqlite3.connect(DB)
+    wrong = con.execute('select count(*) from exercise_record r join learning_session s on s.session_id = r.session_id where s.user_id = ? '
+                        'and s.word_id = ? and s.start_time > ?', (guest, words[0], (datetime.now(timezone.utc) - timedelta(hours=12)).strftime('%Y-%m-%d %H:%M:%S'))).fetchone()[0]
+    con.close()
+    ok('open overnight: nothing more was added to yesterday’s session', wrong <= 4 and received(guest) - sent <= 1)
+    ctx.close()
+
+
+def t_skip_after_a_miss(browser):
+    """听音题选错一次以后说不方便听：小结里这次错照样算"""
+    ctx, page, guest, _ = reviewer(browser, count=2)
+    page.goto(BASE + '/review')
+    to_listening(page)
+    fill_in(page, right=False)
+    check(page)
+    page.get_by_text('Not quite. Try another one.').wait_for()
+    page.wait_for_timeout(600)
+    page.get_by_role('button', name=re.compile('can’t listen')).click()
+    finish(page)
+    summary_ready(page)
+    rows = summary_rows(page)
+    ok('skip after a miss: the summary still counts it', sum(row['missed'] for row in rows) == 1)
+    ctx.close()
+
+
 SCENARIOS = {name[2:]: fn for name, fn in list(globals().items()) if name.startswith('t_') and callable(fn)}
 
 
