@@ -225,8 +225,9 @@ export class TimeTracker {
 
   private generateSessionId(): string {
     const timestamp = Date.now();
-    const random = Math.random().toString(36).substr(2, 9);
-    return `${this.config.userId}_${this.config.wordId}_${timestamp}_${random}`;
+    const random = Math.random().toString(36).slice(2, 11);
+    // 编号里不带身份：会话编号会写进日志，访客编号是凭证（见 src/lib/selfPath.ts）
+    return `study_${this.config.wordId}_${timestamp}_${random}`;
   }
 
   private initializeTracking() {

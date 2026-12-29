@@ -20,11 +20,12 @@ import time
 import rate_limit
 import review_round
 import same_words
+from log_privacy import HideGuestIds, hide_guest_ids
 from api_errors import INTERNAL_ERROR_MESSAGE, error_summary as _error_summary, internal_error as _internal_error
 import hashlib
 import threading
 from collections import Counter
-from sqlalchemy import and_, case, func, not_, or_, text
+from sqlalchemy import and_, case, event as db_event, func, not_, or_, text
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import aliased
 from werkzeug.exceptions import HTTPException
@@ -53,6 +54,10 @@ try:
         get_current_user_from_request,
         get_guest_id,
         user_id_param_allowed,
+        GUEST_ID_PATTERN,
+        block_deleted_user,
+        unblock_deleted_user,
+        is_deleted_user,
         AuthBackendUnavailable,
     )
 except ImportError:
@@ -64,6 +69,9 @@ except ImportError:
     get_current_user_from_request = lambda: (None, False)
     get_guest_id = lambda: None
     user_id_param_allowed = lambda: True
+    GUEST_ID_PATTERN = re.compile(r'(?!)')  # 认不了访客，也就删不了
+    block_deleted_user = unblock_deleted_user = lambda _guest_id: None
+    is_deleted_user = lambda _guest_id: False
 
 # 导入易混淆词API模块
 try:
@@ -73,6 +81,8 @@ except ImportError:
     register_confusable_apis = None
 
 app = Flask(__name__)
+# 没被接口接住的异常由 Flask 记日志，里面有请求网址和 SQL 参数：访客编号不写进去
+app.logger.addFilter(HideGuestIds())
 # 跨域白名单。原来是 CORS(app, supports_credentials=True)：来源默认 '*'，带凭证时 flask-cors 会把任何来源原样
 # 回写为允许，等于任何网站都能带凭证调本站接口。现在只列确切来源：
 # - 网页版经 Next 的 rewrites 代理到后端，是同源请求，本来就用不到 CORS；
@@ -101,6 +111,16 @@ def _auth_backend_unavailable(_e):
         'code': 'AUTH_UNAVAILABLE'
     }), 503
 
+
+@app.after_request
+def _never_cache_answers(response):
+    """接口的响应不许缓存。访客的网址现在都一样（/api/…/me/…，/word/<id> 也因人而异：里面有学过哪些字）：浏览器、中间的
+    代理要是留着上一个人的，下一个访客会看到，删掉数据以后也还看得见。发音音频自己写了长缓存，不动"""
+    if 'Cache-Control' not in response.headers:
+        response.headers['Cache-Control'] = 'private, no-store'
+    return response
+
+
 # 配置Session
 app.config['SECRET_KEY'] = os.environ.get('SECRET_KEY', 'dev-secret-key-change-in-production')
 app.config['SESSION_COOKIE_HTTPONLY'] = True
@@ -112,6 +132,22 @@ _db_path = os.environ.get('WORDS_DB_PATH', os.path.join(basedir, 'words_extended
 app.config['SQLALCHEMY_DATABASE_URI'] = 'sqlite:///' + _db_path
 app.config['SQLALCHEMY_TRACK_MODIFICATIONS'] = False
 db = SQLAlchemy(app)
+
+
+class UserDeleted(Exception):
+    """这个访客或账号在请求处理到一半时被删掉了：这次写入作废"""
+
+
+def _refuse_deleted_user(*_args):
+    """验过身份以后、写库以前，这个人可能刚好删掉了自己的数据或账号（另一个请求）。拿到写锁再看一次，不把删掉的人又写回来：
+    删除是先记下不认他、再等写锁删，所以晚于删除拿到锁的写入在这里一定看得到"""
+    if has_request_context() and (is_deleted_user(g.get('guest_user_id')) or is_deleted_user(g.get('session_user_id'))):
+        raise UserDeleted()
+
+
+# ORM 的写入在 flush 以后持有写锁；直接执行 SQL 的在提交前已经持有
+db_event.listen(db.session, 'after_flush', _refuse_deleted_user)
+db_event.listen(db.session, 'before_commit', _refuse_deleted_user)
 
 # 数据库模型定义
 class Word(db.Model):
@@ -1395,20 +1431,20 @@ def reschedule_or_make_due(progress, reschedule):
             db.session.flush()
         return result
     except Exception as e:
-        print(f"❌ 复习日程重排失败（{progress.user_id} 词 {progress.word_id}）: {_error_summary(e)}", file=sys.stderr)
+        print(f"❌ 复习日程重排失败（{hide_guest_ids(progress.user_id)} 词 {progress.word_id}）: {_error_summary(e)}", file=sys.stderr)
     try:
         with db.session.begin_nested():
             make_due_now(progress)
             db.session.flush()
     except Exception as e:
-        print(f"❌ 日程排到现在也失败（{progress.user_id} 词 {progress.word_id}）: {_error_summary(e)}", file=sys.stderr)
+        print(f"❌ 日程排到现在也失败（{hide_guest_ids(progress.user_id)} 词 {progress.word_id}）: {_error_summary(e)}", file=sys.stderr)
     try:
         # 连对连错不依赖排期：照样按作答时间重算（累加按到达顺序加的，补传的旧错题会清掉最近的连对）
         with db.session.begin_nested():
             apply_history_streaks(progress)
             db.session.flush()
     except Exception as e:
-        print(f"❌ 连对连错重算失败（{progress.user_id} 词 {progress.word_id}）: {_error_summary(e)}", file=sys.stderr)
+        print(f"❌ 连对连错重算失败（{hide_guest_ids(progress.user_id)} 词 {progress.word_id}）: {_error_summary(e)}", file=sys.stderr)
     return False
 
 
@@ -1424,7 +1460,7 @@ def recover_progress(user_id, word_id):
             db.session.flush()
         return progress
     except Exception as e:
-        print(f"❌ 进度累计数重建失败（{user_id} 词 {word_id}）: {_error_summary(e)}", file=sys.stderr)
+        print(f"❌ 进度累计数重建失败（{hide_guest_ids(user_id)} 词 {word_id}）: {_error_summary(e)}", file=sys.stderr)
     try:
         with db.session.begin_nested():
             progress = get_or_create_user_progress(user_id, word_id)
@@ -1432,7 +1468,7 @@ def recover_progress(user_id, word_id):
             db.session.flush()
         return progress
     except Exception as e:
-        print(f"❌ 补建进度行失败（{user_id} 词 {word_id}）: {_error_summary(e)}", file=sys.stderr)
+        print(f"❌ 补建进度行失败（{hide_guest_ids(user_id)} 词 {word_id}）: {_error_summary(e)}", file=sys.stderr)
     return None
 
 
@@ -1505,7 +1541,7 @@ def home():
             "POST /api/adaptive/feedback - 记录推荐反馈",
             "GET  /api/review/user/<user_id>/due - 获取到期复习内容",
             "GET  /api/review/user/<user_id>/round - 混合复习的一轮题",
-            "GET  /api/review/user/<user_id>/round/status - 没做完的一轮还能不能接着做",
+            "POST /api/review/user/<user_id>/round/status - 没做完的一轮还能不能接着做",
             "GET  /api/analytics/user/<user_id>/dashboard - 获取学习dashboard",
             "GET  /api/stats - 系统统计"
         ]
@@ -2222,7 +2258,7 @@ def record_extra_answer(session, data, received_at):
         return jsonify({'success': True, 'recorded': True, 'isCorrect': is_correct})
     except Exception as e:
         db.session.rollback()
-        print(f"❌ 新题作答没存上（{session_id}）: {_error_summary(e)}", file=sys.stderr)
+        print(f"❌ 新题作答没存上（{hide_guest_ids(session_id)}）: {_error_summary(e)}", file=sys.stderr)
         return not_recorded('SERVER_ERROR')
 
 
@@ -2383,7 +2419,7 @@ def record_exercise_result(current_user_id=None, **kwargs):
                     )
             except Exception as e:
                 progress = None
-                print(f"❌ 用户进度累加失败（{session.user_id} 词 {session.word_id}）: {_error_summary(e)}",
+                print(f"❌ 用户进度累加失败（{hide_guest_ids(session.user_id)} 词 {session.word_id}）: {_error_summary(e)}",
                       file=sys.stderr)
                 progress = recover_progress(session.user_id, session.word_id)
             if progress is not None:
@@ -3850,7 +3886,7 @@ def beginner_round_extras(user_id, items, can, quiet):
         return found
     except Exception as e:
         db.session.rollback()
-        print(f"❌ 混合复习里一、二级的新题没配出来（{user_id}）: {_error_summary(e)}", file=sys.stderr)
+        print(f"❌ 混合复习里一、二级的新题没配出来（{hide_guest_ids(user_id)}）: {_error_summary(e)}", file=sys.stderr)
         return {}
 
 
@@ -3883,7 +3919,7 @@ def standard_extras(user_id, items, materials, quiet):
                 for word_id in word_ids}
     except Exception as e:
         db.session.rollback()
-        print(f"❌ 混合复习的新题没配出来（{user_id}）: {_error_summary(e)}", file=sys.stderr)
+        print(f"❌ 混合复习的新题没配出来（{hide_guest_ids(user_id)}）: {_error_summary(e)}", file=sys.stderr)
         return {}
 
 
@@ -3966,12 +4002,14 @@ def get_review_round(user_id, current_user_id=None, **kwargs):
         return _internal_error('review/round', e)
 
 
-@app.route('/api/review/user/<user_id>/round/status', methods=['GET'])
+@app.route('/api/review/user/<user_id>/round/status', methods=['GET', 'POST'])
 @require_authentication(allow_url_param=True)
 def get_review_round_status(user_id, current_user_id=None, **kwargs):
-    """没做完的一轮接着做之前问：sessions（词号:这一轮的会话号，没有的留空）里的词，
+    """没做完的一轮接着做之前问（只读）：sessions（词号:这一轮的会话号，没有的留空）里的词，
     从 since（取这一轮时的 startedAt）以后有没有在别的会话里答过题。答过的（换了设备、在旧 App 上复习过）
-    superseded 为真，前端把它从这一轮去掉，不然旧的一轮会盖掉新排的日程"""
+    superseded 为真，前端把它从这一轮去掉，不然旧的一轮会盖掉新排的日程。
+    POST：{"since": …, "sessions": {词号: 会话号}}，会话号不进网址（以前建的会话，编号里拼着访客编号）；
+    旧版 App 用 GET，sessions 写成 词号:会话号,…"""
     try:
         if user_id != current_user_id:
             return jsonify({
@@ -3980,14 +4018,19 @@ def get_review_round_status(user_id, current_user_id=None, **kwargs):
                 'code': 'PERMISSION_DENIED'
             }), 403
 
-        since = client_time_value(request.args.get('since'))
+        if request.method == 'POST':
+            body = request.get_json(silent=True)
+            asked = body.get('sessions') if isinstance(body, dict) else None
+            if not isinstance(asked, dict) or not all(isinstance(session_id, str) for session_id in asked.values()):
+                return jsonify({'success': False, 'error': 'sessions must map word ids to session ids'}), 400
+            since, pairs = body.get('since'), asked.items()
+        else:
+            since = request.args.get('since')
+            pairs = [part.strip().partition(':')[::2] for part in request.args.get('sessions', '').split(',')]
+        since = client_time_value(since)
         if since is None:
             return jsonify({'success': False, 'error': 'since must be an ISO date-time string'}), 400
-        sessions = {}
-        for part in request.args.get('sessions', '').split(','):
-            word_id, _, session_id = part.strip().partition(':')
-            if re.fullmatch(_QUESTION_NUMBER, word_id):
-                sessions[int(word_id)] = session_id
+        sessions = {int(word_id): session_id for word_id, session_id in pairs if re.fullmatch(_QUESTION_NUMBER, word_id)}
         # 作答时间和排期一个口径（answer_time_column）：这一轮开始之前答的、之后才传上来的不算
         answered = (db.session.query(LearningSession.word_id, LearningSession.session_id)
                     .join(ExerciseRecord, ExerciseRecord.session_id == LearningSession.session_id)
@@ -4469,6 +4512,7 @@ def merge_guest_into_user(guest_id, user_id):
         return None
     try:
         moved = 0
+        # 第一条语句起就持有写锁；提交前再看一次两边都没被删掉（见 is_deleted_user）
         for table in ('learning_session', 'user_progress', 'adaptive_recommendation',
                       'confusable_exercise_records'):
             moved += conn.execute(
@@ -4524,6 +4568,10 @@ def merge_guest_into_user(guest_id, user_id):
               'ahead': now.strftime(fmt),
               'bad': (now + timedelta(minutes=10)).strftime(fmt),
               'now_us': int(datetime.now(timezone.utc).timestamp() * 1_000_000)})
+        if is_deleted_user(guest_id) or is_deleted_user(user_id):
+            # 访客在别的标签页删掉了数据：没有可并的，也不给他留空档案。刚建好的账号就删了的，同样不写
+            conn.rollback()
+            return 0
         conn.commit()
         return moved
     except sqlite3.Error as e:
@@ -4819,6 +4867,46 @@ def logout():
         return jsonify({'success': False, 'error': 'Sign-out failed'}), 500
 
 
+def _delete_all_records(user_id):
+    """删掉一个人（账号或访客）在库里的全部记录，在一个事务里：要么全删掉，要么一条都没删（抛出 sqlite3.Error）。
+
+    新加存用户数据的表时加到这里；漏了的话 tests/test_api.py 里按列名查全部表的测试会失败。
+    """
+    # 删除顺序：先删挂在会话上的子表（exercise_record / learning_event / extra_exercise_record 按 session_id 归属），
+    # 再删会话和其余以 user_id 归属的表，最后删登录态与档案。
+    conn = sqlite3.connect(_db_path, timeout=30)
+    try:
+        by_session = ['exercise_record', 'learning_event']
+        # 新题作答表没建成的库（见 ensure_extra_exercise_table）照样要能删
+        if conn.execute("SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'extra_exercise_record'").fetchone():
+            by_session.append('extra_exercise_record')
+        for table in by_session:
+            conn.execute(f"""
+                DELETE FROM {table} WHERE session_id IN
+                (SELECT session_id FROM learning_session WHERE user_id = ?)
+            """, (user_id,))
+        for table in ('learning_session', 'user_progress', 'adaptive_recommendation', 'confusable_exercise_records',
+                      'user_session', 'learning_state_source', 'user_profile'):
+            conn.execute(f"DELETE FROM {table} WHERE user_id = ?", (user_id,))
+        conn.commit()
+    except sqlite3.Error:
+        # 库被锁、读写出错：回滚后由调用方回 503，客户端可以稍后重试（一条都没删）
+        conn.rollback()
+        raise
+    finally:
+        conn.close()
+
+
+def _delete_user(user_id):
+    """删掉一个账号或访客。先不再替他写库、再删：正在处理的请求（算到一半的推荐之类）晚一步写不进来。没删成恢复原样"""
+    block_deleted_user(user_id)
+    try:
+        _delete_all_records(user_id)
+    except BaseException:
+        unblock_deleted_user(user_id)
+        raise
+
+
 @app.route('/api/auth/account/delete', methods=['POST'])
 def delete_account():
     """删除账号：删除该账号及其全部学习记录。仅登录用户可调用（访客没有账号）。"""
@@ -4860,38 +4948,7 @@ def delete_account():
                 'code': 'ACCOUNT_MISMATCH'
             }), 409
 
-        # 删除顺序：先删挂在会话上的子表（exercise_record / learning_event / extra_exercise_record 按 session_id 归属），
-        # 再删会话和其余以 user_id 归属的表，最后删登录态与账号档案。
-        conn = sqlite3.connect(_db_path, timeout=30)
-        try:
-            conn.execute("""
-                DELETE FROM exercise_record WHERE session_id IN
-                (SELECT session_id FROM learning_session WHERE user_id = ?)
-            """, (user_id,))
-            conn.execute("""
-                DELETE FROM learning_event WHERE session_id IN
-                (SELECT session_id FROM learning_session WHERE user_id = ?)
-            """, (user_id,))
-            # 新题作答表没建成的库（见 ensure_extra_exercise_table）照样要能删账号
-            if conn.execute("SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'extra_exercise_record'").fetchone():
-                conn.execute("""
-                    DELETE FROM extra_exercise_record WHERE session_id IN
-                    (SELECT session_id FROM learning_session WHERE user_id = ?)
-                """, (user_id,))
-            conn.execute("DELETE FROM learning_session WHERE user_id = ?", (user_id,))
-            conn.execute("DELETE FROM user_progress WHERE user_id = ?", (user_id,))
-            conn.execute("DELETE FROM adaptive_recommendation WHERE user_id = ?", (user_id,))
-            conn.execute("DELETE FROM confusable_exercise_records WHERE user_id = ?", (user_id,))
-            conn.execute("DELETE FROM user_session WHERE user_id = ?", (user_id,))
-            conn.execute("DELETE FROM learning_state_source WHERE user_id = ?", (user_id,))
-            conn.execute("DELETE FROM user_profile WHERE user_id = ?", (user_id,))
-            conn.commit()
-        except sqlite3.Error:
-            # 库被锁、读写出错：回滚后交给外层统一回 503，客户端可以稍后重试（账号一条都没删）
-            conn.rollback()
-            raise
-        finally:
-            conn.close()
+        _delete_user(user_id)
 
         # 账号已删除：像退出登录一样清掉 session_token cookie，避免浏览器还带着已失效的会话
         response = make_response(jsonify({'success': True, 'message': 'Account deleted'}))
@@ -4905,6 +4962,33 @@ def delete_account():
     except Exception as e:
         print(f"❌ 删除账号失败: {_error_summary(e)}")
         return jsonify({'success': False, 'error': 'Couldn’t delete the account. Please try again.'}), 500
+
+
+@app.route('/api/guest/delete', methods=['POST'])
+def delete_guest_data():
+    """没注册的人删掉自己的学习数据：请求头 X-Guest-Id 是哪个访客就删哪个，请求体 {"confirm_user_id": 同一个编号}。
+
+    - 只认请求头，不认 guest_id cookie：别的网站用表单发来的请求会带上 cookie，加不了自定义请求头（同删账号）。
+    - 登录着的（带着 X-Session-Token）不接：界面上确认的是哪个身份就该删哪个，账号走 /api/auth/account/delete。
+    - 没有记录的、已经删过的照样答成功：上一次删成了、响应丢了，再点一次得到的是同样的结果。
+    - 没删成（库被锁）回 503，一条都没删，客户端本机的也不动，可以再试。
+    """
+    guest_id = request.headers.get('X-Guest-Id')
+    if request.headers.get('X-Session-Token') or not guest_id or not GUEST_ID_PATTERN.match(guest_id):
+        return jsonify({'success': False, 'error': 'This only deletes data saved without an account.', 'code': 'GUEST_REQUIRED'}), 401
+    body = request.get_json(silent=True)
+    if not isinstance(body, dict) or body.get('confirm_user_id') != guest_id:
+        return jsonify({
+            'success': False,
+            'error': 'Your learning data has changed since this page opened. Reload and try again.',
+            'code': 'GUEST_MISMATCH'
+        }), 409
+    try:
+        _delete_user(guest_id)
+    except Exception as e:
+        print(f"❌ 删除访客数据失败（{hide_guest_ids(guest_id)}）: {_error_summary(e)}", file=sys.stderr)
+        return jsonify({'success': False, 'error': 'The server is busy. Please try again in a moment.', 'code': 'DELETE_FAILED'}), 503
+    return jsonify({'success': True, 'message': 'Guest data deleted'})
 
 
 @app.route('/api/auth/me', methods=['GET'])

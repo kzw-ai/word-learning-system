@@ -44,4 +44,7 @@ jobs:
       - run: npx tsc --noEmit
       # 前端逻辑的单元测试（注音拆分等），不用浏览器和后端
       - run: npm run test:unit
+      # 只看能不能构建，不拿去上线：联系邮箱是占位也放行（见 scripts/check_contact.js）
       - run: npm run build
+        env:
+          PLACEHOLDER_CONTACT_OK: '1'

@@ -1,6 +1,8 @@
 const path = require('path');
+const { PHASE_PRODUCTION_BUILD } = require('next/constants');
+const { requireRealContact } = require('./scripts/check_contact');
 
-module.exports = {
+const config = {
   eslint: {
     // TODO: 修完存量 lint 错误后移除（npx next lint 查看）
     ignoreDuringBuilds: true,
@@ -33,4 +35,10 @@ module.exports = {
       { source: '/exercise/:path*', destination: `${target}/exercise/:path*` },
     ];
   },
+};
+
+module.exports = phase => {
+  // 联系邮箱还是占位时不让构建正式的网页（见 scripts/check_contact.js）
+  if (phase === PHASE_PRODUCTION_BUILD) requireRealContact();
+  return config;
 };

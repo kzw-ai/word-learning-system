@@ -1,5 +1,4 @@
 import React, { useEffect, useRef, useState } from 'react';
-import Head from 'next/head';
 import { useRouter } from 'next/router';
 import { ShieldCheck, UserRound } from 'lucide-react';
 import { focusFirstError, FormError, FormField, FormLink, FormSwitch } from '@/components/app/Form';
@@ -8,24 +7,16 @@ import { PageTitle } from '@/components/app/PageTitle';
 import { PrimaryButton, SecondaryButton } from '@/components/app/PillButton';
 import Screen from '@/components/app/Screen';
 import { ListRow, Panel } from '@/components/app/Section';
+import TabTitle from '@/components/app/TabTitle';
 import { authenticatedFetch } from '@/src/lib/authClient';
 import { clearLocalLogin, forgetAccountLocally, rewriteSessionCookie, useLearningContext } from '@/src/context/LearningContext';
-import { useLearningSession } from '@/src/context/LearningSessionContext';
 import { useClickSettle } from '@/src/hooks/useClickSettle';
+import { useDeletionFocus } from '@/src/hooks/useDeletionFocus';
 import { useSignIn } from '@/src/hooks/useSignIn';
 import { ensureGuestId, isGuestId } from '@/src/lib/guestIdentity';
 import { canGoBackInApp } from '@/src/lib/inAppHistory';
 import { getLoginItem } from '@/src/lib/loginStore';
 import { forgetReviewData } from '@/src/lib/reviewRound';
-
-/**
- * 浏览器标签页的标题跟着这一页显示的内容走：登录表单是 Sign in，账号页是 Account。
- * _app 也给每一页写了标题，两边都写时最后渲染的生效，它在学习位置变化时会再渲染一次，所以这里也跟着学习位置渲染，总在它后面
- */
-const TabTitle = ({ children }: { children: string }) => {
-  useLearningSession();
-  return <Head><title>{`${children} · Zici`}</title></Head>;
-};
 
 const Login = () => {
   const router = useRouter();
@@ -53,6 +44,7 @@ const Login = () => {
   // 撤不回来的操作：确认框刚出现的片刻里不收「Delete permanently」。在设置页连点两下 Delete account，
   // 第二下正好落在它上面，那句确认还没看到账号就没了
   const settleDelete = useClickSettle(deleteOpen);
+  const { doneRef, buttonRef } = useDeletionFocus({ deleted, failed: deleteError !== null && !deleting });
   const deleteSectionRef = useRef<HTMLDivElement>(null);
   // 打开确认框时记下要删的是哪个账号：同一浏览器另一个标签页换登了别的账号时，
   // 这个页面发出的请求会带上新账号的凭证，后端据此拒绝，不会删错
@@ -209,8 +201,8 @@ const Login = () => {
   if (deleted) {
     return (
       <Screen center nav={<NavBar />} footer={<PrimaryButton onClick={() => router.push('/')}>Back to home</PrimaryButton>}>
-        <TabTitle>Account</TabTitle>
-        <main>
+        <TabTitle>Account deleted</TabTitle>
+        <main ref={doneRef} tabIndex={-1} className="outline-none">
           <PageTitle sub="Your account and its learning records are gone. You can keep studying without an account.">Account deleted</PageTitle>
         </main>
       </Screen>
@@ -239,7 +231,7 @@ const Login = () => {
               {deleteError && <FormError>{deleteError}</FormError>}
               {/* 跟在说明后面，不放屏幕底部：设置页的 Delete account 在下半屏，连着点会落到它上面 */}
               <div className="flex flex-col gap-2.5">
-                <SecondaryButton destructive loading={deleting} {...settleDelete(handleDeleteAccount)}>Delete permanently</SecondaryButton>
+                <SecondaryButton ref={buttonRef} destructive loading={deleting} {...settleDelete(handleDeleteAccount)}>Delete permanently</SecondaryButton>
                 <SecondaryButton disabled={deleting} onClick={closeDelete}>Cancel</SecondaryButton>
               </div>
             </>

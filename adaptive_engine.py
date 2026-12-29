@@ -14,6 +14,8 @@ from datetime import datetime, timedelta
 from typing import Dict, List, Optional, Tuple
 import numpy as np
 import same_words
+from log_privacy import hide_guest_ids
+from user_data_isolation import is_deleted_user
 
 # 到期的词最多看多少个再排先后（同今日复习一次取的条数）
 DUE_POOL = 200
@@ -99,7 +101,7 @@ class AdaptiveRecommendationEngine:
             return self.get_default_recommendation(user_id)
             
         except Exception:
-            print(f"推荐引擎错误: {traceback.format_exc()}")
+            print(f"推荐引擎错误: {hide_guest_ids(traceback.format_exc())}")
             return self.get_fallback_recommendation(user_id)
     
     def check_due_review(self, user_id: str) -> Optional[Dict]:
@@ -656,7 +658,7 @@ class AdaptiveRecommendationEngine:
                 if row:
                     word_id = row[0]
             except Exception:
-                print(f"推荐引擎退路也出错: {traceback.format_exc()}")
+                print(f"推荐引擎退路也出错: {hide_guest_ids(traceback.format_exc())}")
         return {
             'type': 'system_default',
             'priority': 'low',
@@ -693,8 +695,8 @@ class AdaptiveRecommendationEngine:
         finally:
             conn.close()
     
-    def save_recommendation(self, user_id: str, recommendation: Dict) -> int:
-        """保存推荐记录"""
+    def save_recommendation(self, user_id: str, recommendation: Dict) -> Optional[int]:
+        """保存推荐记录，返回编号。推荐还在算的时候这个人删掉了数据或账号的，不存，返回 None"""
         conn = self.get_connection()
         cursor = conn.cursor()
         
@@ -715,6 +717,10 @@ class AdaptiveRecommendationEngine:
                 # UTC，与其他表的 created_at（模型默认 utcnow）一致
                 datetime.utcnow()
             ))
+            # 这里自己开的连接，不经过 db.session：拿到写锁以后自己再看一次（见 user_data_isolation.is_deleted_user）
+            if is_deleted_user(user_id):
+                conn.rollback()
+                return None
             
             conn.commit()
             return cursor.lastrowid or 0

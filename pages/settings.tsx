@@ -1,6 +1,6 @@
 import React, { useState } from 'react';
 import { useRouter } from 'next/router';
-import { HelpCircle, LogIn, LogOut, Shield, Trash2, UserPlus, UserRound } from 'lucide-react';
+import { HelpCircle, LogIn, LogOut, Scale, Shield, Trash2, UserPlus, UserRound } from 'lucide-react';
 import { FormSwitch } from '@/components/app/Form';
 import NavBar from '@/components/app/NavBar';
 import { PageTitle } from '@/components/app/PageTitle';
@@ -91,10 +91,12 @@ const SettingsBody = () => {
               ) : (
                 <>
                   {/* 访客的记录跟着这个浏览器里的访客身份走，只有注册会把它并进账号；登录已有的账号不并 */}
-                  <p className="text-note text-ios-secondary"><span className="inline-block text-balance">Your progress is only available in this browser.</span>{' '}<span className="inline-block text-balance">Sign up to keep it on any device.</span></p>
+                  <p className="text-note text-ios-secondary"><span className="inline-block text-balance">Your progress is saved on our server, but only this browser can open it.</span>{' '}<span className="inline-block text-balance">Sign up to use it on any device.</span></p>
                   <Panel>
                     <ListRow icon={UserPlus} label="Sign up" onClick={go('/register')} />
                     <ListRow icon={LogIn} label="Sign in" onClick={go('/login')} />
+                    {/* 没注册也要能删掉服务器上的记录（应用商店要求）；去的那一页先问一句 */}
+                    <ListRow icon={Trash2} label="Delete my learning data" destructive onClick={go('/delete-data')} />
                   </Panel>
                 </>
               )}
@@ -105,6 +107,7 @@ const SettingsBody = () => {
             <Panel>
               <ListRow icon={HelpCircle} label="How it works" onClick={() => setShowOnboarding(true)} />
               <ListRow icon={Shield} label="Privacy policy" onClick={go('/privacy')} />
+              <ListRow icon={Scale} label="Third-party licenses" onClick={go('/licenses')} />
             </Panel>
             <p className="text-note text-ios-secondary text-balance">Zici (<span lang="zh-CN" className="font-zh">字词</span>, zìcí) means “characters and words”.</p>
           </Section>

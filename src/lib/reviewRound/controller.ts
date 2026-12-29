@@ -528,7 +528,8 @@ export class ReviewRoundController {
       startedAt: first.startedAt,
       version: first.version,
       now: at,
-      sessionIdFor: wordId => `${userId}_${wordId}_${at}_${newId().replace(/[^a-z0-9]/gi, '').slice(0, 9)}`,
+      // 编号里不带身份：会话编号会写进日志，访客编号是凭证（见 selfPath）
+      sessionIdFor: wordId => `review_${wordId}_${at}_${newId().replace(/[^a-z0-9]/gi, '').slice(0, 16)}`,
       quiet: this.deps.isQuiet()
     }));
   }
