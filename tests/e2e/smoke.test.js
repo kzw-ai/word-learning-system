@@ -25,7 +25,7 @@ const CHROME =
 
 const ROUTES = [
   '/', '/character-learning', '/collocation-learning', '/confusable-words',
-  '/exercise', '/learning-dashboard',
+  '/delete-account', '/delete-data', '/exercise', '/learning-dashboard', '/licenses',
   '/login', '/privacy', '/register', '/sentence-learning', '/settings',
   '/review', '/today-review', '/word-learning', '/word-learning-entrance',
 ];
@@ -42,6 +42,8 @@ const ENTRANCES = [
   ['/settings', 'Sign up', '/register'],
   ['/settings', 'Sign in', '/login'],
   ['/settings', 'Privacy policy', '/privacy'],
+  ['/settings', 'Third-party licenses', '/licenses'],
+  ['/settings', 'Delete my learning data', '/delete-data'],
 ];
 
 // 学习链路页面：每页要能点的按钮（aria-label 或文字）→ 点了之后该到的地方。

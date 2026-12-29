@@ -143,6 +143,10 @@ rm data/review_rounds_off      # 恢复
 
 ### 用户身份（不要在生产环境放开）
 - 身份只认两种凭证：登录 session token，或未登录访客的 `guest_id` cookie（前端首次访问自动生成，见 `src/lib/guestIdentity.ts`）
+- **访客编号是凭证，不写进网址、会话编号和日志**：前端请求发出前把网址里的访客编号换成 `me`（`src/lib/selfPath.ts`），另带 `X-User-Id` 请求头给后端核对；
+  日志里带用户编号、会话编号的地方套 `hide_guest_ids`，gunicorn 的访问日志由 `log_privacy.GunicornLogger` 换成摘要。旧版 App 仍用旧网址，nginx 自己的访问日志里会有
+- 访客可以自己删数据（`POST /api/guest/delete`，设置页 → Delete my learning data）。新加存用户数据的表，要加进 `app_phase._delete_all_records`
+- 隐私政策（`src/lib/privacyPolicy.ts`）、联系邮箱（`src/lib/contact.ts`）、素材许可（`src/lib/licenses/materials.json`）网页和 App 各有一份同样的文件，改了两边一起换
 - 请求里的 `user_id`（URL / query / body）**不是**身份。只有设置环境变量 `ALLOW_USER_ID_PARAM=1` 时才被接受，用于本地开发切换测试用户（右下角 UserSwitcher）和 pytest
 - **生产环境的 PM2 进程绝不能设置 `ALLOW_USER_ID_PARAM`**——设了就等于任何人在请求里填别人的 `user_id` 即可读写对方数据
 
