@@ -212,6 +212,45 @@ test('判得对不对不看网络：要比的字跟着答案一起取来，别�
   }
 });
 
+test('带来的要比的字是坏的：当没有，另外取；取不到就不判，不把「井」当成「开」', async () => {
+  const good = JSON.parse(fileOf('开'));
+  for (const bad of [null, [], [[]], [[], [], [], []], [[[1, 1]]], [[['x', 1], [2, 2]]], 'M']) {
+    const file = char => (char === '开' ? JSON.stringify({ ...good, close: { ...good.close, 井: bad } }) : fileOf(char));
+    assert.equal((await judge(standard('井'), '开', { file })).correct, false, JSON.stringify(bad));
+    assert.equal((await judge(standard('井'), '开', { file, only: ['开'] })).status, 'unavailable', JSON.stringify(bad));
+  }
+});
+
+test('旧文件：题目一出来就补取要比的字，点 Check 时已经到了；没到的不判，到了以后判得一样', async () => {
+  const [three, high] = [[across(0, 1), across(0.4, 1), across(0.8, 1)], [[[50, 0], [0, 100]], [[42.5, 15], [100, 100]]]];
+  const real = globalThis.fetch;
+  const grade = async (strokes, answer, waitFor) => {
+    // 答案的马上到，别的要 900 毫秒
+    globalThis.fetch = url => {
+      const char = decodeURIComponent(/hanzi-data\/(.+)\.json/.exec(url)[1]);
+      return new Promise(resolve => setTimeout(() => resolve(new Response(oldFileOf(char))), char === answer ? 0 : 900));
+    };
+    const { gradeWritten, prefetchWriting } = loader()('src/lib/exercise/answers');
+    prefetchWriting({ id: 'q', type: 'fill_word', question: '( )', options: [], correctAnswer: answer });
+    const say = async () => {
+      const { status, result } = await gradeWritten(strokes, answer, [], () => true);
+      return status === 'graded' ? result.correct : status;
+    };
+    await new Promise(resolve => setTimeout(resolve, waitFor));
+    const first = await say();
+    if (first === 'unavailable') await new Promise(resolve => setTimeout(resolve, 300));
+    return [first, await say()];
+  };
+  try {
+    for (const [strokes, answer, right] of [[standard('白'), '百', false], [standard('牛'), '午', false], [standard('井'), '开', false], [three, '三', true], [high, '人', true]]) {
+      assert.deepEqual(await grade(strokes, answer, 1000), [right, right], `${answer}：来得及`);
+      assert.deepEqual(await grade(strokes, answer, 10), ['unavailable', right], `${answer}：来不及`);
+    }
+  } finally {
+    globalThis.fetch = real;
+  }
+});
+
 test('浏览器里存着的旧文件没有带要比的字：另外取；取不全就不判（改用打字），不算对也不算错。答案自己的取不到也判不了', async () => {
   const three = [across(0, 1), across(0.4, 1), across(0.8, 1)];
   const asked = [];
@@ -221,6 +260,7 @@ test('浏览器里存着的旧文件没有带要比的字：另外取；取不�
   assert.equal((await judge(three, '三', { file: oldFileOf, missing: close['三'][0] })).status, 'unavailable');
   assert.equal((await judge(standard('井'), '开', { file: oldFileOf, only: ['开'] })).status, 'unavailable');
   assert.equal((await judge(three, '三', { missing: '三' })).status, 'unavailable');
+  for (const [wrote, answer] of ['白百', '牛午', '体休']) assert.equal((await judge(standard(wrote), answer, { file: oldFileOf, only: [answer] })).status, 'unavailable', `${wrote} → ${answer}`);
   // 照原样就判对的、写错了不像的，不去取别的字，不多等
   for (const drawn of [standard('三'), standard('川')]) {
     const once = [];

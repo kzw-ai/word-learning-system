@@ -1,7 +1,7 @@
-import { closeCharacters } from '@/src/lib/exercise/closeCharacters';
+import { closeCharacters, closeTo } from '@/src/lib/exercise/closeCharacters';
 import { fillPinyin } from '@/src/lib/exercise/kinds';
-import { wroteLookAlike } from '@/src/lib/exercise/lookAlikes';
-import { prefetchSoundAlikes, wroteInstead, type WroteInstead } from '@/src/lib/exercise/soundAlikes';
+import { lookAlikes, wroteLookAlike } from '@/src/lib/exercise/lookAlikes';
+import { fillBeside, prefetchSoundAlikes, wroteInstead, type WroteInstead } from '@/src/lib/exercise/soundAlikes';
 import { gradeAsWritten, gradeMended, loadCharacterData, type CharacterData, type HandwritingResult, type Stroke } from '@/src/lib/handwriting';
 import { gradeAnswer, looksLikeAnswer } from '@/src/lib/handwritingLoose';
 import type { PracticeQuestion } from '@/src/lib/types';
@@ -42,14 +42,19 @@ export const gradeTyped = (typed: string, correctAnswer: string, alsoCorrect: st
 /** 「Show me」：没写出来，按答错记，作答里写这个 */
 export const SHOWN_ANSWER = '[show me]';
 
+/** 取答案字的笔画，判分时要比的别的字也备好：都在答案的文件里，旧文件里没有的马上补取 */
+const prefetchAnswer = (char: string): void => {
+  loadCharacterData(char).then(data => fillBeside(data, [...closeTo(char), ...lookAlikes(char).map(item => item.char)])).catch(() => undefined);
+};
+
 /**
  * 填字题一出来就预先取笔画，点 Check 时不用等：答案字的（判分时要比的别的字跟着一起来），和一、二级里同音的几个字的（写错时要比，见 soundAlikes.ts）。
  * 不放在 kinds.ts：那个文件每个页面都要加载，两份字表不小
  */
 export const prefetchWriting = (question: PracticeQuestion): void => {
-  loadCharacterData(question.correctAnswer).catch(() => undefined);
+  prefetchAnswer(question.correctAnswer);
   // 填字题的 options 是另一种也算对的写法（师傅、师父）
-  if (question.type === 'fill_word') question.options.forEach(char => void loadCharacterData(char).catch(() => undefined));
+  if (question.type === 'fill_word') question.options.forEach(prefetchAnswer);
   const pinyin = fillPinyin(question);
   if (pinyin) prefetchSoundAlikes(question.correctAnswer, pinyin);
 };
@@ -67,7 +72,7 @@ export type WrittenGrade =
  * 没对上答案字、另一种也对的写法的笔画又取不到时，判不了是不是写的它，不能按错记，算 unavailable；放宽了比像答案、要一起比的字却不全时也是：
  * 不比就算对，写成别的字的会在断网时算对；按错记，又会冤枉写对的。
  * 对上了再看是不是写成了形近的另一个字，是的话判错；照着描、照着写的也一样看：字就在眼前，写得只会更准，
- * 还像另一个字就是漏了、多了一笔。形近字的笔画有没取到的就不看，按写对算。
+ * 还像另一个字就是漏了、多了一笔。形近字的笔画有没取到的、说不准时也算 unavailable。
  * pinyin（一、二级的题才给）：写错了再看是不是写成了同音的另一个字，只用来说明，不改对错。写成了哪个字都在 instead 里
  */
 export const gradeWritten = async (strokes: Stroke[], correctAnswer: string, alsoCorrect: string[], stillHere: () => boolean, pinyin?: string): Promise<WrittenGrade> => {
@@ -113,7 +118,10 @@ export const gradeWritten = async (strokes: Stroke[], correctAnswer: string, als
   if (!result.correct && missing) return { status: 'unavailable' };
   let instead: WroteInstead | null = null;
   if (result.correct) {
-    instead = await wroteLookAlike(strokes, writtenAs, [correctAnswer, ...alsoCorrect], pinyin, result.mended);
+    const alike = await wroteLookAlike(strokes, writtenAs, [correctAnswer, ...alsoCorrect], pinyin, result.mended);
+    if (!stillHere()) return { status: 'stale' };
+    if (alike === 'unknown') return { status: 'unavailable' };
+    instead = alike;
     if (instead) result = { ...result, correct: false };
   } else if (pinyin) instead = await wroteInstead(strokes, correctAnswer, pinyin);
   return stillHere() ? { status: 'graded', result, writtenAs, instead } : { status: 'stale' };

@@ -47,26 +47,27 @@ const isWritten = (test: () => boolean): boolean => {
 
 /**
  * 判对的笔迹其实写成了哪个形近字；写的就是答案、说不准时为 null。
- * accepted：也算对的几种写法，写成它们、更像它们的不算写错。有的字笔画没取到时说不准是哪个，也不算。
+ * accepted：也算对的几种写法，写成它们、更像它们的不算写错。
+ * 要比的字笔画没取到、说不准时是 'unknown'：当成写对，断网时就把写错的算对了。
  * mended：接上抬过的笔、去掉误碰的点才判对的，那份笔迹。和原来的都比：写牛时一竖抬了一下，接上才看得出是牛
  */
-export const wroteLookAlike = async (strokes: Stroke[], answer: string, accepted: string[] = [], pinyin?: string, mended?: Stroke[]): Promise<WroteInstead | null> => {
+export const wroteLookAlike = async (strokes: Stroke[], answer: string, accepted: string[] = [], pinyin?: string, mended?: Stroke[]): Promise<WroteInstead | 'unknown' | null> => {
   const others = lookAlikes(answer).filter(({ char }) => accepted.indexOf(char) < 0);
   const checkMoon = answer === '日' && accepted.indexOf('月') < 0;
   if (others.length === 0 && !checkMoon) return null;
   const right = accepted.filter(char => char !== answer);
   const [own, ...rightData] = await strokesInTime([answer, ...right]);
-  if (!own) return null;
+  if (!own) return 'unknown';
   const inks = mended ? [strokes, mended] : [strokes];
   // 「月」两边写直了，照笔画比就是「日」，只差底下没封口（见 handwritingLoose.ts）
   if (checkMoon && inks.some(ink => isOpenMoon(ink, own))) return { wrote: MOON, answer: describeAnswer(answer, pinyin) };
   const data = [...await strokesBeside(own, others.map(({ char }) => char)), ...rightData];
-  if (data.some(item => !item)) return null;
   const as = (i: number) => gradeAsWritten(mended ?? strokes, data[i]!);
   const like = (i: number) => as(i).meanCost;
-  const wrote = others.map((item, i) => ({ ...item, i })).filter(({ i, difference }) => isWritten(() => inks.some(ink => wroteOther(ink, own, data[i]!, difference))))
+  const wrote = others.map((item, i) => ({ ...item, i })).filter(({ i, difference }) => data[i] && isWritten(() => inks.some(ink => wroteOther(ink, own, data[i]!, difference))))
     .sort((a, b) => like(a.i) - like(b.i))[0];
-  if (!wrote) return null;
+  if (!wrote) return others.some((_, i) => !data[i]) ? 'unknown' : null;
+  if (rightData.some(item => !item)) return 'unknown';
   const better = right.some((_, i) => as(others.length + i).correct && like(others.length + i) <= like(wrote.i));
   return better ? null : { wrote: describe(wrote.char), answer: describeAnswer(answer, pinyin) };
 };
