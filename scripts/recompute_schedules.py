@@ -65,11 +65,11 @@ def material_digest(conn):
 
 
 def history_fingerprint(conn, user_id, word_id):
-    """这个「学习者 × 词」的作答历史的指纹：每节会话的编号和档位，每条作答推算用到的字段（review_state 读的）。
+    """这个「学习者 × 词」的作答历史的指纹：每节会话的编号、档位、取这一轮的时间、判不了分的题，每条作答推算用到的字段（review_state 读的）。
     会影响推算的变化（新作答、补写档位、会话换了主人、作答被改过）都会改变它"""
     digest = hashlib.sha256()
     for row in conn.execute("""
-        SELECT ls.id, ls.session_id, ls.initial_level, er.id, er.question_id, er.question_type, er.is_correct,
+        SELECT ls.id, ls.session_id, ls.initial_level, ls.round_started_at, ls.unjudged, er.id, er.question_id, er.question_type, er.is_correct,
                er.answered_at, er.created_at, er.hesitation_count, er.response_time_seconds, er.confidence_level,
                er.tz_offset
         FROM learning_session ls LEFT JOIN exercise_record er ON er.session_id = ls.session_id
@@ -97,9 +97,10 @@ def main(argv):
             src.backup(dst)
         # 拷贝时每行的原值和历史指纹（导入 app_phase 之前读）：写回原库时用来判断改没改过
         with closing(sqlite3.connect(copy)) as conn:
-            if not {'answered_at', 'tz_offset'} <= {row[1] for row in conn.execute('PRAGMA table_info(exercise_record)')}:
-                print('这个库还没补作答时间、时差列（answered_at、tz_offset）：先部署新代码、重启后端，再运行', file=sys.stderr)
-                return 3
+            for table, needed in (('exercise_record', {'answered_at', 'tz_offset'}), ('learning_session', {'round_started_at', 'unjudged'})):
+                if not needed <= {row[1] for row in conn.execute(f'PRAGMA table_info({table})')}:
+                    print(f"这个库的 {table} 还没补 {'、'.join(sorted(needed))} 列：先部署新代码、重启后端，再运行", file=sys.stderr)
+                    return 3
             guards = {row[0]: row[1:] for row in conn.execute(
                 f"SELECT id, {', '.join(GUARD_COLUMNS)} FROM user_progress")}
             histories = {row_id: history_fingerprint(conn, guard[0], guard[1]) for row_id, guard in guards.items()}

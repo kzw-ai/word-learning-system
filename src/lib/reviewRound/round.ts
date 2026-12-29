@@ -296,14 +296,22 @@ const isFailing = (round: StoredRound, wordId: number): boolean => {
   return firsts.length > 0 && firsts.filter(Boolean).length / firsts.length < PASS_ACCURACY;
 };
 
+/** 这个词从什么时候起要重新来（见 wordsToRestart）；不用重新来的为 null */
+const restartAt = (round: StoredRound, { wordId, phase, lastFirstAnswerAt }: RoundWord): number | null =>
+  (phase !== 'learning' && lastFirstAnswerAt !== null && isFailing(round, wordId) ? dueAgainAt(lastFirstAnswerAt) : null);
+
 /**
  * 隔了天接着做时要重新来的词：巩固期的词这一节没通过、又到了第二天。沿用旧会话的话，今天全对也还是没通过；
  * 去掉以后，它今天正好又到期，按新会话进下一轮。错了一道仍算通过的已经排到以后，不会再到期，剩下的照旧接着做；学习期的词不看对错，也照旧接着做
  */
 export const wordsToRestart = (round: StoredRound, now: number): number[] =>
-  round.words.filter(({ wordId, phase, lastFirstAnswerAt }) =>
-    phase !== 'learning' && lastFirstAnswerAt !== null && now >= dueAgainAt(lastFirstAnswerAt) && isFailing(round, wordId))
-    .map(word => word.wordId);
+  round.words.filter(word => (restartAt(round, word) ?? Infinity) <= now).map(word => word.wordId);
+
+/** 接下来最早什么时候有词要重新来；没有为 null */
+export const nextRestart = (round: StoredRound, now: number): number | null => {
+  const times = round.words.map(word => restartAt(round, word)).filter((at): at is number => at !== null && at > now);
+  return times.length ? Math.min(...times) : null;
+};
 
 /** 把一段时间记到一个词头上 */
 export const addTime = (round: StoredRound, wordId: number, activeMs: number, totalMs: number): StoredRound => ({
@@ -334,9 +342,10 @@ export const progressOf = (round: StoredRound): RoundProgress => {
 /** 小结：每个词第一次答对几道、答错几道、重考答对几道。没答过的词（题都去掉了）不列 */
 export const summaryOf = (round: StoredRound): WordSummary[] =>
   round.words.filter(word => isAnswered(round, word.wordId)).map(word => {
-    const questions = round.steps
-      .filter((step): step is QuestionStep => step.kind === 'question' && !step.repeat && step.wordId === word.wordId && Boolean(round.marks[step.questionId]))
-      .map(({ questionId }) => ({
+    // 按答过的题数，不按还排着的步骤：听音题选错一次以后说不方便听，步骤去掉了，那次作答已经交上、照样算
+    const questions = Object.keys(round.marks)
+      .filter(questionId => round.questions[questionId].wordId === word.wordId)
+      .map(questionId => ({
         question: round.questions[questionId],
         first: round.marks[questionId].first,
         fixed: round.marks[questionId].fixed === true

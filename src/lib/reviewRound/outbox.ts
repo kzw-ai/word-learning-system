@@ -1,6 +1,8 @@
 // 作答队列：整个人一条，先进先出。先写进本机存储再发，关掉页面再打开也能接着补
 import { unique } from './plan';
-import { ANSWER, END, KEEP_MS, parseObject, type LocalStore } from './storage';
+import { isExtraType } from '@/src/lib/exercise/kinds';
+import { ANSWER, END, KEEP_MS, markUnsaved, parseObject, type LocalStore } from './storage';
+import type { ReviewQuestionType } from './types';
 
 /** 建这个词的会话要用的（POST /api/learning/session/start） */
 export interface SessionStart {
@@ -10,6 +12,8 @@ export interface SessionStart {
   moduleType: string;
   startTime: string;
   deviceType: string;
+  /** 取这一轮时的服务器时间：后端看这以后同一个词有没有先在别的设备上复习完。以前存下的作答没有 */
+  roundStartedAt?: string;
 }
 
 /** 一节会话的累计时长（POST /api/learning/session/end，后端是覆盖写） */
@@ -42,11 +46,14 @@ export interface OutboxDeps {
   later: (run: () => void, ms: number) => () => void;
 }
 
-/** done 都交上了；stopped 有交不上的，停在那一条，之后会自己再试 */
-export type FlushResult = 'done' | 'stopped';
+/** done 都交上了；held 只剩服务器说不归他的（403）；stopped 有交不上的，停在那一条。后两种之后会自己再试 */
+export type FlushResult = 'done' | 'held' | 'stopped';
 
-/** refused：内容不对，谁发、什么时候发都一样；forbidden：不是这个人的会话；later：断网、出错，过一阵再发 */
-type Verdict = 'ok' | 'later' | 'refused' | 'forbidden' | 'no-session';
+/**
+ * refused：内容不对，谁发、什么时候发都一样；unsaved：收到了、没记上（题目更新过），再发也一样，这个词要重做；
+ * forbidden：不是这个人的会话；later：断网、出错，过一阵再发
+ */
+type Verdict = 'ok' | 'later' | 'refused' | 'unsaved' | 'forbidden' | 'no-session';
 
 const START = '/api/learning/session/start';
 const RECORD = '/api/learning/exercise/record';
@@ -77,9 +84,14 @@ const verdictOf = ({ status, body }: { status: number; body: unknown }): Verdict
   return status === 400 && typeof error === 'string' && code === undefined ? 'refused' : 'later';
 };
 
+/** 答了成功、其实没记上。新题只是附加练习、不影响日程，没记上不要紧；同一条重发答的「已经存过」不带 recorded，算存上了 */
+const isUnsaved = (body: unknown, questionType: unknown): boolean =>
+  (body as { recorded?: unknown }).recorded === false && !isExtraType(questionType as ReviewQuestionType);
+
 export class AnswerOutbox {
   /** 这一页里确认建好的会话。重开页面后重新建一次，后端对同一个会话号答「已经建过」 */
   private readonly started = new Set<string>();
+  private readonly superseded = new Set<string>();
   private readonly listeners = new Set<() => void>();
   private running: Promise<FlushResult> | null = null;
   private failures = 0;
@@ -116,9 +128,10 @@ export class AnswerOutbox {
     return this.waiting().filter(({ item }) => this.deps.now() - item.savedAt < PENDING_WORD_MS).map(({ item }) => item.start.wordId);
   }
 
-  /** 有作答没交上的词，不管放了多久（被拒收的不算） */
-  waitingWords(): number[] {
-    return unique(this.waiting().map(({ item }) => item.start.wordId));
+  /** 一次读出现在存着的作答：各条的键（拒收了留着记号的也在内），还没交上的是哪些词（不管放了多久） */
+  stored(): { keys: string[]; words: number[] } {
+    const items = this.items();
+    return { keys: items.map(({ key }) => key), words: unique(items.filter(({ item }) => !item.refused).map(({ item }) => item.start.wordId)) };
   }
 
   /** 这一页里已经建好这节会话 */
@@ -154,6 +167,11 @@ export class AnswerOutbox {
     return this.running;
   }
 
+  /** 服务器说这一节是旧的一轮：这个词已经在别的设备上复习完了，剩下的不用做 */
+  isSuperseded(sessionId: string): boolean {
+    return this.superseded.has(sessionId);
+  }
+
   /** 页面要关了：作答都交上的那几节，时长用 keepalive 马上发，不等结果。作答不这么发，保证不了先后，下次打开再补 */
   flushOnExit(): void {
     if (!this.deps.isCurrent(this.userId)) return;
@@ -165,10 +183,6 @@ export class AnswerOutbox {
 
   private get prefix(): string {
     return `${ANSWER}${this.userId}:`;
-  }
-
-  private get isGuest(): boolean {
-    return this.userId.indexOf('guest_') === 0;
   }
 
   private endKey(sessionId: string): string {
@@ -212,8 +226,8 @@ export class AnswerOutbox {
   private async deliver(): Promise<FlushResult> {
     const { store, isCurrent } = this.deps;
     this.dropExpired();
-    // 登录的人收到 403：可能是登录刚失效、请求被当成访客，不能当真删掉。这一节先放着，不挡别的节，下次再试。
-    // 访客只认访客 ID，403 就是真的不归他
+    // 403 不当真删掉：登录的人可能是登录刚失效、请求被当成访客；访客可能是刚注册、这节已经并进新账号，改名以后按新账号交。
+    // 这一节先放着，不挡别的节，下次再试，30 天到期
     const held = new Set<string>();
     const recreated = new Set<string>();
     for (;;) {
@@ -236,9 +250,12 @@ export class AnswerOutbox {
         if (!isCurrent(this.userId)) return 'stopped';
       }
       if (verdict === 'ok') {
-        verdict = verdictOf(await this.deps.post(RECORD, {
+        const reply = await this.deps.post(RECORD, {
           ...item.record, sessionId, userId: this.userId, sentAt: new Date(this.deps.now()).toISOString()
-        }));
+        });
+        verdict = verdictOf(reply);
+        if (verdict === 'ok' && isUnsaved(reply.body, item.record.questionType)) verdict = 'unsaved';
+        if (verdict === 'ok' && (reply.body as { superseded?: unknown }).superseded === true) this.superseded.add(sessionId);
       }
       if (verdict === 'later') return 'stopped';
       if (verdict === 'no-session' && !recreated.has(sessionId)) {
@@ -247,7 +264,7 @@ export class AnswerOutbox {
         this.started.delete(sessionId);
         continue;
       }
-      if (verdict === 'forbidden' && !this.isGuest) {
+      if (verdict === 'forbidden') {
         held.add(sessionId);
         continue;
       }
@@ -255,6 +272,7 @@ export class AnswerOutbox {
       if (store.get(key) !== null) {
         if (verdict === 'ok') store.remove(key);
         else store.set(key, JSON.stringify({ ...item, refused: true }));
+        if (verdict === 'unsaved') markUnsaved(store, this.userId, item.start.wordId, sessionId, this.deps.now());
       }
       this.changed();
     }
@@ -264,9 +282,9 @@ export class AnswerOutbox {
       if (!isCurrent(this.userId)) return 'stopped';
       const verdict = await this.sendEnd(sessionId);
       if (verdict === 'later') return 'stopped';
-      if (verdict === 'forbidden' && !this.isGuest) held.add(sessionId);
+      if (verdict === 'forbidden') held.add(sessionId);
     }
-    return held.size > 0 ? 'stopped' : 'done';
+    return held.size > 0 ? 'held' : 'done';
   }
 
   private async sendEnd(sessionId: string, keepalive = false): Promise<Verdict> {
@@ -282,7 +300,7 @@ export class AnswerOutbox {
     const verdict = verdictOf(await this.deps.post(FINISH, {
       sessionId, userId: this.userId, endTime, durationSeconds, activeTimeSeconds, completed
     }, keepalive));
-    if (verdict === 'later' || (verdict === 'forbidden' && !this.isGuest)) return verdict;
+    if (verdict === 'later' || verdict === 'forbidden') return verdict;
     // 会话不存在（作答都被拒收了）：时长没处记，不再发。发的时候又记了新的累计值：留着新的，下次发
     if (store.get(key) === raw) {
       store.remove(key);

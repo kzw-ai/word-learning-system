@@ -140,6 +140,24 @@ test('后端明确拒收的（400）：不堵后面的；同一道题后面的�
   assert.deepEqual(env.storage.all(), {}, '这一节结束以后记号也清掉');
 });
 
+test('答了 200 却说没记上（题改过）：不再发、不堵后面的；同一道题的重考也不交，不会变成第一次', async () => {
+  const env = setup();
+  let changed = true;
+  env.server.override = (path, body) => (changed && body.questionId === 'old'
+    ? { status: 200, body: { success: true, recorded: false, code: 'QUESTION_CHANGED' } } : null);
+  env.add('s1', 'old', false);
+  env.add('s1', 'q2');
+  await settle();
+  changed = false;
+  env.add('s1', 'old', true, 2);
+  await settle();
+  assert.deepEqual(got(env.server), ['s1/q2']);
+  assert.equal(env.outbox.pending(), 0);
+  env.end('s1', 5, true);
+  await env.outbox.flush();
+  assert.deepEqual(Object.keys(env.storage.all()).sort(), ['reviewRoundDay:guest_a', 'reviewRoundUnsaved:guest_a:s1'], '只留下要重做的记号');
+});
+
 test('网关、防护页的 403、404、413 和 5xx 不当成拒收：留着再发', async () => {
   for (const reply of [{ status: 403, body: null }, { status: 404, body: { message: 'nginx' } }, { status: 413, body: null }, { status: 500, body: { success: false, error: 'x' } },
     { status: 429, body: { success: false, error: 'slow down' } }, { status: 200, body: null }, { status: 400, body: { success: false, error: 'x', code: 'WAF' } }]) {
@@ -171,18 +189,29 @@ test('以为建好了、服务器却没有这节会话：重建一次再交；�
   assert.equal(env.outbox.pending(), 0);
 });
 
-test('403：访客的真不归他，删掉；登录的人可能只是登录失效，先放着、不挡别的节', async () => {
-  const forbidden = { status: 403, body: { success: false, code: 'PERMISSION_DENIED' } };
-  for (const [userId, left] of [['guest_a', 0], ['user_9', 1]]) {
+test('403 不当真删掉（登录刚失效、刚注册并进新账号）：先放着、不挡别的节，下次再试；30 天到期', async () => {
+  for (const userId of ['guest_a', 'user_9']) {
     const env = setup({ userId });
-    env.server.override = (path, body) => (body.sessionId === 's1' ? forbidden : null);
+    const refused = [];
+    env.server.override = (path, body) => {
+      if (body.sessionId !== 's1' && body.sessionId !== 's3') return null;
+      refused.push(`${path.split('/').pop()} ${body.sessionId}`);
+      return path.endsWith('/start') && body.sessionId === 's1' ? null : { status: 403, body: { success: false, code: 'PERMISSION_DENIED' } };
+    };
     env.add('s1', 'q1');
     env.add('s2', 'q2');
     env.end('s1', 5);
-    await settle();
+    env.end('s3', 7);
+    assert.equal(await env.outbox.flush(), 'held');
     assert.deepEqual(got(env.server), ['s2/q2'], userId);
-    assert.equal(env.server.log.includes('end s1'), left === 0, '作答还没交上，不先报时长');
-    assert.equal(env.outbox.pending(), left, userId);
+    assert.deepEqual([...new Set(refused)], ['start s1', 'record s1', 'end s3'], '三个接口都收到过 403；作答还没交上，不先报时长');
+    assert.equal(env.outbox.pending(), 1);
+    env.server.override = null;
+    env.server.sessions.s3 = { sessionId: 's3', userId, wordId: 3 };
+    await env.time.pass(60_000);
+    assert.deepEqual(got(env.server), ['s2/q2', 's1/q1'], '自己再试，不用别人叫');
+    assert.deepEqual([env.server.ends.s1.activeTimeSeconds, env.server.ends.s3.activeTimeSeconds], [5, 7]);
+    assert.deepEqual(env.storage.all(), {});
   }
 });
 

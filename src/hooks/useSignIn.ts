@@ -96,13 +96,15 @@ export const useSignIn = () => {
     }
     // 原来登着的账号：saveLogin 失败时会连它的凭证一起清掉，之后就读不到是谁了，先记下
     const previousAccount = getLoginItem('user_id');
-    // 换登另一个账号：原账号在这台电脑上等于退出了，没交上的复习作答先交（这时请求还带着它的凭证）
+    // 换登另一个账号：原账号在这台电脑上等于退出了，没交上的复习作答先交（这时请求还带着它的凭证）。lost 是他同意丢掉的
+    let lost: string[] = [];
     if (previousAccount && previousAccount !== String(result.data.user_id)) {
       const goOn = await confirmReviewSent(previousAccount, 'switch', () => mountedRef.current);
       if (!goOn || overtaken(since)) {
         void revokeSignIn(result.data.session_token);
         return goOn ? failed(OVERTAKEN) : mountedRef.current ? { status: 'cancelled' } : { status: 'left' };
       }
+      lost = goOn;
     }
     // 保存登录凭证（没勾保持登录的，关浏览器即失效，见 loginStore）
     if (!saveLogin(result.data, remember_me)) {
@@ -114,7 +116,7 @@ export const useSignIn = () => {
       // 原账号也一起退出了：和正常退出一样，不把它的学习位置留在这台电脑上
       if (previousAccount) {
         forgetAccountLocally(previousAccount);
-        forgetReviewData(previousAccount);
+        forgetReviewData(previousAccount, lost);
       }
       setUserId(ensureGuestId());
       return failed('This browser is blocking site storage, so you can’t stay signed in. Allow site data and try again.');
@@ -122,7 +124,7 @@ export const useSignIn = () => {
     // 直接换登了另一个账号：原账号在这台电脑上等于退出了，同样不留它的学习位置和「今天先跳过复习」
     if (previousAccount && previousAccount !== String(result.data.user_id)) {
       forgetAccountLocally(previousAccount);
-      forgetReviewData(previousAccount);
+      forgetReviewData(previousAccount, lost);
       try {
         localStorage.removeItem('review-first-skipped');
       } catch {

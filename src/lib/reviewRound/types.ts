@@ -129,6 +129,8 @@ export interface ReviewDay {
   day: string;
   /** 今天复习完的词：万一作答没记进日程，也不会马上又排进下一轮 */
   done: number[];
+  /** 今天因为有作答没记上、又放回来重做的词 → 为的是哪一节会话。一天只放回来一次，见 storage.ts 的 comesAgain */
+  again?: Record<string, string>;
 }
 
 // ---- 交给界面的 ----
@@ -171,10 +173,10 @@ export interface ContrastLink {
 
 /**
  * 这一轮刚去掉了几个词，说一声为什么：elsewhere 在别的设备上复习过了；new-day 隔了天，这几个词要重新来（另开一轮）。
- * 只在去掉以后的第一步带着
+ * 只在去掉以后的第一步带着。updated：这几个词的题目更新过，有作答没存上，要再做一次；小结里、又排进来时说
  */
 export interface RoundNote {
-  kind: 'elsewhere' | 'new-day';
+  kind: 'elsewhere' | 'new-day' | 'updated';
   words: number;
 }
 
