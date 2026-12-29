@@ -48,6 +48,7 @@ except ImportError:
 # 导入数据隔离模块
 try:
     from user_data_isolation import (
+        GUEST_ID_PATTERN,
         require_authentication, 
         check_data_ownership,
         get_current_user_from_request,
@@ -59,6 +60,7 @@ except ImportError:
     class AuthBackendUnavailable(Exception):  # 模块缺失时不会被抛出，只为下面的错误处理有名字可挂
         pass
     print("⚠️  数据隔离模块未找到，将使用基础功能")
+    GUEST_ID_PATTERN = re.compile(r'(?!)')
     require_authentication = lambda allow_url_param=True, reject_stale_token=False: lambda f: f
     check_data_ownership = lambda: lambda f: f
     get_current_user_from_request = lambda: (None, False)
@@ -214,6 +216,15 @@ class LearningStateSource(db.Model):
     seen_at = db.Column(db.DateTime, nullable=False)
 
 
+class GuestMerge(db.Model):
+    """访客什么时候并进了哪个账号（merge_guest_into_user）。并号之前答的、之后才传到的作答按它归给账号（见 merged_owner）。
+    网页退出账号以后还是原来的访客 ID，同一个访客可能先后并进几个账号"""
+    __tablename__ = 'guest_merge'
+    guest_id = db.Column(db.String(50), primary_key=True)
+    user_id = db.Column(db.String(50), primary_key=True)
+    merged_at = db.Column(db.DateTime, nullable=False)
+
+
 class LearningSession(db.Model):
     __tablename__ = 'learning_session'
     id = db.Column(db.Integer, primary_key=True)
@@ -239,6 +250,8 @@ class LearningSession(db.Model):
     # 混合复习：取这一轮时的服务器时间（/round 的 startedAt），没带的（练习页、旧版 App）为空。
     # 看这一轮开始以后，这个词有没有先在别的设备上复习完（见 review_state）
     round_started_at = db.Column(db.DateTime)
+    # 这一节里判不了分、没入库的题（出题以后题目改过、没有了），JSON：{题号: 题型}。算通过没有时当在、没答错（见 review_state）
+    unjudged = db.Column(db.Text)
     created_at = db.Column(db.DateTime, default=datetime.utcnow)
     updated_at = db.Column(db.DateTime, default=datetime.utcnow, onupdate=datetime.utcnow)
 
@@ -712,7 +725,8 @@ def prefetch_review_inputs(user_id, word_ids):
                              ExerciseRecord.question_id,
                              ExerciseRecord.question_type, ExerciseRecord.is_correct, answer_time_column(),
                              ExerciseRecord.hesitation_count, ExerciseRecord.response_time_seconds,
-                             ExerciseRecord.confidence_level, ExerciseRecord.tz_offset, LearningSession.round_started_at)
+                             ExerciseRecord.confidence_level, ExerciseRecord.tz_offset, LearningSession.round_started_at,
+                             LearningSession.unjudged)
             .join(ExerciseRecord, ExerciseRecord.session_id == LearningSession.session_id)
             .filter(LearningSession.user_id == user_id, LearningSession.word_id.in_(chunk))
             .order_by(LearningSession.id, ExerciseRecord.id)
@@ -755,6 +769,22 @@ def prefetch_review_inputs(user_id, word_ids):
     g.review_prefetch = pre
 
 
+# 判断混合复习的旧轮次时（见 review_state），两台设备的作答时间差这么多以内不分先后
+OLD_ROUND_GRACE = timedelta(minutes=2)
+
+
+def missing_questions(unjudged, answers, required):
+    """一节里判不了分的题（LearningSession.unjudged）按题型各补几道：answers 是这一节入了库的 {题号: (题型, 对错)}，
+    补到这种题型该有的道数（required）为止"""
+    missing = Counter()
+    if unjudged:
+        have = Counter(kind for kind, _ in answers.values())
+        for question_id, kind in json.loads(unjudged).items():
+            if question_id not in answers and have[kind] + missing[kind] < required.get(kind, 0):
+                missing[kind] += 1
+    return missing
+
+
 def review_state(user_id, word_id):
     """从学习会话与作答推出论文表 4.2 的复习进度；这个词还没有作答时返回 None。
 
@@ -784,7 +814,8 @@ def review_state(user_id, word_id):
             db.session.query(LearningSession.id, ExerciseRecord.id, ExerciseRecord.question_id,
                              ExerciseRecord.question_type, ExerciseRecord.is_correct, answer_time_column(),
                              ExerciseRecord.hesitation_count, ExerciseRecord.response_time_seconds,
-                             ExerciseRecord.confidence_level, ExerciseRecord.tz_offset, LearningSession.round_started_at)
+                             ExerciseRecord.confidence_level, ExerciseRecord.tz_offset, LearningSession.round_started_at,
+                             LearningSession.unjudged)
             .join(ExerciseRecord, ExerciseRecord.session_id == LearningSession.session_id)
             .filter(LearningSession.user_id == user_id, LearningSession.word_id == word_id)
             .order_by(LearningSession.id, ExerciseRecord.id)
@@ -801,10 +832,11 @@ def review_state(user_id, word_id):
     firsts = []
     zones = {}  # 会话 id → 每题第一次作答的 (作答时间, 时差)；下次复习按当地日期排用（见 review_due_at）
     round_starts = {}  # 会话 id → 混合复习取这一轮的时间，没带的为 None
+    unjudged = {}  # 会话 id → 判不了分、没入库的题（LearningSession.unjudged），没有的为 None
     for session_pk, record_id, question_id, question_type, is_correct, answered, hesitation, seconds, confidence, \
-            tz_offset, round_started_at in rows:
+            tz_offset, round_started_at, unjudged_json in rows:
         answers = sessions.setdefault(session_pk, {})
-        round_starts[session_pk] = round_started_at
+        round_starts[session_pk], unjudged[session_pk] = round_started_at, unjudged_json
         times.setdefault(session_pk, [])
         if question_id in answers:
             # 同一题再交（照写、重选、重传）：对错、作答时间、改选次数都按第一次（一节之内按到达顺序，
@@ -853,11 +885,13 @@ def review_state(user_id, word_id):
     # 巩固期里有错题的通过不受这个次数限制，一直停在本档：总写不出那个字的词，不能一路升到几个月才见一次。
     # 没通过的有一种不回底：混合复习的旧轮次——取了这一轮、一题没答，这个词先在别的设备上复习完、通过了，回到这一轮才答
     # 第一题（round_started_at ≤ 那节最后一次作答 ≤ 这节第一次作答），又没到下一次能算数的时候。这时通过本来就不算，
-    # 没通过也不算，不然刚排到几天后的词又回到明天。作答照记；只看作答时间，先到后到都一样
+    # 没通过也不算，不然刚排到几天后的词又回到明天。作答照记；只看作答时间，先到后到都一样。
+    # 作答时间扣得掉在本机排队的时间，扣不掉请求在路上的：两台设备前后脚时先后会颠倒几秒，宽限 OLD_ROUND_GRACE
     consolidation_level = 0
     held = 0  # 在当前台阶因吃力已经停留的次数
     last_change_session, last_change_at, last_change_struggled = None, None, False
     last_change_passed = False
+    old_rounds = set()  # 这样的旧轮次（会话 id），对不对都在内：告诉客户端这个词已经在别处复习过了
     last_change_zone = None  # last_change_at 那次作答的时差
     # 复习次数（列表里显示）也由历史推出
     review_count = 0
@@ -872,7 +906,10 @@ def review_state(user_id, word_id):
     for index, (session_pk, answers) in enumerate(sessions.items()):
         first_answer, last_answer = answered_at[session_pk]
         outcomes = [ok for _, ok in answers.values()]
-        passed = sum(outcomes) / len(outcomes) >= SESSION_PASS_ACCURACY
+        # 判不了分的题当在、没答错：不能因为换了题库就少一道、把这一节算成没通过。补到这种题型该有的道数为止，不会越补越多
+        missing = missing_questions(unjudged[session_pk], answers, required)
+        extra = sum(missing.values())
+        passed = (sum(outcomes) + extra) / (len(outcomes) + extra) >= SESSION_PASS_ACCURACY
         struggled = passed and session_struggled(
             [(kind, ok, hesitations[session_pk][question_id]) for question_id, (kind, ok) in answers.items()])
         if completed:
@@ -883,12 +920,15 @@ def review_state(user_id, word_id):
                       # 按当地日期排到那天清早的（见 review_due_at），到了就算，不用再等满 min_gap
                       or first_answer >= min(last_change_at + min_gap,
                                              review_due_at(last_change_at, gap_days, last_change_zone)))
+            round_start = round_starts[session_pk]
+            if (not spaced and last_change_passed and round_start
+                    and round_start <= last_change_at <= first_answer + OLD_ROUND_GRACE):
+                old_rounds.add(session_pk)
+                continue  # 旧轮次，见上（通过的本来就不算）
             if not passed:
-                round_start = round_starts[session_pk]
-                if not spaced and last_change_passed and round_start and round_start <= last_change_at <= first_answer:
-                    continue  # 旧轮次，见上
                 consolidation_level, held = CONSOLIDATION_FAILED, 0
-            elif spaced and all(sum(1 for t, _ in answers.values() if t == kind) >= required.get(kind, 1) for kind in available):
+            elif spaced and all(sum(1 for t, _ in answers.values() if t == kind) + missing[kind] >= required.get(kind, 1)
+                                for kind in available):
                 if consolidation_level == CONSOLIDATION_FAILED:
                     consolidation_level, held = CONSOLIDATION_RELEARNING, 0  # 没通过之后的通过：吃力与否都先重学
                 elif struggled and (held < MAX_STRUGGLE_HOLDS or (consolidation_level >= 0 and not all(outcomes))):
@@ -911,18 +951,20 @@ def review_state(user_id, word_id):
             by_type.setdefault(question_type, []).append(is_correct)
         reviewed = changed = False
         for question_type in REVIEW_QUESTION_TYPES:
-            if question_type not in by_type:
+            type_answers = by_type.get(question_type, [])
+            if not type_answers and not (question_type in targets and missing[question_type]):
                 continue
-            type_answers = by_type[question_type]
             # 两道搭配题算一个整体：都答了才算练过；但只要错了一道就已经是「错」
             finished = len(type_answers) >= required.get(question_type, 1)
             if question_type not in targets:
+                # 第一次练习要真有作答：判不了分的不能当成答对，免得这种题以后都不复习
                 if finished or not all(type_answers):
                     # 这种题型的第一次练习
                     targets[question_type] = review_target(question_type, finished and all(type_answers), vks_level)
                     remaining[question_type] = targets[question_type]
                     changed = True
-            elif remaining[question_type] > 0 and finished and on_schedule:
+            elif (remaining[question_type] > 0 and on_schedule
+                  and len(type_answers) + missing[question_type] >= required.get(question_type, 1)):
                 remaining[question_type] -= 1
                 reviewed = changed = True
         if index > 0 and reviewed:
@@ -956,7 +998,8 @@ def review_state(user_id, word_id):
             'mastery_level': sum(recent) / len(recent),
             'consecutive_correct': correct,
             'consecutive_incorrect': incorrect,
-            'result': session_exercise_result(details[last_change_session]),
+            # 通过没有以上面的为准：判不了分的题那里当在、没答错
+            'result': {**session_exercise_result(details[last_change_session]), 'is_correct': last_change_passed},
         }
 
     last_answers = list(sessions.values())[-1].values()
@@ -989,6 +1032,7 @@ def review_state(user_id, word_id):
         'current_streaks': answer_streaks([ok for *_, ok in firsts]),
         # 复习次数（列表里显示）：学习期 = 最后变化那节之前有作答的节数 + 1；达标以后每算数一节加一
         'review_count': review_count,
+        'old_rounds': old_rounds,
     }
 
 
@@ -1762,6 +1806,7 @@ def submit_exercise():
 @app.route('/api/learning/session/start', methods=['POST'])
 @require_authentication(allow_url_param=True)
 def start_learning_session(current_user_id=None, **kwargs):
+    received_at = datetime.utcnow()
     try:
         data = request.get_json()
         
@@ -1781,7 +1826,8 @@ def start_learning_session(current_user_id=None, **kwargs):
             existing = LearningSession.query.filter_by(session_id=data['sessionId']).first()
             if existing is None:
                 return None
-            if existing.user_id != current_user_id or existing.word_id != data['wordId']:
+            if existing.word_id != data['wordId'] or not (
+                    existing.user_id == current_user_id or was_merged_into(current_user_id, existing.user_id)):
                 return jsonify({
                     'success': False,
                     'error': 'This session belongs to someone else',
@@ -1796,6 +1842,10 @@ def start_learning_session(current_user_id=None, **kwargs):
         repeated = already_started()
         if repeated is not None:
             return repeated
+
+        # 并号之前就开始的、现在才来建：归并去的账号（见 merged_owner）。客户端没报发送时间（sentAt）的算不出什么时候开始的，照旧
+        current_user_id = merged_owner(
+            current_user_id, answered_at_value(data.get('startTime'), data.get('sentAt'), received_at)) or current_user_id
 
         # 照推荐开始学的会话绑定那条推荐。只认自己的、针对这个词的推荐；
         # 对不上就当没有，不拒绝建会话
@@ -1870,8 +1920,8 @@ def end_learning_session(current_user_id=None, **kwargs):
         if not session:
             return jsonify({'success': False, 'error': 'Session not found'}), 404
         
-        # 验证权限：只能结束自己的会话
-        if session.user_id != current_user_id:
+        # 验证权限：只能结束自己的会话（并号以后才到的，见 merged_owner）
+        if session.user_id != current_user_id and not was_merged_into(current_user_id, session.user_id):
             return jsonify({
                 'success': False,
                 'error': 'You can only end your own sessions',
@@ -1934,6 +1984,72 @@ def set_session_initial_level(current_user_id=None, **kwargs):
         db.session.rollback()
         return _internal_error('session/initial-level', e)
     return jsonify({'success': True, 'updated': bool(updated)})
+
+
+# ---- 访客并进账号以后才到的作答 ----
+# 注册请求在路上时别的标签页还在按访客补交；注册成功、响应却丢了，网页也还是访客。这些作答到服务器时，访客的会话已经归了账号。
+# 按真正答的时间分：并号之前答的本来就该一起并过去，归账号；之后答的是这个访客自己的（网页退出账号以后还是这个访客 ID，
+# 可能是共用电脑的另一个人），记进他自己名下，不掺进账号。以前一律拒收，作答就丢了。
+# 凭的是访客 ID：它是并号之前那些会话的主人，这里只许补交并号之前的，读不到账号的任何东西
+
+# 作答时间扣不掉请求在路上的那段：最多就是客户端的超时
+GUEST_MERGE_GRACE = timedelta(seconds=30)
+
+
+def merged_owner(guest_id, moment):
+    """这个访客在 moment（服务器时间）答的、现在才到的作答归哪个账号：那以后第一次并进的那个。没有（不是访客、没并过、
+    是最后一次并号以后答的）返回 None"""
+    if moment is None or not GUEST_ID_PATTERN.match(str(guest_id)):
+        return None
+    row = (GuestMerge.query.filter(GuestMerge.guest_id == guest_id, GuestMerge.merged_at >= moment - GUEST_MERGE_GRACE)
+           .order_by(GuestMerge.merged_at).first())
+    return row.user_id if row else None
+
+
+def was_merged_into(guest_id, user_id):
+    """这个访客并进过这个账号"""
+    return bool(GUEST_ID_PATTERN.match(str(guest_id))) and db.session.get(GuestMerge, (guest_id, user_id)) is not None
+
+
+def session_after_merge(session, guest_id, answered):
+    """访客往已经并给账号的会话里交作答：并号之前答的，还是这节会话；之后答的，记进访客自己接着的一节（没有就建）"""
+    if merged_owner(guest_id, answered) == session.user_id:
+        return session
+    own_id = f'{session.session_id[:80]}:{guest_id[-12:]}'
+    own = LearningSession.query.filter_by(session_id=own_id).first()
+    if own is None:
+        db.session.add(LearningSession(
+            session_id=own_id, user_id=guest_id, word_id=session.word_id, session_type=session.session_type,
+            module_type=session.module_type, start_time=answered, device_type=session.device_type,
+            round_started_at=session.round_started_at))
+        try:
+            db.session.commit()
+        except IntegrityError:
+            db.session.rollback()  # 同时到的另一条先建好了
+        own = LearningSession.query.filter_by(session_id=own_id).first()
+    return own
+
+
+def note_unjudged(session, question_id, question_type):
+    """记下这节里一道判不了分的题（题目改过、没有了），这个词的日程跟着重排（见 review_state）。
+    记不成不要紧：和以前一样只是少一道题"""
+    if question_type not in REVIEW_QUESTION_TYPES:
+        return
+    try:
+        # 先写再读：拿到写锁以后读的才是最新的，同一节两道题同时到也不会互相盖掉
+        LearningSession.query.filter_by(session_id=session.session_id).update(
+            {'updated_at': datetime.utcnow()}, synchronize_session=False)
+        db.session.refresh(session)
+        noted = json.loads(session.unjudged) if session.unjudged else {}
+        if question_id not in noted and len(noted) < 10:
+            noted[question_id] = question_type
+            session.unjudged = json.dumps(noted)
+            db.session.flush()
+            reschedule_existing(session.user_id, session.word_id)
+        db.session.commit()
+    except Exception as e:
+        db.session.rollback()
+        print(f"❌ 判不了分的题没记下（{session.session_id}）: {_error_summary(e)}", file=sys.stderr)
 
 
 # ---- 练习判分以后端为准 ----
@@ -2174,7 +2290,12 @@ def record_exercise_result(current_user_id=None, **kwargs):
                 'error': 'Session not found',
                 'code': 'SESSION_NOT_FOUND'
             }), 404
-        if session.user_id != current_user_id:
+        if session.user_id != current_user_id and was_merged_into(current_user_id, session.user_id):
+            session = session_after_merge(
+                session, current_user_id,
+                answered_at_value(data.get('endTime') or data.get('answeredAt'), data.get('sentAt'), received_at) or received_at)
+            data['sessionId'] = session.session_id
+        elif session.user_id != current_user_id:
             return jsonify({
                 'success': False,
                 'error': 'You can only record answers in your own sessions',
@@ -2211,6 +2332,7 @@ def record_exercise_result(current_user_id=None, **kwargs):
             # 不是这节练习那个词的题（演示页的假题、题库改过以后排队重传的旧题号）：判不了分，不入库，
             # 也就不算进度和复习。仍答成功：前端把没存上的作答按顺序排队重传，回错误会让这一条永远卡住后面的作答
             print(f"⚠️  认不出的题号，作答不入库: {question_id!r}")
+            note_unjudged(session, question_id, data.get('questionType'))
             return jsonify({
                 'success': True,
                 'recorded': False,
@@ -2226,6 +2348,7 @@ def record_exercise_result(current_user_id=None, **kwargs):
         if ((isinstance(claimed_answer, str) and claimed_answer != correct_answer)
                 or (isinstance(claimed_type, str) and claimed_type != question_type)):
             print(f"⚠️  出题以后题目改过，作答不入库: {question_id!r}")
+            note_unjudged(session, question_id, claimed_type if isinstance(claimed_type, str) else question_type)
             return jsonify({
                 'success': True,
                 'recorded': False,
@@ -2286,6 +2409,8 @@ def record_exercise_result(current_user_id=None, **kwargs):
             ExerciseRecord.id < exercise.id,
         ).first() is not None
 
+        # 混合复习的旧轮次，这个词已经在别的设备上复习完了（见 review_state）：告诉客户端，剩下的不用做了
+        old_round = False
         if not is_replay:
             # 进度累加、重排、推荐效果出错（程序错误）都不能连累作答本身：各自在保存点里做，出错只撤销那一段
             progress = None
@@ -2305,7 +2430,8 @@ def record_exercise_result(current_user_id=None, **kwargs):
                       file=sys.stderr)
                 progress = recover_progress(session.user_id, session.word_id)
             if progress is not None:
-                reschedule_or_make_due(progress, lambda: schedule_review_from_session(session, progress))
+                if reschedule_or_make_due(progress, lambda: schedule_review_from_session(session, progress)) and session.round_started_at:
+                    old_round = session.id in review_state(session.user_id, session.word_id)['old_rounds']
             try:
                 with db.session.begin_nested():
                     score_recommendation_from_session(session)
@@ -2323,7 +2449,8 @@ def record_exercise_result(current_user_id=None, **kwargs):
         return jsonify({
             'success': True,
             'message': 'Exercise recorded successfully',
-            'isCorrect': is_correct
+            'isCorrect': is_correct,
+            **({'superseded': True} if old_round else {})
         })
         
     except Exception as e:
@@ -3576,6 +3703,7 @@ def get_due_reviews(user_id, current_user_id=None, **kwargs):
         except ValueError:
             return jsonify({'success': False, 'error': 'limit must be an integer'}), 400
         limit = max(1, min(limit, DUE_LIST_MAX_LIMIT))
+        as_of = datetime.utcnow().isoformat(timespec='milliseconds') + 'Z'
         
         if spaced_repetition:
             reviews = spaced_repetition.get_due_reviews(user_id, limit)
@@ -3597,6 +3725,8 @@ def get_due_reviews(user_id, current_user_id=None, **kwargs):
         payload = {
             'success': True,
             'data': reviews,
+            # 这份列表是什么时候的（查之前的服务器时间）：混合复习拿它当这一轮的开始，之后别的设备上复习完的才认得出来
+            'asOf': as_of,
             # 还没到期的词里最早的那个什么时候到（UTC）；一个都没有时为空。没有到期词时告诉学习者下次什么时候来
             'nextReviewAt': next_review_after_now(user_id),
             'calendar': study_calendar(user_id),
@@ -4438,6 +4568,9 @@ def merge_guest_into_user(guest_id, user_id):
               'ahead': now.strftime(fmt),
               'bad': (now + timedelta(minutes=10)).strftime(fmt),
               'now_us': int(datetime.now(timezone.utc).timestamp() * 1_000_000)})
+        # 并号之前答的、之后才传到的按它归给账号（见 merged_owner）
+        conn.execute("INSERT OR REPLACE INTO guest_merge (guest_id, user_id, merged_at) VALUES (?, ?, ?)",
+                     (guest_id, user_id, now.strftime(fmt)))
         conn.commit()
         return moved
     except sqlite3.Error as e:
@@ -4798,6 +4931,7 @@ def delete_account():
             conn.execute("DELETE FROM confusable_exercise_records WHERE user_id = ?", (user_id,))
             conn.execute("DELETE FROM user_session WHERE user_id = ?", (user_id,))
             conn.execute("DELETE FROM learning_state_source WHERE user_id = ?", (user_id,))
+            conn.execute("DELETE FROM guest_merge WHERE user_id = ?", (user_id,))
             conn.execute("DELETE FROM user_profile WHERE user_id = ?", (user_id,))
             conn.commit()
         except sqlite3.Error:
@@ -4973,7 +5107,8 @@ def ensure_user_profile_columns(db_path=None):
 
 
 LEARNING_SESSION_COLUMNS = (('recommendation_id', 'INTEGER'), ('prior_next_review', 'DATETIME'),
-                            ('prior_review_count', 'INTEGER'), ('round_started_at', 'DATETIME'))
+                            ('prior_review_count', 'INTEGER'), ('round_started_at', 'DATETIME'),
+                            ('unjudged', 'TEXT'))
 EXERCISE_RECORD_COLUMNS = (('attempt_id', 'VARCHAR(64)'), ('answered_at', 'DATETIME'), ('tz_offset', 'INTEGER'))
 # learning_session、exercise_record 的列齐不齐（见 ensure_learning_session_columns、ensure_exercise_record_columns）：
 # /api/stats 的 learningSessionSchema 报两者都齐，部署时和两个引擎一起核对。

@@ -22,7 +22,7 @@ import app_phase as mod
 if len(sys.argv) > 1:
     from datetime import datetime, timedelta
     client, db, seen = mod.app.test_client(), mod.db, {}
-    volatile = {'nextReviewAt', 'next_review_at', 'calendar', 'startedAt', 'recommendationId', 'dailyProgress'}
+    volatile = {'nextReviewAt', 'next_review_at', 'calendar', 'startedAt', 'asOf', 'recommendationId', 'dailyProgress'}
 
     def clean(value):
         if isinstance(value, dict):
