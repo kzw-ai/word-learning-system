@@ -140,6 +140,24 @@ test('后端明确拒收的（400）：不堵后面的；同一道题后面的�
   assert.deepEqual(env.storage.all(), {}, '这一节结束以后记号也清掉');
 });
 
+test('答了 200 却说没记上（题改过）：不再发、不堵后面的；同一道题的重考也不交，不会变成第一次', async () => {
+  const env = setup();
+  let changed = true;
+  env.server.override = (path, body) => (changed && body.questionId === 'old'
+    ? { status: 200, body: { success: true, recorded: false, code: 'QUESTION_CHANGED' } } : null);
+  env.add('s1', 'old', false);
+  env.add('s1', 'q2');
+  await settle();
+  changed = false;
+  env.add('s1', 'old', true, 2);
+  await settle();
+  assert.deepEqual(got(env.server), ['s1/q2']);
+  assert.equal(env.outbox.pending(), 0);
+  env.end('s1', 5, true);
+  await env.outbox.flush();
+  assert.deepEqual(Object.keys(env.storage.all()), ['reviewRoundDay:guest_a'], '只留下今天要重做的记号');
+});
+
 test('网关、防护页的 403、404、413 和 5xx 不当成拒收：留着再发', async () => {
   for (const reply of [{ status: 403, body: null }, { status: 404, body: { message: 'nginx' } }, { status: 413, body: null }, { status: 500, body: { success: false, error: 'x' } },
     { status: 429, body: { success: false, error: 'slow down' } }, { status: 200, body: null }, { status: 400, body: { success: false, error: 'x', code: 'WAF' } }]) {

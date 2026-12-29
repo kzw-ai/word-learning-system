@@ -1,6 +1,8 @@
 // 作答队列：整个人一条，先进先出。先写进本机存储再发，关掉页面再打开也能接着补
 import { unique } from './plan';
-import { ANSWER, END, KEEP_MS, parseObject, type LocalStore } from './storage';
+import { isExtraType } from '@/src/lib/exercise/kinds';
+import { ANSWER, END, KEEP_MS, parseObject, putBack, type LocalStore } from './storage';
+import type { ReviewQuestionType } from './types';
 
 /** 建这个词的会话要用的（POST /api/learning/session/start） */
 export interface SessionStart {
@@ -47,8 +49,11 @@ export interface OutboxDeps {
 /** done 都交上了；stopped 有交不上的，停在那一条，之后会自己再试 */
 export type FlushResult = 'done' | 'stopped';
 
-/** refused：内容不对，谁发、什么时候发都一样；forbidden：不是这个人的会话；later：断网、出错，过一阵再发 */
-type Verdict = 'ok' | 'later' | 'refused' | 'forbidden' | 'no-session';
+/**
+ * refused：内容不对，谁发、什么时候发都一样；unsaved：收到了、没记上（题目更新过），再发也一样，这个词要重做；
+ * forbidden：不是这个人的会话；later：断网、出错，过一阵再发
+ */
+type Verdict = 'ok' | 'later' | 'refused' | 'unsaved' | 'forbidden' | 'no-session';
 
 const START = '/api/learning/session/start';
 const RECORD = '/api/learning/exercise/record';
@@ -78,6 +83,10 @@ const verdictOf = ({ status, body }: { status: number; body: unknown }): Verdict
   if (status === 403 && code === 'PERMISSION_DENIED') return 'forbidden';
   return status === 400 && typeof error === 'string' && code === undefined ? 'refused' : 'later';
 };
+
+/** 答了成功、其实没记上。新题只是附加练习、不影响日程，没记上不要紧；同一条重发答的「已经存过」不带 recorded，算存上了 */
+const isUnsaved = (body: unknown, questionType: unknown): boolean =>
+  (body as { recorded?: unknown }).recorded === false && !isExtraType(questionType as ReviewQuestionType);
 
 export class AnswerOutbox {
   /** 这一页里确认建好的会话。重开页面后重新建一次，后端对同一个会话号答「已经建过」 */
@@ -238,9 +247,11 @@ export class AnswerOutbox {
         if (!isCurrent(this.userId)) return 'stopped';
       }
       if (verdict === 'ok') {
-        verdict = verdictOf(await this.deps.post(RECORD, {
+        const reply = await this.deps.post(RECORD, {
           ...item.record, sessionId, userId: this.userId, sentAt: new Date(this.deps.now()).toISOString()
-        }));
+        });
+        verdict = verdictOf(reply);
+        if (verdict === 'ok' && isUnsaved(reply.body, item.record.questionType)) verdict = 'unsaved';
       }
       if (verdict === 'later') return 'stopped';
       if (verdict === 'no-session' && !recreated.has(sessionId)) {
@@ -257,6 +268,7 @@ export class AnswerOutbox {
       if (store.get(key) !== null) {
         if (verdict === 'ok') store.remove(key);
         else store.set(key, JSON.stringify({ ...item, refused: true }));
+        if (verdict === 'unsaved') putBack(store, this.userId, item.start.wordId, sessionId, this.deps.now());
       }
       this.changed();
     }

@@ -12,7 +12,8 @@ import {
   type AnswerOutcome, type Shuffle
 } from './round';
 import {
-  deleteRound, doneToday, pruneRounds, readDay, readRounds, stillToReview, tabKey, unfinishedOf, writeDay, writeRound, type LocalStore
+  deleteRound, doneToday, pruneRounds, readDay, readRounds, stillToReview, tabKey, unfinishedOf, unsavedSessions, writeDay, writeRound,
+  type LocalStore
 } from './storage';
 import type { ContrastLink, RoundItemPayload, RoundNote, RoundPayload, RoundView, RoundWord, StoredRound, WordInfo } from './types';
 
@@ -499,6 +500,9 @@ export class ReviewRoundController {
       return;
     }
     this.oneByOne = missing;
+    // 刚做过、作答没记上的词又来了：说一声为什么
+    const again = items.filter(({ wordId }) => unsavedSessions(day, wordId).length > 0).length;
+    if (again > 0) this.note = this.note ?? { kind: 'updated', words: again };
     // 指定的词超过一轮的：留给下一轮
     if (this.words.length) this.words = queue;
     const at = now();
@@ -645,9 +649,12 @@ export class ReviewRoundController {
     const { store, now } = this.deps;
     const { userId } = this.options;
     this.reportWords(round, round.words, true);
-    // 最后一次「第一次作答」是今天的才算今天复习过：昨天答完、今天只补了重考的，日程按昨天排，今天可能又到期
-    const done = round.words.filter(word => word.lastFirstAnswerAt !== null && studyDay(word.lastFirstAnswerAt) === studyDay(now())).map(word => word.wordId);
     const day = today(readDay(store, userId), now());
+    // 最后一次「第一次作答」是今天的才算今天复习过：昨天答完、今天只补了重考的，日程按昨天排，今天可能又到期。
+    // 这一节有作答没记上的也不算，今天再来一次（只再来一次，见 putBack）
+    const done = round.words.filter(({ wordId, sessionId, lastFirstAnswerAt }) =>
+      lastFirstAnswerAt !== null && studyDay(lastFirstAnswerAt) === studyDay(now()) && unsavedSessions(day, wordId)[0] !== sessionId)
+      .map(word => word.wordId);
     writeDay(store, userId, { ...day, done: unique([...day.done, ...done]) });
     return { ...round, finishedAt: round.finishedAt ?? now() };
   }
@@ -693,7 +700,9 @@ export class ReviewRoundController {
       });
     }
     if (!alive()) return;
-    update({ saving: 'saved' });
+    const day = today(readDay(store, userId), now());
+    const unsaved = round.words.filter(({ wordId, sessionId }) => unsavedSessions(day, wordId).indexOf(sessionId) >= 0).length;
+    update({ saving: 'saved', ...(unsaved > 0 ? { note: { kind: 'updated' as const, words: unsaved } } : {}) });
     const limit = delay(DETAILS_WAIT_MS);
     const [nextReviews, due, contrasts] = await Promise.all([
       atMost<Record<number, string | null>>(api.nextReviews(userId), limit, {}),

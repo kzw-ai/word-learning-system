@@ -144,6 +144,27 @@ export const readDay = (store: LocalStore, userId: string): ReviewDay | null => 
 
 export const writeDay = (store: LocalStore, userId: string, day: ReviewDay): void => store.set(`${DAY}${userId}`, JSON.stringify(day));
 
+/** 今天这个词有作答没记上的那几节会话 */
+export const unsavedSessions = (day: ReviewDay, wordId: number): string[] => {
+  const sessions = day.unsaved?.[wordId];
+  return Array.isArray(sessions) ? sessions : [];
+};
+
+/**
+ * 服务器答了「没记上」（题目更新过、没有了），再发也一样：这一节不算复习完，让这个词又排得进来，重做时取的是新题。
+ * 一天只放回来一次：万一新取的题它也认不得，不能一遍遍重做
+ */
+export const putBack = (store: LocalStore, userId: string, wordId: number, sessionId: string, now: number): void => {
+  const day = today(readDay(store, userId), now);
+  const sessions = unsavedSessions(day, wordId);
+  if (sessions.indexOf(sessionId) >= 0) return;
+  writeDay(store, userId, {
+    ...day,
+    done: sessions.length ? day.done : day.done.filter(id => id !== wordId),
+    unsaved: { ...day.unsaved, [wordId]: [...sessions, sessionId] }
+  });
+};
+
 /** 同一个人同时只有一个页面在做：最后打开的那个。别的页面发现这里不是自己了就停手，免得两边互相盖掉进度 */
 export const tabKey = (userId: string): string => `${TAB}${userId}`;
 
