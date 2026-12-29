@@ -21,7 +21,7 @@ import { ReviewRoundController, type RoundOptions } from './controller';
 import { AnswerOutbox } from './outbox';
 import { isPageVisible, watchPage } from './page';
 import { unique } from './plan';
-import { doneToday, forgetStored, LocalStore, renameStored, stillToReview, tabKey, unfinishedOf, type UnfinishedRound } from './storage';
+import { doneToday, forgetStored, LocalStore, renameStored, resumeMoves, stillToReview, tabKey, unfinishedOf, type UnfinishedRound } from './storage';
 
 export type { AnswerInput, CheckMark, RoundOptions } from './controller';
 export type { AnswerOutcome } from './round';
@@ -33,6 +33,8 @@ export type {
 export { stillToReview };
 
 const store = new LocalStore();
+// 上次注册时没改完名的
+resumeMoves(store);
 const outboxes = new Map<string, AnswerOutbox>();
 
 /**

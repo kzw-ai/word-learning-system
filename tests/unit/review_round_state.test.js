@@ -326,6 +326,47 @@ test('访客注册后改名：只动自己的键，新账号已有的不盖掉�
   assert.deepEqual(raw.all(), { 'reviewRound:guest_ab:r1': '别人' });
 });
 
+test('改名时浏览器存不下：旧的留在存储里，重开页面接着挪；这一页里照常用新的', () => {
+  const disk = fakeStorage();
+  const page = () => new storage.LocalStore(() => disk);
+  let store = page();
+  const mine = () => storage.readRounds(store, 'user9').map(({ id }) => id);
+  storage.writeRound(store, 'guest_a', create([item(1)]));
+  storage.writeDay(store, 'guest_a', { day: '2026-12-25', done: [3] });
+  const before = disk.getItem('reviewRound:guest_a:r1');
+  disk.full = key => key.startsWith('reviewRound:'); // 一轮有几十 KB，写不下；短的写得下
+  storage.renameStored(store, 'guest_a', 'user9');
+  assert.deepEqual([mine(), storage.readRounds(store, 'guest_a')], [['r1'], []]);
+  assert.equal(disk.getItem('reviewRound:guest_a:r1'), before, '新的没存住，旧的不能删');
+  storage.resumeMoves(store); // 还是写不下：不动
+  assert.equal(disk.getItem('reviewRound:guest_a:r1'), before);
+
+  store = page(); // 重开，这时有空间了
+  disk.full = false;
+  storage.resumeMoves(store);
+  assert.deepEqual(mine(), ['r1']);
+  assert.deepEqual(Object.keys(disk.all()).sort(), ['reviewRound:user9:r1', 'reviewRoundDay:user9']);
+});
+
+test('改名时存不下、之后同一页里存住了或者做完删掉了：旧的跟着删，不会又冒出来；删账号也不留', () => {
+  for (const [name, then] of [
+    ['存住了', store => storage.writeRound(store, 'user9', { ...create([item(1)]), savedAt: NOW })],
+    ['做完删掉', store => storage.deleteRound(store, 'user9', 'r1')],
+    ['删账号', store => storage.forgetStored(store, 'user9')],
+  ]) {
+    const disk = fakeStorage();
+    const store = new storage.LocalStore(() => disk);
+    storage.writeRound(store, 'guest_a', create([item(1)]));
+    disk.full = key => key.startsWith('reviewRound:');
+    storage.renameStored(store, 'guest_a', 'user9');
+    disk.full = false;
+    then(store);
+    const again = new storage.LocalStore(() => disk);
+    storage.resumeMoves(again);
+    assert.deepEqual(Object.keys(disk.all()), name === '存住了' ? ['reviewRound:user9:r1'] : [], name);
+  }
+});
+
 // ---- 计时 ----
 
 test('计时：每一刻只算给一个词；发呆最多 90 秒；切到后台的不算有效', () => {

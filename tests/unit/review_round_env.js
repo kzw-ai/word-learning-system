@@ -58,7 +58,7 @@ exports.fakeTime = () => {
   return time;
 };
 
-/** 假 localStorage。full：写不进去；写操作通知同一浏览器里别的页面 */
+/** 假 localStorage。full：写不进去，给函数就是哪些键写不进去；写操作通知同一浏览器里别的页面 */
 exports.fakeStorage = () => {
   const data = new Map();
   const storage = {
@@ -68,7 +68,7 @@ exports.fakeStorage = () => {
     key: i => Array.from(data.keys())[i] ?? null,
     getItem: key => data.get(key) ?? null,
     setItem: (key, value) => {
-      if (storage.full) throw new Error('QuotaExceededError');
+      if (typeof storage.full === 'function' ? storage.full(key) : storage.full) throw new Error('QuotaExceededError');
       data.set(key, String(value));
       storage.watchers.slice().forEach(watch => watch(key));
     },

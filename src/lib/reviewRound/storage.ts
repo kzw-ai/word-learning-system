@@ -20,6 +20,8 @@ const ALL = [ROUND, DAY, TAB, ANSWER, END];
 export class LocalStore {
   /** 没能写进存储的键；null 是没能删掉的 */
   private readonly memory = new Map<string, string | null>();
+  /** 改了名、新键还没能写进存储的：新键 → 旧键。旧的先留在存储里 */
+  private readonly movedFrom = new Map<string, string>();
 
   constructor(private readonly storage: () => Storage | null = () => (typeof window === 'undefined' ? null : window.localStorage)) {}
 
@@ -39,6 +41,24 @@ export class LocalStore {
 
   remove(key: string): void {
     this.change(key, null, storage => storage.removeItem(key));
+  }
+
+  /** 改名。新的存住了才删旧的：存不下时旧的留在存储里，这一页当它没有了；等新的存住了、或者不要了再删 */
+  move(from: string, to: string): void {
+    const value = this.get(from);
+    if (value === null) return;
+    const kept = this.persists(from);
+    this.set(to, value);
+    if (this.persists(to) || !kept) this.remove(from);
+    else {
+      this.memory.set(from, null);
+      this.movedFrom.set(to, from);
+    }
+  }
+
+  /** 改了名、旧的还留在存储里的键 */
+  leftBehind(): string[] {
+    return Array.from(this.movedFrom.values());
   }
 
   keys(prefix: string): string[] {
@@ -71,6 +91,12 @@ export class LocalStore {
       this.memory.delete(key);
     } catch {
       this.memory.set(key, value);
+      return;
+    }
+    const old = this.movedFrom.get(key);
+    if (old !== undefined) {
+      this.movedFrom.delete(key);
+      this.remove(old);
     }
   }
 }
@@ -203,30 +229,42 @@ export const stillToReview = (open: UnfinishedRound | null, due: number[], revie
 /** 今天在混合轮里复习完的词 */
 export const doneToday = (store: LocalStore, userId: string, now: number): number[] => unique(today(readDay(store, userId), now).done);
 
+/** 正在从哪个身份改名到哪个身份：改到一半存不下、页面被关掉，下次打开接着改（同 App 练习页的 answerOutboxMove） */
+const MOVE = 'reviewRoundMove:';
+
+/** 正好是这个人的键：身份后面是冒号，或者到此为止。返回身份后面的部分，不是他的返回 null */
+const restOf = (key: string, prefix: string, userId: string): string | null => {
+  if (key.indexOf(`${prefix}${userId}`) !== 0) return null;
+  const rest = key.slice(prefix.length + userId.length);
+  return rest === '' || rest[0] === ':' ? rest : null;
+};
+const isKeyOf = (key: string, userId: string): boolean => ALL.some(prefix => restOf(key, prefix, userId) !== null);
+
 /** 访客注册以后换了身份：存着的都改到新账号名下。新账号已经有同名的（几乎不会）留新账号的 */
 export const renameStored = (store: LocalStore, from: string, to: string): void => {
   if (from === to) return;
-  ALL.forEach(prefix => {
-    store.keys(`${prefix}${from}`).forEach(key => {
-      const rest = key.slice(prefix.length + from.length);
-      // 只要正好是这个人的键：身份后面是冒号，或者到此为止
-      if (rest !== '' && rest[0] !== ':') return;
-      const value = store.get(key);
-      const target = `${prefix}${to}${rest}`;
-      if (value !== null && prefix !== TAB && store.get(target) === null) store.set(target, value);
-      store.remove(key);
-    });
+  const keys = store.keys('reviewRound').filter(key => isKeyOf(key, from));
+  // 先记下再动
+  if (keys.length > 0) store.set(`${MOVE}${from}`, to);
+  keys.forEach(key => {
+    const prefix = ALL.filter(name => restOf(key, name, from) !== null)[0];
+    const target = `${prefix}${to}${restOf(key, prefix, from)}`;
+    if (prefix === TAB || store.get(target) !== null) store.remove(key);
+    else store.move(key, target);
   });
+  if (store.get(`${MOVE}${from}`) !== null && !store.leftBehind().some(key => isKeyOf(key, from))) store.remove(`${MOVE}${from}`);
+};
+
+/** 上次没改完的名接着改：打开时调 */
+export const resumeMoves = (store: LocalStore): void => {
+  store.keys(MOVE).forEach(key => renameStored(store, key.slice(MOVE.length), store.get(key)!));
 };
 
 /** 删掉这个人存在本机的（删账号、在公用电脑上退出）；keep 里的键留着 */
 export const forgetStored = (store: LocalStore, userId: string, keep: string[] = []): void => {
-  ALL.forEach(prefix => {
-    store.keys(`${prefix}${userId}`).forEach(key => {
-      const rest = key.slice(prefix.length + userId.length);
-      if ((rest === '' || rest[0] === ':') && keep.indexOf(key) < 0) store.remove(key);
-    });
-  });
+  store.keys('reviewRound').filter(key => isKeyOf(key, userId) && keep.indexOf(key) < 0).forEach(key => store.remove(key));
+  // 要改到他名下、还没改完的也不用改了
+  store.keys(MOVE).filter(key => store.get(key) === userId).forEach(key => store.remove(key));
 };
 
 /** 清掉放了 30 天以上的一轮（不管谁的）。作答由 outbox.ts 按会话清 */
