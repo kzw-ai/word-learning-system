@@ -7821,13 +7821,28 @@ class TestUnjudgedQuestions(_RoundCase):
         self._session(anon_client, learner, 's-uju', wrong={'definition'}, skip={'fill_word'})
         other = _word_questions(self.IDS['水平'])[0]
         fill = next(q for q in _word_questions(self.IDS['顺利']) if q['type'] == 'fill_word')
-        for question in ({'id': 'authored-999999', 'type': 'fill_word'}, {**other, 'type': 'fill_word'}, {**fill, 'type': 'definition'}):
-            body = {**_answer_body('s-uju', {'correctAnswer': 'x', **question}, True), **_sent()}
+        for question in ({'id': 'authored-999999', 'type': 'fill_word'}, other, {**fill, 'type': 'definition'}):
+            body = {**_answer_body('s-uju', {**question, 'correctAnswer': 'x'}, True), **_sent()}
             assert self._record(anon_client, learner, body).get_json()['recorded'] is False
         with app.app_context():
             assert mod.LearningSession.query.filter_by(session_id='s-uju').one().unjudged is None
         from datetime import datetime, timedelta
         assert self._state(app, learner)[1] < datetime.utcnow() + timedelta(days=1, minutes=1), '三道对两道，没通过'
+
+    def test_extra_ones_are_ignored_once_the_type_is_complete(self, app, anon_client):
+        """该有的道数都收到了，另外还有判不了的（同题型的别的题）：不影响这一节"""
+        states = []
+        for name, extra in (('ujcomplete', False), ('ujextra', True)):
+            learner = _learner(name)
+            self._mastered(app, anon_client, learner)
+            self._session(anon_client, learner, f's-{name}')
+            for question, kind in ((f"definition-{self.IDS['顺利']}", 'definition'), (f"collocation-{self.IDS['顺利']}-9", 'collocation')):
+                if extra:
+                    body = {**_answer_body(f's-{name}', {'id': question, 'type': kind, 'correctAnswer': 'x'}, True), **_sent()}
+                    assert self._record(anon_client, learner, body).get_json()['recorded'] is False
+            state, _ = self._state(app, learner)
+            states.append((state['consolidation_level'], state['review_count']))
+        assert states[0] == states[1] and states[0][0] == 1
 
     def test_its_time_counts_too(self, app, anon_client):
         """判不了的那道也是那时候答的：首答、末答都算上它，和能判的时候一样"""

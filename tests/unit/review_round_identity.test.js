@@ -136,8 +136,12 @@ test('没连上、交不完：等到时限就说不能注册；登录着注册�
   assert.equal(await settledAs(env, page.sendBeforeSignUp(GUEST), 100), false, '断网马上知道');
   const { post } = server.api;
   server.api.post = () => new Promise(() => undefined); // 一直没有回应
-  assert.equal(await settledAs(env, env.tab().sendBeforeSignUp(GUEST), 14_000), 'waiting');
+  let result = 'waiting';
+  void env.tab().sendBeforeSignUp(GUEST).then(value => { result = value; });
+  await env.pass(14_000);
+  assert.equal(result, 'waiting');
   await env.pass(2000);
+  assert.equal(result, false);
   server.api.post = post;
   env.signIn('user_9');
   assert.equal(await settledAs(env, env.tab().sendBeforeSignUp(GUEST), 100), true);
@@ -252,28 +256,33 @@ test('不同意丢：不退。删账号：全清，不管交没交上', async ()
   assert.deepEqual(keysOf(storage, 'user_9'), []);
 });
 
-test('退出前读到一半别的标签页又写进来一条：要么问到它、要么留着，不会悄悄删掉', async () => {
-  const env = await twoTabs();
-  const { storage, settings } = env;
+test('退出前正在读的时候别的标签页又写进来一条：问到它才许删，没问到就留着', async () => {
   const late = 'reviewRoundAnswer:user_9:00000009:late';
-  const item = JSON.stringify({ attemptId: 'late', savedAt: START, start: { sessionId: 's', wordId: 1 }, record: { questionId: 'q' } });
-  env.server.online = false;
-  let lost;
-  void settings.confirmReviewSent('user_9', 'sign-out').then(keys => { lost = keys; });
-  await settle();
-  // 从补交等完起，每读一次键就看准时机塞进去
-  const length = Object.getOwnPropertyDescriptor(storage, 'length').get;
-  let reads = 0;
-  Object.defineProperty(storage, 'length', { configurable: true, get: () => {
-    const size = length.call(storage);
-    if (reads++ === size) { Object.defineProperty(storage, 'length', { configurable: true, get: length }); storage.setItem(late, item); }
-    return size;
-  } });
-  await env.pass(1000);
-  Object.defineProperty(storage, 'length', { configurable: true, get: length });
-  if (!storage.getItem(late)) storage.setItem(late, item);
-  assert.deepEqual([env.asked.length, lost], [0, []]);
-  env.signOut();
-  settings.forgetReviewData('user_9', lost);
-  assert.deepEqual(keysOf(storage, 'user_9'), [late]);
+  const item = JSON.stringify({ attemptId: 'late', savedAt: START, start: { sessionId: 's', wordId: 99 }, record: { questionId: 'q' } });
+  let asked = 0;
+  let kept = 0;
+  // 第几次读到那条没交上的作答时写进来，每个时机都试
+  for (let moment = 1; moment <= 12; moment += 1) {
+    const env = await twoTabs();
+    const { storage, settings, round } = env;
+    env.confirm = true;
+    env.server.online = false;
+    await answerNow(round);
+    const { getItem } = storage;
+    let reads = 0;
+    storage.getItem = key => {
+      if (key.startsWith('reviewRoundAnswer:') && (reads += 1) === moment) storage.setItem(late, item);
+      return getItem(key);
+    };
+    const lost = await settledAs(env, settings.confirmReviewSent('user_9', 'sign-out'), 5000);
+    storage.getItem = getItem;
+    if (!storage.getItem(late)) storage.setItem(late, item);
+    settings.forgetReviewData('user_9', lost);
+    const told = env.asked[0].startsWith('Your answers for 2 words');
+    assert.equal(storage.getItem(late) === null, told, `第 ${moment} 次`);
+    if (told) asked += 1;
+    else kept += 1;
+    mock.timers.reset();
+  }
+  assert.ok(asked > 0 && kept > 0, `${asked} ${kept}`);
 });

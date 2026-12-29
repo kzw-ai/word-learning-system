@@ -535,6 +535,7 @@ test('学习期搭配收到了、填字题目更新了没存上：两种次数�
   const { time, server, device } = setup([1]);
   const page = await device.open();
   updateMaterial(server, body => body.questionId === 'fill_word-1-0');
+  server.api.nextReviews = async () => { throw new Error('timeout'); }; // 下次时间查不到时看到期列表，不乱说
   await play(page, time);
   assert.deepEqual(server.state(1).remaining, KNOWN);
   assert.deepEqual([page.view().note, page.view().dueLeft], [null, 0]);
