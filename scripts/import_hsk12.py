@@ -13,7 +13,7 @@
   所有素材的词都导完以后再导词对：词对里的词可能在后面那份里。重复运行只同步改过的内容。
   词对比三、四级多出来的读音、例句拼音怎么存，见 import_hsk4_batches.stored_questions。
 - 部件、带出的词、两种新题不进库，写成清单：data/ 下的 character_parts.json、word_builds.json（提交在仓库里），
-  data/learning_materials/hsk12/词的题目.json（连词成句是教材原句，不提交，部署时和素材一起复制到服务器）。
+  data/learning_materials/hsk12/词的题目.json（不提交，部署时和素材一起复制到服务器）。
   换了清单不用重启后端。清单里已有、这次素材里没有的留着，可以一批一批导。
 - 素材里删掉、改了名的词和词对留在库里照常推荐，导入不会去删（学习者可能已经学过）：最后列出「库里有、这次素材里没有」的，人来定。
 - 每个部件是这个字的哪几笔（strokes，从 0 数，数据是 hanzi-writer-data，先 npm install）也写进清单：字页把那几笔描黑，补部件的题
