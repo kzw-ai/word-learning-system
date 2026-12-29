@@ -22,6 +22,8 @@ export async function authenticatedFetch(
 
   // 带超时（20 秒，含读响应体）：挂住的请求不能让页面一直等
   const response = await fetchWithTimeout(buildApiUrl(target.path), {
+    // 不用浏览器缓存的：访客的网址都一样，留着的可能是上一个访客的（后端也说了 no-store，这里再保一层）
+    cache: 'no-store',
     ...options,
     headers,
     credentials: 'include', // 支持cookie

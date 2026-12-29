@@ -85,8 +85,9 @@ export const fetchJson = async <T>(path: string, init?: RequestInit): Promise<T>
     ...target.headers,
     ...(init?.headers as Record<string, string> | undefined),
   };
+  // 不用浏览器缓存的：访客的网址都一样，留着的可能是上一个访客的（后端也说了 no-store，这里再保一层）。
   // 带超时：取题、到期列表、学习位置这些请求挂住时，页面会一直停在加载或「检查中」
-  const response = await fetchWithTimeout(buildApiUrl(target.path), { ...init, headers });
+  const response = await fetchWithTimeout(buildApiUrl(target.path), { cache: 'no-store', ...init, headers });
   // 带着登录凭证被拒：可能是登录在页面开着时失效了，马上查一次（见 loginCheck）
   noteRejectedRequest(response.status, path, headers['X-Session-Token']);
   if (!response.ok) {
