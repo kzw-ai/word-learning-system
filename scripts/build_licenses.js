@@ -29,7 +29,8 @@ const materials = [
     license: 'Arphic Public License',
     about: [
       'Stroke order and handwriting checks use Hanzi Writer Data (github.com/chanind/hanzi-writer-data). It comes from the Make Me a Hanzi project and is based on fonts by Arphic Technology. The stroke files are unchanged.',
-      'Lists we made from this data, such as which strokes form a part and which characters look alike, are free to use under the same license: github.com/kzw-ai/zici-learn-chinese.',
+      // closeStrokes.json（App）、part_strokes.json、closeCharacters.json 都是从笔画数据里取的、算的：许可要求改过的写明怎么改、什么时候改的
+      'In December 2026 we also made our own files from this data: the center lines of some characters, copied out for checking handwriting, and lists of which strokes form a part and which characters look alike. They are free to use under the same license: github.com/kzw-ai/zici-learn-chinese.',
     ],
     text: fs.readFileSync(path.join(packageDir('hanzi-writer-data'), 'ARPHICPL.TXT'), 'utf8'),
   },
