@@ -1352,8 +1352,28 @@ def received(user, right=None):
 
 
 def t_sign_up_race(browser):
-    """断网答过题再注册：服务器已经并完号、响应还没回来时，另一个标签页恢复联网来补交。先不交，注册完都在新账号名下"""
+    """断网答过题再注册：服务器已经并完号、响应还没回来时，另一个标签页恢复联网来补交。都在新账号名下，不多不少"""
     ctx, page, guest, _ = reviewer(browser, count=2)
+    waiting = answer_offline(ctx, page, guest)
+    other = ctx.new_page()
+    other.goto(BASE + '/settings')
+
+    def slow(route):
+        reply = route.fetch()  # 服务器已经并完
+        ctx.unroute('**/api/learning/**')
+        for tab in (other, page):
+            tab.evaluate("window.dispatchEvent(new Event('online'))")
+        other.wait_for_timeout(2500)
+        route.fulfill(response=reply)
+    page.route('**/api/auth/register', slow)
+    _, account = sign_up(page)
+    ok('sign up race: every answer lands in the new account, once',
+       wait_until(page, lambda: queued(page) == 0 and received(account) == 1 + waiting, 15000) and received(guest) == 0)
+    ctx.close()
+
+
+def answer_offline(ctx, page, guest):
+    """交上一题，再断网答两题。返回几条没交上"""
     page.goto(BASE + '/review')
     reach(page, 'question')
     solve(page)
@@ -1363,27 +1383,31 @@ def t_sign_up_race(browser):
     solve(page)
     go_on(page)
     solve(page)
-    waiting = queued(page)
-    other = ctx.new_page()
-    other.goto(BASE + '/settings')
-    posts = []
-    other.on('request', lambda r: posts.append(r.url) if r.method == 'POST' and '/api/learning/' in r.url else None)
-    page.on('request', lambda r: posts.append(r.url) if r.method == 'POST' and '/api/learning/' in r.url else None)
+    return queued(page)
 
-    def slow(route):
-        reply = route.fetch()  # 服务器已经并完
-        ctx.unroute('**/api/learning/**')
-        posts.clear()
-        for tab in (other, page):
-            tab.evaluate("window.dispatchEvent(new Event('online'))")
-        slow.during = None
-        other.wait_for_timeout(2500)
-        slow.during = list(posts)
-        route.fulfill(response=reply)
-    page.route('**/api/auth/register', slow)
-    _, account = sign_up(page)
-    ok('sign up race: nothing is sent as the guest while the account takes over', waiting >= 2 and slow.during == [])
-    ok('sign up race: every answer lands in the new account',
+
+def t_sign_up_lost(browser):
+    """注册成功了、响应却丢了，页面还是访客：之前答的照样补交进账号，用它登录看得到"""
+    ctx, page, guest, _ = reviewer(browser, count=2)
+    waiting = answer_offline(ctx, page, guest)
+
+    def lost(route):
+        route.fetch()
+        route.abort()
+    page.route('**/api/auth/register', lost)
+    user = new_user()
+    page.goto(BASE + '/register')
+    for field, text in (('username', user), ('password', PASSWORD), ('confirmPassword', PASSWORD)):
+        page.fill('#' + field, text)
+    page.wait_for_timeout(600)
+    page.locator('button[type="submit"]').click()
+    page.get_by_text('We couldn’t confirm your sign-up').wait_for()
+    ctx.unroute('**/api/learning/**')
+    page.evaluate("window.dispatchEvent(new Event('online'))")
+    con = sqlite3.connect(DB)
+    account = con.execute('select user_id from user_profile where username = ?', (user,)).fetchone()[0]
+    con.close()
+    ok('sign up, reply lost: what was answered before goes to the account',
        wait_until(page, lambda: queued(page) == 0 and received(account) == 1 + waiting, 15000) and received(guest) == 0)
     ctx.close()
 
@@ -1440,24 +1464,23 @@ def mastered(browser, count=1):
 
 
 def t_question_changed(browser):
-    """断网做完，这期间题目更新过：不当成存好了，小结说一声，这个词还在今天要复习的里面，再做一次"""
+    """做到一半题库换了：一个词的题都判不了，不当成存好了，小结说一声、今天再做一次；另一个词只有填字判不了，照常排，不说还要再来"""
     ctx, page, guest, words = mastered(browser, 2)
     page.goto(BASE + '/review')
     reach(page, 'question', 'material')
-    old = {w['sessionId'] for w in state(page)['words'] if w['wordId'] == words[0]}
+    old = {w['sessionId']: w['wordId'] for w in state(page)['words']}
 
     def updated(route):
         sent = route.request.post_data_json
-        if sent['sessionId'] in old and sent['questionType'] == 'fill_word':
-            route.fulfill(status=200, content_type='application/json', body=json.dumps(
-                {'success': True, 'recorded': False, 'code': 'QUESTION_CHANGED', 'message': 'x'}))
-        else:
-            route.continue_()
+        if sent['questionType'] in PAPER and (old.get(sent['sessionId']) == words[0] or sent['questionType'] == 'fill_word' and sent['sessionId'] in old):
+            sent['correctAnswer'] = 'x'  # 出题以后答案改过
+        route.continue_(post_data=json.dumps(sent))
     page.route('**/api/learning/exercise/record', updated)
     finish(page)
     summary_ready(page)
     note = 'We updated 1 word, so some answers weren’t saved. It’ll come up again.'
     ok('question changed: the summary says so', note in body(page) and queued(page) == 0)
+    ok('question changed: missing one question does not fail the other word', due_words(guest) == [words[0]])
     if os.environ.get('SHOTS'):
         page.screenshot(path=os.path.join(os.environ['SHOTS'], 'question-changed-summary.png'), full_page=True)
     more = page.get_by_role('button', name='Review 1 more word')
@@ -1489,9 +1512,11 @@ def t_other_device_short(browser):
     planned = lambda: next(item for item in api('GET', f'/api/analytics/user/{guest}/progress', guest)['data'] if item['wordId'] == words[0])['nextReview']
     before = planned()
     leave_for(page, 3)
-    solve(page, right=False)
+    fill_in(page, right=False)
+    check(page)
     ok('other device, short: the late wrong answer is kept', wait_until(page, lambda: received(guest, False) >= 1, 8000))
     ok('other device, short: the new plan stays', before is not None and planned() == before and due_words(guest) == [])
+    ok('other device, short: and the rest is not asked again', wait_until(page, lambda: 'You already finished these on another device' in body(page), 8000))
     laptop_ctx.close()
     ctx.close()
 
