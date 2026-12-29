@@ -1,6 +1,6 @@
 # Zici（字词）手机 App（React Native）
 
-[Zici：学汉语词汇](https://github.com/kzw-ai/zici)的手机 App。iOS 和 Android 共用一套代码，学习流程、复习排期和账号都和[网页版](https://learnchinese.kzwbelieve.top)一致，登录同一个账号时学习记录互通。还没有上架应用商店。
+[Zici：学汉语词汇](https://github.com/kzw-ai/zici-learn-chinese)的手机 App。iOS 和 Android 共用一套代码，学习流程、复习排期和账号都和[网页版](https://learnchinese.kzwbelieve.top)一致，登录同一个账号时学习记录互通。还没有上架应用商店。
 
 - 框架：Expo 58、React Native 0.88、Expo Router（页面在 `src/app/`，一个文件一个页面）、TypeScript。
 - 在本机编译（`npx expo run:ios`、`npx expo run:android`），不用 EAS 云构建。`ios/`、`android/` 由 Expo 生成，不进仓库，原生设置写在 `app.json` 和 `plugins/` 里。
