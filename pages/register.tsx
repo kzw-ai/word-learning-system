@@ -93,6 +93,8 @@ const Register = () => {
     try {
       // 注册期间不按访客补交：服务器并完、响应还没回来时交的会被拒收，或者落在没人用的访客名下
       if (guest) release = await holdReviewAnswers(guest);
+      // 等的时候离开了这一页：还没发，不注册了
+      if (!mountedRef.current) return;
       const response = await authenticatedFetch('/api/auth/register', {
         method: 'POST',
         body: JSON.stringify({

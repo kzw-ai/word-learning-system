@@ -184,7 +184,7 @@ test('注册请求发出之前：正在路上的那一条先等它有结果，�
   assert.equal(receivedBy(server, 'user_9').length, 1);
 });
 
-test('没注册成：放开以后照旧按访客交，等着的标签页也接着交；注册到一半页面没了，过一分钟自己放开', async () => {
+test('没注册成：放开以后照旧按访客交，别的标签页记下的也交；注册到一半页面没了，过一分钟自己放开', async () => {
   const env = browser([1]);
   const { server } = env;
   const page = env.tab();

@@ -96,7 +96,8 @@ export class LocalStore {
     const old = this.movedFrom.get(key);
     if (old !== undefined) {
       this.movedFrom.delete(key);
-      this.remove(old);
+      // 又有人用了旧的名字（退出以后还是同一个访客）：那是新的内容，不删
+      if (this.get(old) === null) this.remove(old);
     }
   }
 }

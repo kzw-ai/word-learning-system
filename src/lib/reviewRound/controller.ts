@@ -25,6 +25,8 @@ const DETAILS_WAIT_MS = 3_000;
 const MAX_FETCHES = 4;
 /** 切到后台超过这么久（或者换了天），回来要重新看一遍手上的词还用不用做 */
 const AWAY_MS = 10 * 60_000;
+/** 到了要重新来的时刻，晚这么久再去取：设备的钟比服务器快一点时，服务器还没把这些词算作到期 */
+const RESTART_SLACK_MS = 60_000;
 /** 回来时网多半还没连上：查不到的过这么久再查，几次都不行就算了 */
 const RECHECK_WAITS_MS = [0, 5_000, 20_000, 60_000];
 
@@ -389,8 +391,7 @@ export class ReviewRoundController {
     const at = nextRestart(round, now());
     if (at === null || at === this.restartTimer) return;
     this.restartTimer = at;
-    // 晚一秒：定时器可能早跑零点几毫秒
-    void delay(at - now() + 1000).then(() => {
+    void delay(at - now() + RESTART_SLACK_MS).then(() => {
       if (this.restartTimer !== at) return;
       this.restartTimer = null;
       if (this.round && this.round.finishedAt === null && this.owns()) this.startsOver(now());

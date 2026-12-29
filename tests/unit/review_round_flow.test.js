@@ -531,7 +531,7 @@ test('新题没记上（不影响日程）、同一条重发答「已经存过�
   assert.deepEqual([page.view().saving, page.view().note, page.view().dueLeft], ['saved', null, 0]);
 });
 
-test('服务器一直认不得作答、词一直到期：当天只放回来一次，不会一遍遍重做；每次都说清楚没存上', async () => {
+for (const online of [true, false]) test(`服务器一直认不得作答、词一直到期：当天只放回来一次，不会一遍遍重做；每次都说清楚没存上（第二遍${online ? '联着网' : '断网做完再补交'}）`, async () => {
   const { time, server, device } = setup([1, 2]);
   server.override = path => (path.endsWith?.('/record') ? { status: 200, body: { success: true, recorded: false, code: 'QUESTION_CHANGED' } } : null);
   const page = await device.open();
@@ -539,7 +539,10 @@ test('服务器一直认不得作答、词一直到期：当天只放回来一�
   assert.deepEqual([page.view().dueLeft, page.view().note], [2, { kind: 'updated', words: 2 }]);
   void page.round.nextRound();
   await settle();
+  server.online = online;
   await play(page, time);
+  server.online = true;
+  await time.pass(MINUTE);
   assert.deepEqual([page.view().dueLeft, page.view().note], [0, { kind: 'updated', words: 2 }]);
   void page.round.nextRound();
   await settle();

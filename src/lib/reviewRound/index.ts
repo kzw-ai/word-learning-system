@@ -64,13 +64,8 @@ const outboxFor = (userId: string): AnswerOutbox => {
     });
     outboxes.set(userId, created);
     if (typeof window !== 'undefined') {
-      const again = () => {
+      window.addEventListener('online', () => {
         if (created.pending() > 0) void created.flush();
-      };
-      window.addEventListener('online', again);
-      // 别的标签页没注册成：这边停着的接着交
-      window.addEventListener('storage', ({ key, newValue }) => {
-        if (key === handoverKey(userId) && newValue === null) again();
       });
     }
     outbox = created;
