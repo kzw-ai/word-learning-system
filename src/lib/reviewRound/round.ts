@@ -334,9 +334,10 @@ export const progressOf = (round: StoredRound): RoundProgress => {
 /** 小结：每个词第一次答对几道、答错几道、重考答对几道。没答过的词（题都去掉了）不列 */
 export const summaryOf = (round: StoredRound): WordSummary[] =>
   round.words.filter(word => isAnswered(round, word.wordId)).map(word => {
-    const questions = round.steps
-      .filter((step): step is QuestionStep => step.kind === 'question' && !step.repeat && step.wordId === word.wordId && Boolean(round.marks[step.questionId]))
-      .map(({ questionId }) => ({
+    // 按答过的题数，不按还排着的步骤：听音题选错一次以后说不方便听，步骤去掉了，那次作答已经交上、照样算
+    const questions = Object.keys(round.marks)
+      .filter(questionId => round.questions[questionId].wordId === word.wordId)
+      .map(questionId => ({
         question: round.questions[questionId],
         first: round.marks[questionId].first,
         fixed: round.marks[questionId].fixed === true

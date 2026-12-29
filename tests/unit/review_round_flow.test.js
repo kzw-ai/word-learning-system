@@ -351,6 +351,23 @@ test('不方便听：换成看词选意思，下一轮也不出听音题；放�
   assert.equal(new Set(server.records.filter(r => r.questionId.startsWith('meaning')).map(r => r.questionId)).size, 5, '没有看词选意思的那个词就不考');
 });
 
+test('听音题第一次选错以后说不方便听：剩下的不做了，小结里这次错照样算', async () => {
+  const { time, server, device } = setup([1, 3]);
+  const page = await device.open();
+  while (page.view().question?.type !== 'listen') await act(page, time);
+  const { wordId } = page.view().word;
+  await act(page, time, { right: () => false });
+  assert.equal(page.view().stage, 'again');
+  page.round.cannotListen();
+  await play(page, time);
+  const view = page.view();
+  assert.equal(view.phase, 'summary');
+  assert.equal(server.records.filter(r => r.questionId === `listen-${wordId}`).length, 1);
+  assert.deepEqual(view.words.find(word => word.wordId === wordId).questions.map(({ question, first }) => [question.type, first]).at(-1), ['listen', false]);
+  assert.deepEqual(view.words.map(w => [w.wordId, w.total, w.right, w.missed, w.fixed]).sort(),
+    [1, 3].map(id => (id === wordId ? [id, 5, 4, 1, 0] : [id, 5, 5, 0, 0])), '交上去几道、错几道，小结就是几道');
+});
+
 test('连点不多走、不多交；旧的 key 不算到新的一步上', async () => {
   const { time, server, device } = setup([1, 2], { word: () => ({ remaining: REVIEW, wrong: 'definition' }) });
   const page = await device.open();
