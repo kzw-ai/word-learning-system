@@ -28,6 +28,9 @@ bind = '127.0.0.1:5004'
 accesslog = '-'
 errorlog = '-'
 
+# 访客编号就是访客的凭证，不写进日志：旧版 App 的请求网址里还有它，换成摘要再记（log_privacy.py）
+logger_class = 'log_privacy.GunicornLogger'
+
 # PM2 收日志走管道，Python 默认按块缓冲：程序里 print 的启动信息、告警会攒着不出来。
 # 改成按行刷新（这里在主进程里改，工作进程是 fork 出来的，跟着生效）
 sys.stdout.reconfigure(line_buffering=True)

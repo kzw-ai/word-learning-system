@@ -9011,3 +9011,301 @@ class TestBeginnerLevels:
             level(4)
             with app.app_context():
                 assert mod.finished_level(learner, {**done, '3': {'words': 3, 'studied': 2}}) is None
+
+
+# ================================================
+# 访客删除自己的数据；访客编号不进网址和日志
+# ================================================
+
+def _user_tables(conn):
+    """库里所有存用户数据的表：有 user_id 或 session_id 列的。新加的表自动算进来"""
+    tables = {}
+    for (name,) in conn.execute("SELECT name FROM sqlite_master WHERE type = 'table'").fetchall():
+        columns = {row[1] for row in conn.execute(f'PRAGMA table_info({name})')}
+        column = 'user_id' if 'user_id' in columns else 'session_id' if 'session_id' in columns else None
+        if column:
+            tables[name] = column
+    return tables
+
+
+def _rows_of(app, user_id, sessions):
+    """这个人在各表里有几行。挂在会话上的按会话号直接数：先删了会话的话，经会话表去查就查不出漏删的"""
+    import sqlite3
+    conn = sqlite3.connect(app.config['SQLALCHEMY_DATABASE_URI'].replace('sqlite:///', ''))
+    try:
+        counts = {}
+        for table, column in _user_tables(conn).items():
+            values = [user_id] if column == 'user_id' else sessions
+            counts[table] = sum(conn.execute(f'SELECT COUNT(*) FROM {table} WHERE {column} = ?', (v,)).fetchone()[0] for v in values)
+        return counts
+    finally:
+        conn.close()
+
+
+class TestGuestDeletion:
+    @pytest.fixture(autouse=True)
+    def _forget_blocked_guests(self):
+        import user_data_isolation
+        user_data_isolation._deleted_guests.clear()
+        yield
+        user_data_isolation._deleted_guests.clear()
+
+    def _study(self, app, client, user_id, headers, session_id):
+        """在每张存用户数据的表里都留下记录（登录态表只有账号有）"""
+        import app_phase as mod
+        question = _word_questions(1)[0]
+        for path, body in (
+                ('/api/learning/session/start', {'sessionId': session_id, 'wordId': 1, 'sessionType': 'exercise',
+                                                 'moduleType': 'exercise', 'startTime': '2026-01-01T10:00:00'}),
+                ('/api/learning/exercise/record', _answer_body(session_id, question, True)),
+                ('/api/learning/events/batch', {'sessionId': session_id, 'events': [{'type': 'click'}]})):
+            r = client.post(path, json=body, headers=headers)
+            assert r.status_code == 200 and r.get_json()['success'], r.get_json()
+        assert client.put(f'/api/users/{user_id}/learning-state', json={
+            'wordId': 1, 'module': 'word', 'clientId': 'tab', 'seq': 1}, headers=headers).get_json()['applied'] is True
+        with app.app_context():
+            mod.db.session.add(mod.AdaptiveRecommendation(user_id=user_id, recommendation_type='next_word', target_word_id=1))
+            mod.db.session.add(mod.ConfusableExerciseRecord(user_id=user_id, pair_id=1, is_correct=True))
+            mod.db.session.add(mod.ExtraExerciseRecord(session_id=session_id, word_id=1, question_type='listen', options='[]',
+                                                       selected='x', is_correct=True, is_retry=False))
+            mod.db.session.commit()
+
+    def test_guest_can_delete_everything(self, app, anon_client):
+        guest, other = 'guest_' + 'd3l3t3m3d3l3t3m3', 'guest_' + 'k33pm3k33pm3k33p'
+        self._study(app, anon_client, guest, guest_headers(guest), 's-del-1')
+        self._study(app, anon_client, other, guest_headers(other), 's-keep-1')
+        before = _rows_of(app, guest, ['s-del-1'])
+        assert all(n > 0 for table, n in before.items() if table != 'user_session'), f'(前提) 每张表都有记录：{before}'
+        kept = _rows_of(app, other, ['s-keep-1'])
+
+        r = anon_client.post('/api/guest/delete', json={'confirm_user_id': guest}, headers=guest_headers(guest))
+        assert r.status_code == 200 and r.get_json()['success'] is True, r.get_json()
+        assert not any(_rows_of(app, guest, ['s-del-1']).values()), _rows_of(app, guest, ['s-del-1'])
+        assert _rows_of(app, other, ['s-keep-1']) == kept, '别人的一条不少'
+        # 响应丢了再点一次：同样答成功
+        again = anon_client.post('/api/guest/delete', json={'confirm_user_id': guest}, headers=guest_headers(guest))
+        assert again.status_code == 200 and again.get_json()['success'] is True
+
+    def test_account_deletion_covers_the_same_tables(self, app, client):
+        name = {'username': 'delete_all_tables', 'password': 'secret123'}
+        user_id = client.post('/api/auth/register', json=name).get_json()['data']['user_id']
+        headers = {'X-Session-Token': client.post('/api/auth/login', json=name).get_json()['data']['session_token']}
+        client.delete_cookie('session_token')
+        self._study(app, client, user_id, headers, 's-del-acc')
+        before = _rows_of(app, user_id, ['s-del-acc'])
+        assert all(before.values()), f'(前提) 每张表都有记录：{before}'
+        assert client.post('/api/auth/account/delete', json={'confirm_user_id': user_id}, headers=headers).status_code == 200
+        assert not any(_rows_of(app, user_id, ['s-del-acc']).values())
+
+    def test_only_the_guest_in_the_header_and_only_when_confirmed(self, app, auth_session):
+        guest = 'guest_' + 'c0nf1rmc0nf1rm00'
+        c = app.test_client()
+        self._study(app, c, guest, guest_headers(guest), 's-conf-1')
+        ok = {'confirm_user_id': guest}
+        # 只带 cookie 的（别的网站用表单发来的也会带上）不算数
+        c.set_cookie('guest_id', guest)
+        assert c.post('/api/guest/delete', json=ok).status_code == 401
+        # 登录着的不接：删账号走另一个接口
+        assert c.post('/api/guest/delete', json=ok, headers={**guest_headers(guest), 'X-Session-Token': auth_session[1]}).status_code == 401
+        assert c.post('/api/guest/delete', json=ok, headers=guest_headers('guest_short')).status_code == 401
+        # 界面上确认的和请求头对不上（别的标签页已经换了访客）、没带确认的
+        for body in ({'confirm_user_id': OTHER_GUEST}, {}, None, [guest]):
+            assert c.post('/api/guest/delete', json=body, headers=guest_headers(guest)).status_code == 409, body
+        assert _rows_of(app, guest, ['s-conf-1'])['learning_session'] == 1
+
+    def test_failing_half_way_deletes_nothing_and_can_be_retried(self, app, anon_client):
+        import app_phase as mod
+        guest = 'guest_' + 'ha1fwayha1fway00'
+        self._study(app, anon_client, guest, guest_headers(guest), 's-half-1')
+        before = _rows_of(app, guest, ['s-half-1'])
+        with app.app_context():
+            # 删到最后一张表时出错
+            mod.db.session.execute(mod.text("CREATE TRIGGER no_delete BEFORE DELETE ON user_profile BEGIN SELECT RAISE(ABORT, 'no'); END"))
+            mod.db.session.commit()
+        try:
+            r = anon_client.post('/api/guest/delete', json={'confirm_user_id': guest}, headers=guest_headers(guest))
+            assert r.status_code == 503 and r.get_json()['success'] is False
+        finally:
+            with app.app_context():
+                mod.db.session.execute(mod.text('DROP TRIGGER no_delete'))
+                mod.db.session.commit()
+        assert _rows_of(app, guest, ['s-half-1']) == before, '前面几张表也退回来了'
+        assert anon_client.get(f'/api/review/user/{guest}/due', headers=guest_headers(guest)).status_code == 200, '没删成，照常能学'
+        assert anon_client.post('/api/guest/delete', json={'confirm_user_id': guest}, headers=guest_headers(guest)).status_code == 200
+
+    def test_late_requests_do_not_bring_the_guest_back(self, app, anon_client, monkeypatch):
+        import app_phase as mod
+        import user_data_isolation as isolation
+        guest = 'guest_' + 'latelatelatelate'
+        headers = guest_headers(guest)
+        start = {'wordId': 1, 'sessionType': 'exercise', 'moduleType': 'exercise', 'startTime': '2026-01-01T10:00:00'}
+        delete = lambda: app.test_client().post('/api/guest/delete', json={'confirm_user_id': guest}, headers=headers)
+        assert delete().status_code == 200
+        # 删完才到的
+        assert anon_client.post('/api/learning/session/start', json={**start, 'sessionId': 's-late-1'}, headers=headers).status_code == 401
+        assert anon_client.put(f'/api/users/{guest}/hsk-level', json={'level': 1}, headers=headers).status_code == 401
+        # 两分钟以后照常：响应丢了、客户端还在用这个编号的，不能一直学不了
+        monkeypatch.setattr(isolation, 'DELETED_GUEST_SECONDS', 0)
+        assert delete().status_code == 200
+        assert anon_client.put(f'/api/users/{guest}/hsk-level', json={'level': 1}, headers=headers).status_code == 200
+        monkeypatch.undo()
+        # 验过身份、正要写的时候删掉的：写入作废。建会话（ORM）、记学习位置（直接执行 SQL）都一样
+        real = isolation.get_guest_id
+        def deleted_meanwhile():
+            found = real()
+            if found:
+                assert delete().status_code == 200
+            return found
+        monkeypatch.setattr(isolation, 'get_guest_id', deleted_meanwhile)
+        for send in (
+                lambda: anon_client.post('/api/learning/session/start', json={**start, 'sessionId': 's-late-2'}, headers=headers),
+                lambda: anon_client.put(f'/api/users/{guest}/learning-state', json={
+                    'wordId': 1, 'module': 'word', 'clientId': 'tab', 'seq': 1}, headers=headers)):
+            isolation._deleted_guests.clear()
+            assert send().status_code == 500
+            assert not any(_rows_of(app, guest, ['s-late-2']).values()), _rows_of(app, guest, ['s-late-2'])
+
+    def test_writes_waiting_for_the_lock_are_dropped_too(self, app):
+        """删除在这次写入等写锁的时候完成：拿到锁以后再核对一次。直接执行 SQL 的在提交前核对，ORM 的在 flush 以后核对"""
+        import app_phase as mod
+        import user_data_isolation as isolation
+        guest = 'guest_' + 'wa1t1ngwa1t1ng00'
+        def write(work):
+            with app.test_request_context():
+                mod.g.guest_user_id = guest
+                try:
+                    work()
+                    mod.db.session.commit()
+                except mod.GuestDeleted:
+                    mod.db.session.rollback()
+                    return 'dropped'
+                return 'written'
+        def raw_sql():
+            mod.db.session.execute(mod.text("INSERT INTO user_profile (user_id) VALUES (:u)"), {'u': guest})
+            isolation.block_deleted_guest(guest)
+        assert write(raw_sql) == 'dropped'
+        isolation.unblock_deleted_guest(guest)
+        deleted_while_waiting = lambda *_: isolation.block_deleted_guest(guest)
+        mod.db_event.listen(mod.db.session, 'before_flush', deleted_while_waiting)
+        try:
+            assert write(lambda: mod.db.session.add(mod.UserProfile(user_id=guest))) == 'dropped'
+        finally:
+            mod.db_event.remove(mod.db.session, 'before_flush', deleted_while_waiting)
+        assert _rows_of(app, guest, [])['user_profile'] == 0
+        isolation.unblock_deleted_guest(guest)
+        assert write(lambda: mod.db.session.add(mod.UserProfile(user_id=guest))) == 'written', '没删的照常写'
+
+
+class TestGuestIdStaysOutOfAddressesAndLogs:
+    PATHS = ('/api/review/user/{}/due', '/api/review/user/{}/round?words=1', '/api/analytics/user/{}/dashboard',
+             '/api/analytics/user/{}/progress', '/api/adaptive/recommendation/{}', '/api/users/{}/learning-state',
+             '/api/users/{}/sessions/recent', '/api/confusable/user/{}/statistics',
+             '/api/review/user/{}/round/status?sessions=1:&since=2026-01-01T00:00:00Z')
+
+    @pytest.mark.parametrize('path', PATHS)
+    def test_me_means_whoever_is_asking(self, anon_client, auth_session, path):
+        account, token = auth_session
+        for user_id, headers in ((GUEST, guest_headers()), (account, {'X-Session-Token': token})):
+            # 旧版 App 的网址照样能用，两种写法都通
+            old, new = (anon_client.get(path.format(who), headers=headers) for who in (user_id, 'me'))
+            assert old.status_code == new.status_code == 200, (old.get_json(), new.get_json())
+            assert new.get_json().keys() == old.get_json().keys()
+        # 凭证已经换成别人的了（另一个标签页登录了账号）：这一页说明了是替谁发的，不把那个人的给它
+        stolen = anon_client.get(path.format('me'), headers={'X-Session-Token': token, 'X-User-Id': GUEST})
+        assert stolen.status_code == 403 and stolen.get_json()['code'] == 'PERMISSION_DENIED'
+        assert anon_client.get(path.format('me'), headers={**guest_headers(), 'X-User-Id': GUEST}).status_code == 200
+        assert anon_client.get(path.format('me')).status_code == 401
+
+    def test_every_user_route_understands_me(self, app):
+        """新加的带 <user_id> 的接口也要列进上面，都试一遍"""
+        routes = {rule.rule for rule in app.url_map.iter_rules() if '<user_id>' in rule.rule}
+        tried = {path.split('?')[0].replace('{}', '<user_id>') for path in self.PATHS}
+        assert routes - tried == {'/api/users/<user_id>/hsk-level'}, '（选等级只有 PUT，见下一项）'
+
+    def test_writes_through_me_go_to_the_asker(self, anon_client):
+        guest = 'guest_' + 'wr1t3m3wr1t3m300'
+        headers = {**guest_headers(guest), 'X-User-Id': guest}
+        assert anon_client.put('/api/users/me/hsk-level', json={'level': 2}, headers=headers).status_code == 200
+        assert anon_client.put('/api/users/me/learning-state', json={'wordId': 1, 'module': 'word', 'clientId': 'c', 'seq': 1},
+                               headers=headers).get_json()['applied'] is True
+        assert anon_client.get(f'/api/users/{guest}/learning-state', headers=headers).get_json()['data']['wordId'] == 1
+        assert anon_client.get(f'/api/analytics/user/{guest}/dashboard', headers=headers).get_json()['data']['overallProgress']['hskLevel'] == 2
+
+    def test_round_status_takes_the_sessions_in_the_body(self, anon_client):
+        guest = 'guest_' + 'b0dyb0dyb0dyb0dy'
+        headers, question = guest_headers(guest), _word_questions(1)[0]
+        assert anon_client.post('/api/learning/session/start', json={
+            'sessionId': 's-body-1', 'wordId': 1, 'sessionType': 'exercise', 'moduleType': 'exercise',
+            'startTime': '2026-01-01T10:00:00'}, headers=headers).status_code == 200
+        assert anon_client.post('/api/learning/exercise/record', json=_answer_body('s-body-1', question, True), headers=headers
+                                ).status_code == 200
+        since = '2025-12-31T00:00:00Z'
+        def ask(sessions, **changed):
+            return anon_client.post('/api/review/user/me/round/status', headers=headers,
+                                    json={'since': since, 'sessions': sessions, **changed})
+        assert ask({'1': 's-body-1', '2': ''}).get_json()['data'] == {'1': {'superseded': False}, '2': {'superseded': False}}
+        assert ask({'1': 'another'}).get_json()['data'] == {'1': {'superseded': True}}, '在别的会话里答过'
+        old = anon_client.get('/api/review/user/me/round/status', query_string={'since': since, 'sessions': '1:another'}, headers=headers)
+        assert old.get_json() == ask({'1': 'another'}).get_json(), '和旧写法一样'
+        for sessions, since in ((['1'], since), ({'1': 5}, since), ({}, 'x'), ({}, None)):
+            assert ask(sessions).status_code == 400, (sessions, since)
+
+    def test_logs_carry_a_digest_instead(self, app, anon_client, monkeypatch, capsys, caplog):
+        import app_phase as mod
+        from log_privacy import hide_guest_ids
+        guest = 'guest_' + 'l0gl0gl0gl0gl0g0'
+        assert hide_guest_ids(f'{guest}_12_1735000000_ab {OTHER_GUEST}') != hide_guest_ids(f'{OTHER_GUEST}_12_1735000000_ab {OTHER_GUEST}')
+        assert hide_guest_ids('user_0123456789ab 词 3') == 'user_0123456789ab 词 3'
+        # 会话编号里拼着访客编号的（旧版前端建的）、直接打用户编号的，出错时都打摘要
+        session_id = f'{guest}_1_1735000000_abc'
+        assert anon_client.post('/api/learning/session/start', json={
+            'sessionId': session_id, 'wordId': 1, 'sessionType': 'exercise', 'moduleType': 'exercise',
+            'startTime': '2026-01-01T10:00:00'}, headers=guest_headers(guest)).status_code == 200
+        monkeypatch.setattr(mod, 'accumulate_exercise_into_progress', lambda *a: 1 / 0)
+        monkeypatch.setattr(mod, 'recover_progress', lambda *a: None)
+        assert anon_client.post('/api/learning/exercise/record', json=_answer_body(session_id, _word_questions(1)[0], True),
+                                headers=guest_headers(guest)).status_code == 200
+        monkeypatch.setattr(mod, 'get_word_hanzi', lambda *a: 1 / 0)
+        assert anon_client.post('/api/learning/exercise/record', json={
+            'sessionId': session_id, 'questionId': 'x-listen-1', 'questionType': 'listen', 'attemptId': 'a1', 'options': ['1', '2', '3', '4'],
+            'selectedAnswer': '1'}, headers=guest_headers(guest)).status_code == 200
+        # 没被接口接住的异常：Flask 自己记的日志带着请求网址和异常原文
+        try:
+            raise RuntimeError(f'params: {guest}')
+        except RuntimeError:
+            app.logger.exception('Exception on %s [GET]', f'/api/review/user/{guest}/due')
+        logged = ''.join(capsys.readouterr()) + caplog.text
+        assert '用户进度累加失败' in logged and '新题作答没存上' in logged and 'Exception on' in logged, logged
+        assert guest not in logged, logged
+        assert logged.count(hide_guest_ids(guest)) >= 4, logged
+
+
+def test_gunicorn_logs_hide_guest_ids(tmp_path):
+    """旧版 App 的网址里还有访客编号：gunicorn 的访问日志、错误日志都换成摘要。配置里用的就是这个类"""
+    pytest.importorskip('gunicorn')
+    import datetime as dt
+    from types import SimpleNamespace
+    from gunicorn.config import Config
+    conf = os.path.join(os.path.dirname(__file__), '..', 'gunicorn.conf.py')
+    with open(conf, encoding='utf-8') as f:
+        assert "logger_class = 'log_privacy.GunicornLogger'" in f.read()
+    cfg = Config()
+    cfg.set('accesslog', str(tmp_path / 'access.log'))
+    cfg.set('errorlog', str(tmp_path / 'error.log'))
+    cfg.set('logger_class', 'log_privacy.GunicornLogger')
+    log = cfg.logger_class(cfg)
+    try:
+        uri = f'/api/review/user/{GUEST}/round/status?sessions=1:{GUEST}_1_17_x'
+        log.access(SimpleNamespace(status='200 OK', sent=5, headers=[]), SimpleNamespace(headers=[]), {
+            'REQUEST_METHOD': 'GET', 'RAW_URI': uri, 'SERVER_PROTOCOL': 'HTTP/1.1', 'PATH_INFO': uri, 'QUERY_STRING': '',
+            'HTTP_REFERER': f'https://x/{GUEST}', 'HTTP_USER_AGENT': 'Zici/1.0.1'}, dt.timedelta(milliseconds=5))
+        log.error('Error handling request %s', uri)
+    finally:
+        for logger in (log.access_log, log.error_log):
+            for handler in list(logger.handlers):
+                handler.close()
+                logger.removeHandler(handler)
+    access, error = ((tmp_path / name).read_text(encoding='utf-8') for name in ('access.log', 'error.log'))
+    assert 'round/status' in access and 'Zici/1.0.1' in access and '" 200 5 ' in access, access
+    assert 'Error handling request' in error
+    assert GUEST not in access + error and 'guest#' in access and 'guest#' in error

@@ -14,6 +14,7 @@ from datetime import datetime, timedelta
 from typing import Dict, List, Optional, Tuple
 import numpy as np
 import same_words
+from log_privacy import hide_guest_ids
 
 # 到期的词最多看多少个再排先后（同今日复习一次取的条数）
 DUE_POOL = 200
@@ -99,7 +100,7 @@ class AdaptiveRecommendationEngine:
             return self.get_default_recommendation(user_id)
             
         except Exception:
-            print(f"推荐引擎错误: {traceback.format_exc()}")
+            print(f"推荐引擎错误: {hide_guest_ids(traceback.format_exc())}")
             return self.get_fallback_recommendation(user_id)
     
     def check_due_review(self, user_id: str) -> Optional[Dict]:
@@ -656,7 +657,7 @@ class AdaptiveRecommendationEngine:
                 if row:
                     word_id = row[0]
             except Exception:
-                print(f"推荐引擎退路也出错: {traceback.format_exc()}")
+                print(f"推荐引擎退路也出错: {hide_guest_ids(traceback.format_exc())}")
         return {
             'type': 'system_default',
             'priority': 'low',

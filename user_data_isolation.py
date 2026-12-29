@@ -6,6 +6,7 @@
 import os
 import re
 import sqlite3
+import time
 from functools import wraps
 from flask import g, request, jsonify
 
@@ -31,6 +32,35 @@ class AuthBackendUnavailable(Exception):
     """
 
 
+# 网址里写 me 指「请求凭证是谁就是谁」。访客编号是凭证，写在网址里会进沿途的访问日志；
+# 现在的网页和 App 都写 me，旧版 App（1.0.1、1.0.2）仍把编号写在网址里，照样能用
+SELF = 'me'
+
+# 刚删掉的访客：编号 → 到什么时候为止不认（time.monotonic）。删除时还在路上的请求（别的标签页刚发的、超时重发的）
+# 晚到了会把这个访客又建出来。客户端的请求 20 秒超时，两分钟足够；只有一个工作进程，记在进程内存里就行。
+# 过后不再拦：删除的响应丢了、客户端还在用原来编号的，这之后照常能学
+DELETED_GUEST_SECONDS = 120
+_deleted_guests = {}
+
+
+def block_deleted_guest(guest_id):
+    """要删这个访客了：从现在起不认它（删之前调，见 app_phase.delete_guest_data）"""
+    now = time.monotonic()
+    for old in [key for key, until in list(_deleted_guests.items()) if until <= now]:
+        _deleted_guests.pop(old, None)
+    _deleted_guests[guest_id] = now + DELETED_GUEST_SECONDS
+
+
+def unblock_deleted_guest(guest_id):
+    """没删成：照常认它"""
+    _deleted_guests.pop(guest_id, None)
+
+
+def is_deleted_guest(guest_id):
+    until = _deleted_guests.get(guest_id)
+    return until is not None and time.monotonic() < until
+
+
 def user_id_param_allowed():
     """是否允许把请求里的 user_id（URL / query / body）当作身份。
 
@@ -44,9 +74,32 @@ def user_id_param_allowed():
 def get_guest_id():
     """请求携带的、格式合法的访客 ID；没有则为 None"""
     guest_id = request.headers.get('X-Guest-Id') or request.cookies.get('guest_id')
-    if guest_id and GUEST_ID_PATTERN.match(guest_id):
+    if guest_id and GUEST_ID_PATTERN.match(guest_id) and not is_deleted_guest(guest_id):
         return guest_id
     return None
+
+
+def resolve_self(kwargs, current_user_id):
+    """路由参数 user_id 是 me 时换成当前身份。对得上返回 True。
+
+    客户端另用 X-User-Id 请求头说明这一页是替谁发的：别的标签页刚换了登录，凭证已经是另一个人的，
+    网址里又看不出原来是谁，不核对就会把那个人的数据给了这一页。没带这个头的只按凭证
+    """
+    if kwargs.get('user_id') != SELF:
+        return True
+    expected = request.headers.get('X-User-Id')
+    if expected and expected != current_user_id:
+        return False
+    kwargs['user_id'] = current_user_id
+    return True
+
+
+def _not_your_data():
+    return jsonify({
+        'success': False,
+        'error': 'You can only access your own data',
+        'code': 'PERMISSION_DENIED'
+    }), 403
 
 
 def get_current_user_from_request():
@@ -93,7 +146,7 @@ def get_current_user_from_request():
     if user_id_param_allowed():
         # view_args 在无路由匹配时为 None
         view_args = request.view_args or {}
-        if 'user_id' in view_args:
+        if view_args.get('user_id', SELF) != SELF:
             return view_args['user_id'], False
         user_id = request.args.get('user_id')
         if user_id:
@@ -104,6 +157,8 @@ def get_current_user_from_request():
 
     guest_id = get_guest_id()
     if guest_id:
+        # 写库时再核对一次它没被删掉（见 app_phase._refuse_deleted_guest）
+        g.guest_user_id = guest_id
         return guest_id, True
 
     return None, False
@@ -147,6 +202,9 @@ def require_authentication(allow_url_param=True, reject_stale_token=False):
                     'code': 'SESSION_REQUIRED'
                 }), 401
             
+            if not resolve_self(kwargs, user_id):
+                return _not_your_data()
+
             # 将user_id和认证状态注入到kwargs
             kwargs['current_user_id'] = user_id
             kwargs['is_authenticated'] = is_authenticated
@@ -177,6 +235,9 @@ def check_data_ownership(target_user_id=None):
                     'code': 'AUTHENTICATION_REQUIRED'
                 }), 401
             
+            if not resolve_self(kwargs, current_user_id):
+                return _not_your_data()
+
             # 确定要检查的目标用户ID
             check_user_id = target_user_id
             view_args = request.view_args or {}
@@ -190,11 +251,7 @@ def check_data_ownership(target_user_id=None):
                 kwargs['user_id'] = current_user_id
             elif check_user_id != current_user_id:
                 # 数据所有权检查失败
-                return jsonify({
-                    'success': False,
-                    'error': 'You can only access your own data',
-                    'code': 'PERMISSION_DENIED'
-                }), 403
+                return _not_your_data()
             
             kwargs['current_user_id'] = current_user_id
             kwargs['is_authenticated'] = is_authenticated
