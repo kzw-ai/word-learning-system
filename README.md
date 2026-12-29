@@ -170,7 +170,7 @@ node scripts/copy_hanzi_data.js       # stroke data for handwriting; without it,
 python3 scripts/import_sample_materials.py   # creates words_extended.db with 100 sample words
 ```
 
-The sample (`data/sample_materials/`) has 100 words from all four levels and 12 pairs of confusable words, with the same text as the live site: enough to try learning, practice, review and contrast locally.
+The sample (`data/sample_materials/`) has 100 words from all four levels and 13 pairs of confusable words, with the same text as the live site: enough to try learning, practice, review and contrast locally.
 
 The [live site](https://learnchinese.kzwbelieve.top) has 1,989 words. The full materials and the audio recordings are not in the repository, because some of the sentences come from published textbooks. Without the recordings, the speaker buttons use the browser's speech synthesis, and there are no listening questions.
 

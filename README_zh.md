@@ -170,7 +170,7 @@ node scripts/copy_hanzi_data.js       # 手写要用的笔画数据；没有的�
 python3 scripts/import_sample_materials.py   # 建好数据库 words_extended.db，装上 100 个词的样例
 ```
 
-样例（`data/sample_materials/`）有四个级别的 100 个词和 12 对易混淆词，文字内容和线上网站一样，学习、练习、复习、辨析在本地都能试。
+样例（`data/sample_materials/`）有四个级别的 100 个词和 13 对易混淆词，文字内容和线上网站一样，学习、练习、复习、辨析在本地都能试。
 
 [线上网站](https://learnchinese.kzwbelieve.top)有 1,989 个词。完整素材和发音录音没有放进仓库，因为有些句子出自已出版的教材。本地没有录音，点喇叭时用浏览器自带的语音朗读，也不出听音题。
 

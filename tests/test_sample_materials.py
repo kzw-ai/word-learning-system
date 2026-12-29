@@ -122,7 +122,7 @@ print('PROBE' + json.dumps(out))
 def test_install_from_a_fresh_copy(copy):
     result = install(copy)
     assert result.returncode == 0, result.stderr
-    assert 'Ready: 100 sample words (HSK 1: 33, HSK 2: 22, HSK 3: 21, HSK 4: 24) and 12 pairs' in result.stdout
+    assert 'Ready: 100 sample words (HSK 1: 33, HSK 2: 22, HSK 3: 21, HSK 4: 24) and 13 pairs' in result.stdout
     before = content(copy)
     assert len(before['word']) == 100 and len(before['confusable_pairs']) == 12
     assert {row[-1] for row in before['word']} == {1, 2, 3, 4}, '每个词都有级别，示范词不留下'
@@ -224,7 +224,7 @@ def test_install_says_so_when_something_is_missing(copy):
     sample['words'] = [w for w in sample['words'] if w['hanzi'] != '和']
     path.write_text(json.dumps(sample, ensure_ascii=False), encoding='utf-8')
     result = install(copy)
-    assert result.returncode == 1 and 'incomplete: 99 of 99 words, 11 of 12 pairs' in result.stderr
+    assert result.returncode == 1 and 'incomplete: 99 of 99 words, 12 of 13 pairs' in result.stderr
 
 
 def test_install_into_the_database_the_backend_uses(copy):
