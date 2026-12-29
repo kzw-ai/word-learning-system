@@ -2,7 +2,7 @@
   "expo": {
     "name": "Zici",
     "slug": "word-learning-rn",
-    "version": "1.0.1",
+    "version": "1.0.2",
     "orientation": "portrait",
     "icon": "./assets/images/icon.png",
     "scheme": "wordlearningrn",
@@ -15,7 +15,7 @@
     },
     "android": {
       "package": "top.kzwbelieve.learnchinese.rn",
-      "versionCode": 2,
+      "versionCode": 3,
       "adaptiveIcon": {
         "backgroundColor": "#2347e5",
         "foregroundImage": "./assets/images/android-icon-foreground.png",
