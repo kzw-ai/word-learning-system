@@ -4,7 +4,7 @@
 // medians）逐一配对，不看先后、不看正着写还是反着写，大小和位置按各自的外框归一。
 // 连笔：标准笔顺里相邻的两三笔一笔写下来（中间带上笔尖从上一笔末端到下一笔起点的那段），也能和这几笔配上。
 // 写成别的字时笔画对不上，判错。
-// 一笔中途抬了一下、在字外面误碰了一个点，不算写错（见 gradeMended）。
+// 一笔中途抬了一下、在字外面误碰了一个点，不算写错（见 gradeMended）。比例和标准的不一样的另见 handwritingLoose.ts。
 import { fetchWithTimeout } from './fetchWithTimeout';
 
 export type Point = [number, number];
