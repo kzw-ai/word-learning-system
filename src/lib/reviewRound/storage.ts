@@ -219,12 +219,12 @@ export const renameStored = (store: LocalStore, from: string, to: string): void 
   });
 };
 
-/** 删掉这个人存在本机的（删账号、在公用电脑上退出） */
-export const forgetStored = (store: LocalStore, userId: string): void => {
+/** 删掉这个人存在本机的（删账号、在公用电脑上退出）；keep 里的键留着 */
+export const forgetStored = (store: LocalStore, userId: string, keep: string[] = []): void => {
   ALL.forEach(prefix => {
     store.keys(`${prefix}${userId}`).forEach(key => {
       const rest = key.slice(prefix.length + userId.length);
-      if (rest === '' || rest[0] === ':') store.remove(key);
+      if ((rest === '' || rest[0] === ':') && keep.indexOf(key) < 0) store.remove(key);
     });
   });
 };

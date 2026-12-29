@@ -127,6 +127,11 @@ export class AnswerOutbox {
     return this.waiting().filter(({ item }) => this.deps.now() - item.savedAt < PENDING_WORD_MS).map(({ item }) => item.start.wordId);
   }
 
+  /** 没交上的各条作答的键（被拒收的不算） */
+  waitingKeys(): string[] {
+    return this.waiting().map(({ key }) => key);
+  }
+
   /** 有作答没交上的词，不管放了多久（被拒收的不算） */
   waitingWords(): number[] {
     return unique(this.waiting().map(({ item }) => item.start.wordId));

@@ -785,7 +785,8 @@ export const LearningProvider: React.FC<React.PropsWithChildren<{}>> = ({ childr
     const token = getLoginItem('session_token');
     const account = getLoginItem('user_id');
     // 混合复习里没交上的作答先交一次，还有交不上的问一句：退出以后就丢了
-    if (account && !await confirmReviewSent(account, 'sign-out')) return 'cancelled';
+    const lost = account ? await confirmReviewSent(account, 'sign-out') : [];
+    if (!lost) return 'cancelled';
     try {
       // 指明退出的是点按钮时的那个登录：问的那一会儿别的标签页可能登进了另一个账号，不能把那个新登录作废
       const response = await authenticatedFetch('/api/auth/logout', { method: 'POST', headers: token ? { 'X-Session-Token': token } : {} });
@@ -798,14 +799,14 @@ export const LearningProvider: React.FC<React.PropsWithChildren<{}>> = ({ childr
     const current = getLoginItem('session_token');
     const currentAccount = getLoginItem('user_id');
     if (current && current !== token && currentAccount) {
-      if (account && account !== currentAccount) forgetReviewData(account);
+      if (account && account !== currentAccount) forgetReviewData(account, lost);
       rewriteSessionCookie();
       setUserId(currentAccount);
       return 'done';
     }
     clearLocalLogin();
     // 只在主动退出时清：登录过期自动退回访客的，再登录还能接着做、接着补交
-    if (account) forgetReviewData(account);
+    if (account) forgetReviewData(account, lost);
     // 用 setUserId 而不是只改状态：开发期刷新会读 learningSystem.userId，要一起换回访客
     setUserId(ensureGuestId());
     return 'done';

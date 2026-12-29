@@ -21,7 +21,7 @@ import { ReviewRoundController, type RoundOptions } from './controller';
 import { AnswerOutbox } from './outbox';
 import { isPageVisible, watchPage } from './page';
 import { unique } from './plan';
-import { doneToday, forgetStored, LocalStore, renameStored, stillToReview, unfinishedOf, type UnfinishedRound } from './storage';
+import { doneToday, forgetStored, LocalStore, renameStored, stillToReview, tabKey, unfinishedOf, type UnfinishedRound } from './storage';
 
 export type { AnswerInput, CheckMark, RoundOptions } from './controller';
 export type { AnswerOutcome } from './round';
@@ -126,20 +126,25 @@ const LEAVING = { 'sign-out': 'Sign out', switch: 'Switch accounts' };
 
 /**
  * 退出登录、换登别的账号之前调：之后本机的记录要清掉（可能是公用电脑），凭证也没了。先补交，最多等几秒；
- * 还有交不上的，说清楚会丢几个词的、问一句。返回能不能走。都交上了的不问，也不等。
+ * 还有交不上的，说清楚会丢几个词的、问一句。都交上了的不问，也不等。
+ * 不走返回 false；走的话返回同意丢掉的那几条作答的键（都交上了是空的），清本机记录时给 forgetReviewData。
  * stillHere：等的时候可能已经离开了那一页，不能在别的页面上弹框，按不走算
  */
 export const confirmReviewSent = async (
   userId: string, leaving: keyof typeof LEAVING, stillHere: () => boolean = () => true
-): Promise<boolean> => {
+): Promise<string[] | false> => {
+  // 别的标签页正做着复习的先停手，和「在别的标签页打开了」一样：问完、等退出的时候又答了题，会跟着一起清掉。
+  // 没退成的话，在那边点「Continue here」接着做
+  store.set(tabKey(userId), newId());
   const outbox = outboxFor(userId);
   // 只剩时长没报上的，不值得让人等
   const waitMs = outbox.pending() > 0 ? 4_000 : 1_000;
   await Promise.race([outbox.flush(), new Promise(resolve => setTimeout(resolve, waitMs))]);
   const count = outbox.waitingWords().length;
-  if (count === 0) return true;
+  const lost = outbox.waitingKeys();
+  if (count === 0) return lost;
   return stillHere() && window.confirm(
-    `Your answers for ${count} ${count === 1 ? 'word' : 'words'} haven’t been sent yet. ${LEAVING[leaving]} anyway? They’ll be lost.`);
+    `Your answers for ${count} ${count === 1 ? 'word' : 'words'} haven’t been sent yet. ${LEAVING[leaving]} anyway? They’ll be lost.`) && lost;
 };
 
 /**
@@ -159,5 +164,9 @@ export const holdReviewAnswers = async (guestId: string): Promise<() => void> =>
 /** 访客注册成功、记录并进新账号以后调：没做完的一轮、没交上的作答都改到新账号名下 */
 export const moveReviewData = (from: string, to: string): void => renameStored(store, from, to);
 
-/** 删账号、在公用电脑上退出时调 */
-export const forgetReviewData = (userId: string): void => forgetStored(store, userId);
+/**
+ * 删账号、在公用电脑上退出时调。退出时给 agreed（confirmReviewSent 返回的）：没问过他的作答（等退出的响应时，在别的标签页
+ * 又接着做、答了题）不清，现在没有凭证交不了，留到下次登录这个账号
+ */
+export const forgetReviewData = (userId: string, agreed?: string[]): void =>
+  forgetStored(store, userId, agreed && outboxFor(userId).waitingKeys().filter(key => agreed.indexOf(key) < 0));

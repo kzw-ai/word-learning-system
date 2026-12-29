@@ -205,3 +205,91 @@ test('没注册成：放开以后照旧按访客交，等着的标签页也接�
   await settle();
   assert.equal(server.records.length, 2);
 });
+
+/** 甲标签页正做着复习，已经答了一题交上了；乙标签页（设置页）准备退出 */
+const twoTabs = async () => {
+  const env = browser([1, 2]);
+  env.signIn('user_9');
+  const review = env.tab();
+  const settings = env.tab();
+  const round = await review.review();
+  await step(round);
+  assert.equal(env.server.records.length, 1);
+  return Object.assign(env, { review, settings, round });
+};
+const answerNow = async round => {
+  const view = round.getView();
+  const outcome = view.phase === 'question' ? round.answer({ answer: view.question.correctAnswer, correct: true }) : view.phase;
+  await settle();
+  return outcome;
+};
+
+test('退出登录：从问完到清掉本机记录，别的标签页不再收新作答，停在「在别的标签页打开了」', async () => {
+  const { server, storage, settings, round, asked, signOut } = await twoTabs();
+  const lost = await settings.confirmReviewSent('user_9', 'sign-out');
+  assert.deepEqual([lost, asked], [[], []], '都交上了：不问');
+  assert.equal(await answerNow(round), 'ignored');
+  assert.equal(round.getView().phase, 'elsewhere');
+  signOut();
+  settings.forgetReviewData('user_9', lost);
+  assert.deepEqual(keysOf(storage, 'user_9'), []);
+  assert.equal(server.records.length, 1);
+});
+
+test('退出没成、或者不退了：点「在这里继续」从同一题接着做', async () => {
+  const { server, settings, round } = await twoTabs();
+  const { question } = round.getView();
+  await settings.confirmReviewSent('user_9', 'sign-out');
+  await answerNow(round);
+  void round.takeOver();
+  await settle();
+  assert.equal(round.getView().question.id, question.id);
+  assert.equal(await answerNow(round), 'right');
+  assert.equal(server.records.length, 2);
+});
+
+test('等退出的响应时，那边点了「在这里继续」又答了一题：没问过他，不清掉，下次登录这个账号再交', async () => {
+  const env = await twoTabs();
+  const { server, storage, settings, round } = env;
+  server.online = false;
+  round.takeOver();
+  await env.pass(9000);
+  // 这一题没交上，退出时问过、同意丢
+  assert.equal(await answerNow(round), 'right');
+  env.confirm = true;
+  let lost;
+  void settings.confirmReviewSent('user_9', 'sign-out').then(keys => { lost = keys; });
+  await env.pass(4000);
+  assert.equal(lost.length, 1);
+  assert.match(env.asked[0], /^Your answers for 1 word haven’t been sent yet\. Sign out anyway\?/);
+  void round.takeOver();
+  await env.pass(9000);
+  round.next();
+  assert.equal(await answerNow(round), 'right');
+  round.leave();
+  await settle();
+  env.signOut();
+  settings.forgetReviewData('user_9', lost);
+  const left = keysOf(storage, 'user_9');
+  assert.ok(left.length === 1 && left[0].startsWith('reviewRoundAnswer:'), `只留没问过的那条：${left}`);
+  server.online = true;
+  await env.pass(60_000);
+  assert.equal(server.records.length, 1, '退出以后不拿别人的凭证交');
+  env.signIn('user_9');
+  env.tab().deliverReviewAnswers('user_9');
+  await env.pass(1000);
+  assert.equal(receivedBy(server, 'user_9').length, 2);
+});
+
+test('不同意丢：不退。删账号：全清，不管交没交上', async () => {
+  const env = await twoTabs();
+  const { server, storage, settings, round } = env;
+  server.online = false;
+  await answerNow(round);
+  let lost;
+  void settings.confirmReviewSent('user_9', 'sign-out').then(keys => { lost = keys; });
+  await env.pass(4000);
+  assert.equal(lost, false);
+  settings.forgetReviewData('user_9');
+  assert.deepEqual(keysOf(storage, 'user_9'), []);
+});
