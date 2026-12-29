@@ -136,10 +136,20 @@ export const compareLoosely = (drawn: Stroke[], data: CharacterData): { cost: nu
   };
 };
 
-/**
- * 手写里常见、和标准字形差得远的另一种写法（照笔画数据的坐标，y 朝上）。答案是这两个字时，像标准的、像这一种的都算像：
- * 月，两边写直、最下面开着口：离标准的「月」远，离「日」反而近；人，第二笔从第一笔的上半截起（两种高度）：标准的快到中间才起，起得高就离它远，离「卜」反而近
- */
+/** 放宽了比，像不像这个字 */
+const looksLike = (drawn: Stroke[], data: CharacterData): boolean => compareLoosely(drawn, data)?.alike ?? false;
+
+/** 写的是不是这个字：放宽了比也像，而且比 others（笔画数一样、容易和它混的字）都明显更像。离它多远，不是它时为 null */
+export const gradeLoosely = (drawn: Stroke[], data: CharacterData, others: CharacterData[]): number | null => {
+  const own = compareLoosely(drawn, data);
+  if (!own?.alike) return null;
+  return others.every(other => (compareLoosely(drawn, other)?.cost ?? Infinity) > own.cost + CLEARLY) ? own.cost : null;
+};
+
+// 「月」和「人」另外看：手写里有很常见、和标准字形差得远的写法，照标准的比会认成别的字。
+// 月：两边写直、最下面开着口，离标准的「月」远，离「日」反而近；
+// 人：捺从撇的上半截起（两种高度），标准的快到中间才起，起得高就离它远，离「卜」反而近。
+// 都按笔画数据的坐标，y 朝上
 const form = (...medians: Stroke[]): CharacterData => ({ strokes: [], medians });
 const OPEN_MOON = form([[200, 900], [200, -100]], [[200, 900], [800, 900], [800, -100]], [[200, 570], [800, 570]], [[200, 250], [800, 250]]);
 const LEFT_FALL: Stroke = [[450, 800], [390, 600], [310, 400], [200, 220], [80, 50]];
@@ -147,45 +157,110 @@ const HIGH_PEOPLE = [
   form(LEFT_FALL, [[410, 720], [520, 530], [640, 360], [790, 200], [950, 50]]),
   form(LEFT_FALL, [[380, 650], [490, 480], [630, 320], [780, 180], [950, 50]]),
 ];
-/** 「人」的捺最多比撇高出这么多（整个字高 1）：撇的上端得是最高的，捺高出来的是「入」 */
+/** 「人」的捺最多比撇高出这么多（整个字的长边 1，下同）：撇的上端得是最高的，捺高出来的是「入」 */
 const ABOVE = 0.02;
-/** 底下开着口的「月」要比「日」像这么多，才说写的不是「日」：两边的竖常常写得伸出来一点，说不准的按写对算 */
+/** 「人」的捺起笔离撇最多这么远：没挨上也行，再远就是分开写的「八」 */
+const APART = 0.07;
+/**
+ * 「日」「月」最下面开的口（字高 1）。「日」两边的竖常常伸出来一两成，中间有一段说不准，写的是哪个都按写对算：
+ * 到 OPEN 不再因为像「日」就说它不是「月」，到 WIDE_OPEN 才说它不是「日」
+ */
+const OPEN = 0.25;
+const WIDE_OPEN = 0.28;
+/** 底下开着口的「月」还要比「日」像这么多，才说写的不是「日」：说不准的按写对算 */
 const DOUBT = 0.02;
+/** 封了口的「月」：写出来和「日」分不开，底下开着口时不拿它们比 */
+const CLOSED = ['日', '曰'];
 
-/** 两笔里往左下走的撇，上端是不是最高的 */
-const leftIsOnTop = (drawn: Stroke[]): boolean => {
-  const written = normalise(drawn.filter(s => s.length > 0));
+/** 点到一笔最近有多远 */
+const distanceTo = ([x, y]: Point, stroke: Stroke): number => Math.min(...stroke.slice(1).map(([bx, by], i) => {
+  const [ax, ay] = stroke[i];
+  const size = (bx - ax) ** 2 + (by - ay) ** 2;
+  const t = size > 0 ? Math.min(1, Math.max(0, ((x - ax) * (bx - ax) + (y - ay) * (by - ay)) / size)) : 0;
+  return dist([x, y], [ax + (bx - ax) * t, ay + (by - ay) * t]);
+}));
+
+/** 两笔像不像捺起得高的「人」：撇的上端最高，捺从撇边上起 */
+const isHighPerson = (drawn: Stroke[]): boolean => {
+  const written = normalise(drawn.filter(s => s.length > 1));
   if (written.length !== 2) return false;
-  const ys = written.flat().map(p => p[1]);
-  const top = (stroke: Stroke) => Math.min(...stroke.map(p => p[1]));
-  const foot = (stroke: Stroke) => stroke.reduce((low, p) => (p[1] > low[1] ? p : low))[0];
-  const [left, right] = foot(written[0]) <= foot(written[1]) ? written : [written[1], written[0]];
-  return top(left) - top(right) <= ABOVE * (Math.max(...ys) - Math.min(...ys));
+  const ends = written.map(stroke => [...stroke].sort((a, b) => a[1] - b[1])).map(sorted => ({ top: sorted[0], foot: sorted[sorted.length - 1] }));
+  const left = ends[0].foot[0] <= ends[1].foot[0] ? 0 : 1;
+  const start = ends[1 - left].top;
+  return ends[left].top[1] - start[1] <= ABOVE && distanceTo(start, written[left]) <= APART;
 };
 
-/** 答案 char 的另外几种写法。没有、写的明显不是它时是空的 */
-export const otherForms = (char: string, drawn: Stroke[]): CharacterData[] => {
-  if (char === '月') return [OPEN_MOON];
-  return char === '人' && leftIsOnTop(drawn) ? HIGH_PEOPLE : [];
+/** 「日」「月」最下面的口开了多大（字高 1，两边取小的），底下那一横有没有往两边都跨出去。不是两竖两横、看不出来的为 null */
+const mouthOf = (drawn: Stroke[]): { open: number; across: boolean } | null => {
+  const written = drawn.filter(s => s.length > 1);
+  if (written.length !== 4) return null;
+  const all = written.flat();
+  const [xs, ys] = [all.map(p => p[0]), all.map(p => p[1])];
+  const [wide, tall] = [Math.max(...xs) - Math.min(...xs), Math.max(...ys) - Math.min(...ys)];
+  const height = (stroke: Stroke) => Math.max(...stroke.map(p => p[1])) - Math.min(...stroke.map(p => p[1]));
+  const flat = written.filter(stroke => height(stroke) <= 0.3 * tall && Math.abs(stroke[stroke.length - 1][0] - stroke[0][0]) >= 0.3 * wide);
+  const upright = written.filter(stroke => height(stroke) >= 0.6 * tall);
+  if (flat.length !== 2 || upright.length !== 2) return null;
+  const low = [...flat].sort((a, b) => middleOf(b)[1] - middleOf(a)[1])[0];
+  const [from, to] = low[0][0] <= low[low.length - 1][0] ? [low[0], low[low.length - 1]] : [low[low.length - 1], low[0]];
+  const [left, right] = middleOf(upright[0])[0] <= middleOf(upright[1])[0] ? upright : [upright[1], upright[0]];
+  /** 竖在横的那个高度上在哪里 */
+  const at = (stroke: Stroke, y: number) => resample(stroke, 48).filter(p => p[1] >= (Math.min(...ys) + y) / 2).reduce((near, p) => (Math.abs(p[1] - y) < Math.abs(near[1] - y) ? p : near))[0];
+  const foot = (stroke: Stroke) => Math.max(...stroke.map(p => p[1]));
+  return {
+    open: Math.min(foot(left) - from[1], foot(right) - to[1]) / tall,
+    across: from[0] < at(left, from[1]) - 0.03 * tall && to[0] > at(right, to[1]) + 0.03 * tall,
+  };
 };
 
-/** 答案是「日」、判对了的：其实底下开着口，写的是「月」 */
+/** 字的最下面有没有一横：「日」有，「月」没有，两边的竖伸到横的下面 */
+const closedBelow = (drawn: Stroke[]): boolean => {
+  const all = drawn.flat();
+  const [xs, ys] = [all.map(p => p[0]), all.map(p => p[1])];
+  const [wide, top, bottom] = [Math.max(...xs) - Math.min(...xs), Math.min(...ys), Math.max(...ys)];
+  return drawn.some(stroke => {
+    const [[fromX, fromY], [toX, toY]] = [stroke[0], stroke[stroke.length - 1]];
+    return Math.abs(toX - fromX) >= 0.5 * wide && Math.abs(toY - fromY) <= 0.35 * Math.abs(toX - fromX)
+      && middleOf(stroke)[1] >= bottom - 0.18 * (bottom - top);
+  });
+};
+
+/**
+ * 答案是「日」、判对了的：其实写的是「月」。底下的口真的开得大、底横没有跨出两边的竖，又明显更像两边写直的「月」才算，
+ * 光看像哪个不够：中横写得高一点、底横长一点，封了口的「日」也会离「月」更近
+ */
 export const isOpenMoon = (drawn: Stroke[], sun: CharacterData): boolean => {
+  const mouth = mouthOf(drawn);
+  if (!mouth || mouth.open < WIDE_OPEN || mouth.across) return false;
   const [moon, own] = [compareLoosely(drawn, OPEN_MOON), compareLoosely(drawn, sun)];
   return moon !== null && own !== null && moon.alike && moon.cost + DOUBT < own.cost;
 };
 
-/** 放宽了比，像不像这个字。不像的就不用再和别的字比了。also：它的另外几种写法（otherForms） */
-export const looksLike = (drawn: Stroke[], data: CharacterData, also: CharacterData[] = []): boolean =>
-  [data, ...also].some(item => compareLoosely(drawn, item)?.alike);
+/** 答案 char 的另外几种写法。没有、写的明显不是它时是空的 */
+export const otherForms = (char: string, drawn: Stroke[]): CharacterData[] => {
+  if (char === '月') return closedBelow(drawn) ? [] : [OPEN_MOON];
+  return char === '人' && isHighPerson(drawn) ? HIGH_PEOPLE : [];
+};
 
-/** 写的是不是这个字：放宽了比也像，而且比 others（笔画数一样、容易和它混的字）都明显更像。离它多远，不是它时为 null */
-export const gradeLoosely = (drawn: Stroke[], data: CharacterData, others: CharacterData[], also: CharacterData[] = []): number | null => {
-  const costs = [data, ...also].flatMap(item => {
-    const own = compareLoosely(drawn, item);
-    return own?.alike ? [own.cost] : [];
-  });
-  if (costs.length === 0) return null;
-  const cost = Math.min(...costs);
-  return others.every(other => (compareLoosely(drawn, other)?.cost ?? Infinity) > cost + CLEARLY) ? cost : null;
+/** 放宽了比，像不像答案 char（data 是它的笔画）。不像的就不用再和别的字比了 */
+export const looksLikeAnswer = (drawn: Stroke[], char: string, data: CharacterData): boolean =>
+  [data, ...otherForms(char, drawn)].some(item => looksLike(drawn, item));
+
+/** 要拿来和答案比的一个字 */
+export interface Rival {
+  char: string;
+  data: CharacterData;
+}
+/** 写的是不是答案 char：像标准的，或者像它的另一种写法，而且比 rivals 都明显更像。离它多远，不是它时为 null */
+export const gradeAnswer = (drawn: Stroke[], char: string, data: CharacterData, rivals: Rival[]): number | null => {
+  const open = char === '月' && !closedBelow(drawn);
+  const surely = open && (mouthOf(drawn)?.open ?? 0) >= OPEN;
+  const others = (skip: boolean) => rivals.filter(rival => !skip || CLOSED.indexOf(rival.char) < 0).map(rival => rival.data);
+  const cost = gradeLoosely(drawn, data, others(open));
+  if (cost !== null) return cost;
+  for (const item of otherForms(char, drawn)) {
+    const found = gradeLoosely(drawn, item, others(surely));
+    if (found !== null) return found;
+  }
+  return null;
 };

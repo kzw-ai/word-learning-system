@@ -9,11 +9,11 @@ const { withClose } = require('../../scripts/copy_hanzi_data');
 const close = require('../../src/lib/exercise/closeCharacters.json');
 
 const { gradeHandwriting, targetStrokes } = loader()('src/lib/handwriting');
-const { compareLoosely, gradeLoosely, looksLike, otherForms } = loader()('src/lib/handwritingLoose');
+const { compareLoosely, gradeAnswer, gradeLoosely, isOpenMoon, looksLikeAnswer } = loader()('src/lib/handwritingLoose');
 const { dotted } = require('../handwriting/simulate');
 const standard = char => targetStrokes(strokeData(char));
-const others = answer => Array.from(close[answer] ?? '').map(strokeData);
-const loosely = (strokes, answer) => gradeLoosely(strokes, strokeData(answer), others(answer), otherForms(answer, strokes)) !== null;
+const rivals = answer => Array.from(close[answer] ?? '').map(char => ({ char, data: strokeData(char) }));
+const loosely = (strokes, answer) => gradeAnswer(strokes, answer, strokeData(answer), rivals(answer)) !== null;
 const strictly = (strokes, answer) => gradeHandwriting(strokes, strokeData(answer)).correct;
 
 /** 构建时放好的文件（带着要比的字），和以前的（只有它自己） */
@@ -31,6 +31,19 @@ const judge = async (strokes, answer, { missing = '', only, asked = [], alsoCorr
     const { gradeWritten } = loader()('src/lib/exercise/answers');
     const { status, result, writtenAs, instead } = await gradeWritten(strokes, answer, alsoCorrect, stay);
     return { status, correct: result?.correct, matched: result?.matched, writtenAs, wrote: instead?.wrote.char ?? null };
+  } finally {
+    globalThis.fetch = real;
+  }
+};
+
+/** 同上，都取得到时。一份份判很多份用：取过的字留着，快得多 */
+const shared = loader()('src/lib/exercise/answers');
+const quick = async (strokes, answer) => {
+  const real = globalThis.fetch;
+  globalThis.fetch = async url => new Response(fileOf(decodeURIComponent(/hanzi-data\/(.+)\.json/.exec(url)[1])));
+  try {
+    const { result, instead } = await shared.gradeWritten(strokes, answer, [], () => true);
+    return { correct: result.correct, wrote: instead?.wrote.char ?? null };
   } finally {
     globalThis.fetch = real;
   }
@@ -135,7 +148,7 @@ test('一笔挪得太远、转得太多：不算', () => {
 });
 
 test('松到哪里为止：一笔偏得多、每一笔都偏一点、每一笔都弯，稍微过一点算像，再多不算', () => {
-  const like = (strokes, char) => looksLike(strokes, strokeData(char));
+  const like = (strokes, char) => looksLikeAnswer(strokes, char, strokeData(char));
   const shifted = (s, dx, dy) => s.map(([x, y]) => [x + dx, y + dy]);
   for (const [char, i] of [['谢', 1], ['谢', 4], ['筷', 2], ['常', 4]]) {
     const down = by => standard(char).map((s, k) => (k === i ? shifted(s, 0, by) : s));
@@ -224,10 +237,10 @@ const openMoon = (wide, gap) => {
 
 test('两边写直、底下开着口的是「月」，封了口的是「日」：两个方向都判得出来', async () => {
   for (const wide of [0.4, 0.5, 0.6, 0.7]) {
-    for (const gap of [0.28, 0.33, 0.38, 0.45]) {
+    for (const gap of [0.3, 0.33, 0.38, 0.45]) {
       const strokes = openMoon(wide, gap);
-      assert.equal((await judge(strokes, '月')).correct, true, `月，宽 ${wide}，开口 ${gap}`);
-      const sun = await judge(strokes, '日');
+      assert.equal((await quick(strokes, '月')).correct, true, `月，宽 ${wide}，开口 ${gap}`);
+      const sun = await quick(strokes, '日');
       assert.equal(sun.correct, false, `写的是月，不是日，宽 ${wide}，开口 ${gap}`);
       // 照笔画比本来会算对的，说得出写的是哪个字
       if (gap <= 0.33) assert.equal(sun.wrote, '月', `宽 ${wide}，开口 ${gap}`);
@@ -235,27 +248,75 @@ test('两边写直、底下开着口的是「月」，封了口的是「日」�
     // 两边的竖伸出来一点的「日」：还是日
     for (const gap of [0, 0.05, 0.1, 0.15]) {
       const strokes = openMoon(wide, gap);
-      assert.deepEqual(await judge(strokes, '日'), { status: 'graded', correct: true, matched: 4, writtenAs: '日', wrote: null }, `日，宽 ${wide}，伸出来 ${gap}`);
-      assert.equal((await judge(strokes, '月')).correct, false, `写的是日，不是月，宽 ${wide}，伸出来 ${gap}`);
+      assert.deepEqual(await quick(strokes, '日'), { correct: true, wrote: null }, `日，宽 ${wide}，伸出来 ${gap}`);
+      assert.equal((await quick(strokes, '月')).correct, false, `写的是日，不是月，宽 ${wide}，伸出来 ${gap}`);
     }
   }
   assert.equal((await judge(openMoon(0.6, 0.38), '日', { alsoCorrect: ['月'] })).correct, true, '月也算对时不拦');
 });
 
-test('随手写的「日」不会被说成「月」', async () => {
-  const [rand, { gradeWritten }] = [random(20), loader()('src/lib/exercise/answers')];
-  const real = globalThis.fetch;
-  globalThis.fetch = async url => new Response(fileOf(decodeURIComponent(/hanzi-data\/(.+)\.json/.exec(url)[1])));
-  try {
-    let [right, all] = [0, 0];
-    for (let i = 0; i < 300; i += 1) {
-      const strokes = i % 2 ? uneven(standard('日'), rand, 0.6) : vary(standard('日'), { ...LEVELS.normal, join: 0 }, rand);
-      all += 1;
-      right += (await gradeWritten(strokes, '日', [], () => true)).result.correct ? 1 : 0;
+/**
+ * 「日」「月」的各种写法，开口从 0 到 0.4：宽窄、中横高低、中横长短、底横长短和跨不跨出去、左右斜、有没有钩、抖不抖。
+ * 边长 100，y 朝下
+ */
+const sunsAndMoons = function* (gaps) {
+  const rand = random(77);
+  for (const gap of gaps) for (const wide of [0.3, 0.4, 0.55, 0.7, 0.85]) for (const middle of [0.3, 0.4, 0.5, 0.6]) {
+    for (const inner of [[0, 1], [0, 0.6], [0.12, 0.75], [-0.06, 1.06]]) for (const low of [[0, 1], [-0.08, 1.08], [0.08, 0.9], [0, 1.1]]) {
+      for (const slant of [-0.1, 0, 0.1]) for (const hook of [false, true]) for (const shake of [0, 0.015]) {
+        const y = 1 - gap;
+        const at = (px, py) => [px * wide + slant * (1 - py), py].map(v => (v + (rand() * 2 - 1) * shake) * 100);
+        const strokes = [
+          [at(0, 0), at(0, 0.5), at(0, 1)],
+          [at(0, 0), at(1, 0), at(1, 0.5), at(1, 1), ...(hook ? [at(0.7, 0.93)] : [])],
+          inner.map(x => at(x, y * middle)),
+          low.map(x => at(x, y)),
+        ];
+        yield { gap, strokes, how: JSON.stringify({ gap, wide, middle, inner, low, slant, hook, shake }) };
+      }
     }
-    assert.equal(right, all);
-  } finally {
-    globalThis.fetch = real;
+  }
+};
+
+test('各种写法的「日」，两边的竖伸出来不到四分之一：都不说成「月」', () => {
+  for (const { strokes, how } of sunsAndMoons([0, 0.05, 0.1, 0.15, 0.2, 0.25])) assert.equal(isOpenMoon(strokes, strokeData('日')), false, how);
+});
+
+test('各种写法的「月」：不看两边写直的那一种、不和「日」比就判得对的，加了它们也都判对；开口大的几乎都对，也不再当成「日」', () => {
+  const [moon, few] = ['月', '丹井'].map((chars, i) => (i ? Array.from(chars).map(strokeData) : strokeData(chars)));
+  let [all, right, taken] = [0, 0, 0];
+  for (const { gap, strokes, how } of sunsAndMoons([0.2, 0.3, 0.35])) {
+    const now = strictly(strokes, '月') || loosely(strokes, '月');
+    if (gradeLoosely(strokes, moon, few) !== null) assert.equal(now, true, how);
+    if (gap < 0.35) continue;
+    all += 1;
+    right += now ? 1 : 0;
+    taken += (strictly(strokes, '日') || loosely(strokes, '日')) && !isOpenMoon(strokes, strokeData('日')) ? 1 : 0;
+  }
+  assert.ok(right / all > 0.99, `月判对 ${right} / ${all}`);
+  assert.ok(taken / all < 0.2, `当成日 ${taken} / ${all}`);
+});
+
+test('外部审查报的两份：瘦长带钩的「月」、竖伸出一成半的「日」，照样算对，手抖一点也是', async () => {
+  const drawn = {
+    月: [[[0, 0], [3, 100]], [[0, 0], [34, -1], [34, 100], [21, 92]], [[5, 40], [25, 37]], [[4, 74], [33, 71]]],
+    日: [[[0, 0], [-1, 100]], [[0, 2], [70, 4], [64, 100]], [[3, 27], [73, 27]], [[-7, 85], [74, 85]]],
+  };
+  for (const [char, strokes] of Object.entries(drawn)) {
+    assert.deepEqual(await quick(strokes, char), { correct: true, wrote: null }, char);
+    const rand = random(937);
+    for (let i = 0; i < 100; i += 1) {
+      const shaken = strokes.map(stroke => stroke.map(([x, y]) => [x + rand() * 2 - 1, y + rand() * 2 - 1]));
+      assert.equal((await quick(shaken, char)).correct, true, `${char} 第 ${i} 份`);
+    }
+  }
+});
+
+test('随手写的「日」不会被说成「月」', async () => {
+  const rand = random(20);
+  for (let i = 0; i < 300; i += 1) {
+    const strokes = i % 2 ? uneven(standard('日'), rand, 0.6) : vary(standard('日'), { ...LEVELS.normal, join: 0 }, rand);
+    assert.deepEqual(await quick(strokes, '日'), { correct: true, wrote: null }, `第 ${i} 份`);
   }
 });
 
@@ -271,19 +332,24 @@ test('「人」的第二笔从第一笔的哪里起都行：起得高的也算�
       for (const bend of [0, 0.08]) {
         for (const at of [0.1, 0.15, 0.2, 0.3, 0.4, 0.5]) {
           const person = [arc([top, 0], [0, 1], -bend), arc([top * (1 - at), at], [1, end], bend)];
-          assert.equal((await judge(person, '人')).correct, true, `人，上端 ${top}，捺从 ${at} 起，捺脚 ${end}，弯 ${bend}`);
+          assert.equal((await quick(person, '人')).correct, true, `人，上端 ${top}，捺从 ${at} 起，捺脚 ${end}，弯 ${bend}`);
         }
         for (const at of [0.12, 0.2, 0.3, 0.5]) {
           const enter = [arc([top - 0.1 + (1.1 - top) * at, at], [0, end], -bend), arc([top - 0.1, 0], [1, 1], bend)];
-          assert.equal((await judge(enter, '人')).correct, false, `入，上端 ${top}，撇从 ${at} 起，撇脚 ${end}，弯 ${bend}`);
+          assert.equal((await quick(enter, '人')).correct, false, `入，上端 ${top}，撇从 ${at} 起，撇脚 ${end}，弯 ${bend}`);
         }
       }
     }
   }
-  for (const gap of [0.05, 0.1, 0.2]) assert.equal((await judge([arc([0.5 - gap, 0.05], [0, 1], -0.05), arc([0.5 + gap, 0], [1, 0.95], 0.05)], '人')).correct, false, `八，中间空 ${gap * 2}`);
-  for (const at of [0.2, 0.3, 0.4]) assert.equal((await judge([[[0.3, 0], [0.3, 1]], [[0.32, at], [0.6, at + 0.15]]], '人')).correct, false, `卜，点从 ${at} 起`);
+  for (const gap of [0.1, 0.2, 0.4]) {
+    // 分开写的「八」：右边起得高、一样高、低一点
+    for (const [left, right] of [[0.05, 0], [0, 0], [0, 0.15]]) assert.equal((await quick([arc([0.5 - gap / 2, left], [0, 1], -0.05), arc([0.5 + gap / 2, right], [1, 0.95], 0.05)], '人')).correct, false, `八，中间空 ${gap}，右边从 ${right} 起`);
+  }
+  // 捺没挨上撇，离得很近：还是人
+  for (const gap of [0.02, 0.04]) for (const at of [0.15, 0.25]) assert.equal((await quick([[[0.5, 0], [0, 1]], [[0.5 * (1 - at) + gap, at], [1, 1]]], '人')).correct, true, `人，离开 ${gap}`);
+  for (const at of [0.2, 0.3, 0.4]) assert.equal((await quick([[[0.3, 0], [0.3, 1]], [[0.32, at], [0.6, at + 0.15]]], '人')).correct, false, `卜，点从 ${at} 起`);
   // 外部审查报的那一份
-  assert.equal((await judge([[[50, 0], [0, 100]], [[42.5, 15], [100, 100]]], '人')).correct, true);
+  assert.equal((await quick([[[50, 0], [0, 100]], [[42.5, 15], [100, 100]]], '人')).correct, true);
 });
 
 test('等别的字的笔画时离开了页面：结果作废；也算对的写法照样放宽了比', async () => {

@@ -3,7 +3,7 @@ import { fillPinyin } from '@/src/lib/exercise/kinds';
 import { wroteLookAlike } from '@/src/lib/exercise/lookAlikes';
 import { prefetchSoundAlikes, wroteInstead, type WroteInstead } from '@/src/lib/exercise/soundAlikes';
 import { gradeAsWritten, gradeMended, loadCharacterData, type CharacterData, type HandwritingResult, type Stroke } from '@/src/lib/handwriting';
-import { gradeLoosely, looksLike, otherForms } from '@/src/lib/handwritingLoose';
+import { gradeAnswer, looksLikeAnswer } from '@/src/lib/handwritingLoose';
 import type { PracticeQuestion } from '@/src/lib/types';
 
 /** 一次作答的编号：重传沿用同一个，服务器据此认出重复，不多记一条 */
@@ -100,12 +100,11 @@ export const gradeWritten = async (strokes: Stroke[], correctAnswer: string, als
   }
   for (const item of accepted) {
     if (result.correct) break;
-    const also = otherForms(item.char, strokes);
-    if (!looksLike(strokes, item.data, also)) continue;
-    const others = await closeCharacters(item.char, item.data, [correctAnswer, ...alsoCorrect]);
+    if (!looksLikeAnswer(strokes, item.char, item.data)) continue;
+    const rivals = await closeCharacters(item.char, item.data, [correctAnswer, ...alsoCorrect]);
     if (!stillHere()) return { status: 'stale' };
-    if (!others) missing = true;
-    const cost = others && gradeLoosely(strokes, item.data, others, also);
+    if (!rivals) missing = true;
+    const cost = rivals && gradeAnswer(strokes, item.char, item.data, rivals);
     if (cost !== null) {
       result = { correct: true, expected: item.data.medians.length, matched: item.data.medians.length, extra: 0, meanCost: cost };
       writtenAs = item.char;
