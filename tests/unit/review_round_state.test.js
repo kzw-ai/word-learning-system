@@ -397,6 +397,18 @@ test('退出时同意丢掉的才删：清理进行到一半别的标签页又�
   assert.deepEqual(disk.all(), {});
 });
 
+test('退出时，注册那会儿没搬完的作答不在同意丢掉的清单里：原来那份和记号都留着', () => {
+  const disk = fakeStorage();
+  const signedUp = new storage.LocalStore(() => disk);
+  signedUp.set('reviewRoundAnswer:guest_a:00000001:x', '{}');
+  storage.writeRound(signedUp, 'guest_a', create([item(1)]));
+  disk.full = key => /^reviewRound(Answer)?:user9/.test(key);
+  storage.renameStored(signedUp, 'guest_a', 'user9');
+  // 另一个早就开着的标签页退出：看不到那一页内存里的
+  storage.forgetStored(new storage.LocalStore(() => disk), 'user9', []);
+  assert.deepEqual(Object.keys(disk.all()).sort(), ['reviewRoundAnswer:guest_a:00000001:x', 'reviewRoundMove:reviewRoundAnswer:guest_a:00000001:x']);
+});
+
 test('改名时存不下、之后同一页里存住了或者做完删掉了：旧的跟着删，不会又冒出来；删账号也不留', () => {
   for (const [name, then] of [
     ['存住了', store => storage.writeRound(store, 'user9', { ...create([item(1)]), savedAt: NOW })],

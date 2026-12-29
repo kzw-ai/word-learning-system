@@ -282,10 +282,10 @@ export const resumeMoves = (store: LocalStore): void => store.keys(MOVE).forEach
  * 别的可能是刚刚在别的标签页答的，没问过他
  */
 export const forgetStored = (store: LocalStore, userId: string, agreed?: string[]): void => {
-  const others = ALL.filter(prefix => !agreed || prefix !== ANSWER);
-  store.keys('reviewRound').filter(key => others.some(prefix => restOf(key, prefix, userId) !== null)).concat(agreed ?? []).forEach(key => store.remove(key));
-  // 要搬到他名下、还没搬完的也不要了
-  store.keys(MOVE).filter(key => isKeyOf(store.get(key)!, userId)).forEach(key => {
+  const mine = (key: string) => isKeyOf(key, userId) && (!agreed || key.indexOf(ANSWER) !== 0 || agreed.indexOf(key) >= 0);
+  store.keys('reviewRound').filter(mine).forEach(key => store.remove(key));
+  // 要搬到他名下、还没搬完的也一样
+  store.keys(MOVE).filter(key => mine(store.get(key)!)).forEach(key => {
     store.remove(key.slice(MOVE.length));
     store.remove(key);
   });

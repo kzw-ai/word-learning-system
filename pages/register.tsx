@@ -11,7 +11,7 @@ import { useSignIn } from '@/src/hooks/useSignIn';
 import { canGoBackInApp } from '@/src/lib/inAppHistory';
 import { storedGuestId } from '@/src/lib/guestIdentity';
 import { getLoginItem, isLoginExpiredWithBrowser } from '@/src/lib/loginStore';
-import { moveReviewData } from '@/src/lib/reviewRound';
+import { moveReviewData, sendBeforeSignUp } from '@/src/lib/reviewRound';
 import { wasSignedInWhenSignUpStarted } from '@/src/context/LearningContext';
 
 type Field = 'username' | 'email' | 'password' | 'confirmPassword';
@@ -90,6 +90,12 @@ const Register = () => {
     const signInAtSubmit = signInState();
 
     try {
+      if (guest && !await sendBeforeSignUp(guest)) {
+        if (mountedRef.current) setError('Some of your answers haven’t been saved yet. Check your connection and try again.');
+        return;
+      }
+      // 等的时候离开了这一页：还没发，不注册了
+      if (!mountedRef.current) return;
       const response = await authenticatedFetch('/api/auth/register', {
         method: 'POST',
         body: JSON.stringify({

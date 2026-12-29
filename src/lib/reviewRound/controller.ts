@@ -2,6 +2,7 @@
 import { pickNow, studyDay, today, unique, wantsExtras } from './plan';
 import { RoundClock } from './clock';
 import { isRightChoice, partAnswerText } from '@/src/lib/exercise/kinds';
+import { reviewMillis } from '@/src/lib/reviewTime';
 import { isMissingOrBroken, isOffline, type ReviewApi } from './api';
 import { EventLog } from './events';
 import type { AnswerOutbox, SessionStart } from './outbox';
@@ -724,7 +725,9 @@ export class ReviewRoundController {
     if (!alive()) return;
     const reviewed = [...(exclude?.() ?? []), ...doneToday(store, userId, now())];
     const open = unfinishedOf(store, userId, now());
-    // 作答没记上、服务器又还排着要复习的才说会再来：别的题收到了的，日程已经照常排好（后端把判不了的当没答错）
+    // 服务器已经排到以后的：这一节算上了，没记上的那道不用再提
+    forgetUnsaved(store, userId, round.words.map(({ wordId }) => wordId).filter(id => (reviewMillis(nextReviews[id]) ?? 0) > now()));
+    // 作答没记上、服务器又还排着今天复习的才说会再来
     const again = round.words.filter(({ wordId, sessionId }) => isUnsaved(store, userId, sessionId) && (due ?? []).indexOf(wordId) >= 0).length;
     update({
       details: 'ready',

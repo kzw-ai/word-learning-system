@@ -1,6 +1,6 @@
 // 混合复习单元测试用的假环境：时钟、浏览器存储、后端。后端照 app_phase.py 的 review_state 写了最要紧的几条规则：
 // 每节每题只认先到的一次；学习期每种题型练满一次减一次、到期才算；巩固期一节对七成五才算通过，没通过排到明天；
-// 判不了分的题（server.changed）当在、没答错；别处先复习完、通过了的旧轮次不算；访客并号以后才到的作答按答的时间分。
+// 判不了分的题（server.changed）一节里一道的当在、没答错，两道以上这一节不算；别处先复习完、通过了的旧轮次不算。
 // 真后端对照：review_round_backend.test.js、tests/test_api.py
 const HOUR = 3600_000;
 const DAY = 24 * HOUR;
@@ -105,7 +105,7 @@ exports.ORDER = {
  */
 exports.fakeServer = (time, words) => {
   const server = {
-    words, sessions: {}, records: [], ends: {}, events: [], log: [], online: true, enabled: true, override: null, changed: null, merges: [], extrasAsked: [], quietAsked: [],
+    words, sessions: {}, records: [], ends: {}, events: [], log: [], online: true, enabled: true, override: null, changed: null, extrasAsked: [], quietAsked: [],
   };
   const questionsOf = id => {
     const list = type => Array.from({ length: NEED[type] }, (_, i) => ({
@@ -134,15 +134,17 @@ exports.fakeServer = (time, words) => {
       answers[r.questionId] ??= r;
     });
     Object.values(bySession).map(Object.values).sort((a, b) => a[0].at - b[0].at).forEach(answers => {
-      const first = Math.min(...answers.map(r => r.at));
-      const last = Math.max(...answers.map(r => r.at));
       const { sessionId } = answers[0];
       lastWrong = answers.find(r => !r.ok)?.questionType ?? null;
       const have = Object.fromEntries(Object.keys(NEED).map(type => [type, answers.filter(r => r.questionType === type).length]));
-      let extra = 0;
-      Object.entries(server.sessions[sessionId]?.unjudged ?? {}).forEach(([questionId, type]) => {
-        if (!answers.some(r => r.questionId === questionId) && have[type] < NEED[type]) { have[type] += 1; extra += 1; }
-      });
+      const lost = Object.entries(server.sessions[sessionId]?.unjudged ?? {})
+        .filter(([questionId, { type }]) => !answers.some(r => r.questionId === questionId) && have[type] < NEED[type]).map(([, question]) => question);
+      if (lost.length > 1) return;
+      lost.forEach(({ type }) => { have[type] += 1; });
+      const extra = lost.length;
+      const moments = [...answers, ...lost].map(({ at }) => at);
+      const first = Math.min(...moments);
+      const last = Math.max(...moments);
       if (Object.values(remaining).some(n => n > 0)) {
         let changed = false;
         Object.keys(NEED).forEach(type => {
@@ -161,7 +163,7 @@ exports.fakeServer = (time, words) => {
       // 到了那天清早、或者满 20 小时，才算下一次
       const spaced = passedAt === null || first >= Math.min(passedAt + 20 * HOUR, dueAt(passedAt, level === 0 && relearned ? 3 : 1));
       const since = Date.parse(server.sessions[sessionId]?.roundStartedAt);
-      if (!spaced && since <= passedAt && passedAt <= first + 2 * 60_000) {
+      if (!spaced && since <= passedAt && passedAt <= first) {
         oldRounds.add(sessionId);
         return;
       }
@@ -182,48 +184,39 @@ exports.fakeServer = (time, words) => {
     return { remaining, due, reviews, level, lastWrong, oldRounds };
   };
   const reply = (status, body) => ({ status, body });
-  /** 访客注册：服务器把他的会话并进账号，记下什么时候并的 */
-  server.merge = (guest, account) => {
-    Object.values(server.sessions).filter(s => s.userId === guest).forEach(s => { s.userId = account; });
-    server.merges.push({ guest, account, at: time.real });
-  };
-  const merged = (guest, account) => server.merges.some(m => m.guest === guest && m.account === account);
-  /** 这个访客那一刻答的归哪个账号（同后端 merged_owner） */
-  const ownerAt = (guest, at) => server.merges.find(m => m.guest === guest && m.at >= at - 30_000)?.account;
-  /** 换算成服务器时间 */
-  const onServer = (moment, sentAt) => time.real - Math.max(0, Date.parse(sentAt) - Date.parse(moment));
+  /** 访客注册：服务器把他的会话并进账号 */
+  server.merge = (guest, account) => Object.values(server.sessions).filter(s => s.userId === guest).forEach(s => { s.userId = account; });
   const forbidden = () => reply(403, { success: false, code: 'PERMISSION_DENIED' });
   const post = (path, body) => {
     if (path.endsWith('/session/start')) {
-      const old = server.sessions[body.sessionId];
-      if (old && old.userId !== body.userId && !merged(body.userId, old.userId)) return forbidden();
-      server.sessions[body.sessionId] ??= { ...body, userId: ownerAt(body.userId, onServer(body.startTime, body.sentAt)) ?? body.userId };
+      if (server.sessions[body.sessionId] && server.sessions[body.sessionId].userId !== body.userId) return forbidden();
+      server.sessions[body.sessionId] ??= { ...body };
       return reply(200, { success: true });
     }
-    let session = server.sessions[body.sessionId];
+    const session = server.sessions[body.sessionId];
     if (!session) return reply(404, { success: false, error: 'Session not found', ...(path.endsWith('/end') ? {} : { code: 'SESSION_NOT_FOUND' }) });
     if (path.endsWith('/events/batch')) {
       server.events.push(...body.events.map(event => ({ ...event, sessionId: body.sessionId })));
       return reply(200, { success: true });
     }
-    if (session.userId !== body.userId && !merged(body.userId, session.userId)) return forbidden();
+    if (session.userId !== body.userId) return forbidden();
     if (path.endsWith('/session/end')) {
       server.ends[body.sessionId] = body;
       return reply(200, { success: true });
     }
-    const at = onServer(body.endTime, body.sentAt);
-    if (session.userId !== body.userId && ownerAt(body.userId, at) !== session.userId) {
-      // 并号以后答的：记进访客自己接着的一节
-      const sessionId = `${session.sessionId}:${body.userId.slice(-12)}`;
-      session = server.sessions[sessionId] ??= { ...session, sessionId, userId: body.userId };
+    const superseded = () => (words[session.wordId] && server.state(session.wordId).oldRounds.has(body.sessionId) ? { superseded: true } : {});
+    // 同后端：按会话去重
+    if (server.records.some(r => r.sessionId === body.sessionId && r.attemptId === body.attemptId)) {
+      return reply(200, { success: true, duplicate: true, ...superseded() });
     }
-    if (server.records.some(r => r.attemptId === body.attemptId)) return reply(200, { success: true, duplicate: true });
+    const at = time.real - Math.max(0, Date.parse(body.sentAt) - Date.parse(body.endTime));
     if (server.changed?.(body)) {
-      if (body.questionType in NEED) (session.unjudged ??= {})[body.questionId] = body.questionType;
-      return reply(200, { success: true, recorded: false, ...(body.questionType in NEED ? { code: 'QUESTION_CHANGED' } : { reason: 'QUESTION_CHANGED' }) });
+      const paper = body.questionType in NEED;
+      if (paper) (session.unjudged ??= {})[body.questionId] ??= { type: body.questionType, at };
+      return reply(200, { success: true, recorded: false, [paper ? 'code' : 'reason']: 'QUESTION_CHANGED' });
     }
-    server.records.push({ ...body, sessionId: session.sessionId, wordId: session.wordId, ok: body.isCorrect, at });
-    return reply(200, { success: true, ...(words[session.wordId] && server.state(session.wordId).oldRounds.has(session.sessionId) ? { superseded: true } : {}) });
+    server.records.push({ ...body, wordId: session.wordId, ok: body.isCorrect, at });
+    return reply(200, { success: true, ...superseded() });
   };
   const get = answer => async (...args) => {
     await null;

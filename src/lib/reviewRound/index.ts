@@ -126,11 +126,22 @@ export const confirmReviewSent = async (
   // 只剩时长没报上的，不值得让人等
   const waitMs = outbox.pending() > 0 ? 4_000 : 1_000;
   await Promise.race([outbox.flush(), new Promise(resolve => setTimeout(resolve, waitMs))]);
-  const count = outbox.waitingWords().length;
-  const lost = outbox.answerKeys();
+  const { keys: lost, words } = outbox.stored();
+  const count = words.length;
   if (count === 0) return lost;
   return stillHere() && window.confirm(
     `Your answers for ${count} ${count === 1 ? 'word' : 'words'} haven’t been sent yet. ${LEAVING[leaving]} anyway? They’ll be lost.`) && lost;
+};
+
+/**
+ * 访客注册之前调：先把他的作答交上，注册时服务器才能一起并进新账号，最多等 waitMs。返回能不能接着注册；false 是没连上。
+ * 不拦别的标签页：正好在注册那一两秒里答的可能漏
+ */
+export const sendBeforeSignUp = async (guestId: string, waitMs = 15_000): Promise<boolean> => {
+  const outbox = outboxFor(guestId);
+  // 登录着注册的不并访客
+  if (!isIdentityCurrent(guestId) || outbox.pending() === 0) return true;
+  return await Promise.race([outbox.flush(), new Promise<'stopped'>(resolve => setTimeout(resolve, waitMs, 'stopped'))]) !== 'stopped';
 };
 
 /** 访客注册成功、记录并进新账号以后调：没做完的一轮、没交上的作答都改到新账号名下 */

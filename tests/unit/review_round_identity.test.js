@@ -95,78 +95,73 @@ afterEach(() => {
 const receivedBy = (server, userId) => server.records.filter(record => server.sessions[record.sessionId].userId === userId);
 const keysOf = (storage, userId) => Object.keys(storage.all()).filter(key => key.startsWith('reviewRound') && key.includes(userId));
 
-for (const [name, ids] of [['这个词的会话已经建过', [1]], ['这个词还没建过会话', [1, 2]]]) {
-  test(`注册：服务器已经并完、页面还没收到响应，别的标签页、恢复联网都来补交——并号之前答的都归新账号（${name}）`, async () => {
-    const env = browser(ids);
-    const { server, storage } = env;
-    const page = env.tab();
-    const other = env.tab();
-    const round = await page.review();
-    await step(round);
-    server.online = false;
-    await step(round);
-    round.leave();
-    await env.pass(60_000);
-    server.online = true;
-    server.merge(GUEST, 'user_9');
-    other.deliverReviewAnswers(GUEST);
-    page.deliverReviewAnswers(GUEST);
-    await env.pass(5000);
-    // 收到响应：改名、登录
-    page.moveReviewData(GUEST, 'user_9');
-    env.signIn('user_9');
-    page.deliverReviewAnswers('user_9');
-    await env.pass(1000);
-    assert.equal(receivedBy(server, 'user_9').length, 2);
-    assert.equal(new Set(attempts(server)).size, server.records.length, '不重复');
-    assert.deepEqual(keysOf(storage, GUEST), []);
-    assert.equal(page.unfinishedRound('user_9').words.length, ids.length);
-  });
-}
-
-test('别的标签页建会话的请求早就发了、并完号才到：会话归新账号，新账号接着交得进去', async () => {
-  const env = browser([1]);
-  const { server } = env;
-  const page = env.tab();
-  const round = await env.tab().review();
-  let arrive;
-  const { post } = server.api;
-  server.api.post = async (path, body) => {
-    if (body.userId === GUEST && path.endsWith('/session/start')) await new Promise(resolve => { arrive = resolve; });
-    return post(path, body);
-  };
-  void step(round);
-  await settle();
-  await env.pass(5000);
-  server.merge(GUEST, 'user_9');
-  page.moveReviewData(GUEST, 'user_9');
-  env.signIn('user_9');
-  arrive();
-  await settle();
-  page.deliverReviewAnswers('user_9');
-  await env.pass(1000);
-  assert.equal(receivedBy(server, 'user_9').length, 1);
-  assert.equal(Object.keys(server.sessions).length, 1);
-});
-
-test('注册成功、响应却丢了，页面还是访客：之前答的补交进账号；过一阵接着做的记在访客自己名下。都存上，不混', async () => {
+/** 访客交上一题、断网又答一题，离开复习页 */
+const withOneWaiting = async () => {
   const env = browser([1, 2]);
-  const { server, storage } = env;
   const page = env.tab();
   const round = await page.review();
   await step(round);
-  server.online = false;
+  env.server.online = false;
   await step(round);
+  round.leave();
+  await settle();
+  return Object.assign(env, { page });
+};
+const settledAs = async (env, promise, ms) => {
+  let result = 'waiting';
+  void promise.then(value => { result = value; });
+  await env.pass(ms);
+  return result;
+};
+
+test('注册之前先把访客没交的作答交完，服务器一起并进新账号；没做完的一轮改名跟过去', async () => {
+  const env = await withOneWaiting();
+  const { server, storage, page } = env;
   server.online = true;
+  assert.equal(await settledAs(env, page.sendBeforeSignUp(GUEST), 100), true);
+  assert.equal(server.records.length, 2);
   server.merge(GUEST, 'user_9');
-  await env.pass(60_000); // 自己重试
+  page.moveReviewData(GUEST, 'user_9');
+  env.signIn('user_9');
+  page.deliverReviewAnswers('user_9');
+  await env.pass(1000);
   assert.equal(receivedBy(server, 'user_9').length, 2);
-  await env.pass(10 * 60_000);
-  await step(round);
-  await env.pass(60_000);
+  assert.deepEqual(keysOf(storage, GUEST), []);
+  assert.equal(page.unfinishedRound('user_9').words.length, 2);
+});
+
+test('没连上、交不完：等到时限就说不能注册；登录着注册的不等', async () => {
+  const env = await withOneWaiting();
+  const { page, server } = env;
+  assert.equal(await settledAs(env, page.sendBeforeSignUp(GUEST), 100), false, '断网马上知道');
+  const { post } = server.api;
+  server.api.post = () => new Promise(() => undefined); // 一直没有回应
+  assert.equal(await settledAs(env, env.tab().sendBeforeSignUp(GUEST), 14_000), 'waiting');
+  await env.pass(2000);
+  server.api.post = post;
+  env.signIn('user_9');
+  assert.equal(await settledAs(env, env.tab().sendBeforeSignUp(GUEST), 100), true);
+});
+
+test('注册成功、响应却丢了，还是访客：已经归账号的会话收到 403，作答留着不当成拒收，也不挡下一次注册', async () => {
+  const env = await withOneWaiting();
+  const { server, storage, page } = env;
+  server.online = true;
+  Object.values(server.sessions).forEach(session => { session.userId = 'user_9'; });
+  // 断网那题的会话也已经在账号名下
+  const [key] = Object.keys(storage.all()).filter(name => name.startsWith('reviewRoundAnswer:'));
+  const { start } = JSON.parse(storage.getItem(key));
+  server.sessions[start.sessionId] ??= { ...start, userId: 'user_9' };
+  await env.pass(5 * 60_000);
+  assert.equal(server.records.length, 1);
+  assert.ok(storage.getItem(key) && !storage.getItem(key).includes('refused'), '没标成拒收');
+  assert.equal(await settledAs(env, page.sendBeforeSignUp(GUEST), 100), true);
+  // 改到账号名下就交得上
+  page.moveReviewData(GUEST, 'user_9');
+  env.signIn('user_9');
+  page.deliverReviewAnswers('user_9');
+  await env.pass(1000);
   assert.equal(receivedBy(server, 'user_9').length, 2);
-  assert.equal(receivedBy(server, GUEST).length, 1);
-  assert.deepEqual(keysOf(storage, GUEST).filter(key => key.startsWith('reviewRoundAnswer:')), [], '没有拒收的');
 });
 
 /** 甲标签页正做着复习，已经答了一题交上了；乙标签页（设置页）准备退出 */
@@ -255,4 +250,30 @@ test('不同意丢：不退。删账号：全清，不管交没交上', async ()
   assert.equal(lost, false);
   settings.forgetReviewData('user_9');
   assert.deepEqual(keysOf(storage, 'user_9'), []);
+});
+
+test('退出前读到一半别的标签页又写进来一条：要么问到它、要么留着，不会悄悄删掉', async () => {
+  const env = await twoTabs();
+  const { storage, settings } = env;
+  const late = 'reviewRoundAnswer:user_9:00000009:late';
+  const item = JSON.stringify({ attemptId: 'late', savedAt: START, start: { sessionId: 's', wordId: 1 }, record: { questionId: 'q' } });
+  env.server.online = false;
+  let lost;
+  void settings.confirmReviewSent('user_9', 'sign-out').then(keys => { lost = keys; });
+  await settle();
+  // 从补交等完起，每读一次键就看准时机塞进去
+  const length = Object.getOwnPropertyDescriptor(storage, 'length').get;
+  let reads = 0;
+  Object.defineProperty(storage, 'length', { configurable: true, get: () => {
+    const size = length.call(storage);
+    if (reads++ === size) { Object.defineProperty(storage, 'length', { configurable: true, get: length }); storage.setItem(late, item); }
+    return size;
+  } });
+  await env.pass(1000);
+  Object.defineProperty(storage, 'length', { configurable: true, get: length });
+  if (!storage.getItem(late)) storage.setItem(late, item);
+  assert.deepEqual([env.asked.length, lost], [0, []]);
+  env.signOut();
+  settings.forgetReviewData('user_9', lost);
+  assert.deepEqual(keysOf(storage, 'user_9'), [late]);
 });

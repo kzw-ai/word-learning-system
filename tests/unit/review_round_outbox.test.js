@@ -39,7 +39,6 @@ test('先建好会话再交作答；同一节只建一次；都交上以后才�
   await env.outbox.flush();
   assert.deepEqual(calls(env.server), ['start s1', 'record q1', 'start s2', 'record q2', 'record q3', 'end s1']);
   assert.deepEqual(env.storage.all(), {}, '交完什么都不留');
-  assert.ok(Object.values(env.server.sessions).every(session => !Number.isNaN(Date.parse(session.sentAt))), '建会话带上发送时间，并号以后才到的才分得清归谁');
   assert.equal(env.server.ends.s1.activeTimeSeconds, 10);
 });
 
@@ -190,18 +189,29 @@ test('以为建好了、服务器却没有这节会话：重建一次再交；�
   assert.equal(env.outbox.pending(), 0);
 });
 
-test('403：访客的真不归他，删掉；登录的人可能只是登录失效，先放着、不挡别的节', async () => {
-  const forbidden = { status: 403, body: { success: false, code: 'PERMISSION_DENIED' } };
-  for (const [userId, left] of [['guest_a', 0], ['user_9', 1]]) {
+test('403 不当真删掉（登录刚失效、刚注册并进新账号）：先放着、不挡别的节，下次再试；30 天到期', async () => {
+  for (const userId of ['guest_a', 'user_9']) {
     const env = setup({ userId });
-    env.server.override = (path, body) => (body.sessionId === 's1' ? forbidden : null);
+    const refused = [];
+    env.server.override = (path, body) => {
+      if (body.sessionId !== 's1' && body.sessionId !== 's3') return null;
+      refused.push(`${path.split('/').pop()} ${body.sessionId}`);
+      return path.endsWith('/start') && body.sessionId === 's1' ? null : { status: 403, body: { success: false, code: 'PERMISSION_DENIED' } };
+    };
     env.add('s1', 'q1');
     env.add('s2', 'q2');
     env.end('s1', 5);
-    await settle();
+    env.end('s3', 7);
+    assert.equal(await env.outbox.flush(), 'held');
     assert.deepEqual(got(env.server), ['s2/q2'], userId);
-    assert.equal(env.server.log.includes('end s1'), left === 0, '作答还没交上，不先报时长');
-    assert.equal(env.outbox.pending(), left, userId);
+    assert.deepEqual([...new Set(refused)], ['start s1', 'record s1', 'end s3'], '三个接口都收到过 403；作答还没交上，不先报时长');
+    assert.equal(env.outbox.pending(), 1);
+    env.server.override = null;
+    env.server.sessions.s3 = { sessionId: 's3', userId, wordId: 3 };
+    await env.time.pass(60_000);
+    assert.deepEqual(got(env.server), ['s2/q2', 's1/q1'], '自己再试，不用别人叫');
+    assert.deepEqual([env.server.ends.s1.activeTimeSeconds, env.server.ends.s3.activeTimeSeconds], [5, 7]);
+    assert.deepEqual(env.storage.all(), {});
   }
 });
 

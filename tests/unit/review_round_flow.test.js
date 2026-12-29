@@ -502,13 +502,33 @@ test('四道错一道、对的那道题目更新了没存上：照四对三算�
     if (changed) updateMaterial(server, body => body.questionId === 'fill_word-1-0');
     await play(page, time, { right: (q, view) => view.repeat || view.stage === 'again' || q.id !== 'definition-1-0' });
     const { due, level } = server.state(1);
-    return { due: new Date(due).toDateString(), level, view: page.view() };
+    return { due: new Date(due).toDateString(), level, view: page.view(), page, time, device };
   };
   const full = await run(false);
   const changed = await run(true);
   assert.deepEqual([changed.due, changed.level], [full.due, full.level]);
   assert.ok(Date.parse(changed.due) > new Date(2026, 11, 27).getTime());
   assert.deepEqual([changed.view.saving, changed.view.note, changed.view.dueLeft], ['saved', null, 0]);
+  // 过一阵自然到期再来：不再提题目更新的事
+  changed.page.round.leave();
+  await changed.time.nextMorning(20);
+  assert.equal((await changed.device.open()).view().note, null);
+});
+
+test('一节里两道题目更新了没存上：这一节不算，不升不降，今天再来一次', async () => {
+  for (const right of [() => true, q => q.type !== 'definition']) {
+    const { time, server, device } = setup([1], { word: GOOD });
+    const page = await device.open();
+    updateMaterial(server, body => /^collocation-1/.test(body.questionId));
+    await play(page, time, { right });
+    assert.deepEqual([server.state(1).due, server.state(1).level], [0, 0]);
+    assert.deepEqual([page.view().note, page.view().dueLeft], [{ kind: 'updated', words: 1 }, 1]);
+    server.updated = true;
+    void page.round.nextRound();
+    await settle();
+    await play(page, time);
+    assert.deepEqual([server.state(1).level, page.view().note, page.view().dueLeft], [1, null, 0]);
+  }
 });
 
 test('学习期搭配收到了、填字题目更新了没存上：两种次数都减，不说还要再来', async () => {
@@ -720,6 +740,19 @@ test('手机切走几分钟，同一个词在网页上复习完了，回来才�
   const asked = await play(page, time);
   assert.ok(asked.length > 0 && asked.every(id => wordAt(id) === 2), `${asked}`);
   assert.equal(page.view().dueLeft, 0);
+});
+
+test('旧的一轮交上了、响应丢了：重发时一样知道已经在别处复习完', async () => {
+  const { time, server, page } = await twoDevices();
+  server.override = (path, body) => {
+    if (!path.endsWith?.('/record')) return null;
+    server.override = null;
+    return server.api.post(path, body).then(() => { throw new Error('timeout'); });
+  };
+  await act(page, time, { right: () => false });
+  await time.pass(MINUTE);
+  assert.equal(server.records.filter(r => r.wordId === 1 && !r.ok).length, 1);
+  assert.deepEqual(page.view().note, { kind: 'elsewhere', words: 1 });
 });
 
 test('旧的一轮断网答错、过了夜再打开：说在别处做过了，不说「重新来」', async () => {
