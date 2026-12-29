@@ -23,6 +23,15 @@ export const strokesInTime = (chars: string[]): Promise<(CharacterData | null)[]
   return Promise.all(chars.map(char => Promise.race([loadCharacterData(char).catch(() => null), late])));
 };
 
+/** 要和 answer 比的几个字的笔画：跟着 answer 的一起来了（见 CharacterData.close），不用等、不受网络影响。以前存下来的旧文件里没有，才另外取 */
+export const strokesBeside = async (answer: CharacterData, chars: string[]): Promise<(CharacterData | null)[]> => {
+  const beside = chars.map((char): CharacterData | null => (answer.close?.[char] ? { strokes: [], medians: answer.close[char] } : null));
+  const rest = chars.filter((_, i) => !beside[i]);
+  if (rest.length === 0) return beside;
+  const fetched = await strokesInTime(rest);
+  return beside.map((item, i) => item ?? fetched[rest.indexOf(chars[i])]);
+};
+
 /** 去掉声调（ü 留着两点） */
 const toneless = (pinyin: string): string =>
   pinyin.toLowerCase().normalize('NFD').replace(/[\u0300\u0301\u0304\u030c]/g, '').normalize('NFC');

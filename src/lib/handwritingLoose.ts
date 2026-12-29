@@ -136,24 +136,56 @@ export const compareLoosely = (drawn: Stroke[], data: CharacterData): { cost: nu
   };
 };
 
-/** 放宽了比，像不像这个字。不像的就不用再和别的字比了 */
-export const looksLike = (drawn: Stroke[], data: CharacterData): boolean => compareLoosely(drawn, data)?.alike ?? false;
+/**
+ * 手写里常见、和标准字形差得远的另一种写法（照笔画数据的坐标，y 朝上）。答案是这两个字时，像标准的、像这一种的都算像：
+ * 月，两边写直、最下面开着口：离标准的「月」远，离「日」反而近；人，第二笔从第一笔的上半截起（两种高度）：标准的快到中间才起，起得高就离它远，离「卜」反而近
+ */
+const form = (...medians: Stroke[]): CharacterData => ({ strokes: [], medians });
+const OPEN_MOON = form([[200, 900], [200, -100]], [[200, 900], [800, 900], [800, -100]], [[200, 570], [800, 570]], [[200, 250], [800, 250]]);
+const LEFT_FALL: Stroke = [[450, 800], [390, 600], [310, 400], [200, 220], [80, 50]];
+const HIGH_PEOPLE = [
+  form(LEFT_FALL, [[410, 720], [520, 530], [640, 360], [790, 200], [950, 50]]),
+  form(LEFT_FALL, [[380, 650], [490, 480], [630, 320], [780, 180], [950, 50]]),
+];
+/** 「人」的捺最多比撇高出这么多（整个字高 1）：撇的上端得是最高的，捺高出来的是「入」 */
+const ABOVE = 0.02;
+/** 底下开着口的「月」要比「日」像这么多，才说写的不是「日」：两边的竖常常写得伸出来一点，说不准的按写对算 */
+const DOUBT = 0.02;
 
-/** 写的是不是这个字：放宽了比也像，而且比 others（笔画数一样、容易和它混的字）都明显更像。离它多远，不是它时为 null */
-export const gradeLoosely = (drawn: Stroke[], data: CharacterData, others: CharacterData[]): number | null => {
-  const own = compareLoosely(drawn, data);
-  if (!own?.alike) return null;
-  return others.every(other => (compareLoosely(drawn, other)?.cost ?? Infinity) > own.cost + CLEARLY) ? own.cost : null;
+/** 两笔里往左下走的撇，上端是不是最高的 */
+const leftIsOnTop = (drawn: Stroke[]): boolean => {
+  const written = normalise(drawn.filter(s => s.length > 0));
+  if (written.length !== 2) return false;
+  const ys = written.flat().map(p => p[1]);
+  const top = (stroke: Stroke) => Math.min(...stroke.map(p => p[1]));
+  const foot = (stroke: Stroke) => stroke.reduce((low, p) => (p[1] > low[1] ? p : low))[0];
+  const [left, right] = foot(written[0]) <= foot(written[1]) ? written : [written[1], written[0]];
+  return top(left) - top(right) <= ABOVE * (Math.max(...ys) - Math.min(...ys));
 };
 
-/** 字的最下面有没有一横：「日」有，「月」没有，两边的竖伸到横的下面 */
-export const closedBelow = (drawn: Stroke[]): boolean => {
-  const all = drawn.flat();
-  const [xs, ys] = [all.map(p => p[0]), all.map(p => p[1])];
-  const [wide, top, bottom] = [Math.max(...xs) - Math.min(...xs), Math.min(...ys), Math.max(...ys)];
-  return drawn.some(stroke => {
-    const [[fromX, fromY], [toX, toY]] = [stroke[0], stroke[stroke.length - 1]];
-    return Math.abs(toX - fromX) >= 0.5 * wide && Math.abs(toY - fromY) <= 0.35 * Math.abs(toX - fromX)
-      && middleOf(stroke)[1] >= bottom - 0.18 * (bottom - top);
+/** 答案 char 的另外几种写法。没有、写的明显不是它时是空的 */
+export const otherForms = (char: string, drawn: Stroke[]): CharacterData[] => {
+  if (char === '月') return [OPEN_MOON];
+  return char === '人' && leftIsOnTop(drawn) ? HIGH_PEOPLE : [];
+};
+
+/** 答案是「日」、判对了的：其实底下开着口，写的是「月」 */
+export const isOpenMoon = (drawn: Stroke[], sun: CharacterData): boolean => {
+  const [moon, own] = [compareLoosely(drawn, OPEN_MOON), compareLoosely(drawn, sun)];
+  return moon !== null && own !== null && moon.alike && moon.cost + DOUBT < own.cost;
+};
+
+/** 放宽了比，像不像这个字。不像的就不用再和别的字比了。also：它的另外几种写法（otherForms） */
+export const looksLike = (drawn: Stroke[], data: CharacterData, also: CharacterData[] = []): boolean =>
+  [data, ...also].some(item => compareLoosely(drawn, item)?.alike);
+
+/** 写的是不是这个字：放宽了比也像，而且比 others（笔画数一样、容易和它混的字）都明显更像。离它多远，不是它时为 null */
+export const gradeLoosely = (drawn: Stroke[], data: CharacterData, others: CharacterData[], also: CharacterData[] = []): number | null => {
+  const costs = [data, ...also].flatMap(item => {
+    const own = compareLoosely(drawn, item);
+    return own?.alike ? [own.cost] : [];
   });
+  if (costs.length === 0) return null;
+  const cost = Math.min(...costs);
+  return others.every(other => (compareLoosely(drawn, other)?.cost ?? Infinity) > cost + CLEARLY) ? cost : null;
 };

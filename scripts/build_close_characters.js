@@ -26,7 +26,7 @@ const HANDS = [
 const compare = ({ dbFile, part, parts }) => {
   const load = loader();
   const { targetStrokes } = load('src/lib/handwriting');
-  const { compareLoosely, gradeLoosely, looksLike } = load('src/lib/handwritingLoose');
+  const { compareLoosely, gradeLoosely, looksLike, otherForms } = load('src/lib/handwritingLoose');
   const { answers, chars } = vocabulary(dbFile);
   const taught = new Set([...chars, ...answers.keys()]);
   const known = [...new Set([...taught, ...commonCharacters()])].filter(strokeData);
@@ -42,11 +42,16 @@ const compare = ({ dbFile, part, parts }) => {
   return [...answers.keys()].filter((char, i) => strokeData(char) && i % parts === part).map(answer => {
     const data = strokeData(answer);
     const rand = random(answer.codePointAt(0) * 13 + 31);
-    const right = Array.from({ length: 20 }, () => uneven(standard(answer), rand, 0.6)).filter(strokes => looksLike(strokes, data));
-    const close = known.filter(char => char !== answer && strokeData(char).medians.length === data.medians.length && compareLoosely(standard(char), data).cost <= FAR)
-      .map(char => ({ char, times: samples(char).filter(strokes => looksLike(strokes, data)).length }))
+    const like = strokes => looksLike(strokes, data, otherForms(answer, strokes));
+    // 写对的：标准的写法，有另一种写法的也写
+    const right = [data, ...otherForms(answer, standard(answer))]
+      .flatMap(item => Array.from({ length: 20 }, () => uneven(targetStrokes(item), rand, 0.6))).filter(like);
+    /** 离答案（或者它的另一种写法）多远 */
+    const far = strokes => Math.min(...[data, ...otherForms(answer, strokes)].map(item => compareLoosely(strokes, item).cost));
+    const close = known.filter(char => char !== answer && strokeData(char).medians.length === data.medians.length && far(standard(char)) <= FAR)
+      .map(char => ({ char, times: samples(char).filter(like).length }))
       .filter(({ char, times }) => times > 0
-        && (taught.has(char) || right.filter(strokes => gradeLoosely(strokes, data, [strokeData(char)]) === null).length <= HARMFUL * right.length))
+        && (taught.has(char) || right.filter(strokes => gradeLoosely(strokes, data, [strokeData(char)], otherForms(answer, strokes)) === null).length <= HARMFUL * right.length))
       .sort((a, b) => b.times - a.times || (a.char < b.char ? -1 : 1));
     return [answer, close.slice(0, MOST).map(({ char }) => char).join('')];
   });

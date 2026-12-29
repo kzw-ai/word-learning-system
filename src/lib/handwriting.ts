@@ -13,6 +13,8 @@ export type Stroke = Point[];
 export interface CharacterData {
   strokes: string[];
   medians: Point[][];
+  /** 判分时要拿来和它比的字（closeCharacters.json、lookAlikes.json）的笔画中线，构建时放在一起（scripts/copy_hanzi_data.js）：答案取到了，它们就都有 */
+  close?: Record<string, Point[][]>;
 }
 
 export interface HandwritingResult {

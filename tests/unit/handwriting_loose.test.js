@@ -4,24 +4,28 @@
 const assert = require('node:assert/strict');
 const { test } = require('node:test');
 const { loader } = require('./load_ts');
-const { random, strokeData, uneven } = require('../handwriting/simulate');
+const { LEVELS, random, strokeData, uneven, vary } = require('../handwriting/simulate');
+const { withClose } = require('../../scripts/copy_hanzi_data');
 const close = require('../../src/lib/exercise/closeCharacters.json');
 
 const { gradeHandwriting, targetStrokes } = loader()('src/lib/handwriting');
-const { compareLoosely, gradeLoosely, looksLike } = loader()('src/lib/handwritingLoose');
+const { compareLoosely, gradeLoosely, looksLike, otherForms } = loader()('src/lib/handwritingLoose');
 const { dotted } = require('../handwriting/simulate');
 const standard = char => targetStrokes(strokeData(char));
 const others = answer => Array.from(close[answer] ?? '').map(strokeData);
-const loosely = (strokes, answer) => gradeLoosely(strokes, strokeData(answer), others(answer)) !== null;
+const loosely = (strokes, answer) => gradeLoosely(strokes, strokeData(answer), others(answer), otherForms(answer, strokes)) !== null;
 const strictly = (strokes, answer) => gradeHandwriting(strokes, strokeData(answer)).correct;
 
-/** 整个判一次（答题页、复习页用的）。missing：哪些字的笔画取不到；asked：取过哪些字 */
-const judge = async (strokes, answer, { missing = '', asked = [], alsoCorrect = [], stay = () => true } = {}) => {
+/** 构建时放好的文件（带着要比的字），和以前的（只有它自己） */
+const fileOf = char => withClose(char) ?? JSON.stringify(strokeData(char));
+const oldFileOf = char => JSON.stringify(strokeData(char));
+/** 整个判一次（答题页、复习页用的）。missing：哪些字的笔画取不到；only：只取得到哪些字；asked：取过哪些字；file：取回来的是什么 */
+const judge = async (strokes, answer, { missing = '', only, asked = [], alsoCorrect = [], stay = () => true, file = fileOf } = {}) => {
   const real = globalThis.fetch;
   globalThis.fetch = url => {
     const char = decodeURIComponent(/hanzi-data\/(.+)\.json/.exec(url)[1]);
     asked.push(char);
-    return missing.includes(char) ? Promise.reject(new TypeError('Failed to fetch')) : Promise.resolve(new Response(JSON.stringify(strokeData(char))));
+    return missing.includes(char) || (only && !only.includes(char)) ? Promise.reject(new TypeError('Failed to fetch')) : Promise.resolve(new Response(file(char)));
   };
   try {
     const { gradeWritten } = loader()('src/lib/exercise/answers');
@@ -176,19 +180,110 @@ test('只差长短、出不出头的字：照原样判本来就常常放过，�
   }
 });
 
-test('容易混的字取不到时不比，写对的照样算对；答案自己的取不到才判不了', async () => {
-  const strokes = [across(0, 1), across(0.4, 1), across(0.8, 1)];
-  assert.equal((await judge(strokes, '三', { missing: close['三'] })).correct, true);
-  assert.equal((await judge(strokes, '三', { missing: '三' })).status, 'unavailable');
+test('判得对不对不看网络：要比的字跟着答案一起取来，别的字一个都取不到时，判得和都取得到时一样', async () => {
+  // 写成容易混的字（以前别的字取不到就算对），写成形近的字
+  for (const [wrote, answer] of ['十七', '井开', '石右', '爪水', '丁厂', '白百', '牛午', '体休']) {
+    const asked = [];
+    const [online, offline] = [await judge(standard(wrote), answer), await judge(standard(wrote), answer, { only: [answer], asked })];
+    assert.equal(online.correct, false, `${wrote} → ${answer}`);
+    assert.deepEqual(offline, online, `断网：${wrote} → ${answer}`);
+    assert.deepEqual(asked, [answer], `${answer}：不另外取，也不用等`);
+  }
+  // 写对了、比例不一样的：照样算对
+  const three = [across(0, 1), across(0.4, 1), across(0.8, 1)];
+  assert.equal((await judge(three, '三', { only: ['三'] })).correct, true);
+  // 名单里每个答案的文件都带着要比的字，一个不少
+  for (const [answer, chars] of Object.entries(close)) {
+    const beside = JSON.parse(fileOf(answer)).close;
+    for (const char of chars) assert.deepEqual(beside[char], strokeData(char).medians, `${answer} 带着 ${char}`);
+  }
+});
+
+test('浏览器里存着的旧文件没有带要比的字：另外取；取不全就不判（改用打字），不算对也不算错。答案自己的取不到也判不了', async () => {
+  const three = [across(0, 1), across(0.4, 1), across(0.8, 1)];
+  const asked = [];
+  assert.equal((await judge(three, '三', { file: oldFileOf, asked })).correct, true);
+  assert.deepEqual(asked.sort(), ['三', ...close['三']].sort());
+  assert.equal((await judge(standard('井'), '开', { file: oldFileOf })).correct, false);
+  assert.equal((await judge(three, '三', { file: oldFileOf, missing: close['三'][0] })).status, 'unavailable');
+  assert.equal((await judge(standard('井'), '开', { file: oldFileOf, only: ['开'] })).status, 'unavailable');
+  assert.equal((await judge(three, '三', { missing: '三' })).status, 'unavailable');
   // 照原样就判对的、写错了不像的，不去取别的字，不多等
   for (const drawn of [standard('三'), standard('川')]) {
-    const asked = [];
-    await judge(drawn, '三', { asked });
-    assert.deepEqual(asked, ['三']);
+    const once = [];
+    await judge(drawn, '三', { file: oldFileOf, asked: once });
+    assert.deepEqual(once, ['三']);
   }
-  const asked = [];
-  await judge(strokes, '三', { asked });
-  assert.deepEqual(asked.sort(), ['三', ...close['三']].sort());
+});
+
+/** 两边写直的「月」：宽 wide，最下面一横离底 gap（高 1） */
+const openMoon = (wide, gap) => {
+  const low = 1 - gap;
+  return [[[0, 0], [0, 1]], [[0, 0], [wide, 0], [wide, 1]], [[0, low / 2], [wide, low / 2]], [[0, low], [wide, low]]];
+};
+
+test('两边写直、底下开着口的是「月」，封了口的是「日」：两个方向都判得出来', async () => {
+  for (const wide of [0.4, 0.5, 0.6, 0.7]) {
+    for (const gap of [0.28, 0.33, 0.38, 0.45]) {
+      const strokes = openMoon(wide, gap);
+      assert.equal((await judge(strokes, '月')).correct, true, `月，宽 ${wide}，开口 ${gap}`);
+      const sun = await judge(strokes, '日');
+      assert.equal(sun.correct, false, `写的是月，不是日，宽 ${wide}，开口 ${gap}`);
+      // 照笔画比本来会算对的，说得出写的是哪个字
+      if (gap <= 0.33) assert.equal(sun.wrote, '月', `宽 ${wide}，开口 ${gap}`);
+    }
+    // 两边的竖伸出来一点的「日」：还是日
+    for (const gap of [0, 0.05, 0.1, 0.15]) {
+      const strokes = openMoon(wide, gap);
+      assert.deepEqual(await judge(strokes, '日'), { status: 'graded', correct: true, matched: 4, writtenAs: '日', wrote: null }, `日，宽 ${wide}，伸出来 ${gap}`);
+      assert.equal((await judge(strokes, '月')).correct, false, `写的是日，不是月，宽 ${wide}，伸出来 ${gap}`);
+    }
+  }
+  assert.equal((await judge(openMoon(0.6, 0.38), '日', { alsoCorrect: ['月'] })).correct, true, '月也算对时不拦');
+});
+
+test('随手写的「日」不会被说成「月」', async () => {
+  const [rand, { gradeWritten }] = [random(20), loader()('src/lib/exercise/answers')];
+  const real = globalThis.fetch;
+  globalThis.fetch = async url => new Response(fileOf(decodeURIComponent(/hanzi-data\/(.+)\.json/.exec(url)[1])));
+  try {
+    let [right, all] = [0, 0];
+    for (let i = 0; i < 300; i += 1) {
+      const strokes = i % 2 ? uneven(standard('日'), rand, 0.6) : vary(standard('日'), { ...LEVELS.normal, join: 0 }, rand);
+      all += 1;
+      right += (await gradeWritten(strokes, '日', [], () => true)).result.correct ? 1 : 0;
+    }
+    assert.equal(right, all);
+  } finally {
+    globalThis.fetch = real;
+  }
+});
+
+/** 从 a 到 b 的一笔，中间往一边拱出去 bend（长 1） */
+const arc = (a, b, bend) => Array.from({ length: 7 }, (_, i) => {
+  const [t, out] = [i / 6, Math.sin(Math.PI * i / 6) * bend];
+  return [a[0] + (b[0] - a[0]) * t - (b[1] - a[1]) * out, a[1] + (b[1] - a[1]) * t + (b[0] - a[0]) * out];
+});
+
+test('「人」的第二笔从第一笔的哪里起都行：起得高的也算对，写成「入、八、卜」的照旧判错', async () => {
+  for (const top of [0.4, 0.5, 0.6]) {
+    for (const end of [0.85, 1]) {
+      for (const bend of [0, 0.08]) {
+        for (const at of [0.1, 0.15, 0.2, 0.3, 0.4, 0.5]) {
+          const person = [arc([top, 0], [0, 1], -bend), arc([top * (1 - at), at], [1, end], bend)];
+          assert.equal((await judge(person, '人')).correct, true, `人，上端 ${top}，捺从 ${at} 起，捺脚 ${end}，弯 ${bend}`);
+        }
+        for (const at of [0.12, 0.2, 0.3, 0.5]) {
+          const enter = [arc([top - 0.1 + (1.1 - top) * at, at], [0, end], -bend), arc([top - 0.1, 0], [1, 1], bend)];
+          assert.equal((await judge(enter, '人')).correct, false, `入，上端 ${top}，撇从 ${at} 起，撇脚 ${end}，弯 ${bend}`);
+        }
+      }
+    }
+  }
+  for (const gap of [0.05, 0.1, 0.2]) assert.equal((await judge([arc([0.5 - gap, 0.05], [0, 1], -0.05), arc([0.5 + gap, 0], [1, 0.95], 0.05)], '人')).correct, false, `八，中间空 ${gap * 2}`);
+  for (const at of [0.2, 0.3, 0.4]) assert.equal((await judge([[[0.3, 0], [0.3, 1]], [[0.32, at], [0.6, at + 0.15]]], '人')).correct, false, `卜，点从 ${at} 起`);
+  // 外部审查报的那一份
+  assert.equal((await judge([[[50, 0], [0, 100]], [[42.5, 15], [100, 100]]], '人')).correct, true);
 });
 
 test('等别的字的笔画时离开了页面：结果作废；也算对的写法照样放宽了比', async () => {
