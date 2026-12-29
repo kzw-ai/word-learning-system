@@ -1,5 +1,5 @@
 // 模拟真人写字：照标准笔画写，每一笔随机转一点、缩放一点、挪一点、加点抖动，起笔离上一笔收笔近时一定概率连成一笔。
-// 给 eval_grading.js（量判分准不准）和 scripts/build_look_alikes.js（算形近字名单）用，自己不能单独跑
+// 给 eval_grading.js、eval_loose.js（量判分准不准）和 scripts/build_look_alikes.js、build_close_characters.js（算容易混的字的名单）用，自己不能单独跑
 const fs = require('fs');
 const path = require('path');
 const ROOT = path.resolve(__dirname, '../..');
@@ -157,6 +157,37 @@ const awkward = (standard, rand, { resample }) => {
   return out;
 };
 
+/**
+ * 初学者的写法：字写对了，比例和标准的不一样。每一笔自己长一点短一点、偏一点、斜一点，整个字高一点扁一点。
+ * much：多不像标准，1 时一笔差不多长 1.6 倍或短到 0.6、整个字的高宽比差到 2.4 倍
+ */
+const uneven = (strokes, rand, much = 1) => {
+  const any = size => (rand() * 2 - 1) * size * much;
+  const tall = Math.exp(any(0.45));
+  return strokes.map(s => {
+    const cx = s.reduce((a, p) => a + p[0], 0) / s.length, cy = s.reduce((a, p) => a + p[1], 0) / s.length;
+    const [longer, dx, dy, angle] = [Math.exp(any(0.5)), any(50), any(50), any(7) * Math.PI / 180];
+    return s.map(([x, y]) => {
+      const X = (x - cx) * longer, Y = (y - cy) * longer;
+      return [(cx + X * Math.cos(angle) - Y * Math.sin(angle) + dx - 512) / tall + 512, (cy + X * Math.sin(angle) + Y * Math.cos(angle) + dy - 512) * tall + 512];
+    });
+  });
+};
+
+/** 短的笔画（点）只用手指点了一下：换成一个点 */
+const dotted = strokes => strokes.map(s => {
+  const long = s.slice(1).reduce((sum, p, i) => sum + Math.hypot(p[0] - s[i][0], p[1] - s[i][1]), 0);
+  return long >= 260 ? s : [[s.reduce((a, p) => a + p[0], 0) / s.length, s.reduce((a, p) => a + p[1], 0) / s.length]];
+});
+
+/** 3755 个一级常用字（GB 2312 第一级）：学习者没学过、但可能写成的字 */
+const commonCharacters = () => {
+  const decoder = new TextDecoder('gbk');
+  const all = [];
+  for (let high = 0xb0; high <= 0xd7; high += 1) for (let low = 0xa1; low <= 0xfe; low += 1) all.push(decoder.decode(Uint8Array.of(high, low)));
+  return all.filter(char => /^\p{Script=Han}$/u.test(char));
+};
+
 const DATA = path.join(ROOT, 'node_modules/hanzi-writer-data');
 const cache = new Map();
 /** 一个字的笔画数据，没有时为 null */
@@ -196,4 +227,4 @@ const inThreads = async (file, data, parts = 4) => (await Promise.all(Array.from
   new Worker(file, { workerData: { ...data, part, parts } }).on('message', resolve).on('error', reject);
 })))).flat();
 
-module.exports = { ROOT, LEVELS, KINDS, random, vary, warp, turn, lift, lifted, tapped, awkward, strokeData, vocabulary, inThreads };
+module.exports = { ROOT, LEVELS, KINDS, random, vary, uneven, dotted, commonCharacters, warp, turn, lift, lifted, tapped, awkward, strokeData, vocabulary, inThreads };
