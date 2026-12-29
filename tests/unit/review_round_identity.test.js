@@ -93,12 +93,10 @@ afterEach(() => {
 
 /** 某个身份名下收到的作答（会话归谁就算谁的） */
 const receivedBy = (server, userId) => server.records.filter(record => server.sessions[record.sessionId].userId === userId);
-/** 服务器把访客名下的都并进新账号 */
-const mergeInto = (server, account) => Object.values(server.sessions).forEach(session => { session.userId = account; });
 const keysOf = (storage, userId) => Object.keys(storage.all()).filter(key => key.startsWith('reviewRound') && key.includes(userId));
 
 for (const [name, ids] of [['这个词的会话已经建过', [1]], ['这个词还没建过会话', [1, 2]]]) {
-  test(`注册：服务器已经并完、页面还没收到响应，别的标签页、恢复联网都来补交——先不交，改名以后按新账号交（${name}）`, async () => {
+  test(`注册：服务器已经并完、页面还没收到响应，别的标签页、恢复联网都来补交——并号之前答的都归新账号（${name}）`, async () => {
     const env = browser(ids);
     const { server, storage } = env;
     const page = env.tab();
@@ -108,102 +106,67 @@ for (const [name, ids] of [['这个词的会话已经建过', [1]], ['这个词�
     server.online = false;
     await step(round);
     round.leave();
-    await settle();
+    await env.pass(60_000);
     server.online = true;
-    // 注册页：先停下补交，再发注册请求
-    const release = await page.holdReviewAnswers(GUEST);
-    mergeInto(server, 'user_9');
+    server.merge(GUEST, 'user_9');
     other.deliverReviewAnswers(GUEST);
     page.deliverReviewAnswers(GUEST);
     await env.pass(5000);
-    assert.equal(server.records.length, 1, '并号期间一条都不按访客交');
     // 收到响应：改名、登录
     page.moveReviewData(GUEST, 'user_9');
     env.signIn('user_9');
-    release();
     page.deliverReviewAnswers('user_9');
     await env.pass(1000);
     assert.equal(receivedBy(server, 'user_9').length, 2);
+    assert.equal(new Set(attempts(server)).size, server.records.length, '不重复');
     assert.deepEqual(keysOf(storage, GUEST), []);
     assert.equal(page.unfinishedRound('user_9').words.length, ids.length);
   });
 }
 
-test('别的标签页发注册之前就在路上的作答，并完号才被拒收：不当真，改名以后按新账号交', async () => {
+test('别的标签页建会话的请求早就发了、并完号才到：会话归新账号，新账号接着交得进去', async () => {
   const env = browser([1]);
   const { server } = env;
   const page = env.tab();
   const round = await env.tab().review();
-  await step(round);
   let arrive;
   const { post } = server.api;
   server.api.post = async (path, body) => {
-    if (body.userId === GUEST && path.endsWith('/record')) await new Promise(resolve => { arrive = resolve; });
+    if (body.userId === GUEST && path.endsWith('/session/start')) await new Promise(resolve => { arrive = resolve; });
     return post(path, body);
   };
-  await step(round);
-  const release = await page.holdReviewAnswers(GUEST);
-  mergeInto(server, 'user_9');
-  arrive();
-  await settle();
-  page.moveReviewData(GUEST, 'user_9');
-  env.signIn('user_9');
-  release();
-  page.deliverReviewAnswers('user_9');
-  await env.pass(1000);
-  assert.equal(receivedBy(server, 'user_9').length, 2);
-});
-
-test('注册请求发出之前：正在路上的那一条先等它有结果，不让它落在并号以后', async () => {
-  const env = browser([1]);
-  const { server } = env;
-  const page = env.tab();
-  const round = await page.review();
-  let arrive;
-  server.override = path => (path.endsWith?.('/session/start') ? new Promise(resolve => { arrive = resolve; }).then(() => server.passOn(path)) : null);
-  const { post } = server.api;
-  let body;
-  server.passOn = async path => { server.override = null; return post(path, body); };
-  server.api.post = (path, sent) => { body = sent; return post(path, sent); };
   void step(round);
   await settle();
-  let held = null;
-  const holding = page.holdReviewAnswers(GUEST).then(release => { held = release; });
-  await settle();
-  assert.equal(held, null, '建会话的请求还在路上');
-  arrive();
-  await holding;
-  assert.equal(Object.keys(server.sessions).length, 1);
-  assert.equal(server.records.length, 0, '停在下一条之前');
-  mergeInto(server, 'user_9');
+  await env.pass(5000);
+  server.merge(GUEST, 'user_9');
   page.moveReviewData(GUEST, 'user_9');
   env.signIn('user_9');
-  held();
+  arrive();
+  await settle();
   page.deliverReviewAnswers('user_9');
   await env.pass(1000);
   assert.equal(receivedBy(server, 'user_9').length, 1);
+  assert.equal(Object.keys(server.sessions).length, 1);
 });
 
-test('没注册成：放开以后照旧按访客交，别的标签页记下的也交；注册到一半页面没了，过一分钟自己放开', async () => {
-  const env = browser([1]);
-  const { server } = env;
+test('注册成功、响应却丢了，页面还是访客：之前答的补交进账号；过一阵接着做的记在访客自己名下。都存上，不混', async () => {
+  const env = browser([1, 2]);
+  const { server, storage } = env;
   const page = env.tab();
-  const other = env.tab();
-  const round = await other.review();
-  const release = await page.holdReviewAnswers(GUEST);
+  const round = await page.review();
   await step(round);
-  await env.pass(10_000);
-  assert.equal(server.records.length, 0);
-  release();
-  await settle();
-  assert.equal(server.records.length, 1);
-  await page.holdReviewAnswers(GUEST); // 之后页面被关掉，没人放开
+  server.online = false;
   await step(round);
-  assert.equal(server.records.length, 1);
-  await env.pass(61_000);
-  env.tab().deliverReviewAnswers(GUEST);
-  await settle();
-  assert.equal(server.records.length, 2);
+  server.online = true;
+  server.merge(GUEST, 'user_9');
+  await env.pass(60_000); // 自己重试
+  assert.equal(receivedBy(server, 'user_9').length, 2);
+  await env.pass(10 * 60_000);
+  await step(round);
+  await env.pass(60_000);
+  assert.equal(receivedBy(server, 'user_9').length, 2);
+  assert.equal(receivedBy(server, GUEST).length, 1);
+  assert.deepEqual(keysOf(storage, GUEST).filter(key => key.startsWith('reviewRoundAnswer:')), [], '没有拒收的');
 });
 
 /** 甲标签页正做着复习，已经答了一题交上了；乙标签页（设置页）准备退出 */

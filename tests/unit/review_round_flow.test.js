@@ -453,31 +453,31 @@ test('没交上的词不会又排进下一轮', async () => {
   assert.equal(page.view().phase, 'question');
 });
 
-/** 素材更新：这之前取的题，id 对得上的作答不再收（同后端：200、recorded: false） */
-const updateMaterial = (server, stale, answer = { recorded: false, code: 'QUESTION_CHANGED' }) => {
+/** 题库更新：之前取的题里 stale 的那些判不了（同后端：200、recorded: false，记在会话上），之后取的轮次都是新题 */
+const updateMaterial = (server, stale) => {
   const old = new Set();
-  server.override = (path, body) => {
-    if (!path.endsWith?.('/record') || !stale(body)) return null;
-    if (!server.updated) old.add(body.sessionId);
-    return old.has(body.sessionId) ? { status: 200, body: { success: true, ...answer } } : null;
+  server.changed = body => {
+    if (!server.updated && stale(body)) old.add(body.sessionId);
+    return old.has(body.sessionId) && stale(body);
   };
 };
+const isPaper = body => /^(definition|collocation|fill_word)/.test(body.questionId);
 const GOOD = () => ({ phase: 'consolidation', remaining: KNOWN });
 
-test('断网答完、这期间题目更新了：不当成存好了，小结说清楚，这个词马上放回来重做', async () => {
+test('断网答完、这期间题目更新了，一道都没存上：不当成存好了，小结说清楚，这个词马上放回来重做', async () => {
   const { time, server, device } = setup([1, 2], { word: GOOD });
   const page = await device.open();
   server.online = false;
   await play(page, time);
   assert.deepEqual([page.view().saving, page.view().note], ['waiting', null]);
-  updateMaterial(server, body => body.questionId === 'fill_word-1-0');
+  updateMaterial(server, body => isPaper(body) && wordAt(body.questionId) === 1);
   server.online = true;
   await time.pass(MINUTE);
   assert.equal(page.view().saving, 'saved', '不再一直重发');
   assert.equal(page.outbox.pending(), 0);
   assert.deepEqual(page.view().note, { kind: 'updated', words: 1 });
   assert.equal(page.view().dueLeft, 1);
-  server.updated = true; // 新取的题是新的
+  server.updated = true;
   void page.round.nextRound();
   await settle();
   assert.deepEqual(page.view().note, { kind: 'updated', words: 1 }, '刚做过的词又来了：说一声为什么');
@@ -490,14 +490,51 @@ test('断网答完、这期间题目更新了：不当成存好了，小结说�
   assert.equal(page.view().phase, 'empty');
 });
 
-test('做到一半题目更新了：做完时说清楚，不算今天复习完', async () => {
-  const { time, server, device } = setup([1, 2], { word: GOOD });
+test('四道错一道、对的那道题目更新了没存上：照四对三算通过，不打回明天，也不说还要再来', async () => {
+  const run = async changed => {
+    const { time, server, device } = setup([1], { word: GOOD });
+    const page = await device.open();
+    if (changed) updateMaterial(server, body => body.questionId === 'fill_word-1-0');
+    await play(page, time, { right: (q, view) => view.repeat || view.stage === 'again' || q.id !== 'definition-1-0' });
+    const { due, level } = server.state(1);
+    return { due: new Date(due).toDateString(), level, view: page.view() };
+  };
+  const full = await run(false);
+  const changed = await run(true);
+  assert.deepEqual([changed.due, changed.level], [full.due, full.level]);
+  assert.ok(Date.parse(changed.due) > new Date(2026, 11, 27).getTime());
+  assert.deepEqual([changed.view.saving, changed.view.note, changed.view.dueLeft], ['saved', null, 0]);
+});
+
+test('学习期搭配收到了、填字题目更新了没存上：两种次数都减，不说还要再来', async () => {
+  const { time, server, device } = setup([1]);
   const page = await device.open();
-  updateMaterial(server, body => body.questionId === 'definition-2-0', { recorded: false, code: 'UNKNOWN_QUESTION' });
+  updateMaterial(server, body => body.questionId === 'fill_word-1-0');
   await play(page, time);
-  assert.deepEqual([page.view().saving, page.view().note, page.view().dueLeft], ['saved', { kind: 'updated', words: 1 }, 1]);
-  const { doneToday } = load('src/lib/reviewRound/storage');
-  assert.deepEqual(doneToday(page.store, device.userId, time.now()), [1]);
+  assert.deepEqual(server.state(1).remaining, KNOWN);
+  assert.deepEqual([page.view().note, page.view().dueLeft], [null, 0]);
+});
+
+test('第一天有作答没存上、第二天才做完，服务器还排着要复习：小结照样说一声，今天再来一次', async () => {
+  const { time, server, device } = setup([1], { word: GOOD });
+  // 服务器没记下是哪道题（记的时候出错）：少一道，不算通过，也不算没通过
+  server.override = (path, body) => (path.endsWith?.('/record') && body.questionId === server.lost
+    ? { status: 200, body: { success: true, recorded: false, code: 'QUESTION_CHANGED' } } : null);
+  let page = await device.open();
+  server.lost = page.view().question.id;
+  await play(page, time, { limit: 1 });
+  page.round.leave();
+  await time.nextMorning();
+  page = await device.open();
+  await play(page, time);
+  assert.equal(page.view().phase, 'summary');
+  assert.deepEqual([page.view().note, page.view().dueLeft], [{ kind: 'updated', words: 1 }, 1]);
+  server.lost = null;
+  void page.round.nextRound();
+  await settle();
+  assert.deepEqual(page.view().note, { kind: 'updated', words: 1 });
+  await play(page, time);
+  assert.deepEqual([page.view().note, page.view().dueLeft], [null, 0]);
 });
 
 test('关掉以后才补交、题目已经更新：下次打开复习时这个词还在，说一声为什么', async () => {
@@ -510,7 +547,6 @@ test('关掉以后才补交、题目已经更新：下次打开复习时这个�
   updateMaterial(server, () => true);
   server.online = true;
   page = await device.open();
-  server.updated = true;
   assert.equal(page.view().phase, 'question');
   assert.deepEqual(page.view().note, { kind: 'updated', words: 1 });
 });
@@ -650,25 +686,66 @@ test('离开超过 10 分钟回来：别处做过的词去掉。正在做别的�
   assert.deepEqual(wordsOf(page.view()), [here.word.wordId]);
 });
 
-test('手机切走几分钟，同一个词在网页上复习完了，回来才答第一题、答错：作答照记，刚排好的日程不变', async () => {
-  const { time, server, device } = setup([1], { word: () => ({ phase: 'consolidation', remaining: KNOWN }) });
+/** 手机取了一轮（巩固期的词 1，还有词 2）停在词 1 的题上，切走一分钟，词 1 在网页上复习完了；回到手机，还没答 */
+const twoDevices = async () => {
+  const env = setup([1, 2], { word: id => (id === 1 ? GOOD() : { remaining: REVIEW }) });
+  const { time, server, device } = env;
   const web = fakeDevice(load, { time, server });
   const page = await device.open();
+  while (page.view().word.wordId !== 1) await act(page, time);
   time.isHidden = true;
   page.handlers.onHide();
   await time.pass(MINUTE);
-  await play(await web.open(), time);
+  await play(await web.open({ words: [1] }), time);
   const planned = server.state(1).due;
   assert.ok(planned > time.real + 5 * DAY);
   time.isHidden = false;
   page.handlers.onShow();
   await settle();
+  assert.equal(page.view().word.wordId, 1, '(前提) 短暂切走不查');
+  return { ...env, page, planned };
+};
+
+test('手机切走几分钟，同一个词在网页上复习完了，回来才答第一题、答错：作答照记，刚排好的日程不变，剩下的不用做', async () => {
+  const { time, server, page, planned } = await twoDevices();
   await act(page, time, { right: () => false });
-  page.round.leave();
-  await settle();
-  const mine = server.records.filter(r => !r.ok);
-  assert.equal(mine.length, 1);
+  assert.equal(server.records.filter(r => r.wordId === 1 && !r.ok).length, 1);
   assert.equal(server.state(1).due, planned);
+  assert.deepEqual(page.view().note, { kind: 'elsewhere', words: 1 });
+  const asked = await play(page, time);
+  assert.ok(asked.length > 0 && asked.every(id => wordAt(id) === 2), `${asked}`);
+  assert.equal(page.view().dueLeft, 0);
+});
+
+test('旧的一轮断网答错、过了夜再打开：说在别处做过了，不说「重新来」', async () => {
+  const { time, server, device, page, planned } = await twoDevices();
+  server.online = false;
+  await act(page, time, { right: () => false });
+  page.kill();
+  await time.nextMorning();
+  server.online = true;
+  const again = await device.open();
+  assert.equal(server.state(1).due, planned);
+  assert.deepEqual(again.view().note, { kind: 'elsewhere', words: 1 });
+  assert.notEqual(again.view().word?.wordId, 1);
+});
+
+test('到期列表取回来以后、取题以前，这个词在网页上复习完了：这一轮算旧的，答错不改日程', async () => {
+  const { time, server, device } = setup([1], { word: GOOD });
+  const web = fakeDevice(load, { time, server });
+  const { round } = server.api;
+  server.api.round = async (...args) => {
+    server.api.round = round;
+    await play(await web.open(), time);
+    return round(...args);
+  };
+  const page = await device.open();
+  while (page.view().phase === 'loading') await settle();
+  assert.equal(page.view().word.wordId, 1, '(前提) 照旧的列表取到了题');
+  const planned = server.state(1).due;
+  await act(page, time, { right: () => false });
+  assert.equal(server.state(1).due, planned);
+  assert.deepEqual(page.view(), { phase: 'empty', nextReviewAt: '2026-12-28 20:00:00', note: { kind: 'elsewhere', words: 1 } });
 });
 
 test('断网时留在这一页接着做，连上以后马上查：这期间在别处做过的词去掉', async () => {

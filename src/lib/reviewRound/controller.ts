@@ -12,7 +12,8 @@ import {
   type AnswerOutcome, type Shuffle
 } from './round';
 import {
-  deleteRound, doneToday, pruneRounds, readDay, readRounds, stillToReview, tabKey, unfinishedOf, unsavedSessions, writeDay, writeRound,
+  comesAgain, deleteRound, doneToday, forgetUnsaved, isUnsaved, pruneRounds, readDay, readRounds, stillToReview, tabKey, unfinishedOf,
+  unsavedWords, writeDay, writeRound,
   type LocalStore
 } from './storage';
 import type { ContrastLink, RoundItemPayload, RoundNote, RoundPayload, RoundView, RoundWord, StoredRound, WordInfo } from './types';
@@ -117,6 +118,7 @@ export class ReviewRoundController {
   private restartTimer: number | null = null;
   private stopWatching: (() => void) | null = null;
   private stopListening: (() => void) | null = null;
+  private stopOutbox: (() => void) | null = null;
 
   constructor(private readonly options: RoundOptions, private readonly deps: ControllerDeps) {
     this.words = unique(options.words ?? []);
@@ -155,6 +157,7 @@ export class ReviewRoundController {
     this.stopListening?.();
     this.show({ phase: 'loading' });
     this.watch();
+    this.stopOutbox = this.stopOutbox ?? outbox.subscribe(this.dropSuperseded);
     store.set(tabKey(userId), this.tab);
     pruneRounds(store, now());
     const finished = readRounds(store, userId).filter(round => round.finishedAt !== null);
@@ -284,6 +287,8 @@ export class ReviewRoundController {
     this.stopWatching = null;
     this.stopListening?.();
     this.stopListening = null;
+    this.stopOutbox?.();
+    this.stopOutbox = null;
     this.round = null;
     this.restartTimer = null;
     this.stopClock();
@@ -345,14 +350,12 @@ export class ReviewRoundController {
   /** 还没做完的词里，哪些不用接着做了 */
   private async findOutdated(round: StoredRound): Promise<Outdated> {
     const { api, now } = this.deps;
-    const before = wordsToRestart(round, now());
-    const left = wordsLeft(round).filter(id => before.indexOf(id) < 0);
+    const left = wordsLeft(round);
     // 还没答过的也带上会话号：请求在路上时刚答了它，不能当成在别处做的
     const sessions = round.words.filter(word => left.indexOf(word.wordId) >= 0).map(({ wordId, sessionId }) => ({ wordId, sessionId }));
     const elsewhere = sessions.length ? await api.superseded(this.options.userId, sessions, round.startedAt) : [];
-    // 请求在路上时可能过了清早 4 点：再看一遍
-    const restart = wordsToRestart(round, now());
-    return { restart, elsewhere: elsewhere.filter(id => restart.indexOf(id) < 0) };
+    // 隔了天要重新来的也问：在别处做过的，日程按那边的排，不说「重新来」（请求在路上时可能过了清早 4 点，回来才算）
+    return { restart: wordsToRestart(round, now()).filter(id => elsewhere.indexOf(id) < 0), elsewhere };
   }
 
   /** 页面放在后台回来：手上的词可能在别的设备上做过了、或者隔了天。悄悄地查，查出来以前照常做，不打断 */
@@ -402,13 +405,21 @@ export class ReviewRoundController {
   private markOutdated({ restart, elsewhere }: Outdated): void {
     const { round, outdated } = this;
     if (!round) return;
-    const again = unique([...(outdated?.restart ?? []), ...restart]);
-    this.outdated = { restart: again, elsewhere: unique([...(outdated?.elsewhere ?? []), ...elsewhere]).filter(id => again.indexOf(id) < 0) };
+    const done = unique([...(outdated?.elsewhere ?? []), ...elsewhere]);
+    this.outdated = { restart: unique([...(outdated?.restart ?? []), ...restart]).filter(id => done.indexOf(id) < 0), elsewhere: done };
     const step = currentStep(round);
     const mine = step && [...this.outdated.restart, ...this.outdated.elsewhere].indexOf(step.wordId) >= 0;
     // 正在做的就是它、还没看结果：再写下去也是白写，马上换。别的情况等往下走的时候再去掉
     if (mine && !round.current.done) this.dropOutdated(round);
   }
+
+  /** 交上作答以后才知道，这一轮取了以后那个词已经在别的设备上复习完了：这边再做也不算，剩下的不用做了 */
+  private dropSuperseded = (): void => {
+    const { round } = this;
+    if (!round || round.finishedAt !== null) return;
+    const elsewhere = round.words.filter(({ sessionId }) => this.deps.outbox.isSuperseded(sessionId)).map(({ wordId }) => wordId);
+    if (elsewhere.length > 0 && this.owns()) this.markOutdated({ restart: [], elsewhere });
+  };
 
   /** 去掉不用再做的词，换到剩下的；一个都不剩就重新开始。没有要去掉的返回 false */
   private dropOutdated(round: StoredRound): boolean {
@@ -493,7 +504,8 @@ export class ReviewRoundController {
       const got = payload.data.filter(item => item.questions.length > 0);
       items.push(...got);
       missing.push(...ids.filter(id => !got.some(item => item.wordId === id)));
-      first = first ?? { startedAt: payload.startedAt, version: payload.version };
+      // 从取到期列表的时候算起：列表取回来以后、取题以前在别的设备上复习完的，也认得出来
+      first = first ?? { startedAt: due.asOf ?? payload.startedAt, version: payload.version };
     }
     if (!alive()) return;
     if (items.length === 0 || !first) {
@@ -502,8 +514,10 @@ export class ReviewRoundController {
     }
     this.oneByOne = missing;
     // 刚做过、作答没记上的词又来了：说一声为什么
-    const again = items.filter(({ wordId }) => unsavedSessions(day, wordId).length > 0).length;
-    if (again > 0) this.note = this.note ?? { kind: 'updated', words: again };
+    const unsaved = unsavedWords(store, userId);
+    const again = items.map(({ wordId }) => wordId).filter(id => unsaved.indexOf(id) >= 0);
+    if (again.length > 0) this.note = this.note ?? { kind: 'updated', words: again.length };
+    forgetUnsaved(store, userId, again);
     // 指定的词超过一轮的：留给下一轮
     if (this.words.length) this.words = queue;
     const at = now();
@@ -652,11 +666,10 @@ export class ReviewRoundController {
     this.reportWords(round, round.words, true);
     const day = today(readDay(store, userId), now());
     // 最后一次「第一次作答」是今天的才算今天复习过：昨天答完、今天只补了重考的，日程按昨天排，今天可能又到期。
-    // 这一节有作答没记上的也不算，今天再来一次（只再来一次，见 putBack）
-    const done = round.words.filter(({ wordId, sessionId, lastFirstAnswerAt }) =>
-      lastFirstAnswerAt !== null && studyDay(lastFirstAnswerAt) === studyDay(now()) && unsavedSessions(day, wordId)[0] !== sessionId)
-      .map(word => word.wordId);
-    writeDay(store, userId, { ...day, done: unique([...day.done, ...done]) });
+    const done = round.words.filter(word => word.lastFirstAnswerAt !== null && studyDay(word.lastFirstAnswerAt) === studyDay(now())).map(word => word.wordId);
+    // 有作答没记上的又放回来：服务器还排在今天的才会再来（只再来一次）
+    writeDay(store, userId, round.words.filter(({ sessionId }) => isUnsaved(store, userId, sessionId))
+      .reduce((all, { wordId, sessionId }) => comesAgain(all, wordId, sessionId), { ...day, done: unique([...day.done, ...done]) }));
     return { ...round, finishedAt: round.finishedAt ?? now() };
   }
 
@@ -701,9 +714,7 @@ export class ReviewRoundController {
       });
     }
     if (!alive()) return;
-    const day = today(readDay(store, userId), now());
-    const unsaved = round.words.filter(({ wordId, sessionId }) => unsavedSessions(day, wordId).indexOf(sessionId) >= 0).length;
-    update({ saving: 'saved', ...(unsaved > 0 ? { note: { kind: 'updated' as const, words: unsaved } } : {}) });
+    update({ saving: 'saved' });
     const limit = delay(DETAILS_WAIT_MS);
     const [nextReviews, due, contrasts] = await Promise.all([
       atMost<Record<number, string | null>>(api.nextReviews(userId), limit, {}),
@@ -713,8 +724,11 @@ export class ReviewRoundController {
     if (!alive()) return;
     const reviewed = [...(exclude?.() ?? []), ...doneToday(store, userId, now())];
     const open = unfinishedOf(store, userId, now());
+    // 作答没记上、服务器又还排着要复习的才说会再来：别的题收到了的，日程已经照常排好（后端把判不了的当没答错）
+    const again = round.words.filter(({ wordId, sessionId }) => isUnsaved(store, userId, sessionId) && (due ?? []).indexOf(wordId) >= 0).length;
     update({
       details: 'ready',
+      ...(again > 0 ? { note: { kind: 'updated' as const, words: again } } : {}),
       words: summary.words.map(word => ({ ...word, nextReviewAt: nextReviews[word.wordId] ?? null })),
       // 到期列表没查到时，至少本机没做完的知道
       dueLeft: due || open ? stillToReview(open, due ?? [], reviewed).length : null,

@@ -129,8 +129,8 @@ export interface ReviewDay {
   day: string;
   /** 今天复习完的词：万一作答没记进日程，也不会马上又排进下一轮 */
   done: number[];
-  /** 今天有作答没记上的词（题目更新过，服务器认不得了）→ 是哪几节会话：要重新做，见 storage.ts 的 putBack */
-  unsaved?: Record<string, string[]>;
+  /** 今天因为有作答没记上、又放回来重做的词 → 为的是哪一节会话。一天只放回来一次，见 storage.ts 的 comesAgain */
+  again?: Record<string, string>;
 }
 
 // ---- 交给界面的 ----

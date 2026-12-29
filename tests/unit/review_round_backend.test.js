@@ -198,3 +198,76 @@ test('续做、换设备、断网：真后端上也对', options, async () => {
   const dashboard = await api.get(`/api/analytics/user/${userId}/dashboard`);
   assert.ok(dashboard.success);
 });
+
+/** 两个词复习到巩固期、今天到期（作答时间最多往前推 31 天） */
+const mastered = async (name, count = 1) => {
+  const time = fakeTime();
+  const userId = guest(name);
+  const api = as(userId);
+  const words = (await api.get('/words')).slice(40, 40 + count).map(({ id }) => id);
+  for (const days of [30, 28.9, 26.8, 24.7, 21.6, 18.5, 15.4]) {
+    for (const wordId of words) {
+      time.real = Date.now() - days * DAY;
+      await oneByOne(api, userId, wordId, time, () => true, 'E');
+    }
+    const { data } = await api.get(`/api/review/user/${userId}/round?words=${words.join()}`);
+    if (data.every(({ phase }) => phase === 'consolidation')) break;
+  }
+  time.real = Date.now();
+  const planned = async () => (await progress(api, userId))[words[0]].nextReview;
+  return { time, userId, api, words, planned };
+};
+const settled = async page => {
+  await page.outbox.flush();
+  await until(page, ['summary', 'empty', 'question', 'material']);
+};
+
+test('旧的一轮在真后端上：别处复习完以后才答、答错，日程不变，剩下的去掉（假后端的规则和它一致）', options, async () => {
+  const { time, userId, api, words, planned } = await mastered('stale', 2);
+  const phone = fakeDevice(load, { time, server: { api }, userId });
+  const web = fakeDevice(load, { time, server: { api }, userId, storage: fakeStorage() });
+  const page = await phone.open();
+  await until(page, ['question', 'material']);
+  const other = await web.open({ words: [words[0]] });
+  await until(other, ['question']);
+  await playRound(other, time, () => true);
+  await until(other, ['summary']);
+  const before = await planned();
+  assert.ok(Date.parse(before) > Date.now() + 2 * DAY);
+  time.real = Date.now();
+  while (page.view().word.wordId !== words[0]) await act(page, time);
+  await act(page, time, { right: () => false });
+  await settled(page);
+  assert.equal(await planned(), before);
+  for (let i = 0; i < 100 && page.view().word?.wordId === words[0]; i += 1) await new Promise(resolve => setTimeout(resolve, 10));
+  assert.deepEqual(page.view().note, { kind: 'elsewhere', words: 1 });
+});
+
+test('题目更新过的在真后端上：四道错一道、对的填字判不了，照四对三排；一道都判不了的今天再来一次', options, async () => {
+  const plans = [];
+  for (const [name, stale] of [['keepall', () => false], ['lostone', body => body.questionType === 'fill_word'], ['lostall', () => true]]) {
+    const { time, userId, api, words, planned } = await mastered(name);
+    let first = null;
+    const { post } = api;
+    const changed = { ...api, post: (path, body) => {
+      const old = path.endsWith('/record') && /^(definition|collocation|fill_word)$/.test(body.questionType) && (first ??= body.sessionId) === body.sessionId && stale(body);
+      return post(path, old ? { ...body, correctAnswer: '旧' } : body);
+    } };
+    const page = await fakeDevice(load, { time, server: { api: changed }, userId }).open();
+    await until(page, ['question', 'material']);
+    await playRound(page, time, question => question.type !== 'definition');
+    await until(page, ['summary']);
+    for (let i = 0; i < 300 && page.view().details !== 'ready'; i += 1) await new Promise(resolve => setTimeout(resolve, 10));
+    plans.push((await planned()).slice(0, 10));
+    const { note, dueLeft } = page.view();
+    assert.deepEqual([note, dueLeft], name === 'lostall' ? [{ kind: 'updated', words: 1 }, 1] : [null, 0], name);
+    if (name !== 'lostall') continue;
+    void page.round.nextRound();
+    await until(page, ['question', 'material']);
+    assert.equal(page.view().word.wordId, words[0]);
+    await playRound(page, time, () => true);
+    await until(page, ['summary']);
+    assert.ok(Date.parse(await planned()) > Date.now() + 5 * DAY);
+  }
+  assert.equal(plans[1], plans[0]);
+});

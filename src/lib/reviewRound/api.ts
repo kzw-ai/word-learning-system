@@ -6,8 +6,8 @@ import type { Post } from './outbox';
 import type { ContrastLink, RoundPayload } from './types';
 
 export interface ReviewApi {
-  /** 到期的词（已按最该复习的排好）和还没到期的里最早什么时候到 */
-  due: (userId: string) => Promise<{ words: number[]; nextReviewAt: string | null }>;
+  /** 到期的词（已按最该复习的排好）和还没到期的里最早什么时候到。asOf：这份列表是什么时候的（服务器时间，旧后端没有） */
+  due: (userId: string) => Promise<{ words: number[]; nextReviewAt: string | null; asOf?: string | null }>;
   /** quiet：现在不方便听，不出听音题 */
   round: (userId: string, words: number[], extras: boolean, quiet: boolean) => Promise<RoundPayload>;
   /** 这些词从 since 起有没有在别的会话里答过，返回答过的 */
@@ -30,9 +30,9 @@ const FRESH: RequestInit = { cache: 'no-store' };
 
 export const reviewApi: ReviewApi = {
   due: async userId => {
-    const result = await checked(fetchJson<{ success: boolean; data: { word_id: number }[]; nextReviewAt?: string | null }>(
+    const result = await checked(fetchJson<{ success: boolean; data: { word_id: number }[]; nextReviewAt?: string | null; asOf?: string }>(
       `/api/review/user/${userId}/due?limit=200`, FRESH));
-    return { words: result.data.map(item => item.word_id), nextReviewAt: result.nextReviewAt ?? null };
+    return { words: result.data.map(item => item.word_id), nextReviewAt: result.nextReviewAt ?? null, asOf: result.asOf ?? null };
   },
   // can：除了听音、看词选意思，这个前端还认得哪些新题
   round: async (userId, words, extras, quiet) => {

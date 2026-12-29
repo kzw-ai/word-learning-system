@@ -37,17 +37,6 @@ const store = new LocalStore();
 resumeMoves(store);
 const outboxes = new Map<string, AnswerOutbox>();
 
-/**
- * 正在注册的访客，值是开始的时刻：从发注册请求到改好名，服务器可能已经把他的记录并进新账号，再按访客交就被拒收、
- * 或者落在没人用的访客名下。记在共用的存储里，别的标签页也停。注册到一半页面被关掉的，过一分钟不算
- */
-const handoverKey = (userId: string) => `reviewRoundHandover:${userId}`;
-const HANDOVER_MS = 60_000;
-const isHandingOver = (userId: string): boolean => {
-  const since = Number(store.get(handoverKey(userId)));
-  return since > 0 && Math.abs(Date.now() - since) < HANDOVER_MS;
-};
-
 /** 一个人在这一页里只有一条队列 */
 const outboxFor = (userId: string): AnswerOutbox => {
   let outbox = outboxes.get(userId);
@@ -55,7 +44,7 @@ const outboxFor = (userId: string): AnswerOutbox => {
     const created = new AnswerOutbox(userId, {
       store,
       post: reviewApi.post,
-      isCurrent: id => isIdentityCurrent(id) && !isHandingOver(id),
+      isCurrent: isIdentityCurrent,
       now: Date.now,
       later: (run, ms) => {
         const timer = setTimeout(run, ms);
@@ -138,32 +127,17 @@ export const confirmReviewSent = async (
   const waitMs = outbox.pending() > 0 ? 4_000 : 1_000;
   await Promise.race([outbox.flush(), new Promise(resolve => setTimeout(resolve, waitMs))]);
   const count = outbox.waitingWords().length;
-  const lost = outbox.waitingKeys();
+  const lost = outbox.answerKeys();
   if (count === 0) return lost;
   return stillHere() && window.confirm(
     `Your answers for ${count} ${count === 1 ? 'word' : 'words'} haven’t been sent yet. ${LEAVING[leaving]} anyway? They’ll be lost.`) && lost;
-};
-
-/**
- * 访客注册之前调：先不按他交作答，路上的那一条等它有结果。返回结束交接的函数：改好名、或者没注册成都要调。
- * 没交上的不用先交完，改名以后按新账号交
- */
-export const holdReviewAnswers = async (guestId: string): Promise<() => void> => {
-  store.set(handoverKey(guestId), String(Date.now()));
-  const outbox = outboxFor(guestId);
-  await outbox.idle();
-  return () => {
-    store.remove(handoverKey(guestId));
-    if (outbox.pending() > 0) void outbox.flush();
-  };
 };
 
 /** 访客注册成功、记录并进新账号以后调：没做完的一轮、没交上的作答都改到新账号名下 */
 export const moveReviewData = (from: string, to: string): void => renameStored(store, from, to);
 
 /**
- * 删账号、在公用电脑上退出时调。退出时给 agreed（confirmReviewSent 返回的）：没问过他的作答（等退出的响应时，在别的标签页
- * 又接着做、答了题）不清，现在没有凭证交不了，留到下次登录这个账号
+ * 删账号、在公用电脑上退出时调。退出、换号给 agreed（confirmReviewSent 返回的）：没问过他的作答（等退出的响应时，在别的标签页
+ * 又接着做、答了题）不删，现在没有凭证交不了，留到下次登录这个账号
  */
-export const forgetReviewData = (userId: string, agreed?: string[]): void =>
-  forgetStored(store, userId, agreed && outboxFor(userId).waitingKeys().filter(key => agreed.indexOf(key) < 0));
+export const forgetReviewData = (userId: string, agreed?: string[]): void => forgetStored(store, userId, agreed);
