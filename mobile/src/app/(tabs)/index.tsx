@@ -493,7 +493,7 @@ function Home() {
               <View style={styles.brand}>
                 <Image source={require('../../../assets/images/app-icon.png')} style={styles.logo} accessible={false} />
                 {/* 窄屏加大字号时这一行放不下：缩名字，不把右边的按钮挤出边距 */}
-                <Text style={styles.brandName} numberOfLines={1} adjustsFontSizeToFit minimumFontScale={0.7} maxFontSizeMultiplier={MAX_SCALE.nav}>Word Learning</Text>
+                <Text style={styles.brandName} numberOfLines={1} adjustsFontSizeToFit minimumFontScale={0.7} maxFontSizeMultiplier={MAX_SCALE.nav}>Zici</Text>
               </View>
             }
             right={<NavButton label="How it works" onPress={intro.show} />}

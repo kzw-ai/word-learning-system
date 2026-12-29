@@ -72,6 +72,7 @@ function Settings() {
             <ListRow icon="help" label="How it works" onPress={() => setShowHow(true)} />
             <ListRow icon="privacy" label="Privacy policy" onPress={() => router.push('/privacy')} />
           </ListCard>
+          <Text style={styles.note}>Zici (字词, zìcí) means “characters and words”.</Text>
         </Section>
       </Screen>
       <HowItWorks open={showHow} onClose={() => setShowHow(false)} />

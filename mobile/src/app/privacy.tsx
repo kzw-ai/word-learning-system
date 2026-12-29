@@ -14,7 +14,7 @@ const SECTIONS: { title: string; paragraphs: string[] }[] = [
   {
     title: 'Overview',
     paragraphs: [
-      'Word Learning is a Chinese vocabulary learning app designed for HSK learners. We collect the information we need to save your study progress, schedule reviews, keep your account secure, and see how the learning features are used.',
+      'Zici is a Chinese vocabulary learning app designed for HSK learners. We collect the information we need to save your study progress, schedule reviews, keep your account secure, and see how the learning features are used.',
     ],
   },
   {
@@ -38,7 +38,7 @@ const SECTIONS: { title: string; paragraphs: string[] }[] = [
     title: 'Permissions and audio',
     paragraphs: [
       'The app uses network access to sync learning progress, play pronunciation audio, and download stroke-order data from learnchinese.kzwbelieve.top, with your device’s speech synthesis as a fallback.',
-      'Word Learning does not request access to your microphone, camera, photos, contacts, or location.',
+      'Zici does not request access to your microphone, camera, photos, contacts, or location.',
     ],
   },
   {
@@ -51,7 +51,7 @@ const SECTIONS: { title: string; paragraphs: string[] }[] = [
   {
     title: 'Children’s privacy',
     paragraphs: [
-      'Word Learning is not directed to children under 13, and we do not knowingly collect personal information from children under 13.',
+      'Zici is not directed to children under 13, and we do not knowingly collect personal information from children under 13.',
     ],
   },
   {

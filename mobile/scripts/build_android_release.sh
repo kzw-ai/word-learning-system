@@ -35,6 +35,6 @@ badging=$("$TOOLS/aapt2" dump badging "$APK")
 version=$(echo "$badging" | sed -n "s/^package:.*versionName='\([^']*\)'.*/\1/p")
 code=$(echo "$badging" | sed -n "s/^package:.*versionCode='\([^']*\)'.*/\1/p")
 mkdir -p dist
-OUT="dist/WordLearning-$version-$code.apk"
+OUT="dist/Zici-$version-$code.apk"
 cp "$APK" "$OUT"
 echo "打好了：mobile/${OUT}，$(du -h "$OUT" | cut -f1 | tr -d ' ')，$(git log -1 --format=%h)，签名 $got"
