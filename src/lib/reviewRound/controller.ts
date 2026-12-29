@@ -7,7 +7,7 @@ import { EventLog } from './events';
 import type { AnswerOutbox, SessionStart } from './outbox';
 import type { PageHandlers } from './page';
 import {
-  addTime, advance, createRound, currentStep, isAnswered, isExtra, progressOf, questionAt, removeWords, splitOff, summaryOf,
+  addTime, advance, createRound, currentStep, isAnswered, isExtra, nextRestart, progressOf, questionAt, removeWords, splitOff, summaryOf,
   takeAnswer, withoutListening, wordsLeft, wordsToRestart, writeAgain,
   type AnswerOutcome, type Shuffle
 } from './round';
@@ -110,6 +110,8 @@ export class ReviewRoundController {
   /** 查出来不用做了、还没去掉的：正在做别的词，等这道题做完再去掉 */
   private outdated: Outdated | null = null;
   private hiddenAt: number | null = null;
+  /** 已经排好到这个时刻看一遍有没有词要重新来 */
+  private restartTimer: number | null = null;
   private stopWatching: (() => void) | null = null;
   private stopListening: (() => void) | null = null;
 
@@ -183,6 +185,7 @@ export class ReviewRoundController {
   next = (key?: string): void => {
     const { round, view } = this;
     if (!round || !('key' in view) || (key !== undefined && key !== view.key) || !this.owns()) return;
+    if (this.startsOver(this.deps.now())) return;
     const moved = advance(round, this.deps.now(), this.deps.shuffle);
     if (moved === round) return;
     this.note = null;
@@ -205,10 +208,11 @@ export class ReviewRoundController {
     if (mark.key === this.timer.key) this.timer.foreground += Math.max(0, this.deps.foreground() - mark.foreground);
   };
 
-  /** 交答案。again：第一次选错，划掉再选；ignored：没收（连点、题已经换了） */
+  /** 交答案。again：第一次选错，划掉再选；ignored：没收（连点、题已经换了、这个词隔了天要重新来） */
   answer = ({ answer, correct, byPart = false, hesitations = 0, mark = this.check() }: AnswerInput): AnswerOutcome | 'ignored' => {
     const { round, view } = this;
     if (!round || view.phase !== 'question' || mark.key !== view.key || !this.owns()) return 'ignored';
+    if (this.startsOver(mark.endedAt)) return 'ignored';
     const { question } = view;
     const isCorrect = question.type === 'fill_word' && !byPart
       ? correct ?? [question.correctAnswer, ...question.options].indexOf(answer) >= 0 : isRightChoice(question, answer, byPart);
@@ -278,6 +282,7 @@ export class ReviewRoundController {
     this.stopListening?.();
     this.stopListening = null;
     this.round = null;
+    this.restartTimer = null;
     this.stopClock();
   };
 
@@ -365,6 +370,30 @@ export class ReviewRoundController {
         if (!isOffline(error)) return;
       }
     }
+  }
+
+  /**
+   * 一直开着没切走也会过换日的时刻：往下走、交答案之前先看一遍，要重新来的记下。等答了再看就晚了，
+   * 旧会话里又答一题，这个词就成了今天答过的，再也算不出来。正在做的就是它时当场换掉，返回 true
+   */
+  private startsOver(now: number): boolean {
+    const { round } = this;
+    if (round) this.markOutdated({ restart: wordsToRestart(round, now), elsewhere: [] });
+    return this.round !== round;
+  }
+
+  /** 到了那个时刻自己看一遍，不等人答完一题才换。定时器不一定准时（电脑睡着过），所以上面照样每次都看 */
+  private watchRestart(round: StoredRound): void {
+    const { now, delay } = this.deps;
+    const at = nextRestart(round, now());
+    if (at === null || at === this.restartTimer) return;
+    this.restartTimer = at;
+    // 晚一秒：定时器可能早跑零点几毫秒
+    void delay(at - now() + 1000).then(() => {
+      if (this.restartTimer !== at) return;
+      this.restartTimer = null;
+      if (this.round && this.round.finishedAt === null && this.owns()) this.startsOver(now());
+    });
   }
 
   /** 记下不用再做的词，和前面记下、还没去掉的合在一起 */
@@ -505,6 +534,7 @@ export class ReviewRoundController {
     this.clock.focus(step.wordId);
     this.round = round;
     this.save();
+    this.watchRestart(round);
     const view = this.stepView(round);
     // 换了题、划掉一项再选、照着再写，都重新计时
     if ('key' in view && view.key !== this.timer.key) {

@@ -668,14 +668,14 @@ test('页面放在后台过夜：巩固期昨天答错的词按新会话重新�
   const page = await device.open();
   await play(page, time, { limit: 2, right: () => false }); // 选错两次，看完结果停在下一题
   const old = Object.values(server.sessions)[0].sessionId;
-  await time.nextMorning();
+  const here = page.view();
   time.isHidden = true;
   page.handlers.onHide();
   await time.pass(1000);
   time.isHidden = false;
   page.handlers.onShow();
   await settle();
-  assert.equal(page.view().phase, 'question', '刚切走一下：不查');
+  assert.equal(page.view(), here, '刚切走一下：不查');
   // 停在 3:58，4:03 回来：没到 10 分钟，但换了天
   const date = new Date(time.real);
   await time.pass(new Date(date.getFullYear(), date.getMonth(), date.getDate() + 1, 3, 58).getTime() - time.real);
@@ -743,6 +743,71 @@ for (const [name, broken] of [
     assert.ok(today.length > 0 && today.every(record => record.sessionId !== old), '今天的作答都在新会话里');
   });
 }
+
+/** 一直停在前台过夜：昨天前两题都答错，停在第三题。timers 为 false 时到点的定时器不跑（电脑睡着过、浏览器压着没跑） */
+const overnight = async ({ timers }) => {
+  const env = setup([1], { word: () => ({ phase: 'consolidation', remaining: KNOWN }) });
+  const { time, server, device } = env;
+  if (!timers) time.delay = () => new Promise(() => undefined);
+  const page = await device.open();
+  await play(page, time, { limit: 4, right: () => false }); // 两题各选错两次
+  assert.equal(server.records.length, 4);
+  await time.nextMorning();
+  return { ...env, page, old: Object.values(server.sessions)[0].sessionId };
+};
+const restarted = async ({ time, server, device, page, old }) => {
+  await play(page, time);
+  assert.equal(page.view().phase, 'summary');
+  const today = server.records.slice(4);
+  assert.ok(today.length >= 4 && today.every(r => r.sessionId !== old), '今天的作答都在新会话里');
+  assert.equal(Object.keys(server.sessions).length, 2);
+  assert.equal(server.state(1).level, 0, '新会话全对，算通过');
+  assert.equal(new Date(server.state(1).due).getDate(), 29, '隔三天再来，不是明天');
+  assert.ok(device);
+};
+
+test('页面一直停在前台过夜：到点就把昨天答错的词去掉、说一声，不等点按', async () => {
+  const env = await overnight({ timers: true });
+  assert.deepEqual(env.page.view().note, { kind: 'new-day', words: 1 });
+  await restarted(env);
+});
+
+test('页面一直停在前台过夜、到点的定时器没跑：交答案时先换掉，不记进昨天的会话', async () => {
+  const env = await overnight({ timers: false });
+  const { page, server } = env;
+  const { question } = page.view();
+  assert.equal(page.view().note, null, '(前提) 还停在昨天那道题');
+  assert.equal(page.round.answer({ answer: question.correctAnswer, correct: true }), 'ignored');
+  await settle();
+  assert.equal(server.records.length, 4);
+  assert.deepEqual(page.view().note, { kind: 'new-day', words: 1 });
+  await restarted(env);
+});
+
+test('页面一直停在前台过夜、停在看结果或材料：往下走时换掉；别的词照旧接着做', async () => {
+  for (const stop of ['result', 'other']) {
+    const { time, server, device } = setup([1, 2], { word: id => (id === 1 ? { phase: 'consolidation', remaining: KNOWN } : { remaining: REVIEW }) });
+    time.delay = () => new Promise(() => undefined);
+    const page = await device.open();
+    const right = question => wordAt(question.id) !== 1;
+    while (!Object.values(server.records).some(r => r.wordId === 1 && r.attemptCount === 2)) await act(page, time, { right });
+    assert.equal(page.view().stage, 'result');
+    if (stop === 'other') await act(page, time);
+    await time.nextMorning();
+    const before = server.records.length;
+    if (stop === 'other') {
+      const { question } = page.view();
+      assert.equal(wordAt(question.id), 2);
+      assert.equal(page.round.answer({ answer: question.correctAnswer, correct: true }), 'right', '别的词的作答照收');
+    }
+    page.round.next(page.view().key);
+    assert.deepEqual(page.view().note, { kind: 'new-day', words: 1 });
+    const asked = await play(page, time);
+    assert.ok(asked.every(id => wordAt(id) === 2), `${asked}`);
+    assert.ok(server.records.slice(before).every(r => r.wordId === 2));
+    assert.equal(page.view().dueLeft, 1);
+  }
+});
 
 test('检查请求到得比作答还晚：刚在这里答的不当成别处做的', async () => {
   const { time, server, device } = setup([1, 2]);
