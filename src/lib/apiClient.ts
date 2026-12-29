@@ -2,6 +2,7 @@ import type { ExerciseSetResponse, RecentSessionSummary, UserProfileSummary, Wor
 import { getAuthHeaders } from './authHeaders';
 import { fetchWithTimeout } from './fetchWithTimeout';
 import { noteRejectedRequest } from './loginCheck';
+import { hideGuestId } from './selfPath';
 
 const getDefaultBase = () => {
   const envBase = process.env.NEXT_PUBLIC_API_BASE_URL ?? process.env.API_BASE_URL;
@@ -78,12 +79,14 @@ export const buildApiUrl = (path: string) => {
 };
 
 export const fetchJson = async <T>(path: string, init?: RequestInit): Promise<T> => {
+  const target = hideGuestId(path);
   const headers: Record<string, string> = {
     ...getAuthHeaders(),
+    ...target.headers,
     ...(init?.headers as Record<string, string> | undefined),
   };
   // 带超时：取题、到期列表、学习位置这些请求挂住时，页面会一直停在加载或「检查中」
-  const response = await fetchWithTimeout(buildApiUrl(path), { ...init, headers });
+  const response = await fetchWithTimeout(buildApiUrl(target.path), { ...init, headers });
   // 带着登录凭证被拒：可能是登录在页面开着时失效了，马上查一次（见 loginCheck）
   noteRejectedRequest(response.status, path, headers['X-Session-Token']);
   if (!response.ok) {

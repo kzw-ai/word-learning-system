@@ -42,9 +42,13 @@ export const reviewApi: ReviewApi = {
     return payload;
   },
   superseded: async (userId, sessions, since) => {
-    const query = sessions.map(({ wordId, sessionId }) => `${wordId}:${encodeURIComponent(sessionId)}`).join(',');
+    // 会话编号放在请求体里，不进网址：以前建的会话，编号里拼着访客编号（见 selfPath）
     const { data } = await checked(fetchJson<{ success: boolean; data: Record<string, { superseded: boolean }> }>(
-      `/api/review/user/${userId}/round/status?sessions=${query}&since=${encodeURIComponent(since)}`, FRESH));
+      `/api/review/user/${userId}/round/status`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ since, sessions: Object.fromEntries(sessions.map(({ wordId, sessionId }) => [wordId, sessionId])) })
+      }));
     return Object.keys(data).filter(id => data[id].superseded).map(Number);
   },
   nextReviews: async userId => {
