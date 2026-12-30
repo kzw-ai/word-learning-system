@@ -59,9 +59,11 @@ def pick(test, count=1):
 
 
 def typed_words(count=1):
-    """会用、又有打整词题、列了也说得通的词的"""
-    has = {word_id for word_id, detail in rows("select word_id, detail from exercise_item where face = 'typed'") if json.loads(detail)['also']}
-    return pick(lambda word_id, notes: notes.get('tier') == 'use' and word_id in has, count)
+    """会用、又有打整词题、每道都列了也说得通的词的（有的词一道列了、一道没有，出到哪道不一定）"""
+    has = {}
+    for word_id, detail in rows("select word_id, detail from exercise_item where face = 'typed'"):
+        has[word_id] = has.get(word_id, True) and bool(json.loads(detail)['also'])
+    return pick(lambda word_id, notes: notes.get('tier') == 'use' and has.get(word_id), count)
 
 
 def learner(level=5):
