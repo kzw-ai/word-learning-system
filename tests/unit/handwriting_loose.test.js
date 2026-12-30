@@ -28,9 +28,11 @@ const judge = async (strokes, answer, { missing = '', only, asked = [], alsoCorr
     return missing.includes(char) || (only && !only.includes(char)) ? Promise.reject(new TypeError('Failed to fetch')) : Promise.resolve(new Response(file(char)));
   };
   try {
-    const { gradeWritten } = loader()('src/lib/exercise/answers');
-    const { status, result, writtenAs, instead } = await gradeWritten(strokes, answer, alsoCorrect, stay);
-    return { status, correct: result?.correct, matched: result?.matched, writtenAs, wrote: instead?.wrote.char ?? null };
+    const { gradeWritten, writtenAnswerText } = loader()('src/lib/exercise/answers');
+    const graded = await gradeWritten(strokes, answer, alsoCorrect, stay);
+    const { status, result, writtenAs, instead } = graded;
+    if (instead) assert.ok(writtenAnswerText(graded).endsWith(`, like ${instead.wrote.char}]`));
+    return { status, correct: result?.correct, matched: result?.matched, writtenAs, wrote: instead?.wrote.char ?? null, ...(instead && { instead }) };
   } finally {
     globalThis.fetch = real;
   }
@@ -411,4 +413,52 @@ test('笔画最多、容易混的最多的字，也判得快', () => {
     const ms = process.cpuUsage(from).user / 5000;
     assert.ok(ms < 150, `${answer} ${ms.toFixed(0)} 毫秒`);
   }
+});
+
+test('判错后认得出「日」写成了「月」，断网也只用答案文件；缺比较笔画时不猜', async () => {
+  const asked = [];
+  const moon = await judge(standard('月'), '日', { only: ['日'], asked });
+  assert.deepEqual([moon.correct, moon.wrote, asked], [false, '月', ['日']]);
+  assert.equal((await judge(standard('月'), '日', { file: oldFileOf })).wrote, '月', '旧文件缺的笔画可以补取');
+  assert.deepEqual(moon.instead, { wrote: { char: '月', pinyin: 'yuè', meaning: 'moon' }, answer: { char: '日' } });
+  assert.equal((await judge(standard('月'), '日', { alsoCorrect: ['月'] })).correct, true);
+  const file = char => {
+    const data = JSON.parse(fileOf(char));
+    delete data.close['井'];
+    return JSON.stringify(data);
+  };
+  const missing = await judge(standard('月'), '日', { only: ['日'], file });
+  assert.deepEqual([missing.status, missing.correct, missing.wrote], ['graded', false, null]);
+});
+
+test('笔画没写完、多写、乱画和自己的字写潦草了，判错也不乱报别的字', async () => {
+  for (const ink of [standard('日').slice(0, 2), [...standard('月'), [[0, 0], [900, 900]]], standard('学'),
+    [[[100, 100], [900, 900]], [[900, 100], [100, 900]], [[500, 0], [500, 900]], [[0, 500], [900, 480]]]]) {
+    assert.equal((await quick(ink, '日')).wrote, null);
+  }
+  const rand = random(11);
+  let wrong = 0;
+  for (const answer of '日月人天牛三今开百午作厂上住聪跳激赛编照请谢路静常商读健懂餐警') {
+    for (let i = 0; i < 8; i += 1) {
+      const result = await quick(vary(standard(answer), LEVELS.sloppy, rand), answer);
+      if (!result.correct) wrong += 1;
+      assert.equal(result.wrote, null, answer);
+    }
+  }
+  assert.ok(wrong > 5);
+});
+
+test('五级「石」写成「右」：放宽比例时要和右比，否则会算对', async () => {
+  const ink = standard('右');
+  assert.notEqual(gradeAnswer(ink, '石', strokeData('石'), []), null);
+  const grade = await judge(ink, '石', { only: ['石'] });
+  assert.deepEqual([grade.correct, grade.wrote], [false, '右']);
+});
+
+test('五级「兔」漏了最后一点写成「免」：笔画初判会放过，形近字复核要判错', async () => {
+  const ink = standard('免');
+  assert.equal(strictly(ink, '兔'), true);
+  const grade = await judge(ink, '兔', { only: ['兔'] });
+  // 免没有对照字，能判错但不点名。
+  assert.deepEqual([grade.correct, grade.wrote], [false, null]);
 });

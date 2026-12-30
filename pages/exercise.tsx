@@ -189,9 +189,11 @@ const Exercise = () => {
   const [results, setResults] = useState<(boolean | undefined)[]>([]);
   // 每道题第一次作答的对错（按 originIndex 存），小结算首次正确率用：results 会被最后再考的结果改掉，不能用它
   const firstTryRef = useRef<(boolean | undefined)[]>([]);
+  // 听音题选错后才跳过：不重考，仍计入小结。其余题会重新编号，另存这道。
+  const missedListeningRef = useRef<RoundQuestion[]>([]);
   // 连着几道第一次就答对
   const [streak, setStreak] = useState(0);
-  // 手写判错时说清楚差在哪；instead：写成了读音相同的另一个字
+  // 手写判错时说清楚差在哪；instead：写成了同音或形近的另一个字
   const [handwritingHint, setHandwritingHint] = useState<string | null>(null);
   const [writtenInstead, setWrittenInstead] = useState<WroteInstead | null>(null);
   // 以前练过这个词（一、二级）：写字题默写。第一次练习照着描
@@ -385,6 +387,7 @@ const Exercise = () => {
       setBaseCount(normalizedQuestions.length);
       attemptsRef.current = {};
       firstTryRef.current = [];
+      missedListeningRef.current = [];
       setResults([]);
       setStreak(0);
       setHandwritingHint(null);
@@ -880,7 +883,9 @@ const Exercise = () => {
     }
     const rest = exerciseQuestions.filter(question => question.type !== 'listen');
     if (rest.length === 0) return;
+    advancingRef.current = true;
     repeatQueueRef.current = repeatQueueRef.current.filter(question => question.type !== 'listen');
+    missedListeningRef.current = exerciseQuestions.filter(question => question.type === 'listen' && firstTryRef.current[question.originIndex] === false);
     firstTryRef.current = [];
     setResults([]);
     setSkippedAudio(failed);
@@ -1065,10 +1070,11 @@ const Exercise = () => {
       learningSession.reviewMode ? fetchDueLeft(owner, [...reviewed, ...reviewedInRounds(owner.userId)]) : null
     ]);
     if (!alive()) return false;
+    const round = exerciseQuestions.slice(0, baseCount);
     setSummary({
       owner: ownerKey(owner),
-      firstTries: Array.from({ length: baseCount }, (_, i) => firstTryRef.current[i] === true),
-      missed: exerciseQuestions.slice(0, baseCount).filter(question => firstTryRef.current[question.originIndex] !== true),
+      firstTries: [...missedListeningRef.current.map(() => false), ...round.map(question => firstTryRef.current[question.originIndex] === true)],
+      missed: [...missedListeningRef.current, ...round.filter(question => firstTryRef.current[question.originIndex] !== true)],
       nextReviewAt,
       level,
       dueLeft

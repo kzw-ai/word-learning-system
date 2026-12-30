@@ -1,6 +1,6 @@
 import { closeCharacters, closeTo } from '@/src/lib/exercise/closeCharacters';
 import { fillPinyin } from '@/src/lib/exercise/kinds';
-import { lookAlikes, wroteLookAlike } from '@/src/lib/exercise/lookAlikes';
+import { lookAlikes, wroteCloseTo, wroteLookAlike } from '@/src/lib/exercise/lookAlikes';
 import { fillBeside, prefetchSoundAlikes, wroteInstead, type WroteInstead } from '@/src/lib/exercise/soundAlikes';
 import { needsHanzi, normaliseAnswer } from '@/src/lib/exercise/typedAnswer';
 import { gradeAsWritten, gradeMended, loadCharacterData, type CharacterData, type HandwritingResult, type Stroke } from '@/src/lib/handwriting';
@@ -57,7 +57,7 @@ export type WrittenGrade =
  * 不比就算对，写成别的字的会在断网时算对；按错记，又会冤枉写对的。
  * 对上了再看是不是写成了形近的另一个字，是的话判错；照着描、照着写的也一样看：字就在眼前，写得只会更准，
  * 还像另一个字就是漏了、多了一笔。形近字的笔画有没取到的、说不准时也算 unavailable。
- * pinyin（一、二级的题才给）：写错了再看是不是写成了同音的另一个字，只用来说明，不改对错。写成了哪个字都在 instead 里
+ * 写错了再看是不是写成了同音（pinyin，一、二级的题才给）、形近的另一个字，只用来说明，不改对错。写成了哪个字都在 instead 里
  */
 export const gradeWritten = async (strokes: Stroke[], correctAnswer: string, alsoCorrect: string[], stillHere: () => boolean, pinyin?: string): Promise<WrittenGrade> => {
   const data = await loadCharacterData(correctAnswer).catch(() => null);
@@ -105,9 +105,17 @@ export const gradeWritten = async (strokes: Stroke[], correctAnswer: string, als
     const alike = await wroteLookAlike(strokes, writtenAs, [correctAnswer, ...alsoCorrect], pinyin, result.mended);
     if (!stillHere()) return { status: 'stale' };
     if (alike === 'unknown') return { status: 'unavailable' };
-    instead = alike;
-    if (instead) result = { ...result, correct: false };
-  } else if (pinyin) instead = await wroteInstead(strokes, correctAnswer, pinyin);
+    if (alike) {
+      // 差的那一笔能判错，却不一定认得出写的是谁（「推」写成「描」也像「猫」）。再和候选的对照字比，认不准只说笔画。
+      result = { ...result, correct: false };
+      const confirmed = await wroteCloseTo(result.mended ?? strokes, writtenAs, [correctAnswer, ...alsoCorrect], pinyin).catch(() => null);
+      if (confirmed?.wrote.char === alike.wrote.char) instead = alike;
+    }
+  } else {
+    // 判错了：写的是同音的、形近的另一个字，就说出是哪个。都不像、说不准时照旧说笔画不对
+    if (pinyin) instead = await wroteInstead(strokes, correctAnswer, pinyin);
+    instead ??= await wroteCloseTo(strokes, correctAnswer, [correctAnswer, ...alsoCorrect], pinyin).catch(() => null);
+  }
   return stillHere() ? { status: 'graded', result, writtenAs, instead } : { status: 'stale' };
 };
 
@@ -116,7 +124,7 @@ export const writtenAnswerText = ({ result, writtenAs, instead }: { result: Hand
   result.correct ? writtenAs : `[handwriting ${result.matched}/${result.expected} strokes, ${result.extra} extra${instead ? `, like ${instead.wrote.char}` : ''}]`;
 
 /** 手写判错时说清楚差在哪（同 App）：笔画没写全、多写了，还是形状不对 */
-export const describeHandwriting = ({ matched, expected, extra }: { matched: number; expected: number; extra: number }): string | null => {
+export const describeHandwriting = ({ matched, expected, extra, correct }: { correct?: boolean; matched: number; expected: number; extra: number }): string | null => {
   if (matched < expected) return extra > 0 ? 'Check the stroke count and shape.' : `Matched ${matched} of ${expected} strokes.`;
-  return extra > 0 ? 'Looks like there are extra strokes.' : null;
+  return extra > 0 ? 'Looks like there are extra strokes.' : correct === false ? 'Check the stroke shapes.' : null;
 };

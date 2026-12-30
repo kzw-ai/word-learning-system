@@ -52,6 +52,12 @@ export const sameSound = (pinyin: string): KnownCharacter[] => {
   return [...all.filter(item => item.pinyin === pinyin), ...all.filter(item => item.pinyin !== pinyin)];
 };
 
+/** 一、二级里的字的拼音和意思；多音字、没收的是 null */
+export const knownSound = (char: string): KnownCharacter | null => {
+  const rows = Object.values(homophones as Record<string, string[][]>).flat().filter(row => row[0] === char);
+  return rows.length === 1 ? { char, pinyin: rows[0][1], meaning: rows[0][2] } : null;
+};
+
 /** 和答案同音的别的字，一个字只出现一次 */
 export const soundAlikes = (answer: string, pinyin: string): KnownCharacter[] =>
   sameSound(pinyin).filter((item, i, all) => item.char !== answer && all.findIndex(other => other.char === item.char) === i);

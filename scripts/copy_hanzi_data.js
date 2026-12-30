@@ -2,7 +2,7 @@
 // 把 hanzi-writer-data 的笔画数据（每个字一个 JSON）复制到 public/hanzi-data/，填字题手写判分和
 // 答后笔顺演示从这里按字取（src/lib/handwriting.ts、components/learning/HandwritingPad.tsx）。
 // 写字题的答案，还把判分时要拿来比的字（closeCharacters.json、lookAlikes.json）的笔画中线放在同一个文件里（close）：
-// 分开取的话，断网、网慢时有的到了有的没到，同一份笔迹有时判对有时判错。平均每个字多 0.8 KB（压缩后）。
+// 分开取的话，断网、网慢时有的到了有的没到，同一份笔迹有时判对有时判错。判错后要说出写成了哪个字，还要和那个字容易混的字比。
 // 在 npm run build 之前自动运行（package.json 的 prebuild）；目录不提交到仓库。
 // 数据按文鼎公众许可（Arphic Public License）分发，许可文件一并复制。
 const fs = require('fs');
@@ -19,9 +19,12 @@ const { pairs } = read(path.join(lib, 'lookAlikes.json'));
 const comparedWith = answer => [...new Set([...(close[answer] ?? ''), ...(pairs[answer]?.split(' ') ?? []).map(entry => [...entry][0])])];
 /** answer 的文件内容，带上要比的字的笔画中线；没有要比的字时为 null */
 const withClose = answer => {
-  if (comparedWith(answer).length === 0) return null;
+  const direct = comparedWith(answer);
+  if (direct.length === 0) return null;
+  const nearby = new Set([...direct, ...direct.flatMap(char => Array.from(close[char] ?? ''))]);
+  nearby.delete(answer);
   const medians = char => read(path.join(src, `${char}.json`)).medians;
-  return JSON.stringify({ ...read(path.join(src, `${answer}.json`)), close: Object.fromEntries(comparedWith(answer).map(char => [char, medians(char)])) });
+  return JSON.stringify({ ...read(path.join(src, `${answer}.json`)), close: Object.fromEntries([...nearby].map(char => [char, medians(char)])) });
 };
 
 /** 先写在旁边再换过去：正在取的不会取到半个文件。名字带进程号，两个构建同时跑也不抢同一个 */

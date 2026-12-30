@@ -199,8 +199,27 @@ const strokeData = char => {
   return cache.get(char);
 };
 
+/** 只补五级：一二级的字表、三四级的词表都在仓库里。按批次里的 characters 取全部新字，不限于当前填空题挖出的字。 */
+const levelFive = dir => {
+  const { gloss, noMeaning } = require('../../data/review_questions.json');
+  const lower = new Set([...Object.keys(require('../../data/character_parts.json').characters), ...Object.keys(gloss).join(''), ...noMeaning.join('')]);
+  const chars = new Set(lower);
+  const answers = new Map();
+  for (const file of fs.readdirSync(dir).filter(name => name.endsWith('.json')).sort()) {
+    const { words } = JSON.parse(fs.readFileSync(path.join(dir, file), 'utf8'));
+    for (const word of words) for (const { character } of word.characters) {
+      if (!strokeData(character)) throw new Error(`${file}：缺少 ${character} 的笔画`);
+      chars.add(character);
+      if (!lower.has(character)) answers.set(character, new Set([5]));
+    }
+  }
+  if (!answers.size) throw new Error(`${dir} 里没有五级新字`);
+  return { answers, chars };
+};
+
 /** 词库里要写的字（手写题的答案，和另一种也对的写法）各在哪几级，和学到的全部汉字。dbFile：词库副本，只读 */
 const vocabulary = dbFile => {
+  if (fs.statSync(dbFile).isDirectory()) return levelFive(dbFile);
   const { DatabaseSync } = require('node:sqlite');
   const db = new DatabaseSync(dbFile, { readOnly: true });
   const answers = new Map();
