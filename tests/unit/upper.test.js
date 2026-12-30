@@ -19,8 +19,8 @@ const SENTENCE = { ...TYPED, id: 'authored-1', type: 'collocation', face: 'sente
 
 test('打整词：空格、全角不管；带上旁边最多两个字的算对', () => {
   const grade = typed => gradeWholeWord(typed, TYPED);
-  ['采取', ' 采取 ', '采 取', '采取\u3000', '采取了', '已经采取', '采取。'].forEach(typed => assert.equal(grade(typed), 'right', typed));
-  ['采用', '取', '采', '取采', '已经采取了', '采取措施了'].forEach(typed => assert.equal(grade(typed), 'wrong', typed));
+  ['采取', ' 采取 ', '采 取', '采\ufeff取', '采取\u3000', '采取了', '已经采取', '采取。'].forEach(typed => assert.equal(grade(typed), 'right', typed));
+  ['采用', '采\u0085取', '取', '采', '取采', '已经采取了', '采取措施了'].forEach(typed => assert.equal(grade(typed), 'wrong', typed));
   ['', '  ', '\u3000'].forEach(typed => assert.equal(grade(typed), 'empty'));
 });
 
@@ -147,6 +147,7 @@ test('打整词：对错由总控判；要过第一个字的带上 hintUsed，�
   page.round.showHint();
   assert.deepEqual([page.view().hinted, page.view().key], [true, key], '还是同一次作答，接着计时');
   assert.equal(stored(device).current.hint, true);
+  assert.equal(stored(device).questions['fill_word-1-0'].contentVersion, 'v1');
   page.kill();
   page = await device.open();
   assert.equal(typedView(page).hinted, true);
@@ -154,6 +155,7 @@ test('打整词：对错由总控判；要过第一个字的带上 hintUsed，�
   await settle();
   assert.equal(page.view().result.correct, true, '界面给的对错不用');
   const [record] = server.records;
+  assert.equal(record.contentVersion, 'v1');
   assert.deepEqual([record.questionId, record.hintUsed, record.isCorrect, record.questionType, record.userAnswer], ['fill_word-1-0', true, true, 'fill_word', '词1了']);
   page.round.next(page.view().key);
   assert.equal(page.view().hinted, false, '下一题不带过去');
@@ -192,6 +194,65 @@ test('断网打的整词存着，连上以后按先后补交', async () => {
   await time.pass(60_000);
   const typed = server.records.filter(r => r.questionId.startsWith('fill_word'));
   assert.deepEqual(typed.map(r => r.hintUsed), [true, false]);
+  typed.forEach(r => assert.equal(r.contentVersion, 'v' + r.questionId.split('-')[1]));
   assert.equal(page.view().saving, 'saved');
   assert.equal(new Set(server.records.map(r => r.attemptId)).size, server.records.length);
+});
+
+test('拆轮重排不会把已点的首字提示给另一个词', () => {
+  const item = wordId => ({
+    wordId, recommendedModule: 'exercise', questions: [
+      { ...TYPED, id: 'typed' + wordId }, { type: 'definition', id: 'definition' + wordId },
+      ...(wordId === 1 ? [] : [0, 1].map(i => ({ type: 'collocation', id: 'phrase' + wordId + i })))
+    ]
+  });
+  const round = rounds.createRound({ items: [1, 2, 3].map(item), sessionIdFor: String, now: 1 });
+  assert.equal(rounds.currentStep(round).questionId, 'typed1');
+  const { rest, picked } = rounds.splitOff(rounds.showHint(round), [2], 'other', 2, arr => arr);
+  assert.equal(rounds.currentStep(rest).questionId, 'typed1');
+  assert.equal(rest.current.hint, true);
+  assert.ok(!picked.current.hint);
+});
+
+test('拆出五级题后，留下的题用旧版也认得的存储格式', async () => {
+  const { device } = setup({ 1: upper(), 2: { remaining: REVIEW }, 3: { remaining: REVIEW } });
+  const page = await device.open();
+  const round = stored(device);
+  page.kill();
+  const { rest, picked } = rounds.splitOff(round, [1], 'other', 2, arr => arr);
+  assert.equal(picked.format, 3);
+  assert.equal(rest.format, 1);
+  assert.equal(rounds.splitOff(round, [2], 'other', 2, arr => arr).picked.format, 1);
+});
+
+test('访客登录没学过的新账号，只继承现在还可选的级别', t => {
+  const local = loader();
+  const { useStartLevel } = local('src/hooks/useStartLevel');
+  t.mock.method(require('react'), 'useEffect', effect => effect());
+  t.mock.method(local('components/Onboarding'), 'onboardingSeen', () => true);
+  t.mock.method(local('src/hooks/useHskLevel'), 'chosenLevel', () => ({ userId: 'guest_1234567890123456', level: 5 }));
+  const choose = levels => {
+    const saves = [];
+    const hsk = { level: 4, levelKnown: true, stats: { levelChosen: false, studiedWords: 0, levels }, chooseLevel: n => saves.push(n) };
+    const result = useStartLevel('account', hsk, { returning: false, isNewLearner: true, provenNew: true, looked: true });
+    result.settle();
+    return [result.level, result.pending, saves];
+  };
+  assert.deepEqual(choose({ 4: { words: 12 } }), [4, false, []]);
+  assert.deepEqual(choose({ 5: { words: 1 } }), [5, true, [5, 5]]);
+});
+
+test('逐词练习提交打整词时把题目的内容版本原样发回', async t => {
+  const local = loader();
+  const { TimeTracker } = local('utils/timeTracker');
+  let sent;
+  t.mock.method(local('src/lib/authClient'), 'authenticatedFetch', async (_, request) => {
+    sent = JSON.parse(request.body);
+    return { ok: true, json: async () => ({ success: true }) };
+  });
+  const tracker = { config: {}, ensureSessionStarted: async () => false, trackEvent: () => {} };
+  await TimeTracker.prototype.trackExercise.call(tracker, {
+    questionId: TYPED.id, startTime: new Date(), endTime: new Date(), hintUsed: false, contentVersion: 'abc123'
+  });
+  assert.equal(sent.contentVersion, 'abc123');
 });

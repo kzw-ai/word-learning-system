@@ -130,8 +130,44 @@ FACE_SLIDES = {'sentence': 101, 'typed': 201}
 def blanked(hanzi, sentence):
     """句子里把这个词挖空：不看得出几个字"""
     if sentence.count(hanzi) != 1:
-        raise ValueError(f'「{hanzi}」在这句话里要正好出现一次：{sentence}')
+        raise ValueError(f'「{hanzi}」在 sentence 里要正好出现一次：{sentence}')
     return sentence.replace(hanzi, ' ( ) ').strip()
+
+
+def validate_upper(w):
+    """写入前一起查：下次导入靠字表认词，推荐要有例句，混合复习不能借用低级同形词的短释义。"""
+    hanzi = w['hanzi']
+
+    def strings(values):
+        return isinstance(values, list) and all(isinstance(v, str) for v in values)
+
+    chars = w.get('characters')
+    if (not isinstance(chars, list) or not chars
+            or not all(isinstance(c, dict) and isinstance(c.get('character'), str) for c in chars)
+            or ''.join(c['character'] for c in chars) != hanzi):
+        raise ValueError(f'「{hanzi}」的 characters 要按顺序拼成 hanzi')
+    if not isinstance(w.get('examples'), list) or not w['examples']:
+        raise ValueError(f'「{hanzi}」的 examples 不能为空')
+    if not isinstance(w.get('gloss'), str) or not w['gloss'].strip():
+        raise ValueError(f'「{hanzi}」的 gloss 要是非空字符串')
+    if not strings(w.get('near')):
+        raise ValueError(f'「{hanzi}」的 near 要是字符串数组')
+    for key in ('reviews', 'typing'):
+        if not isinstance(w.get(key), list) or not all(isinstance(row, dict) and isinstance(row.get('sentence'), str) for row in w[key]):
+            raise ValueError(f'「{hanzi}」的 {key} 要是每条都有 sentence 的数组')
+    sentences = set()
+    for r in w['reviews']:
+        options = r.get('options')
+        if (not strings(options) or len(options) != 4 or not all(o.strip() for o in options)
+                or len(set(options)) != 4 or hanzi not in options):
+            raise ValueError(f'「{hanzi}」的 reviews.options 要有四个不同的非空字符串，含答案')
+        sentences.add(r['sentence'])
+    for t in w['typing']:
+        if not strings(t.get('also')):
+            raise ValueError(f'「{hanzi}」的 typing.also 要是字符串数组')
+        # 打整词要避开同一句，没有搭配可补的词还得给两个题位各留一句
+        if not w['collocations'] and len(sentences - {t['sentence']}) < 2:
+            raise ValueError(f'「{hanzi}」去掉 typing 的同一句后，reviews 还要有两句不同的句子')
 
 
 def upper_exercises(w):
@@ -139,8 +175,6 @@ def upper_exercises(w):
     算搭配题；typed 打出整个词，算填词题。句子、英文、录音放在 detail 里，不进例句表：例句页只显示学过的那一句"""
     hanzi, asks = w['hanzi'], list(w['exercises'])
     for i, r in enumerate(w['reviews']):
-        if hanzi not in r['options'] or len(set(r['options'])) != 4:
-            raise ValueError(f'「{hanzi}」的复习句要有四个不同的、含答案的选项：{r["sentence"]}')
         asks.append({'question_type': 'collocation', 'face': 'sentence', 'slide': FACE_SLIDES['sentence'] + i,
                      'stem': blanked(hanzi, r['sentence']), 'options': r['options'], 'correct_answer': hanzi,
                      'detail': {'sentence': r['sentence'], 'translation': r['translation'], 'audio': r.get('audio', ''), 'index': i}})
@@ -293,6 +327,8 @@ def import_batch(conn, batch, now, level=4):
     word_owners = owners(conn, 'word')
     for w in batch['words']:
         hanzi = w['hanzi']
+        if upper:
+            validate_upper(w)
         word_id = known.get(hanzi)
         if word_id is not None and word_owners.get(word_id) == name:
             write_content(conn, word_id, w)
@@ -426,36 +462,15 @@ def read_tiers(path, level):
     return tiers
 
 
-def apply_frequency_tiers(db_path=DB_PATH, tiers_path=FREQUENCY_TIERS, hsk3_tiers_path=HSK3_FREQUENCY_TIERS, hsk5_tiers_path=HSK5_FREQUENCY_TIERS):
-    """按汉字给词库里的新 HSK 四级、三级词写上加权词频排名、档位和等级（学习资料制作第 1 步的产出，论文 5.3.1），
-    推荐新词时只看学习者所选的等级，按档位轮流。批次的词和论文词库里的旧词一样处理：排名、档位、等级是词表信息，
-    不是学习内容。不在两张词表里的词清空；一、二级词的顺序和等级由 import_hsk12.py 写，不归这两张表管（hanzi_map 里没有它们）。
-    五级的词只照五级那张表，两边写法一样的（四级的当 dāng、五级的当 dàng）不会互相盖；表里没有的留着等级，只清排名和档位。
-    返回改动的词数，重复运行是幂等的。"""
-    hsk3_tiers, hsk4_tiers = read_tiers(hsk3_tiers_path, 3), read_tiers(tiers_path, 4)
-    # 哪张表没了或是空的（部署漏了文件）：不同步。照常往下走会把那一级所有词的排名、档位、等级都清空，
-    # 首页的总词数、推荐顺序跟着变；表补回来以后重启就会同步
-    if not hsk3_tiers or not hsk4_tiers:
-        print(f'⚠️  词频分级表缺失或为空，跳过分级同步：{hsk3_tiers_path}（{len(hsk3_tiers)} 个词）、'
-              f'{tiers_path}（{len(hsk4_tiers)} 个词）')
-        return 0
-    tiers = dict(hsk3_tiers)
-    tiers.update(hsk4_tiers)  # 汉办三级、四级词表没有重复的词
-    hsk5_tiers = read_tiers(hsk5_tiers_path, 5)
+def sync_tiers(db_path, tiers, upper=False):
+    """两边各自写库。同形词各查自己的表，五级没查到排名时保留等级。"""
     conn = sqlite3.connect(db_path, timeout=30)
     try:
         ensure_schema(conn)
         current = {row[0]: tuple(row[1:]) for row in conn.execute('SELECT id, freq_rank, freq_tier, hsk_level FROM word')}
         changes = []
-        for hanzi, word_id in hanzi_map(conn).items():
-            wanted = tiers.get(hanzi, (None, None, None))
-            if current.get(word_id) != wanted:
-                changes.append((*wanted, word_id))
-        uppers = hanzi_map(conn, upper=True)
-        if uppers and not hsk5_tiers:
-            print(f'⚠️  五级的词频分级表缺失或为空，五级的词不分先后：{hsk5_tiers_path}')
-        for hanzi, word_id in uppers.items() if hsk5_tiers else ():
-            wanted = hsk5_tiers.get(hanzi, (None, None, current[word_id][2]))
+        for hanzi, word_id in hanzi_map(conn, upper=upper).items():
+            wanted = tiers.get(hanzi, (None, None, current[word_id][2] if upper else None))
             if current[word_id] != wanted:
                 changes.append((*wanted, word_id))
         conn.executemany('UPDATE word SET freq_rank = ?, freq_tier = ?, hsk_level = ? WHERE id = ?', changes)
@@ -465,9 +480,39 @@ def apply_frequency_tiers(db_path=DB_PATH, tiers_path=FREQUENCY_TIERS, hsk3_tier
         conn.close()
 
 
+def apply_upper_frequency_tiers(db_path, path=HSK5_FREQUENCY_TIERS):
+    """五级单独导入也要同步。缺表清旧排名，表损坏时保留上一次的结果。"""
+    try:
+        tiers = read_tiers(path, 5)
+        if not tiers:
+            print(f'⚠️  五级的词频分级表缺失或为空，五级的词不分先后：{path}')
+        return sync_tiers(db_path, tiers, upper=True)
+    except Exception as e:
+        print(f'⚠️  五级词频档位补入失败: {e}')
+        return 0
+
+
+def apply_frequency_tiers(db_path=DB_PATH, tiers_path=FREQUENCY_TIERS, hsk3_tiers_path=HSK3_FREQUENCY_TIERS, hsk5_tiers_path=HSK5_FREQUENCY_TIERS):
+    """三四级和五级分别读表、同步，一边出错不妨碍另一边。返回改动的词数，重复运行是幂等的。"""
+    changed = 0
+    try:
+        hsk3_tiers, hsk4_tiers = read_tiers(hsk3_tiers_path, 3), read_tiers(tiers_path, 4)
+        # 三四级不在两张表里的词连等级也清空，所以缺一张就不能同步
+        if not hsk3_tiers or not hsk4_tiers:
+            print(f'⚠️  词频分级表缺失或为空，跳过分级同步：{hsk3_tiers_path}（{len(hsk3_tiers)} 个词）、'
+                  f'{tiers_path}（{len(hsk4_tiers)} 个词）')
+        else:
+            changed = sync_tiers(db_path, {**hsk3_tiers, **hsk4_tiers})
+    except Exception as e:
+        print(f'⚠️  三四级词频档位补入失败: {e}')
+    return changed + apply_upper_frequency_tiers(db_path, hsk5_tiers_path)
+
+
 if __name__ == '__main__':
     args = sys.argv[1:]
     db = Path(args[args.index('--db') + 1]) if '--db' in args else DB_PATH
     level = int(args[args.index('--level') + 1]) if '--level' in args else 4
     d = import_details(db, '--include-unreviewed' in args, level)
+    if level == 5:
+        apply_upper_frequency_tiers(db)
     print(f'✅ HSK{level} 批次导入：' + '，'.join(f'{k} {v}' for k, v in d.items()))

@@ -944,6 +944,7 @@ def review_state(user_id, word_id):
     last_change_zone = None  # last_change_at 那次作答的时差
     # 复习次数（列表里显示）也由历史推出
     review_count = 0
+    consolidation_reviews = 0  # 五级轮换题目只数算数的巩固节，after_completion 仍包括加练、没做完的
 
     def mark_change(session_pk, last_answer, passed, struggled):
         nonlocal last_change_session, last_change_at, last_change_passed, last_change_struggled, last_change_zone
@@ -985,6 +986,7 @@ def review_state(user_id, word_id):
             else:
                 continue
             review_count += 1  # 巩固期算数的一节（没通过的也算）
+            consolidation_reviews += 1
             mark_change(session_pk, last_answer, passed, struggled)
             continue
         due_at = None
@@ -1062,6 +1064,7 @@ def review_state(user_id, word_id):
         'pending': sorted(available - set(targets)),
         'reviews_done': reviews_done,
         'after_completion': after_completion,
+        'consolidation_reviews': consolidation_reviews,
         # 巩固期排日程用的档位（见上）；最近一节没通过、在重学台阶上时是 0（那节按答错排、按重学间隔排，档位用不上）
         'consolidation_level': max(consolidation_level, 0),
         # 在没通过之后的重学台阶上：下次复习排 RELEARNING_INTERVAL_DAYS 天后
@@ -2158,11 +2161,15 @@ def blanked_fill_char(word_id, base_hanzi):
 TYPED_EXTRA_CHARACTERS = 2
 
 
-def question_face(question_id):
-    """这道题是只在复习里出的哪一种（ExerciseItem.face），平常的题为 None"""
+def authored_item(question_id):
     match = _AUTHORED_QUESTION_ID.fullmatch(question_id)
-    item = db.session.get(ExerciseItem, int(match.group(1))) if match else None
-    return item.face if item is not None else None
+    return db.session.get(ExerciseItem, int(match.group(1))) if match else None
+
+
+def typed_version(item, also):
+    """同一题号换了句子或也算对的词，旧轮次不能照新题判。讲解、录音改了不影响作答。"""
+    content = json.dumps([item.face, item.stem, item.correct_answer, also], ensure_ascii=False)
+    return hashlib.sha256(content.encode()).hexdigest()[:16]
 
 
 def grade_exercise_answer(word_id, question_id, user_answer):
@@ -2173,17 +2180,16 @@ def grade_exercise_answer(word_id, question_id, user_answer):
     判错时提交的是笔画配对说明，同样按这条规则判。
     打出整个词的（face 为 typed）空格不管；素材里列的也说得通的词（also）算对，前端本来会请他换一个词、不交上来；
     打的里面含着完整的这个词、最多多出 2 个字的（随时都、采取了）也算对。"""
-    match = _AUTHORED_QUESTION_ID.fullmatch(question_id)
-    if match:
-        item = db.session.get(ExerciseItem, int(match.group(1)))
-        if item is None or item.word_id != word_id:
+    item = authored_item(question_id)
+    if item is not None:
+        if item.word_id != word_id:
             return None
         question_type, correct_answer = item.question_type, item.correct_answer
         accepted = [correct_answer]
         if question_type == 'fill_word' and item.options_json:
             accepted += [o for o in json.loads(item.options_json) if isinstance(o, str)]
         if item.face == 'typed':
-            typed = re.sub(r'\s+', '', normalise_answer(user_answer))
+            typed = ''.join(ch for ch in normalise_answer(user_answer) if ch not in _JS_TRIM_CHARS)
             is_correct = (typed in json.loads(item.detail)['also']
                           or correct_answer in typed and len(typed) - len(correct_answer) <= TYPED_EXTRA_CHARACTERS)
             return question_type, correct_answer, is_correct
@@ -2402,6 +2408,8 @@ def record_exercise_result(current_user_id=None, **kwargs):
                 session_id=data['sessionId'], attempt_id=attempt_id).first() is not None:
             return already_recorded()
 
+        item = authored_item(question_id)
+        face = item.face if item else None
         graded = grade_exercise_answer(session.word_id, question_id, user_answer)
         if graded is None:
             # 不是这节练习那个词的题（演示页的假题、题库改过以后排队重传的旧题号）：判不了分，不入库，
@@ -2420,7 +2428,10 @@ def record_exercise_result(current_user_id=None, **kwargs):
         # 这个字段只用来拒收、不会让作答变成「对」，改请求得不到好处；不带它就按现在的答案判。
         # 题型也一样：素材更新时删掉的题，编号可能被新插入的另一种题型复用（SQLite 会复用最大编号），答案碰巧相同
         claimed_answer, claimed_type = data.get('correctAnswer'), data.get('questionType')
-        if ((isinstance(claimed_answer, str) and claimed_answer != correct_answer)
+        # 老轮次没存版本，照旧只核对答案和题型
+        version_changed = 'contentVersion' in data and (
+            face != 'typed' or data['contentVersion'] != typed_version(item, json.loads(item.detail)['also']))
+        if (version_changed or (isinstance(claimed_answer, str) and claimed_answer != correct_answer)
                 or (isinstance(claimed_type, str) and claimed_type != question_type)):
             print(f"⚠️  出题以后题目改过，作答不入库: {question_id!r}")
             note_unjudged(session, data, received_at)
@@ -2458,7 +2469,7 @@ def record_exercise_result(current_user_id=None, **kwargs):
             # 补传、乱序到达的作答按它排先后、算到期（见 review_state）；客户端没报发送时间时为空
             answered_at=answered_at_value(data.get('endTime'), data.get('sentAt'), received_at),
             tz_offset=tz_offset_value(data.get('tzOffset')),
-            face=(face := question_face(question_id)),
+            face=face,
             hint_used=data.get('hintUsed') is True if face == 'typed' else None,
         )
         exercise = ExerciseRecord(**record_fields)
@@ -2831,15 +2842,15 @@ def upper_plan(user_id, word, can):
     state = review_state(user_id, word.id) if user_id else None
     if state is None or state['pending']:
         return {'can': can, 'reviews': None, 'missed': False}
-    firsts = {}
-    for session_id, is_correct in (
-            db.session.query(ExerciseRecord.session_id, ExerciseRecord.is_correct)
-            .join(LearningSession, LearningSession.session_id == ExerciseRecord.session_id)
-            .filter(LearningSession.user_id == user_id, LearningSession.word_id == word.id, ExerciseRecord.face == 'typed')
-            .order_by(answer_time_column(), ExerciseRecord.id)):
-        firsts.setdefault(session_id, is_correct)
-    return {'can': can, 'reviews': state['reviews_done'] + state['after_completion'],
-            'missed': bool(firsts) and not list(firsts.values())[-1]}
+    # 弱网时照打的推算时间可能早于首答。每节先按入库顺序取首答，再按作答时间找最近一节。
+    firsts = (db.session.query(func.min(ExerciseRecord.id))
+              .join(LearningSession, LearningSession.session_id == ExerciseRecord.session_id)
+              .filter(LearningSession.user_id == user_id, LearningSession.word_id == word.id, ExerciseRecord.face == 'typed')
+              .group_by(ExerciseRecord.session_id))
+    last = (db.session.query(ExerciseRecord.is_correct).filter(ExerciseRecord.id.in_(firsts))
+            .order_by(answer_time_column().desc(), ExerciseRecord.id.desc()).first())
+    return {'can': can, 'reviews': state['reviews_done'] + state['consolidation_reviews'],
+            'missed': last is not None and not last.is_correct}
 
 
 def upper_items(word, review_types, plan):
@@ -2879,7 +2890,7 @@ def face_fields(item, plan):
     detail = json.loads(item.detail)
     fields = {'face': item.face, 'sentence': detail['sentence'], 'translation': detail['translation'], 'audio': detail['audio']}
     if item.face == 'typed':
-        fields.update(also=detail['also'], startWithHint=plan['missed'])
+        fields.update(also=detail['also'], startWithHint=plan['missed'], contentVersion=typed_version(item, detail['also']))
     return fields
 
 
@@ -4043,8 +4054,10 @@ def round_extras(user_id, items, materials, can=frozenset(), quiet=False):
     beginners = [item for item in items if item['level'] in BEGINNER_LEVELS]
     uppers = [item for item in items if is_upper(item['level'])]
     others = [item for item in items if item not in beginners and item not in uppers]
+    # 五级的干扰项能从三四级选，同轮上限要把别组的词也算上
+    round_words = {item['word'] for item in items}
     return {**standard_extras(user_id, others, materials, quiet), **beginner_round_extras(user_id, beginners, can, quiet),
-            **(standard_extras(user_id, uppers, materials, quiet, upper_extras) if uppers else {})}
+            **(standard_extras(user_id, uppers, materials, quiet, upper_extras, round_words) if uppers else {})}
 
 
 # 连词成句的句子里，要考的词以外最多几个没学过的一、二级词。再多就只能猜（学到第 5 个词，句子里的谢谢、来、看都没学过）
@@ -4103,7 +4116,7 @@ def round_payload(question):
             'options': [{'text': option} for option in question['options']], kind: question[kind]}
 
 
-def standard_extras(user_id, items, materials, quiet, own=None):
+def standard_extras(user_id, items, materials, quiet, own=None, round_words=None):
     """三、四级的词：听音选词、看词选意思。own：五级的词换成自己的词库和素材（upper_extras）"""
     if not items or materials is None or not EXTRA_EXERCISE_SCHEMA_READY:
         return {}
@@ -4124,7 +4137,7 @@ def standard_extras(user_id, items, materials, quiet, own=None):
             distractors.setdefault(item['wordId'], FIXED_DISTRACTORS.get(item['word'], []))
         audio = option_audio({name for names in distractors.values() for name in names})
         last = last_extra_answers(user_id, word_ids)
-        builder = review_round.ExtraQuestions(materials, lexicon, learned, [item['word'] for item in items])
+        builder = review_round.ExtraQuestions(materials, lexicon, learned, round_words or [item['word'] for item in items])
         return {word_id: builder.for_word(
                     word_id, [builder.entry(name, audio.get(name, '')) for name in distractors[word_id]],
                     last.get(word_id), quiet)

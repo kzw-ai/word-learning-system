@@ -115,7 +115,7 @@ exports.fakeServer = (time, words) => {
       ...(words[id].beginner ? { reading: '词/cí', ...(type === 'fill_word' ? { part: exports.PART } : {}) } : {}),
       ...(words[id].upper && type === 'collocation' && i === 0 ? { face: 'sentence', sentence: `他有词${id}。`, translation: 'He has it.', audio: '' } : {}),
       ...(words[id].upper && type === 'fill_word'
-        ? { face: 'typed', sentence: `我要词${id}。`, translation: 'I want it.', audio: '', also: ['别的'], startWithHint: words[id].hint === true } : {}),
+        ? { face: 'typed', contentVersion: `v${id}`, sentence: `我要词${id}。`, translation: 'I want it.', audio: '', also: ['别的'], startWithHint: words[id].hint === true } : {}),
     }));
     const { remaining } = server.state(id);
     const learning = Object.values(remaining).some(n => n > 0);

@@ -264,8 +264,8 @@ const onlyWords = (round: StoredRound, wordIds: number[], now: number, shuffle: 
   const mine = ({ wordId }: { wordId: number }) => wordIds.indexOf(wordId) >= 0;
   const step = currentStep(round);
   const kept = step !== null && mine(step);
-  // 正在做的这一步留在原位（可能已经选错过一次）；答完了的上面已经往前走过
-  const from = round.at + (kept && (round.current.done || round.current.eliminated.length > 0) ? 1 : 0);
+  // 正在做的这一步留在原位（可能已经选错过一次或点过首字提示）；答完了的上面已经往前走过
+  const from = round.at + (kept && (round.current.done || round.current.eliminated.length > 0 || round.current.hint) ? 1 : 0);
   const past = round.steps.slice(0, from).filter(mine);
   const rest = inOrder(round, round.steps.slice(from).filter(mine), past.length ? past[past.length - 1].wordId : null);
   const ids = Object.keys(round.questions).filter(id => mine(round.questions[id]));
@@ -275,6 +275,8 @@ const onlyWords = (round: StoredRound, wordIds: number[], now: number, shuffle: 
     ...round,
     words: round.words.filter(mine),
     questions: pick(round.questions),
+    // 拆走五级的题后，剩下的题旧网页也能接着做
+    format: round.format === ROUND_FORMAT_WITH_UPPER ? formatFor(ids.map(id => round.questions[id])) : round.format,
     marks: pick(round.marks),
     missed: round.missed.filter(id => ids.indexOf(id) >= 0),
     steps: [...past, ...rest],

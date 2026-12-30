@@ -80,6 +80,7 @@ export interface ExerciseData {
   extra?: { selectedAnswer: string; options: string[] };
   /** 五级的打整词：点了「给第一个字」没有 */
   hintUsed?: boolean;
+  contentVersion?: string;
 }
 
 /** 建好追踪器以后还能改的配置：会话归属的几项（身份、词、模块、会话类型、推荐）和档位（走 setInitialLevel）不在里面，
@@ -484,6 +485,7 @@ export class TimeTracker {
           questionId: exerciseData.questionId,
           questionType: exerciseData.questionType,
           questionContent: exerciseData.questionContent,
+          contentVersion: exerciseData.contentVersion,
           userAnswer: exerciseData.userAnswer,
           correctAnswer: exerciseData.correctAnswer,
           isCorrect: exerciseData.isCorrect,

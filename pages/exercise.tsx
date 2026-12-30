@@ -794,7 +794,7 @@ const Exercise = () => {
       attemptCount,
       attemptId: newAttemptId(),
       // 照着再打的那次答案就在眼前，不算用了提示
-      ...(wholeWord ? { hintUsed: hintShown && !copyMode } : {}),
+      ...(wholeWord ? { hintUsed: hintShown && !copyMode, contentVersion: currentQuestion.contentVersion } : {}),
       ...(isExtraType(currentQuestion.type) ? { extra: { selectedAnswer: userAnswer, options: currentQuestion.options } } : {})
     };
     const recordOwner = owner;

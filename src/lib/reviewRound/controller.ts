@@ -247,7 +247,7 @@ export class ReviewRoundController {
       isFirstAttempt: tries === 1,
       isRetry: tries > 1,
       // 照着再打的那次答案就在眼前，不算用了提示
-      ...(isWholeWord(question) ? { hintUsed: round.current.hint === true && !round.current.copying } : {}),
+      ...(isWholeWord(question) ? { hintUsed: round.current.hint === true && !round.current.copying, contentVersion: question.contentVersion } : {}),
       ...(isExtra(question) ? { selectedAnswer: answer, options: question.options, materialVersion: round.materialVersion } : {})
     });
     this.move(taken.round);

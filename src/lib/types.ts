@@ -146,6 +146,8 @@ export interface ExerciseQuestionPayload {
   audio?: string;
   /** 打整词：也说得通的词。打了它不算错，请他换一个 */
   also?: string[];
+  /** 打整词：题干和答案的版本，随题存下来，交作答时原样带回。旧轮次没有 */
+  contentVersion?: string;
   /** 打整词：上次答错了，一打开就给第一个字 */
   startWithHint?: boolean;
   question: string;

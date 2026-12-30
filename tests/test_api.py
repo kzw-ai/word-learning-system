@@ -9514,6 +9514,49 @@ class TestLevelFive(_RoundCase):
             self._import(imp, self._material('运费', 'yùnfèi', 'n. fee'), broken)
         assert self._sql(imp, "SELECT COUNT(*) FROM hsk4_batch_owner WHERE batch LIKE 'HSK5 %'") == [(0,)], '一个词都不留'
 
+    @pytest.mark.parametrize('field,value', [
+        ('characters', []), ('characters', [{'character': c, 'pinyin': 'x', 'definition': 'x'} for c in '而反']),
+        ('examples', []), ('gloss', None), ('gloss', '　'), ('gloss', 1),
+        ('near', 1), ('near', [None]), ('also', None), ('also', ['另外', 1]),
+        ('reviews', None), ('typing', [None]),
+        ('options', ['反而', '甲', '乙', '丙', '甲']), ('options', ['反而', '甲', '乙', ' ']),
+        ('options', ['反而', '甲', '乙', 1]), ('options', ['反而', '甲', '乙', '乙']),
+        ('options', ['丁', '甲', '乙', '丙']), ('options', '反而甲乙'),
+    ])
+    def test_bad_upper_material_rolls_back(self, imp, field, value):
+        good = self._material('采购', 'cǎigòu', 'to buy')
+        word = self._material('反而', "fǎn'ér", 'instead', 'use', typing=[('review', 0, [])])
+        target = {'options': word['reviews'][0], 'also': word['typing'][0]}.get(field, word)
+        if value is None and field == 'gloss':
+            del target[field]
+        else:
+            target[field] = value
+        with pytest.raises(ValueError, match=f'反而.*{field}'):
+            self._import(imp, good, word)
+        assert self._sql(imp, 'SELECT id FROM word WHERE hsk_level = 5') == []
+
+    def test_typing_leaves_two_distinct_sentences_without_phrases(self, imp):
+        word = self._material('反而', "fǎn'ér", 'instead', 'use', collocations=0, typing=[('example', 0, []), ('review', 0, [])])
+        word['reviews'].append(dict(word['reviews'][1]))
+        with pytest.raises(ValueError, match='反而.*typing.*reviews'):
+            self._import(imp, word)
+        word['reviews'][-1]['sentence'] = '他反而很高兴。'
+        assert self._import(imp, word)['words_added'] == 1
+
+    def test_level_five_command_syncs_only_its_own_tiers(self, imp, tmp_path):
+        import json
+        import subprocess
+        batch = {'batch': '五级01', 'status': '审核通过', 'words': [self._material('喝', 'hè', 'to shout')]}
+        (tmp_path / '五级01.json').write_text(json.dumps(batch), encoding='utf-8')
+        five = tmp_path / 'five.csv'
+        five.write_text('rank,word,tier\n8,喝,高频\n', encoding='utf-8')
+        lower = lambda: self._sql(imp, 'SELECT freq_rank, freq_tier, hsk_level FROM word WHERE id = ?', self.IDS['喝'])
+        old = lower()
+        subprocess.run([sys.executable, imp.__file__, '--db', imp.db, '--level', '5'], check=True,
+                       env={**os.environ, 'HSK5_BATCH_DIR': str(tmp_path), 'HSK5_TIERS': str(five)})
+        assert lower() == old
+        assert self._sql(imp, 'SELECT freq_rank, freq_tier FROM word WHERE hsk_level = 5') == [(8, '高频')]
+
     def test_frequency_table_of_its_own(self, imp, tmp_path):
         """五级的词只照五级那张表；表里没有的、表丢了的还是五级，不会变成没有等级混进四级"""
         self._import(imp, self._material('喝', 'hè', 'v. to shout'), self._material('采购', 'cǎigòu', 'v. to buy'))
@@ -9523,6 +9566,8 @@ class TestLevelFive(_RoundCase):
             path.write_text('rank,word,tier\n' + ''.join(f'{i},{w},低频\n' for i, w in enumerate(words, 7)), encoding='utf-8')
         mine = lambda: self._sql(imp, 'SELECT freq_rank, freq_tier, hsk_level FROM word WHERE id IN (?, ?) ORDER BY id', self.IDS5['喝'], self.IDS5['采购'])
         try:
+            imp.apply_frequency_tiers(imp.db, four, three, five)
+            assert mine()[0] == (7, '低频', 5)
             imp.apply_frequency_tiers(imp.db, four, three, tmp_path / 'gone.csv')
             assert mine() == [(None, None, 5), (None, None, 5)]
             imp.apply_frequency_tiers(imp.db, four, three, five)
@@ -9534,6 +9579,24 @@ class TestLevelFive(_RoundCase):
             conn.executemany('UPDATE word SET freq_rank = ?, freq_tier = ?, hsk_level = ? WHERE id = ?', [(*row[1:], row[0]) for row in old])
             conn.commit()
             conn.close()
+
+    @pytest.mark.parametrize('broken', [3, 5, 'missing'])
+    def test_frequency_sync_survives_other_side_errors(self, imp, tmp_path, broken):
+        import shutil
+        import sqlite3
+        self._import(imp, self._material('喝', 'hè', 'to shout'))
+        files = {n: tmp_path / f'{n}.csv' for n in (3, 4, 5)}
+        for n, path in files.items():
+            if broken == 'missing' and n == 3:
+                continue
+            rank = 'x' if n == broken else n
+            path.write_text(f'rank,word,tier\n{rank},喝,中频\n', encoding='utf-8')
+        # 三四级同步会清掉小词表里没有的词的档位，在临时副本上验证
+        db = shutil.copy(imp.db, tmp_path / 'tiers.db')
+        imp.apply_frequency_tiers(db, files[4], files[3], files[5])
+        word_id, expected = (self.IDS['喝'], 4) if broken == 5 else (self.IDS5['喝'], 5)
+        with sqlite3.connect(db) as conn:
+            assert conn.execute('SELECT freq_rank FROM word WHERE id = ?', (word_id,)).fetchone() == (expected,)
 
     def test_frequency_table_in_the_repository(self, imp):
         """正式的表：每个词一行，排名连着，三档一样多"""
@@ -9630,6 +9693,18 @@ class TestLevelFive(_RoundCase):
         # 做过 5 次复习（没有自评按 5 次），r = 5。「认得」的词不打整词，哪怕素材里有
         assert self._shape(self._questions(anon_client, learner, lessons['运费'])) == ['definition', 'sentence第二句话里有运费这个词。', 'collocation1', 'fill_word']
 
+    def test_only_counted_consolidation_sessions_rotate_questions(self, app, anon_client, lessons):
+        import app_phase as mod
+        learner, word_id = _learner('l5partial'), lessons['采购']
+        for n in range(6):
+            self._session(anon_client, learner, word_id, f's-l5p{n}')
+        before = self._session(anon_client, learner, word_id, 's-l5partial', kinds=['fill_word'])
+        with app.app_context():
+            state = mod.review_state(learner, word_id)
+            assert (state['reviews_done'], state['after_completion']) == (5, 1)
+        assert self._shape(self._session(anon_client, learner, word_id, 's-l5complete')) == self._shape(before)
+        assert self._shape(self._questions(anon_client, learner, word_id)) != self._shape(before)
+
     def test_a_word_without_phrases(self, app, anon_client, lessons):
         """没有搭配的词：两道都是句子。它们不进复习计划：提前加练不会把日程往后推，也不用等它们答满"""
         import app_phase as mod
@@ -9685,14 +9760,37 @@ class TestLevelFive(_RoundCase):
             'translation': 'Review 1.', 'gloss': None}
         assert sorted(sentence['options']) == sorted(['采购', '顺利', '水平', '睡觉']) and sentence['optionMeaning']['水平'] == 'level'
 
-    def test_missed_typing_starts_with_the_first_character_next_time(self, app, anon_client, lessons):
+    @pytest.mark.parametrize('field', ['sentence', 'also'])
+    def test_changed_typing_question_with_same_id(self, anon_client, imp, lessons, field):
+        name = 's-l5change' + field
+        learner, word_id = _learner('l5change' + field), lessons['采购']
+        for n in range(2):
+            self._session(anon_client, learner, word_id, name + str(n))
+        old = self._session(anon_client, learner, word_id, name, kinds=[])[0]
+        assert old['face'] == 'typed' and 0 < len(old['contentVersion']) <= 16
+        word = self._material('采购', 'cǎigòu', 'v. to buy', 'use', typing=[('review', 0, ['购买', '买'])])
+        word['typing'][0][field] = '我去采购。' if field == 'sentence' else ['购买', '买', '选购']
+        self._import(imp, word)
+        new = self._questions(anon_client, learner, word_id)[0]
+        assert new['id'] == old['id'] and new['contentVersion'] != old['contentVersion']
+        send = lambda **extra: self._record(anon_client, learner, _answer_body(name, old, True, **extra)).get_json()
+        reply = send(contentVersion=old['contentVersion'])
+        assert reply['recorded'] is False and reply['code'] == 'QUESTION_CHANGED'
+        assert not self._sql(imp, 'SELECT id FROM exercise_record WHERE session_id = ?', name)
+        assert send(contentVersion=new['contentVersion'])['isCorrect']
+        assert send()['isCorrect'], '没带版本的旧轮次照旧'
+
+    @pytest.mark.parametrize('lag', [0, 0.01])
+    def test_missed_typing_starts_with_the_first_character_next_time(self, app, anon_client, lessons, lag):
         """上一次打整词第一下就打错的，这次一开始给第一个字；这一轮末尾重考对了不改变，下次打对了就不再给"""
         import app_phase as mod
         learner, word_id = _learner('l5missed'), lessons['采购']
         for n in range(2):
             self._session(anon_client, learner, word_id, f's-l5m{n}')
         typed = self._session(anon_client, learner, word_id, 's-l5m2', wrong=['typed'])[0]
-        anon_client.post('/api/learning/exercise/record', json=_answer_body('s-l5m2', typed, True, attemptId='again', **_sent()), headers=guest_headers(learner))
+        # 弱网下照打的答案排队等了 36 秒，倒推的作答时间比首答还早
+        again = _answer_body('s-l5m2', typed, True, attemptId='again', **_sent(hours_ago=lag))
+        assert self._record(anon_client, learner, again).get_json()['isCorrect']
         assert typed['startWithHint'] is False
         assert self._session(anon_client, learner, word_id, 's-l5m3', hintUsed=True)[0]['startWithHint'] is True
         assert self._questions(anon_client, learner, word_id)[0]['startWithHint'] is False
@@ -9707,9 +9805,9 @@ class TestLevelFive(_RoundCase):
                        for face in ('NOT NULL', 'NULL'))
         with app.app_context():
             grade = lambda answer, item=typed: mod.grade_exercise_answer(lessons['采购'], f'authored-{item}', answer)
-            for answer in ('采购', ' 采 购\u3000', '采购了', '去采购了', '购买', '买'):
+            for answer in ('采购', '采\ufeff购', ' 采 购\u3000', '采购了', '去采购了', '购买', '买'):
                 assert grade(answer) == ('fill_word', '采购', True), answer
-            for answer in ('', '采', '购采', '采了购', '去采购东西', '购买了', '出售'):
+            for answer in ('', '采', '采\u0085购', '购采', '采了购', '去采购东西', '购买了', '出售'):
                 assert grade(answer)[2] is False, answer
             assert grade('购', fill)[2] is True and grade('采购', fill)[2] is False, '补字题照旧，只认那个字'
 
@@ -9772,9 +9870,22 @@ class TestLevelFive(_RoundCase):
         fetch = lambda can: anon_client.get(f'/api/review/user/{learner}/round', query_string={'words': ids, 'can': can}, headers=guest_headers(learner)).get_json()['data']
         five, four = fetch('part,order,' + self.CAN)
         assert self._shape(five['questions']) == ['typed0', 'sentence1', 'collocation0'] and five['notes'] == {}
+        assert five['questions'][0]['contentVersion'] == self._questions(anon_client, learner, lessons['采购'])[0]['contentVersion']
         assert 'notes' not in four and 'level' not in five and not any('face' in q for q in four['questions'])
         assert set(five['extra']) == {'preferred', 'listen', 'meaning'}
         assert self._shape(fetch('part,order')[0]['questions']) == ['collocation0', 'collocation1', 'collocation2', 'fill_word']
+
+    def test_upper_distractors_count_the_whole_round(self, app, lessons):
+        import app_phase as mod
+        learner, word_id = _learner('l5options'), lessons['采购']
+        lower = {'顺利', '水平', '生活'}
+        items = [{'wordId': self.IDS[w], 'word': w, 'level': 4} for w in lower]
+        items.append({'wordId': word_id, 'word': '采购', 'level': 5})
+        _practised(learner, *(item['wordId'] for item in items))
+        with app.app_context():
+            extra = mod.round_extras(learner, items, mod.round_materials(4))[word_id]
+            assert len({o['text'] for o in extra['listen']['options']} & lower) <= 1
+            assert len({o['word'] for o in extra['meaning']['options']} & lower) <= 1
 
     def test_meaning_question_uses_its_own_gloss(self, app, anon_client, imp):
         """看词选意思：短释义用素材的；近义词不同题，两个方向都算；干扰项可以是三、四级的词，反过来四级的题里没有五级的词"""

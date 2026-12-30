@@ -133,7 +133,7 @@ def start(db, env, output=None):
     result = subprocess.run([sys.executable, '-c', PROBE, *([str(output)] if output else [])], cwd=PROJECT_ROOT,
                             env={**inherited, **env, 'WORDS_DB_PATH': str(db)}, capture_output=True, text=True, timeout=120)
     assert result.returncode == 0, result.stderr[-3000:]
-    return result.stdout
+    return result.stdout + result.stderr
 
 
 def tables(db):
@@ -157,6 +157,20 @@ def test_starting_the_server_leaves_beginner_words_alone(databases, tmp_path):
         after = tables(db)
         assert {name for name in before if before[name] != after[name]} == set()
         assert '找不到审核通过的批次素材' not in log, '一、二级的词不在三、四级的批次里，不是丢了素材'
+
+
+def test_bad_level_five_material_does_not_block_startup(databases, tmp_path):
+    """坏素材只回滚五级，日志写明哪个词的哪个字段，原来的库照常用。"""
+    _, both, env = databases
+    db = tmp_path / 'words.db'
+    shutil.copy(both, db)
+    before = tables(db)
+    bad = {**lesson('采购', 'cǎigòu'), 'near': 1, 'gloss': 'buy', 'reviews': [], 'typing': []}
+    batch = {'batch': '五级01', 'status': '审核通过', 'words': [bad]}
+    (tmp_path / '五级01.json').write_text(json.dumps(batch), encoding='utf-8')
+    log = start(db, {**env, 'HSK5_BATCH_DIR': str(tmp_path)})
+    assert '五级词批次导入失败' in log and '采购' in log and 'near' in log
+    assert tables(db) == before
 
 
 def test_other_learners_see_no_difference(databases, tmp_path):
