@@ -1137,6 +1137,7 @@ def confusable_pair_unlocked(user_id, word1_id, word2_id, word2_level=None):
     批次导入的词对都是这个顺序；word2 和目标词同级时（word2_level 不低于目标词的等级）也按目标词要求）。
     一、二级和三、四级里的同一个词（same_words.py）练过哪一行都算。
     word2 是比目标词低的一、二级词时只看目标词：直接从后面几级开始的人不会另去学「想、对、也」（见 next_new_word），当作已经会了。
+    目标词是五、六级的，比它低的 word2（一到五级）也都这样：直接从五级、六级开始的人不会回头去学「产生」，不然「生产/产生」永远带不出来。
     练习结束时带不带出（confusable_pair_due）和辨析题作答算不算数（作答接口）都看它。"""
     target_level = db.session.query(Word.hsk_level).filter_by(id=word1_id).scalar() or 4
     twins = twin_words()
@@ -1145,7 +1146,7 @@ def confusable_pair_unlocked(user_id, word1_id, word2_id, word2_level=None):
         return any(word_ready_for_contrast(user_id, row, is_target) for row in (word_id, *twins.get(word_id, ())))
 
     same_level = word2_level is not None and word2_level >= target_level
-    if word2_level in BEGINNER_LEVELS and not same_level:
+    if not same_level and (word2_level in BEGINNER_LEVELS or is_upper(target_level)):
         return ready(word1_id, is_target=True)
     return ready(word1_id, is_target=True) and ready(word2_id, is_target=same_level)
 
@@ -1164,6 +1165,13 @@ def viewer_is_beginner():
     """发请求的人在学一、二级：辨析的词对只列一、二级的（见 confusable_api 的 /pairs）"""
     viewer_id, _ = get_current_user_from_request()
     return bool(viewer_id) and user_hsk_level(viewer_id) in BEGINNER_LEVELS
+
+
+def viewer_upper_level():
+    """发请求的人在学五级或六级时是那一级，否则为空：辨析的词对只列本级的"""
+    viewer_id, _ = get_current_user_from_request()
+    level = user_hsk_level(viewer_id) if viewer_id else None
+    return level if is_upper(level) else None
 
 
 def confusable_pair_due(user_id, pair_id, word1_id, word2_id, questions, word2_level=None):
@@ -5862,7 +5870,7 @@ def initialize_database():
 if register_confusable_apis:
     try:
         register_confusable_apis(app, db, require_authentication, check_data_ownership,
-                                  pair_due=confusable_pair_due, pair_unlocked=confusable_pair_unlocked, for_beginner=viewer_is_beginner,
+                                  pair_due=confusable_pair_due, pair_unlocked=confusable_pair_unlocked, for_beginner=viewer_is_beginner, for_upper=viewer_upper_level,
                                   schema_ready=lambda: CONTRAST_SCHEMA_READY)
     except Exception as e:
         print(f"⚠️  易混淆词API模块级注册失败: {str(e)}")

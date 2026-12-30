@@ -9456,6 +9456,75 @@ class TestLevelFive(_RoundCase):
                      self._material('运费', 'yùnfèi', 'n. shipping fee', collocations=2, typing=[('review', 0, [])]), level=level)
         return getattr(self, f'IDS{level}')
 
+    def _pair(self, word1, word2, level2, **changes):
+        ask = lambda right: {'question_type': 'confusable', 'stem': f'( ) {right}', 'options': [word1, word2], 'correct_answer': right, 'explanation': 'x', 'translation': 'x'}
+        return {'word1': word1, 'word2': word2, 'reason': 'r', 'difference': 'd', 'examples': f'✓ {word1}。', 'tips': 't', 'difficulty_level': 2,
+                'questions': [ask(word1), ask(word2)], 'word2_level': level2, **changes}
+
+    def _put_pairs(self, imp, level, *pairs):
+        import json
+        path = self.folder / f'hsk{level}' / ('五级01.json' if level == 5 else '六级01.json')
+        path.write_text(json.dumps({**json.loads(path.read_text(encoding='utf-8')), 'confusable_pairs': pairs}, ensure_ascii=False), encoding='utf-8')
+        return {k: v for k, v in imp.import_details(imp.db, level=level).items() if k.startswith('pairs')}
+
+    @pytest.fixture
+    def pairs(self, app, imp):
+        """五级 采购 对四级 壬水（测试库里原有的 1 号词）、六级 运费 对五级 采购"""
+        self._import(imp, self._material('采购', 'cǎigòu', 'v. to buy', 'use'), self._material('冲', 'chòng', 'prep. toward', 'use'))
+        self._import(imp, self._material('运费', 'yùnfèi', 'n. shipping fee'), self._material('冲', 'chōng', 'v. to rush'), level=6)
+        old = self._sql(imp, 'SELECT id FROM confusable_pairs')
+        four = next(h for h, i in imp.hanzi_map(__import__('sqlite3').connect(imp.db)).items() if i == 1)
+        first = self._put_pairs(imp, 5, self._pair('采购', four, 4)), self._put_pairs(imp, 6, self._pair('运费', '采购', 5), self._pair('冲', '采购', 5))
+        assert first == ({'pairs_added': 1, 'pairs_updated': 0}, {'pairs_added': 2, 'pairs_updated': 0})
+        yield four
+        import sqlite3
+        conn = sqlite3.connect(imp.db)
+        keep = [0, *(i for i, in old)]   # NOT IN () 和 NOT IN (NULL) 都删不掉东西
+        marks = ','.join('?' * len(keep))
+        conn.execute(f'DELETE FROM confusable_exercise_records WHERE pair_id NOT IN ({marks})', keep)
+        conn.execute(f'DELETE FROM confusable_pairs WHERE id NOT IN ({marks})', keep)
+        conn.commit()
+        conn.close()
+
+    def test_pairs_join_the_words_of_their_own_levels(self, imp, pairs):
+        rows = set(self._sql(imp, 'SELECT p.word1_id, p.word2_id FROM confusable_pairs p JOIN word w ON w.id = p.word1_id WHERE w.hsk_level >= 5'))
+        assert rows == {(self.IDS5['采购'], 1), (self.IDS6['运费'], self.IDS5['采购']), (self.IDS6['冲'], self.IDS5['采购'])}
+        again = self._put_pairs(imp, 5, self._pair('采购', pairs, 4)), self._put_pairs(imp, 6, self._pair('运费', '采购', 5, tips='new'), self._pair('冲', '采购', 5))
+        assert again == ({'pairs_added': 0, 'pairs_updated': 0}, {'pairs_added': 0, 'pairs_updated': 1}), '重复导入不变，改了的只更新那一对'
+
+    def test_pair_list_shows_the_learners_own_level(self, imp, anon_client, pairs):
+        def firsts(level):
+            learner = _learner(f'pairlist{level}')
+            anon_client.put(f'/api/users/{learner}/hsk-level', json={'level': level}, headers=guest_headers(learner))
+            return {p['word1']['id'] for p in anon_client.get('/api/confusable/pairs?limit=100', headers=guest_headers(learner)).get_json()['pairs']}
+        assert firsts(5) == {self.IDS5['采购']}
+        assert firsts(6) == {self.IDS6['运费'], self.IDS6['冲']}
+        assert not firsts(4) & {*self.IDS5.values(), *self.IDS6.values()}
+
+    @pytest.mark.parametrize('done, unlocked', [(True, True), (False, False)])
+    def test_upper_pair_unlocks_without_the_easier_word(self, app, imp, pairs, monkeypatch, done, unlocked):
+        """直接从五、六级开始的人没学过低级的搭档：后学的词学完就解锁；同级的两个词都要学完"""
+        import app_phase as mod
+        target = self.IDS6['运费']
+        monkeypatch.setattr(mod, 'word_ready_for_contrast', lambda user, word, is_target: done and word == target)
+        with app.app_context():
+            assert mod.confusable_pair_unlocked('u', target, self.IDS5['采购'], 5) is unlocked
+            assert mod.confusable_pair_unlocked('u', target, 1, 4) is unlocked
+            assert mod.confusable_pair_unlocked('u', target, self.IDS6['冲'], 6) is False
+
+    def test_upper_partner_is_not_recommended_after_switching_down(self, imp, pairs):
+        import sqlite3
+        import adaptive_engine
+        conn = sqlite3.connect(imp.db)
+        try:
+            conn.execute("INSERT INTO user_profile (user_id, hsk_level) VALUES ('switchdown', 4)")
+            conn.execute("INSERT INTO user_progress (user_id, word_id, first_studied) VALUES ('switchdown', ?, '2026-01-01')", (self.IDS6['运费'],))
+            engine = adaptive_engine.AdaptiveRecommendationEngine(imp.db)
+            assert engine.next_new_word(conn.cursor(), 'switchdown')[0] != self.IDS5['采购']
+        finally:
+            conn.rollback()
+            conn.close()
+
     def _questions(self, client, learner, word_id, can=CAN, **params):
         reply = client.get(f'/api/learning/word/{word_id}/exercises', query_string={'can': can, **params}, headers=guest_headers(learner))
         assert reply.status_code == 200, reply.get_json()

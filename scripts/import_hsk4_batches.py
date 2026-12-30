@@ -48,6 +48,7 @@ APPROVED = '作者已审核'
 HSK12_OWNER = 'HSK12 '
 # 五级及以上：素材、题型、按汉字找词都另算一边
 UPPER_LEVEL = 5
+UPPER_LEVELS = (5, 6)
 UPPER_APPROVED = ('审核通过', APPROVED)
 
 
@@ -361,16 +362,19 @@ def import_pairs(conn, batch, level=4):
     """这个批次的易混淆词对，两个词都在库里才处理。返回 [新增词对, 更新词对]。
     在所有批次的词都导入之后再调用：词对里的词可能是后面的批次（或另一个等级）才新增的。
     易混淆词是一、二级的（word2_level 为 1、2：考虑／想、俩／两）就连到一、二级那一行，三、四级这边不另放一份；
-    库里还没有一、二级的词时连到三、四级这边的"""
+    库里还没有一、二级的词时连到三、四级这边的。
+    五级起后学的那个词（word1）只在本级里找，易混淆词按 word2_level 到它那一级找（六级的词可以和五级的词成一对）"""
     counts = [0, 0]
     if not batch.get('confusable_pairs'):
         return counts
     name = owner_name(level, batch['batch'])
     known, beginners = hanzi_map(conn), hanzi_map(conn, beginner=True)
+    uppers = {n: hanzi_map(conn, upper_level=n) for n in UPPER_LEVELS} if level >= UPPER_LEVEL else {}
     pair_owners = owners(conn, 'pair')
     question_owners = owners(conn, 'pair_questions')
     for p in batch.get('confusable_pairs', []):
-        id1, id2 = known.get(p['word1']), known.get(p['word2'])
+        id1 = uppers.get(level, known).get(p['word1'])
+        id2 = uppers.get(p.get('word2_level'), known).get(p['word2'])
         if p.get('word2_level') in (1, 2):
             id2 = beginners.get(p['word2']) or id2
         if id1 and id2:

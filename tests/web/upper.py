@@ -578,8 +578,49 @@ def t_lower(browser):
     ctx.close()
 
 
+def t_contrast(browser, level):
+    """本级的易混淆词：后学的词学习期复习完，小结里带出辨析（低级的搭档没学过也带出）；四道题全答对就不再带出；列表只有本级的"""
+    pairs = rows('select p.id, p.word1_id, p.word2_id, p.questions from confusable_pairs p join word w on w.id = p.word1_id '
+                 'join word o on o.id = p.word2_id where w.hsk_level = ? and p.word2_level in (3, 4) order by p.id', level)
+    assert pairs, f'no HSK {level} pairs in the database'
+    once = [p for p in pairs if sum(p[1] in q[1:3] for q in rows('select id, word1_id, word2_id from confusable_pairs')) == 1]
+    pair_id, word_id, _, questions = once[0]
+    guest, offered = learner(level), lambda: api('GET', f'/api/confusable/for-word/{word_id}', guest)['pair_id']
+    study(guest, word_id, 0)
+    ok(f'contrast {level}: not offered after the first practice', offered() is None)
+    for _ in range(6):
+        if offered():
+            break
+        age(guest, 20)
+        study(guest, word_id, 0)
+    ok(f'contrast {level}: offered once the harder word is done, the easier one was never studied here', offered() == pair_id)
+    ctx, page = device(browser, guest)
+    page.goto(f'{BASE}/confusable-words?pair={pair_id}&from=review')
+    page.get_by_role('button', name='See the difference').click()
+    page.get_by_role('heading', name='Quick check').wait_for()
+    if os.environ.get('SHOTS'):
+        page.wait_for_timeout(500)
+        page.screenshot(path=f"{os.environ['SHOTS']}/contrast-{level}-top.png")
+    for i, question in enumerate(json.loads(questions)):
+        box = page.locator('[data-quiz-question]').nth(i)
+        with page.expect_response('**/api/confusable/exercise/record') as saved:
+            box.get_by_role('button', name=re.compile('^' + question['correct_answer'] + '(?![一-鿿])')).first.click()
+        assert saved.value.ok, saved.value.text()
+        page.locator('[data-quiz-translation]', has_text=question['translation']).wait_for()   # 整句的英文答完才显示
+        page.wait_for_timeout(600)   # 换上来的按钮，离上一次点击不到半秒的不收
+        if os.environ.get('SHOTS'):
+            page.screenshot(path=f"{os.environ['SHOTS']}/contrast-{level}-q{i + 1}.png")
+        if i < 3:
+            page.get_by_role('button', name=re.compile('^(Next question|Continue)')).last.click()
+            page.wait_for_timeout(600)
+    ok(f'contrast {level}: not offered again after all four are right', offered() is None)
+    listed = {p['word1']['id'] for p in api('GET', '/api/confusable/pairs?limit=20', guest)['pairs']}
+    ok(f'contrast {level}: the list is about this level only', listed and listed <= {word for word, _ in upper_words(level).values()})
+    ctx.close()
+
+
 SCENARIOS = [('levels', t_levels), ('level_up', t_level_up), ('notes', t_notes), ('journey', t_journey), ('typed', t_typed), ('hint_first', t_hint_first),
-             ('ime', t_ime), ('keys', t_keys), ('offline', t_offline), ('lower', t_lower)]
+             ('ime', t_ime), ('keys', t_keys), ('offline', t_offline), ('contrast', t_contrast), ('lower', t_lower)]
 
 
 def main():
@@ -595,7 +636,7 @@ def main():
                 continue
             started = time.time()
             try:
-                if run in (t_level_up, t_notes, t_journey):
+                if run in (t_level_up, t_notes, t_journey, t_contrast):
                     for level in (5, 6):
                         run(browser, level)
                 else:
