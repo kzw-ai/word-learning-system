@@ -64,7 +64,7 @@ const SettingsBody = () => {
                     Try again
                   </button>
                 </NoticeLine>
-              ) : <p className="mb-2.5 text-note text-balance text-ios-secondary">{/* 六个等级在窄屏上只剩数字，这里写明是 HSK 几 */levelKnown ? `${levels.length > 5 ? `HSK ${level} · ` : ''}${levelNote(level, stats, statsFailed)}` : '\u00a0'}</p>}
+              ) : <p className="mb-2.5 text-note text-balance text-ios-secondary">{levelKnown ? levelNote(level, stats, statsFailed, levels.length > 5) : '\u00a0'}</p>}
             <FormSwitch panel id="auto-play" label="Play words automatically" checked={autoPlay} onChange={on => { setAutoPlay(on); setAutoPlayShown(on); }} />
           </Section>
 

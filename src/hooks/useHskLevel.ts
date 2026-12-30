@@ -29,9 +29,11 @@ const levelsToOffer = (userId: string, stats: LevelStats | null, level: Level | 
  * 选中的那一级有多少新词（词库里数的）、出自哪一版词表（各级都按 2025 年的新大纲），备考的人要知道。
  * 不写 HSK 3.0：紧跟在「HSK 1」下面，会看成三级。还没取到时空着，取不到就只写词表
  */
-export const levelNote = (level: Level, stats: LevelStats | null, failed = false): string => {
+export const levelNote = (level: Level, stats: LevelStats | null, failed = false, named = false): string => {
   const words = stats?.levels[String(level)]?.words;
   const list = 'new\u00a0HSK\u00a0(2025)';
+  // 六个等级在窄屏上只剩数字：设置页写明是 HSK 几。放在最前面、写短，大字号折行也不会以「·」开头
+  if (named && words) return `HSK\u00a0${level}\u00a0(2025) ·\u00a0${words}\u00a0words`;
   return words ? `${words}\u00a0words · ${list}` : failed ? list.replace(/^./, first => first.toUpperCase()) : '\u00a0';
 };
 
