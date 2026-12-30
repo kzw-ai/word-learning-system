@@ -186,11 +186,11 @@ class AdaptiveRecommendationEngine:
 
     # 推荐新词时三档轮流的先后：学过的词数相同时先高频
     FREQ_TIERS = ('高频', '中频', '低频')
-    LEVELS = (1, 2, 3, 4, 5)
+    LEVELS = (1, 2, 3, 4, 5, 6)
 
     @classmethod
     def user_level(cls, cursor, user_id: str) -> int:
-        """学习者选的等级（一到五级）；没选过、没有档案时按四级"""
+        """学习者选的等级（一到六级）；没选过、没有档案时按四级"""
         cursor.execute("SELECT hsk_level FROM user_profile WHERE user_id = ?", (user_id,))
         row = cursor.fetchone()
         return row[0] if row and row[0] in cls.LEVELS else 4
@@ -645,7 +645,7 @@ class AdaptiveRecommendationEngine:
     
     def get_fallback_recommendation(self, user_id: Optional[str] = None) -> Dict:
         """推荐出错时的退路：这个用户还没学过、出得了题的词；都学过了或查不出来时 word_id 为空（暂无任务）。
-        一、二级按学习顺序只给所选的这一级；三、四级先给所选的这一级，再给别的（不给一、二级和五级的），都按 id；五级只给五级的。
+        一、二级按学习顺序只给所选的这一级；三、四级先给所选的这一级，再给别的（不给一、二级和五级的），都按 id；五级起只给所选的这一级。
         以前固定返回 1 号词，出错就一直推荐同一个词，故障也被掩盖了"""
         word_id = None
         if user_id:

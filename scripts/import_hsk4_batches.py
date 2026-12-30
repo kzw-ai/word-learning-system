@@ -7,8 +7,8 @@
 目录里，级别变了的词没有搬家：hsk3/ 里也有现在是四级的词。每个词在哪一级只看 data/hsk3_frequency_tiers.csv、hsk4_frequency_tiers.csv。
 词库第一次换成新大纲要跑 scripts/switch_syllabus.py：导入只加词、改词，不删词。
 
-五级（--level 5）的素材在 data/learning_materials/hsk5/，由 学习资料制作/工具/五六级/合成.py 合成，status 是「审核通过」的才导入，归属记作
-「HSK5 五级01」。写法和低级词一样的（喂：一级是接电话，五级是喂饭）也各是一行，见 hanzi_map。比三、四级多存的见 upper_exercises、upper_notes。
+五、六级（--level 5 或 6）的素材在 data/learning_materials/hsk5/、hsk6/，由 学习资料制作/工具/五六级/合成.py 合成，status 是「审核通过」的才导入，归属记作
+「HSK5 五级01」「HSK6 六级01」。写法和低级词一样的（喂：一级是接电话，五级是喂饭）也各是一行，见 hanzi_map。比三、四级多存的见 upper_exercises、upper_notes。
 
 素材文件放在 data/learning_materials/hsk4/<批>.json，格式见 学习资料制作/制作流程.md 第 7 步。
 这个目录不提交到仓库（素材里有教材例句，仓库是公开的），部署时单独复制到服务器的同一位置。
@@ -40,6 +40,7 @@ PROJECT_ROOT = Path(__file__).resolve().parent.parent
 BATCH_DIR = Path(os.environ.get('HSK4_BATCH_DIR') or PROJECT_ROOT / 'data' / 'learning_materials' / 'hsk4')
 HSK3_BATCH_DIR = Path(os.environ.get('HSK3_BATCH_DIR') or PROJECT_ROOT / 'data' / 'learning_materials' / 'hsk3')
 HSK5_BATCH_DIR = Path(os.environ.get('HSK5_BATCH_DIR') or PROJECT_ROOT / 'data' / 'learning_materials' / 'hsk5')
+HSK6_BATCH_DIR = Path(os.environ.get('HSK6_BATCH_DIR') or PROJECT_ROOT / 'data' / 'learning_materials' / 'hsk6')
 DB_PATH = PROJECT_ROOT / 'words_extended.db'
 APPROVED = '作者已审核'
 # 一、二级词归属的批次名都以它开头（scripts/import_hsk12.py 导入，不在三、四级的批次目录里）。
@@ -53,7 +54,7 @@ UPPER_APPROVED = ('审核通过', APPROVED)
 def load_batches(include_unreviewed=False, level=4):
     batches = []
     approved = UPPER_APPROVED if level >= UPPER_LEVEL else (APPROVED,)
-    for path in sorted({3: HSK3_BATCH_DIR, 4: BATCH_DIR, 5: HSK5_BATCH_DIR}[level].glob('*.json')):
+    for path in sorted({3: HSK3_BATCH_DIR, 4: BATCH_DIR, 5: HSK5_BATCH_DIR, 6: HSK6_BATCH_DIR}[level].glob('*.json')):
         data = json.loads(path.read_text(encoding='utf-8'))
         if data.get('status') in approved or include_unreviewed:
             batches.append(data)
@@ -99,18 +100,22 @@ def beginner_ids(conn):
     return {word_id for word_id, batch in owners(conn, 'word').items() if batch.startswith(HSK12_OWNER)}
 
 
-def upper_ids(conn):
-    """五级及以上的词的 word_id。看归属的批次名（「HSK5 五级01」），不看 hsk_level：等级被改坏了也认得出"""
-    return {word_id for word_id, batch in owners(conn, 'word').items()
+def upper_levels(conn):
+    """五级及以上的 word_id → 等级。看归属的批次名（「HSK5 五级01」），不看 hsk_level：等级被改坏了也认得出"""
+    return {word_id: int(match[1]) for word_id, batch in owners(conn, 'word').items()
             if (match := re.match(r'HSK(\d) ', batch)) and int(match[1]) >= UPPER_LEVEL}
 
 
-def hanzi_map(conn, beginner=False, upper=False):
+def upper_ids(conn):
+    return set(upper_levels(conn))
+
+
+def hanzi_map(conn, beginner=False, upper_level=None):
     """汉字 -> word_id。按汉字找词都用它：一、二级的词和三、四级的同一个词各是一行，平时只找三、四级的
-    （和一、二级词导入以前完全一样），beginner 为真只找一、二级的，upper 为真只找五级及以上的，几边的内容不会写串"""
-    beginners, uppers = beginner_ids(conn), upper_ids(conn)
+    （和一、二级词导入以前完全一样），beginner 为真只找一、二级的，五级起每级单独找（冲、划、炸、结、扇两级都教）"""
+    beginners, uppers = beginner_ids(conn), upper_levels(conn)
     return {hanzi: word_id for word_id, hanzi in word_hanzi(conn).items()
-            if (word_id in beginners, word_id in uppers) == (beginner, upper)}
+            if (word_id in beginners) == beginner and uppers.get(word_id) == upper_level}
 
 
 # 发音地址（audio）由学习资料制作第 8 步写进素材；没跑第 8 步的素材为空，前端改用浏览器朗读
@@ -323,7 +328,7 @@ def import_batch(conn, batch, now, level=4):
     counts = [0] * 6
     name = owner_name(level, batch['batch'])
     upper = level >= UPPER_LEVEL
-    known = hanzi_map(conn, upper=upper)
+    known = hanzi_map(conn, upper_level=level if upper else None)
     word_owners = owners(conn, 'word')
     for w in batch['words']:
         hanzi = w['hanzi']
@@ -358,6 +363,8 @@ def import_pairs(conn, batch, level=4):
     易混淆词是一、二级的（word2_level 为 1、2：考虑／想、俩／两）就连到一、二级那一行，三、四级这边不另放一份；
     库里还没有一、二级的词时连到三、四级这边的"""
     counts = [0, 0]
+    if not batch.get('confusable_pairs'):
+        return counts
     name = owner_name(level, batch['batch'])
     known, beginners = hanzi_map(conn), hanzi_map(conn, beginner=True)
     pair_owners = owners(conn, 'pair')
@@ -433,7 +440,7 @@ def unsourced_words(db_path=DB_PATH):
     素材没传到服务器、批次撤回审核或改了名、词从批次里删掉，都会这样。批次导入不再同步它们，
     要人工处理，所以启动时报出来。"""
     sourced = {(owner_name(level, b['batch']), w['hanzi'])
-               for level in (5, 4, 3) for b in load_batches(level=level) for w in b['words']}
+               for level in (6, 5, 4, 3) for b in load_batches(level=level) for w in b['words']}
     conn = sqlite3.connect(db_path, timeout=30)
     try:
         if not conn.execute("SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'hsk4_batch_owner'").fetchone():
@@ -445,10 +452,11 @@ def unsourced_words(db_path=DB_PATH):
         conn.close()
 
 
-# HSK5_TIERS、HSK4_TIERS、HSK3_TIERS 可覆盖（测试用自己的小词表，不跟着大纲变）
+# HSK6_TIERS、HSK5_TIERS、HSK4_TIERS、HSK3_TIERS 可覆盖（测试用自己的小词表，不跟着大纲变）
 FREQUENCY_TIERS = Path(os.environ.get('HSK4_TIERS') or PROJECT_ROOT / 'data' / 'hsk4_frequency_tiers.csv')
 HSK3_FREQUENCY_TIERS = Path(os.environ.get('HSK3_TIERS') or PROJECT_ROOT / 'data' / 'hsk3_frequency_tiers.csv')
 HSK5_FREQUENCY_TIERS = Path(os.environ.get('HSK5_TIERS') or PROJECT_ROOT / 'data' / 'hsk5_frequency_tiers.csv')
+HSK6_FREQUENCY_TIERS = Path(os.environ.get('HSK6_TIERS') or PROJECT_ROOT / 'data' / 'hsk6_frequency_tiers.csv')
 
 
 def read_tiers(path, level):
@@ -462,15 +470,15 @@ def read_tiers(path, level):
     return tiers
 
 
-def sync_tiers(db_path, tiers, upper=False):
-    """两边各自写库。同形词各查自己的表，五级没查到排名时保留等级。"""
+def sync_tiers(db_path, tiers, upper_level=None):
+    """同形词各查自己的表，五级起没查到排名时仍按归属保留等级。"""
     conn = sqlite3.connect(db_path, timeout=30)
     try:
         ensure_schema(conn)
         current = {row[0]: tuple(row[1:]) for row in conn.execute('SELECT id, freq_rank, freq_tier, hsk_level FROM word')}
         changes = []
-        for hanzi, word_id in hanzi_map(conn, upper=upper).items():
-            wanted = tiers.get(hanzi, (None, None, current[word_id][2] if upper else None))
+        for hanzi, word_id in hanzi_map(conn, upper_level=upper_level).items():
+            wanted = tiers.get(hanzi, (None, None, upper_level))
             if current[word_id] != wanted:
                 changes.append((*wanted, word_id))
         conn.executemany('UPDATE word SET freq_rank = ?, freq_tier = ?, hsk_level = ? WHERE id = ?', changes)
@@ -480,20 +488,21 @@ def sync_tiers(db_path, tiers, upper=False):
         conn.close()
 
 
-def apply_upper_frequency_tiers(db_path, path=HSK5_FREQUENCY_TIERS):
-    """五级单独导入也要同步。缺表清旧排名，表损坏时保留上一次的结果。"""
+def apply_upper_frequency_tiers(db_path, path, level):
+    """五级起单独导入也要同步。缺表清旧排名，表损坏时保留上一次的结果。"""
     try:
-        tiers = read_tiers(path, 5)
+        tiers = read_tiers(path, level)
         if not tiers:
-            print(f'⚠️  五级的词频分级表缺失或为空，五级的词不分先后：{path}')
-        return sync_tiers(db_path, tiers, upper=True)
+            print(f'⚠️  HSK{level} 的词频分级表缺失或为空，该级的词不分先后：{path}')
+        return sync_tiers(db_path, tiers, upper_level=level)
     except Exception as e:
-        print(f'⚠️  五级词频档位补入失败: {e}')
+        print(f'⚠️  HSK{level} 词频档位补入失败: {e}')
         return 0
 
 
-def apply_frequency_tiers(db_path=DB_PATH, tiers_path=FREQUENCY_TIERS, hsk3_tiers_path=HSK3_FREQUENCY_TIERS, hsk5_tiers_path=HSK5_FREQUENCY_TIERS):
-    """三四级和五级分别读表、同步，一边出错不妨碍另一边。返回改动的词数，重复运行是幂等的。"""
+def apply_frequency_tiers(db_path=DB_PATH, tiers_path=FREQUENCY_TIERS, hsk3_tiers_path=HSK3_FREQUENCY_TIERS,
+                          hsk5_tiers_path=HSK5_FREQUENCY_TIERS, hsk6_tiers_path=HSK6_FREQUENCY_TIERS):
+    """三四级、五级和六级分别读表、同步，一边出错不妨碍另一边。返回改动的词数，重复运行是幂等的。"""
     changed = 0
     try:
         hsk3_tiers, hsk4_tiers = read_tiers(hsk3_tiers_path, 3), read_tiers(tiers_path, 4)
@@ -505,7 +514,7 @@ def apply_frequency_tiers(db_path=DB_PATH, tiers_path=FREQUENCY_TIERS, hsk3_tier
             changed = sync_tiers(db_path, {**hsk3_tiers, **hsk4_tiers})
     except Exception as e:
         print(f'⚠️  三四级词频档位补入失败: {e}')
-    return changed + apply_upper_frequency_tiers(db_path, hsk5_tiers_path)
+    return changed + apply_upper_frequency_tiers(db_path, hsk5_tiers_path, 5) + apply_upper_frequency_tiers(db_path, hsk6_tiers_path, 6)
 
 
 if __name__ == '__main__':
@@ -513,6 +522,6 @@ if __name__ == '__main__':
     db = Path(args[args.index('--db') + 1]) if '--db' in args else DB_PATH
     level = int(args[args.index('--level') + 1]) if '--level' in args else 4
     d = import_details(db, '--include-unreviewed' in args, level)
-    if level == 5:
-        apply_upper_frequency_tiers(db)
+    if level >= UPPER_LEVEL:
+        apply_upper_frequency_tiers(db, {5: HSK5_FREQUENCY_TIERS, 6: HSK6_FREQUENCY_TIERS}[level], level)
     print(f'✅ HSK{level} 批次导入：' + '，'.join(f'{k} {v}' for k, v in d.items()))

@@ -45,6 +45,7 @@ const EXAMPLES: Record<Level, { chars: string; pinyin: string; meaning: string }
   3: { chars: '礼物', pinyin: 'lǐwù', meaning: 'gift; present' },
   4: { chars: '师傅', pinyin: 'shīfu', meaning: 'master; qualified worker' },
   5: { chars: '传统', pinyin: 'chuántǒng', meaning: 'tradition; traditional' },
+  6: { chars: '狮子', pinyin: 'shīzi', meaning: 'lion' },
 };
 
 /** 一级的第一个词是「一」：单独一格里一道横，像减号、像没加载出来。第一次来的人把前三个词一起摆出来，一眼看得出是数字 */

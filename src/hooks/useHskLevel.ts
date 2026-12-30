@@ -4,7 +4,7 @@ import { isIdentityCurrent } from '@/src/context/LearningContext';
 import { todayReviewKey } from '@/src/context/LearningSessionContext';
 import { shownDay, useForegroundRefresh, type FetchState } from '@/src/hooks/useForegroundRefresh';
 import { isGuestId, safeGetItem, safeSetItem } from '@/src/lib/guestIdentity';
-import { isLevel, MAX_LEVEL, offeredLevels, type Level, type LevelCounts } from '@/src/lib/levels';
+import { isLevel, LEVELS, MAX_LEVEL, offeredLevels, type Level, type LevelCounts } from '@/src/lib/levels';
 
 /**
  * 学几级的词，和这一级学了多少。首页（第一次来的人选等级、按等级显示进度）和设置页（随时换）共用：
@@ -16,16 +16,13 @@ export type { Level };
 /** 看板接口：说清这个前端认得几级，不说的不会告诉它「接着去五级」 */
 const dashboardOf = (userId: string) => `/api/analytics/user/${userId}/dashboard?maxLevel=${MAX_LEVEL}`;
 
-/**
- * 词库里有没有五级的词，上次取统计时记下的。统计回来以前先照它摆几个等级：不记的话每次打开都是四个、过一会儿变五个，
- * 正要点的那个会挪开
- */
-const UPPER_KEY = 'learningSystem.hasLevel5';
+// 统计回来前沿用上次的按钮，避免要点的时候挪位置。两级独立部署，不能用「有六级」推断「有五级」。
+const upperKey = (level: Level) => `learningSystem.hasLevel${level}`;
 const levelsToOffer = (userId: string, stats: LevelStats | null, level: Level | null): Level[] => {
   // 首帧（身份还没读出来）和服务器生成的页面一致
   if (!userId) return offeredLevels(undefined);
-  const known = stats?.studiedWords !== undefined;
-  return offeredLevels(known ? stats.levels : safeGetItem(UPPER_KEY) === '1' ? { 5: { words: 1, studied: 0 } } : undefined, level);
+  if (stats?.studiedWords !== undefined) return offeredLevels(stats.levels, level);
+  return LEVELS.filter(n => n <= 4 || n === level || safeGetItem(upperKey(n)) === '1');
 };
 
 /**
@@ -46,7 +43,7 @@ export interface LevelStats {
   hskLevel: Level;
   /** 服务器上选过等级。没选过的 hskLevel 也是 4；旧版后端没有这一项 */
   levelChosen?: boolean;
-  /** 各级的词一共几个、学过几个（键是 "1" 到 "5"；词库里没有五级的词时没有 "5"） */
+  /** 各级的词一共几个、学过几个（键是 "1" 到 "6"；五级起只列有词的等级） */
   levels: LevelCounts;
   /** 这一级学完、没有新词了，上面还有没学完的一级才有 */
   finishedLevel?: FinishedLevel;
@@ -358,7 +355,8 @@ export const useHskLevel = (userId: string, onSaved?: () => void) => {
             if (!saves.latest && chosen?.userId === userId && chosen.level === saves.confirmed) rememberChosen({ ...chosen, saved: true });
           }
           statsLoadedHere.current = true;
-          safeSetItem(UPPER_KEY, offeredLevels(loaded.levels).length > 4 ? '1' : '0');
+          const offered = offeredLevels(loaded.levels);
+          for (const n of LEVELS) if (n > 4) safeSetItem(upperKey(n), offered.includes(n) ? '1' : '0');
           setStats(loaded);
         }
       })

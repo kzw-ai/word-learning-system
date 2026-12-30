@@ -38,7 +38,8 @@ const rightOn = day => question => {
 
 /** 旧的练习页：一个词一节会话，每题 3 秒，第一次答错的末尾重考。返回考了哪些题 */
 const oneByOne = async (api, userId, wordId, time, right, level) => {
-  const { data } = await api.get(`/api/learning/word/${wordId}/exercises?limit=5&options=4`);
+  // 和混合复习声明相同的题型，否则五、六级逐词复习只拿到旧搭配，题号和排期对不上。
+  const { data } = await api.get(`/api/learning/word/${wordId}/exercises?limit=5&options=4&can=part,order,sentence,typed`);
   const sessionId = `${userId}_${wordId}_${time.now()}_x`;
   const post = async (path, body) => {
     const reply = await api.post(`/api/learning/${path}`, { userId, sessionId, ...body });

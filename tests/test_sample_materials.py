@@ -72,7 +72,7 @@ def copy(tmp_path):
 
 
 def run(home, *args, **extra):
-    dropped = ('WORDS_DB_PATH', 'SEED_TEST_DATA', 'FLASK_DEBUG', 'HSK3_BATCH_DIR', 'HSK4_BATCH_DIR', 'HSK5_BATCH_DIR', 'HSK3_TIERS', 'HSK4_TIERS', 'HSK5_TIERS', 'AUDIO_MANIFEST')
+    dropped = ('WORDS_DB_PATH', 'SEED_TEST_DATA', 'FLASK_DEBUG', 'HSK3_BATCH_DIR', 'HSK4_BATCH_DIR', 'HSK5_BATCH_DIR', 'HSK6_BATCH_DIR', 'HSK3_TIERS', 'HSK4_TIERS', 'HSK5_TIERS', 'HSK6_TIERS', 'AUDIO_MANIFEST')
     env = {**{k: v for k, v in os.environ.items() if k not in dropped}, 'PYTHONDONTWRITEBYTECODE': '1', 'ALLOW_USER_ID_PARAM': '1', **extra}
     return subprocess.run([sys.executable, *args], cwd=home, env=env, capture_output=True, text=True, timeout=120)
 

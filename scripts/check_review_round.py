@@ -7,7 +7,7 @@
 选意思只有答案的词性对得上（占比高了只提醒，不算违反规则）。
 一、二级的词（库里导入过才查），例外写在 data/beginner_questions.json：刚学完 4 个、按顺序学到这里、随便学过 40 个的学习者。
 查写到的词都在库里、每个词出得了题、该挡的一对没有同题、干扰项的级别不比答案高、连词成句的词块拼音和例句的拼音行对得上。
-五级的词（库里导入过才查）：规则和三、四级的一样，短释义、近义词用素材里这些词自己的，干扰项也可以是三、四级的词。
+五、六级的词（库里导入过才查）：规则和三、四级的一样，短释义、近义词用素材里这些词自己的，干扰项也可以是三、四级的词。
 
 换了素材文件、一、二级词的释义或词库以后跑一遍。规则在这里另写一份，不用 review_round.py 里的判断，
 不然两边错得一样就查不出来。词库先复制到临时目录，不改原库。
@@ -43,7 +43,7 @@ def load_app(db_path, workdir):
     shutil.copy(db_path, copied)
     os.environ['WORDS_DB_PATH'] = copied
     # 启动时不导入本机的批次素材和音频清单，词库就用给的这一份
-    for key in ('HSK5_BATCH_DIR', 'HSK4_BATCH_DIR', 'HSK3_BATCH_DIR'):
+    for key in ('HSK6_BATCH_DIR', 'HSK5_BATCH_DIR', 'HSK4_BATCH_DIR', 'HSK3_BATCH_DIR'):
         os.environ[key] = tempfile.mkdtemp(dir=workdir)
     os.environ['AUDIO_MANIFEST'] = os.path.join(workdir, 'none.json')
     sys.path.insert(0, str(ROOT))
@@ -320,31 +320,33 @@ def check_beginner(mod, client, times):
     return problems
 
 
-def check_upper(mod, client, times, data):
-    """五级那份：规则和三、四级的一样，短释义、近义词用这些词自己的，干扰项可以是三、四级的词。返回违反规则的 Counter；库里没有五级的词时为空"""
+def check_upper(mod, client, times, data, level):
+    """逐级核对。干扰项可来自三、四级到本级，同形词只取其中最高一级。"""
+    label = {5: '五级', 6: '六级'}[level]
     problems = Counter()
     with mod.app.app_context():
-        rows = mod.Word.query.filter(mod.words_on_side(False, True)).all()
+        rows = mod.Word.query.filter(mod.same_side(level)).all()
         if not rows:
-            print('\n库里没有五级的词，不查那一份')
+            print(f'\n库里没有{label}的词，不查那一份')
             return problems
         own = {w.id: mod.get_word_hanzi(w.id) for w in rows}
-        notes = {own[w.id]: json.loads(w.notes or '{}') for w in rows}
-        lower = {w.id: mod.get_word_hanzi(w.id) for w in mod.Word.query.filter(mod.words_on_side(False))}
-        # 写法一样的只算五级那一行
-        words = {hanzi: (w.pinyin, w.definition, w.audio or '') for ids in (lower, own) for w in mod.Word.query.filter(mod.Word.id.in_(list(ids))) if (hanzi := ids[w.id])}
-        names = {**lower, **own}
+        lower = mod.Word.query.filter(mod.words_on_side(False)).all()
+        upper = mod.Word.query.filter(mod.Word.hsk_level.between(mod.UPPER_LEVEL, level)).order_by(mod.Word.hsk_level).all()
+        notes = {mod.get_word_hanzi(w.id): json.loads(w.notes or '{}') for w in upper}
+        by_name = {mod.get_word_hanzi(w.id): w for w in lower + upper}
+        words = {hanzi: (w.pinyin, w.definition, w.audio or '') for hanzi, w in by_name.items() if hanzi}
+        names = {w.id: hanzi for hanzi, w in by_name.items()}
         confusable = {frozenset((names[p.word1_id], names[p.word2_id])) for p in mod.ConfusablePair.query.all() if p.word1_id in names and p.word2_id in names}
         first_sounds = {}
         for char in mod.Character.query.order_by(mod.Character.id):
-            if char.word_id in own or lower.get(char.word_id) and lower[char.word_id] not in notes:
+            if char.word_id in names:
                 first_sounds.setdefault(names[char.word_id], char.pinyin)
-        known = mod.upper_extras()
+        known = mod.upper_extras(level)
         if known is None:
-            return Counter(['五级的短释义、近义词用不了（见上面的报错）'])
-        for hanzi, note in notes.items():
-            if not note.get('gloss'):
-                problems[f'五级 {hanzi}：没有短释义'] += 1
+            return Counter([f'{label}的短释义、近义词用不了（见上面的报错）'])
+        for hanzi in own.values():
+            if not notes[hanzi].get('gloss'):
+                problems[f'{label} {hanzi}：没有短释义'] += 1
         rules = Rules({**data, 'gloss': {**data['gloss'], **{w: n['gloss'] for w, n in notes.items() if n.get('gloss')}},
                        'noMeaning': [w for w in data['noMeaning'] if w not in notes], 'noExtra': [w for w in data['noExtra'] if w not in notes],
                        'pinyinHint': known[1].pinyin_hint, 'optionGloss': known[1].option_gloss,
@@ -353,7 +355,7 @@ def check_upper(mod, client, times, data):
         for start in range(0, len(order), 4):
             chunk = order[start:start + 4]
             for n, learned in enumerate(([], random.sample(list(names), min(40, len(names))))):
-                user = f'guest_upperlevel{n}x{start:05d}x'
+                user = f'guest_upperlevel{level}{n}x{start:05d}x'
                 add_learner(mod, user, list(dict.fromkeys([*chunk, *learned])))
                 learners.append((user, chunk))
         mod.db.session.commit()
@@ -362,7 +364,7 @@ def check_upper(mod, client, times, data):
         for _ in range(times):
             items = client.get(f'/api/review/user/{user}/round?words={",".join(map(str, chunk))}', headers={'X-Guest-Id': user}).get_json()['data']
             if [item['wordId'] for item in items] != chunk:
-                problems[f'五级少了词 {chunk}'] += 1
+                problems[f'{label}少了词 {chunk}'] += 1
             for item in items:
                 asked[item['word']] += 1
                 for kind in made:
@@ -370,8 +372,8 @@ def check_upper(mod, client, times, data):
                     if question:
                         made[kind][item['word']] += 1
                         for problem in rules.check(item['word'], question):
-                            problems[f'五级 {kind} {item["word"]}：{problem}'] += 1
-    print(f'\n五级：词 {len(own)} 个，学习者 {len(learners)} 个，每轮取 {times} 次')
+                            problems[f'{label} {kind} {item["word"]}：{problem}'] += 1
+    print(f'\n{label}：词 {len(own)} 个，学习者 {len(learners)} 个，每轮取 {times} 次')
     for kind, counts in made.items():
         missing = [word for word in asked if not counts[word]]
         print(f'  {kind}：{len(counts)} 个词出得了，{len(missing)} 个出不了：{"、".join(missing[:40])}')
@@ -475,7 +477,8 @@ def main():
         print(f'\n取一轮（4 个词）：中位数 {statistics.median(seconds) * 1000:.0f} 毫秒，'
               f'95% 在 {seconds[int(len(seconds) * .95)] * 1000:.0f} 毫秒以内，最慢 {seconds[-1] * 1000:.0f} 毫秒（{len(seconds)} 次）')
         problems += check_beginner(mod, client, args.times)
-        problems += check_upper(mod, client, args.times, data)
+        for level in (5, 6):
+            problems += check_upper(mod, client, args.times, data, level)
         print(f'\n违反规则：{sum(problems.values())} 处')
         for problem, count in problems.most_common(40):
             print(f'  {problem}（{count} 次）')

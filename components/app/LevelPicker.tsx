@@ -10,12 +10,13 @@ export default function LevelPicker({ levels, value, onChange }: {
   value: Level | null;
   onChange: (level: Level) => void;
 }) {
-  // 五个「HSK 1」在窄屏上挤成一排、几乎连着：「HSK」只在最前面写一次，后面是五个数字
+  // 五级起只写一次 HSK。六个数字在窄屏上要留足 44px，HSK 仍在读屏名称和下方的词表说明里
   const crowded = levels.length > 4;
   return (
     <Segmented
       label="Your level"
       lead={crowded ? 'HSK' : undefined}
+      compact={levels.length === 6}
       value={value}
       onChange={onChange}
       options={levels.map(level => ({ value: level, label: crowded ? String(level) : `HSK ${level}`, name: `HSK ${level}` }))}

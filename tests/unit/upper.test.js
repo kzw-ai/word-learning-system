@@ -8,7 +8,7 @@ const { act, fakeDevice, fakeServer, fakeStorage, fakeTime, play, seeded, settle
 const load = loader();
 const { facedSentence, firstCharacter, gradeWholeWord, isSentenceChoice, isWholeWord } = load('src/lib/exercise/upper');
 const { answerPhrase, answerSentence, questionTitle } = load('src/lib/exercise/questions');
-const { isLevel, levelAfter, offeredLevels } = load('src/lib/levels');
+const { isLevel, levelAfter, offeredLevels, MAX_LEVEL } = load('src/lib/levels');
 const { missedWordPage, notesFrom } = load('src/lib/wordNotes');
 const rounds = load('src/lib/reviewRound/round');
 const storage = load('src/lib/reviewRound/storage');
@@ -25,6 +25,7 @@ test('打整词：空格、全角不管；带上旁边最多两个字的算对',
 });
 
 test('打整词：也说得通的词请他换一个；要一模一样才算', () => {
+  assert.equal(gradeWholeWord('ＧＰＳ', { correctAnswer: '定位', also: ['GPS'] }), 'also');
   assert.equal(gradeWholeWord('实施', TYPED), 'also');
   assert.equal(gradeWholeWord(' 制 定 ', TYPED), 'also');
   assert.equal(gradeWholeWord('实施了', TYPED), 'wrong');
@@ -59,12 +60,32 @@ test('五级有词才给选；正选着的也要有', () => {
   assert.deepEqual(offeredLevels({ ...four, 5: { words: 0, studied: 0 } }), [1, 2, 3, 4]);
   assert.deepEqual(offeredLevels({ ...four, 5: { words: 60, studied: 0 } }), [1, 2, 3, 4, 5]);
   assert.deepEqual(offeredLevels(four, 5), [1, 2, 3, 4, 5]);
-  assert.ok(isLevel(5) && !isLevel(6) && !isLevel('5') && !isLevel(null));
+  assert.equal(MAX_LEVEL, 6);
+  assert.deepEqual(offeredLevels({ ...four, 6: { words: 1 } }), [1, 2, 3, 4, 6]);
+  assert.deepEqual(offeredLevels({ ...four, 5: { words: 1 } }, 6), [1, 2, 3, 4, 5]);
+  assert.deepEqual(offeredLevels({ ...four, 5: { words: 1 }, 6: { words: 1 } }), [1, 2, 3, 4, 5, 6]);
+  assert.ok(isLevel(5) && isLevel(6) && !isLevel(7) && !isLevel('6') && !isLevel('5') && !isLevel(null));
 });
 
 test('学完一级去上一级；最高的回下一级', () => {
   assert.deepEqual([1, 2, 3, 4].map(level => levelAfter(level, [1, 2, 3, 4])), [2, 3, 4, 3]);
+  assert.deepEqual([5, 6].map(level => levelAfter(level, [1, 2, 3, 4, 5, 6])), [6, 5]);
+  assert.equal(levelAfter(6, [1, 2, 3, 4, 6]), 4);
   assert.deepEqual([4, 5].map(level => levelAfter(level, [1, 2, 3, 4, 5])), [5, 4]);
+});
+
+test('引导、首页和设置都显示六级，数字按钮保留完整读屏名称', () => {
+  const { createElement } = require('react');
+  const { renderToStaticMarkup } = require('react-dom/server');
+  const { Onboarding } = load('components/Onboarding');
+  const Picker = load('components/app/LevelPicker').default;
+  const counts = { 5: { words: 1594 }, 6: { words: 1790 } };
+  const dialog = renderToStaticMarkup(createElement(Onboarding, { open: true, ask: { levels: counts } }));
+  assert.match(dialog, /I can read novels/);
+  assert.match(dialog, /HSK 6 · 1790 words/);
+  const picker = renderToStaticMarkup(createElement(Picker, { levels: offeredLevels(counts), value: 6 }));
+  assert.equal((picker.match(/role="radio"/g) || []).length, 6);
+  assert.match(picker, /aria-checked="true" aria-label="HSK 6"/);
 });
 
 test('用法和区别：三样都没有是空；不认得的不要；用第一处有的', () => {
@@ -225,12 +246,12 @@ test('拆出五级题后，留下的题用旧版也认得的存储格式', async
   assert.equal(rounds.splitOff(round, [2], 'other', 2, arr => arr).picked.format, 1);
 });
 
-test('访客登录没学过的新账号，只继承现在还可选的级别', t => {
+for (const level of [5, 6]) test(`访客登录新账号，只继承仍可选的 HSK ${level}`, t => {
   const local = loader();
   const { useStartLevel } = local('src/hooks/useStartLevel');
   t.mock.method(require('react'), 'useEffect', effect => effect());
   t.mock.method(local('components/Onboarding'), 'onboardingSeen', () => true);
-  t.mock.method(local('src/hooks/useHskLevel'), 'chosenLevel', () => ({ userId: 'guest_1234567890123456', level: 5 }));
+  t.mock.method(local('src/hooks/useHskLevel'), 'chosenLevel', () => ({ userId: 'guest_1234567890123456', level }));
   const choose = levels => {
     const saves = [];
     const hsk = { level: 4, levelKnown: true, stats: { levelChosen: false, studiedWords: 0, levels }, chooseLevel: n => saves.push(n) };
@@ -239,7 +260,7 @@ test('访客登录没学过的新账号，只继承现在还可选的级别', t 
     return [result.level, result.pending, saves];
   };
   assert.deepEqual(choose({ 4: { words: 12 } }), [4, false, []]);
-  assert.deepEqual(choose({ 5: { words: 1 } }), [5, true, [5, 5]]);
+  assert.deepEqual(choose({ [level]: { words: 1 } }), [level, true, [level, level]]);
 });
 
 test('逐词练习提交打整词时把题目的内容版本原样发回', async t => {

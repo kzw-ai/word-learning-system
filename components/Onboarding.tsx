@@ -27,13 +27,14 @@ const HOW_MUCH: Page = {
   body: 'This sets your first words. You can change it\u00a0any\u00a0time.',
 };
 
-/** 按会做什么选，不按词数：多数人不知道自己认识几个词。知道自己是 HSK 几的看下面那行小字。五级的词库里有才列出来 */
+/** 按会做什么选，不按词数：多数人不知道自己认识几个词。知道自己是 HSK 几的看下面那行小字。五级起词库里有才列出来 */
 const ANSWERS: { level: Level; text: string }[] = [
   { level: 1, text: 'I’m new to Chinese' },
   { level: 2, text: 'I know the basics' },
   { level: 3, text: 'I can have a simple chat' },
   { level: 4, text: 'I can talk about daily life' },
   { level: 5, text: 'I can read simple articles' },
+  { level: 6, text: 'I can read novels' },
 ];
 
 const TONES: Page = {
@@ -207,7 +208,7 @@ export function Onboarding({ open, ask, onClose }: {
           right={<NavButton onClick={close}>Skip</NavButton>}
         />
 
-        <div className="px-5">
+        <div className="px-5 narrow:px-3">
           {/* 几页叠在同一格里，高度按最长的一页：翻页时面板不忽高忽低，按钮不动 */}
           <div className="mt-1 grid grid-cols-[minmax(0,1fr)]">
             {pages.map((page, i) => {
@@ -233,10 +234,10 @@ export function Onboarding({ open, ask, onClose }: {
                             state={answer === option.level ? 'picked' : 'idle'}
                             hotkey={n + 1}
                             onClick={() => choose(option.level)}
-                            className={`!pr-4 !py-2 leading-tight ${answers.length > 4 ? 'short:!py-1' : ''}`}
+                            className={`!pr-4 !py-2 narrow:!px-2.5 narrow:[&>span[aria-hidden]]:hidden leading-tight ${answers.length > 4 ? 'short:!py-1' : ''}`}
                           >
                             <span>
-                              <span className="block leading-snug flat:text-body">{option.text}</span>
+                              <span className="block leading-snug flat:text-body narrow:text-note">{option.text}</span>
                               <span className="block text-note font-normal text-ios-secondary">HSK {option.level}{words ? ` · ${words} words` : ''}</span>
                             </span>
                           </OptionTile>

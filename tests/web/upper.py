@@ -1,6 +1,6 @@
-"""五级的网页浏览器回归：等级选得到五级，学习页的用法说明，第一次练习到第三次复习从头走完（句子选词、打整词），
+"""五、六级的网页浏览器回归：等级选得到六级，学习页的用法说明，第一次练习到第三次复习从头走完（句子选词、打整词），
 打整词的几种情况（也说得通的词、要第一个字、组字中按回车、只有拼音、断网续做、刷新、只用键盘），一到四级不受影响。
-用法、前置准备见 tests/README.md「网页浏览器回归」，词库里要先导入五级的词（data/learning_materials/hsk5/）。
+用法、前置准备见 tests/README.md「网页浏览器回归」，词库里要先导入五、六级的词（data/learning_materials/hsk5/、hsk6/）。
 
   python3 tests/web/upper.py                 # 全部，最后一行应为 N/N passed，退出码 0
   python3 tests/web/upper.py --list          # 列出场景
@@ -17,6 +17,7 @@ import sys
 import time
 import traceback
 import uuid
+from functools import lru_cache
 from datetime import datetime, timedelta, timezone
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
@@ -39,31 +40,29 @@ def rows(sql, *args):
         con.close()
 
 
-def level5():
-    """五级的词：{汉字: (词号, notes)}"""
-    if not level5.found:
-        for word_id, notes, hanzi in rows("select w.id, w.notes, (select group_concat(character, '') from (select character from character "
-                                          "where word_id = w.id order by id)) from word w where w.hsk_level = 5"):
-            level5.found[hanzi] = (word_id, json.loads(notes or '{}'))
-    assert level5.found, 'no HSK 5 words in the database: import data/learning_materials/hsk5 first'
-    return level5.found
+@lru_cache(None)
+def upper_words(level):
+    """本级的词：{汉字: (词号, notes)}"""
+    found = {}
+    for word_id, notes, hanzi in rows("select w.id, w.notes, (select group_concat(character, '') from (select character from character "
+                                      "where word_id = w.id order by id)) from word w where w.hsk_level = ?", level):
+        found[hanzi] = (word_id, json.loads(notes or '{}'))
+    assert found, f'no HSK {level} words in the database: import data/learning_materials/hsk{level} first'
+    return found
 
 
-level5.found = {}
-
-
-def pick(test, count=1):
-    found = [(word_id, hanzi, notes) for hanzi, (word_id, notes) in level5().items() if test(word_id, notes)]
+def pick(test, count=1, level=5):
+    found = [(word_id, hanzi, notes) for hanzi, (word_id, notes) in upper_words(level).items() if test(word_id, notes)]
     assert len(found) >= count, f'only {len(found)} words'
     return found[:count]
 
 
-def typed_words(count=1):
+def typed_words(count=1, level=5):
     """会用、又有打整词题、每道都列了也说得通的词的（有的词一道列了、一道没有，出到哪道不一定）"""
     has = {}
     for word_id, detail in rows("select word_id, detail from exercise_item where face = 'typed'"):
         has[word_id] = has.get(word_id, True) and bool(json.loads(detail)['also'])
-    return pick(lambda word_id, notes: notes.get('tier') == 'use' and has.get(word_id), count)
+    return pick(lambda word_id, notes: notes.get('tier') == 'use' and has.get(word_id), count, level)
 
 
 def learner(level=5):
@@ -161,49 +160,62 @@ def solve_step(page, question, right=True):
 # ---------- 场景 ----------
 
 def t_levels(browser):
-    """选等级的每一处都有五级；词库里没有五级的词时还是四个"""
-    guest = learner(4)
-    ctx = browser.new_context(locale='en-US', viewport={'width': 360, 'height': 640}, is_mobile=True, has_touch=True)
-    page = ctx.new_page()
-    page.goto(BASE + '/')
-    dialog = page.get_by_role('dialog')
-    dialog.get_by_role('radio', name='HSK 5').wait_for()
-    ok('levels: the first question offers HSK 5', dialog.get_by_role('radio').count() == 5)
-    dialog.get_by_role('radio', name='HSK 5').click()
-    ok('levels: choosing it saves level 5', wait_until(page, lambda: (chosen_level(page) or {}) .get('level') == 5 and chosen_level(page)['saved']))
-    page.get_by_role('button', name='Skip').click()
-    group = page.get_by_role('radiogroup', name='Your level')
-    ok('levels: home shows five, with 5 chosen', group.get_by_role('radio').count() == 5 and group.get_by_role('radio', name='HSK 5').get_attribute('aria-checked') == 'true')
-    boxes = group.get_by_role('radio').evaluate_all('all => all.map(b => { const r = b.getBoundingClientRect(); return [r.width, r.height, b.scrollWidth <= b.clientWidth]; })')
-    ok('levels: each is at least 44 by 44 on a 360 wide phone', all(w >= 44 and h >= 44 and fits for w, h, fits in boxes))
-    first = page.locator('[data-screen-scroll] .bg-ios-tint').first
-    ok('levels: home shows a HSK 5 word', wait_until(page, lambda: any(word in first.inner_text() for word in level5())))
-    page.goto(BASE + '/settings')
-    group = page.get_by_role('radiogroup', name='Your level')
-    group.get_by_role('radio', name='HSK 5').wait_for()
-    group.get_by_role('radio', name='HSK 3').click()
-    ok('levels: settings can switch away and back', wait_until(page, lambda: (chosen_level(page) or {}).get('level') == 3 and chosen_level(page)['saved']))
-    ctx.close()
+    """320 宽、字号 1.3 倍下，三个入口的文字不折行、点击区不挤；没有六级词时仍能选五级"""
+    def fits(group):
+        return group.get_by_role('radio').evaluate_all("""buttons => buttons.length === 6 && buttons.every(b => {
+          const r = b.getBoundingClientRect();
+          return r.width >= 44 && r.height >= 44 && r.left >= 0 && r.right <= 320 && b.scrollWidth <= b.clientWidth &&
+            [...b.querySelectorAll('span')].filter(s => !s.children.length).every(s =>
+              s.getBoundingClientRect().height <= parseFloat(getComputedStyle(s).lineHeight) + 1);
+        })""")
 
-    # 没有素材的服务器：接口里没有 "5"
-    ctx, page = device(browser, guest)
+    for level in (5, 6):
+        ctx = browser.new_context(locale='en-US', viewport={'width': 320, 'height': 640}, is_mobile=True, has_touch=True)
+        page = ctx.new_page()
+        scale = ('.text-body {font-size:22.1px!important} .text-lead {font-size:24.7px!important} '
+                 '.text-note, [class~="narrow:text-note"] {font-size:19.5px!important}')
+        page.goto(BASE + '/')
+        page.add_style_tag(content=scale)
+        dialog = page.get_by_role('dialog')
+        dialog.get_by_role('radio', name='HSK 6').wait_for()
+        page.evaluate('document.fonts.ready')
+        ok('levels: six onboarding answers fit', fits(dialog))
+        name = f'HSK {level}'
+        dialog.get_by_role('radio', name=name).click()
+        ok(f'levels: choosing {name} saves it', wait_until(page, lambda: (chosen_level(page) or {}).get('level') == level and chosen_level(page)['saved']))
+        page.get_by_role('button', name='Skip').click()
+        group = page.get_by_role('radiogroup', name='Your level')
+        ok(f'levels: home fits, {name} chosen', fits(group) and group.get_by_role('radio', name=name).get_attribute('aria-checked') == 'true')
+        first = page.locator('[data-screen-scroll] .bg-ios-tint').first
+        ok(f'levels: home shows a {name} word', wait_until(page, lambda: any(word in first.inner_text() for word in upper_words(level))))
+        page.goto(BASE + '/settings')
+        page.add_style_tag(content=scale)
+        group.get_by_role('radio', name='HSK 6').wait_for()
+        ok('levels: six fit in settings', fits(group))
+        group.get_by_role('radio', name='HSK 3').click()
+        ok('levels: settings can switch away', wait_until(page, lambda: (chosen_level(page) or {}).get('level') == 3 and chosen_level(page)['saved']))
+        ctx.close()
 
-    def without_five(route):
-        response = route.fetch()
-        payload = response.json()
-        payload['data']['overallProgress']['levels'].pop('5', None)
-        route.fulfill(response=response, json=payload)
-    page.route('**/api/analytics/user/*/dashboard*', without_five)
-    page.goto(BASE + '/settings')
-    page.get_by_role('radio', name='HSK 4').wait_for()
-    page.wait_for_timeout(1000)
-    ok('levels: without HSK 5 words there are four, as before', page.get_by_role('radiogroup', name='Your level').get_by_role('radio').all_inner_texts() == ['HSK 1', 'HSK 2', 'HSK 3', 'HSK 4'])
-    ctx.close()
+    for top in (4, 5):
+        ctx, page = device(browser, learner(4))
+
+        def without_material(route):
+            response = route.fetch()
+            payload = response.json()
+            for n in range(top + 1, 7):
+                payload['data']['overallProgress']['levels'].pop(str(n), None)
+            route.fulfill(response=response, json=payload)
+        page.route('**/api/analytics/user/*/dashboard*', without_material)
+        page.goto(BASE + '/settings')
+        group = page.get_by_role('radiogroup', name='Your level')
+        group.get_by_role('radio', name=f'HSK {top}').wait_for()
+        ok(f'levels: without higher levels there are {top}', group.get_by_role('radio').count() == top)
+        ctx.close()
 
 
-def t_level_up(browser):
-    """四级学完了，首页、看板带去五级（后端要 maxLevel=5 才说）"""
-    guest = learner(4)
+def t_level_up(browser, level):
+    """四级到五级、五级到六级的首页入口"""
+    guest = learner(level - 1)
     ctx, page = device(browser, guest)
     asked = []
 
@@ -212,29 +224,29 @@ def t_level_up(browser):
         response = route.fetch()
         payload = response.json()
         progress = payload['data']['overallProgress']
-        progress['levels']['4']['studied'] = progress['levels']['4']['words']
-        progress['studiedWords'] = 994
-        if 'maxLevel=5' in route.request.url:
-            progress['finishedLevel'] = {'level': 4, 'words': progress['levels']['4']['words'], 'next': 5}
+        here = progress['levels'][str(level - 1)]
+        progress['studiedWords'] = here['studied'] = here['words']
+        if 'maxLevel=6' in route.request.url:
+            progress['finishedLevel'] = {'level': level - 1, 'words': here['words'], 'next': level}
         route.fulfill(response=response, json=payload)
     page.route('**/api/analytics/user/*/dashboard*', finished)
     page.goto(BASE + '/')
-    start = page.get_by_role('button', name='Start HSK 5')
+    start = page.get_by_role('button', name=f'Start HSK {level}')
     start.wait_for()
-    ok('level up: the home page offers HSK 5', all('maxLevel=5' in url for url in asked))
+    ok(f'level up: home offers HSK {level}', all('maxLevel=6' in url for url in asked))
     start.click()
     page.wait_for_url('**/word-learning-entrance*')
     shown = page.locator('[data-screen-scroll]')
-    ok('level up: the next word is a HSK 5 word', wait_until(page, lambda: any(word in shown.inner_text() for word in level5())))
+    ok(f'level up: the next word is in HSK {level}', wait_until(page, lambda: any(word in shown.inner_text() for word in upper_words(level))))
     ctx.close()
 
 
-def t_notes(browser):
+def t_notes(browser, level):
     """词页：用法三样有哪样写哪样；从搭配页开始学的，搭配页、例句页也写；学过的字跳过字页"""
-    guest = learner()
-    (full_id, full, notes), = pick(lambda _, n: n.get('tone') and n.get('use') and n.get('unlike'))
-    (bare_id, bare, _), = pick(lambda _, n: not (n.get('tone') or n.get('use') or n.get('unlike')))
-    (one_id, one, only), = pick(lambda _, n: n.get('unlike') and not n.get('use') and not n.get('tone'))
+    guest = learner(level)
+    (full_id, full, notes), = pick(lambda _, n: n.get('tone') and n.get('use') and n.get('unlike'), level=level)
+    (bare_id, bare, _), = pick(lambda _, n: not (n.get('tone') or n.get('use') or n.get('unlike')), level=level)
+    (one_id, one, only), = pick(lambda _, n: n.get('unlike') and not n.get('use') and not n.get('tone'), level=level)
     ctx, page = device(browser, guest)
     page.goto(BASE + '/privacy')
 
@@ -260,7 +272,7 @@ def t_notes(browser):
         visit(full_id, full, route.split('-')[0], route, entryModule='character')
         ok(f'notes: {route} does not repeat them after the word page', notes_shown(page) == 0)
     # 每个字都学过、读音相同的：没有字页
-    skip = next(((i, w) for w, (i, _) in level5().items() if all(c.get('known') for c in api('GET', f'/word/{i}', guest)['characters'])), None)
+    skip = next(((i, w) for w, (i, _) in upper_words(level).items() if all(c.get('known') for c in api('GET', f'/word/{i}', guest)['characters'])), None)
     ok('notes: nothing is known yet for a new learner', skip is None)
     page.route(f'**/word/{full_id}', lambda route: known_all(route))
     visit(full_id, full, 'character', 'word-learning', entryModule='character')
@@ -278,10 +290,10 @@ def known_all(route):
     route.fulfill(response=response, json=payload)
 
 
-def t_journey(browser):
+def t_journey(browser, level):
     """第一次练习到第三次复习，都在练习页（逐词复习）和混合复习里从头走完；一节里题的先后、种类对得上"""
-    guest = learner()
-    (word_id, word, _), = typed_words()
+    guest = learner(level)
+    (word_id, word, _), = typed_words(level=level)
     ctx, page = device(browser, guest)
     page.goto(BASE + '/privacy')
     expected = [['definition', 'collocation', 'collocation', 'fill_word'], ['sentence', 'collocation', 'fill_word'],
@@ -583,7 +595,11 @@ def main():
                 continue
             started = time.time()
             try:
-                run(browser)
+                if run in (t_level_up, t_notes, t_journey):
+                    for level in (5, 6):
+                        run(browser, level)
+                else:
+                    run(browser)
             except Exception:
                 traceback.print_exc()
                 ok(f'{name}: ran to the end', False)

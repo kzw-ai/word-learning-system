@@ -29,7 +29,8 @@ def test_runs_with_and_without_beginner_words(databases, beginner):  # noqa: F81
         assert result.returncode == 0 and '库里没有一、二级的词' in result.stdout
 
 
-def test_level_five_words_are_checked_with_their_own_material(databases, tmp_path):  # noqa: F811
+@pytest.mark.parametrize('level,label', [(5, '五级'), (6, '六级')])
+def test_upper_words_are_checked_with_their_own_material(databases, tmp_path, level, label):  # noqa: F811
     """五级的词另查一份：三、四级那份的词数不变；没有短释义的要说出来"""
     import json
     import shutil
@@ -38,8 +39,8 @@ def test_level_five_words_are_checked_with_their_own_material(databases, tmp_pat
     shutil.copy(databases[0], db)
     conn = sqlite3.connect(db)
     for i, (hanzi, notes) in enumerate({'采购': {'gloss': 'to purchase', 'near': ['讨论']}, '运费': {}}.items()):
-        word = conn.execute("INSERT INTO word (pinyin, definition, audio, hsk_level, notes) VALUES (?, 'v. x', '/api/audio/x.mp3', 5, ?)", ('abcd'[i], json.dumps(notes))).lastrowid
-        conn.execute("INSERT INTO hsk4_batch_owner (kind, ref_id, batch) VALUES ('word', ?, 'HSK5 五级01')", (word,))
+        word = conn.execute("INSERT INTO word (pinyin, definition, audio, hsk_level, notes) VALUES (?, 'v. x', '/api/audio/x.mp3', ?, ?)", ('abcd'[i], level, json.dumps(notes))).lastrowid
+        conn.execute("INSERT INTO hsk4_batch_owner (kind, ref_id, batch) VALUES ('word', ?, ?)", (word, f'HSK{level} {label}01'))
         conn.executemany("INSERT INTO character (character, pinyin, definition, audio, word_id) VALUES (?, 'x', 'x', '', ?)", [(c, word) for c in hanzi])
         conn.execute("INSERT INTO exercise_item (word_id, question_type, stem, options_json, correct_answer, source_deck, source_slide) VALUES (?, 'definition', 'x', '[]', ?, ?, 1)", (word, hanzi, hanzi))
     conn.commit()
@@ -47,9 +48,9 @@ def test_level_five_words_are_checked_with_their_own_material(databases, tmp_pat
     result = subprocess.run([sys.executable, 'scripts/check_review_round.py', str(db), '--times', '1'], cwd=PROJECT_ROOT, capture_output=True, text=True,
                             env={k: v for k, v in os.environ.items() if k not in ('WORDS_DB_PATH', 'ALLOW_USER_ID_PARAM')}, timeout=120)
     assert 'Traceback' not in result.stderr, result.stderr[-2000:]
-    assert '词 7 个' in result.stdout and '五级：词 2 个' in result.stdout
+    assert '词 7 个' in result.stdout and f'{label}：词 2 个' in result.stdout
     problems = result.stdout.split('违反规则：')[1].splitlines()[1:]
-    assert result.returncode == 1 and [line for line in problems if '⚠️' not in line] == ['  五级 运费：没有短释义（1 次）'], problems
+    assert result.returncode == 1 and [line for line in problems if '⚠️' not in line] == [f'  {label} 运费：没有短释义（1 次）'], problems
 
 
 class TestBeginnerRules:

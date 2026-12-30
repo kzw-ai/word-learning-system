@@ -272,7 +272,7 @@ def t_parts(browser):
 
 
 def t_levels(browser):
-    """选等级：首页、设置页都有一到四级（词库里有五级的词时还有五级）；选了一级，第一个词是一级的，进度按一级算"""
+    """选等级：首页、设置页都有一到四级（五级起有词才显示）；选了一级，第一个词是一级的，进度按一级算"""
     ctx, page, guest = guest_page(browser)
     radios = page.get_by_role('radiogroup', name='Your level').get_by_role('radio')
     ok('levels: every level with words is on the home page', wait_until(page, lambda: [level_name(r) for r in radios.all()] == [f'HSK {n}' for n in offered_levels()], 5000))
@@ -343,8 +343,8 @@ def level_name(button):
 
 
 def offered_levels():
-    """给选的几级：一到四级，词库里有五级的词时还有五级"""
-    return [1, 2, 3, 4] + ([5] if level_size(5) else [])
+    """给选的几级：一到四级，五级起有词才显示"""
+    return [1, 2, 3, 4] + [n for n in (5, 6) if level_size(n)]
 
 
 def shown_level(page):
@@ -381,7 +381,7 @@ def t_ask(browser):
     options = [o.replace('\u00a0', ' ') for o in asked(page).get_by_role('radio').all_inner_texts()]
     count = {level: n for level, n in rows('SELECT hsk_level, COUNT(*) FROM word GROUP BY 1')}
     ok('ask: an answer for every level, each with its level and how many words', len(options) == len(offered_levels())
-       and all(f'HSK {i} · {count[i]} words' in text for i, text in enumerate(options, 1)) and options[0].startswith('I’m new to Chinese'))
+       and all(f'HSK {i} · {count[i]} words' in text for i, text in zip(offered_levels(), options)) and options[0].startswith('I’m new to Chinese'))
     ok('ask: nothing is chosen for them, and Next waits', asked(page).locator('[aria-checked="true"]').count() == 0
        and page.get_by_role('button', name='Next').is_disabled())
     shot(page, 'ask-1')
