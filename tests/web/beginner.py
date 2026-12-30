@@ -272,10 +272,10 @@ def t_parts(browser):
 
 
 def t_levels(browser):
-    """选等级：首页、设置页都有一到四级；选了一级，第一个词是一级的，进度按一级算"""
+    """选等级：首页、设置页都有一到四级（词库里有五级的词时还有五级）；选了一级，第一个词是一级的，进度按一级算"""
     ctx, page, guest = guest_page(browser)
     radios = page.get_by_role('radiogroup', name='Your level').get_by_role('radio')
-    ok('levels: four on the home page', [r.strip() for r in radios.all_inner_texts()] == ['HSK 1', 'HSK 2', 'HSK 3', 'HSK 4'])
+    ok('levels: every level with words is on the home page', wait_until(page, lambda: [level_name(r) for r in radios.all()] == [f'HSK {n}' for n in offered_levels()], 5000))
     first = {level: rows('SELECT id FROM word WHERE hsk_level = ? ORDER BY freq_rank, id LIMIT 1', level)[0][0] for level in (1, 2)}
     for level in (1, 2):
         page.get_by_role('radio', name=f'HSK {level}').click()
@@ -337,8 +337,18 @@ def first_visit(browser, **kwargs):
     return ctx, page
 
 
+def level_name(button):
+    """这一格是哪一级。有五级时「HSK」只在最前面写一次，格子里只有数字，读屏器念的是全称"""
+    return button.get_attribute('aria-label') or button.inner_text().strip()
+
+
+def offered_levels():
+    """给选的几级：一到四级，词库里有五级的词时还有五级"""
+    return [1, 2, 3, 4] + ([5] if level_size(5) else [])
+
+
 def shown_level(page):
-    return page.get_by_role('radiogroup', name='Your level').locator('[aria-checked="true"]').inner_text().strip()
+    return level_name(page.get_by_role('radiogroup', name='Your level').locator('[aria-checked="true"]'))
 
 
 def level_size(level):
@@ -370,7 +380,7 @@ def t_ask(browser):
     ok('ask: HSK 1 is saved as soon as a new visitor opens the page', wait_until(page, lambda: saved_level(guest) == 1, 8000))
     options = [o.replace('\u00a0', ' ') for o in asked(page).get_by_role('radio').all_inner_texts()]
     count = {level: n for level, n in rows('SELECT hsk_level, COUNT(*) FROM word GROUP BY 1')}
-    ok('ask: four answers, each with its level and how many words', len(options) == 4
+    ok('ask: an answer for every level, each with its level and how many words', len(options) == len(offered_levels())
        and all(f'HSK {i} · {count[i]} words' in text for i, text in enumerate(options, 1)) and options[0].startswith('I’m new to Chinese'))
     ok('ask: nothing is chosen for them, and Next waits', asked(page).locator('[aria-checked="true"]').count() == 0
        and page.get_by_role('button', name='Next').is_disabled())
@@ -404,7 +414,7 @@ def t_ask(browser):
         page, lambda: 'Your first words' in plain_text(page) and '一二三' in page.locator('main').inner_text(), 8000))
     shot(page, 'ask-3-home')
     page.add_init_script("""window.levelsSeen = new Set(); new MutationObserver(() => {
-        const on = document.querySelector('main [role="radiogroup"] [aria-checked="true"]'); if (on) window.levelsSeen.add(on.innerText.trim()); })
+        const on = document.querySelector('main [role="radiogroup"] [aria-checked="true"]'); if (on) window.levelsSeen.add(on.getAttribute('aria-label') || on.innerText.trim()); })
         .observe(document, { childList: true, subtree: true, attributes: true })""")
     page.reload()
     page.wait_for_timeout(2000)
