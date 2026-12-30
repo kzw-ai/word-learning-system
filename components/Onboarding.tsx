@@ -33,7 +33,7 @@ const ANSWERS: { level: Level; text: string }[] = [
   { level: 2, text: 'I know the basics' },
   { level: 3, text: 'I can have a simple chat' },
   { level: 4, text: 'I can talk about daily life' },
-  { level: 5, text: 'I can follow the news' },
+  { level: 5, text: 'I can read simple articles' },
 ];
 
 const TONES: Page = {
