@@ -87,7 +87,7 @@ const RUBY_SIZE = '[--pinyin:16px] text-[25px] short:text-[23px] narrow:text-[23
  * 揭晓（revealed）以后空位里放正确答案，答对答错都一样：错的只在选项上标红，学习者最后看到、听到的是对的那条。
  * 只管显示，选了什么、揭晓没有都由外面传进来。横过来的手机左右两栏：左边题干，右边作答
  */
-export default function QuestionCard({ question, word, mode, revealed, selected, copying = false, tracing = false, sentence, sentenceAudioRef, onPlaySentence, prompt, tall = false, beginner = false, children }: {
+export default function QuestionCard({ question, word, mode, revealed, selected, copying = false, copyPinyin, tracing = false, sentence, sentenceAudioRef, onPlaySentence, prompt, tall = false, beginner = false, children }: {
   question: ExerciseQuestionPayload;
   /** 正在练的词。空位是词里的一个字时，折行不拆开这个词 */
   word: string;
@@ -98,6 +98,8 @@ export default function QuestionCard({ question, word, mode, revealed, selected,
   selected?: string;
   /** 填字题答错以后照着再写一遍：给出答案字（打整词是整个词） */
   copying?: boolean;
+  /** 照着再打整词：这个词的拼音，用拼音输入法打要知道怎么拼 */
+  copyPinyin?: string;
   /** 填字题：手写格里垫着字，照着描（一、二级第一次练习） */
   tracing?: boolean;
   /**
@@ -148,7 +150,7 @@ export default function QuestionCard({ question, word, mode, revealed, selected,
               // 照着再写：答案字放在这里对照
               <p className="mt-2 flex items-center gap-3 text-body font-semibold text-ios-secondary">
                 {wholeWord ? 'Type this word:' : mode === 'write' ? 'Copy this character:' : 'Type this character:'}
-                {wholeWord ? <span className="font-zh font-semibold text-[28px] short:text-[26px] leading-tight text-ios-label" lang="zh-CN">{question.correctAnswer}</span>
+                {wholeWord ? <span className="flex flex-wrap items-baseline gap-x-2 text-ios-label"><span className="font-zh font-semibold text-[28px] short:text-[26px] leading-tight whitespace-nowrap" lang="zh-CN">{question.correctAnswer}</span>{copyPinyin && <span className="text-body font-medium tracking-normal text-ios-pinyin">{copyPinyin}</span>}</span>
                   : <span className="font-hanzi font-normal text-[40px] short:text-[34px] leading-none text-ios-label" lang="zh-CN">{question.correctAnswer}</span>}
               </p>
             ) : hint && !revealed && (
@@ -185,7 +187,7 @@ export default function QuestionCard({ question, word, mode, revealed, selected,
   return (
     <main className={`${tall ? TALL_TILES : TILES} flex-1 flex flex-col flat:grid flat:grid-cols-2 flat:grid-rows-[auto_1fr] flat:gap-x-5`}>
       <Instruction className="mb-3 flat:mb-2">{title}</Instruction>
-      <Panel className={`shrink-0 flex flex-col justify-center ${isDefinition ? 'p-6 short:px-5 short:py-4' : 'p-5 short:py-4 gap-4 short:gap-3'} ${long ? 'min-h-[130px]' : isDefinition ? 'min-h-[170px] short:min-h-[130px] short:narrow:min-h-[100px]' : 'min-h-[190px] short:min-h-[150px]'} flat:min-h-0 flat:self-start`}>
+      <Panel className={`shrink-0 flex flex-col justify-center ${isDefinition ? 'p-6 short:px-5 short:py-4' : 'p-5 short:py-4 gap-4 short:gap-3'} ${inSentence ? 'min-h-[130px] short:min-h-[96px]' : long ? 'min-h-[130px]' : isDefinition ? 'min-h-[170px] short:min-h-[130px] short:narrow:min-h-[100px]' : 'min-h-[190px] short:min-h-[150px]'} flat:min-h-0 flat:self-start`}>
         {/* 释义题的题干是英文释义，学习者自己读；不给朗读 */}
         {prompt || ruby ? <div data-stem="">{prompt?.stem ?? <RubyStem stem={ruby!} missing={question.correctAnswer} filled={filled} tone={tone} className={RUBY_SIZE} />}</div> : <p lang={isDefinition ? 'en' : 'zh-CN'} data-stem="" className={tiles || isDefinition ? '' : `${inSentence ? 'text-[22px] short:text-[20px] leading-[1.55]' : 'text-[24px] short:text-[22px] leading-[1.6]'} font-medium text-balance`}>
           {isDefinition ? <DefinitionStem definition={question.question} asideBelow={beginner} />

@@ -7,9 +7,11 @@ import { hasNoPhrases, isSingleCharacter, skipsCharacterPage, useLearningNavigat
 import { useSwipeNavigation } from '@/src/hooks/useSwipeNavigation';
 import NoWordNotice from '@/components/learning/NoWordNotice';
 import WordNote from '@/components/learning/WordNote';
+import WordNotes from '@/components/learning/WordNotes';
 import { useLearningContext } from '@/src/context/LearningContext';
 import { useComprehensiveTracking } from '@/hooks/useTimeTracking';
 import { isRealWordForm } from '@/src/lib/wordForm';
+import { notesFrom } from '@/src/lib/wordNotes';
 
 export default function Component() {
   const { session: learningSession, hydrated: sessionHydrated, restored: sessionRestored, serverStateLoaded, updateSession: updateLearningSession } = useLearningSession();
@@ -122,6 +124,7 @@ export default function Component() {
           <div className="flex flex-col gap-5 short:gap-4">
             <DefinitionBlock word={word} />
             <WordNote word={word} />
+            <WordNotes notes={notesFrom(word.notes)} />
             {/* 单字词拆不出字，又跳过了字页：在这里看怎么写。有字页的（一、二级）已经在那里看过 */}
             {isSingleCharacter(word) && skipsCharacterPage(word) && <HowToWrite key={word.id} character={word.hanzi} />}
             {isSingleCharacter(word) ? <WordBuilds word={word} /> : <CharacterBreakdown word={word} />}

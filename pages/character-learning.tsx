@@ -123,7 +123,7 @@ export default function Component() {
     <LearningScreen
       title={word && isRealWordForm(word.hanzi) ? <>{isSingleCharacter(word) ? 'The character' : oneRepeated ? 'The character in' : 'Characters in'} <Zh>{word.hanzi}</Zh></> : 'Characters'}
       // 带讲解的（一、二级）不放这一句：页面上不只是看笔顺，两个字的词也正好一屏放得下
-      sub={word?.characters?.length && !word.characters.some(hasCharacterNotes) ? 'Watch how each one is written.'
+      sub={word?.characters?.length && !word.characters.some(hasCharacterNotes) && known.length === 0 ? 'Watch how each one is written.'
         : known.length === 0 ? undefined : (
           <>
             <span className="inline-block">You already know {known.map((item, i) => <React.Fragment key={i}>{i > 0 && (i === known.length - 1 ? ' and ' : ', ')}<Zh className="font-medium">{item.character}</Zh></React.Fragment>)}.</span>{' '}

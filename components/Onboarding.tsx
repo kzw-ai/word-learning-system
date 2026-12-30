@@ -33,7 +33,7 @@ const ANSWERS: { level: Level; text: string }[] = [
   { level: 2, text: 'I know the basics' },
   { level: 3, text: 'I can have a simple chat' },
   { level: 4, text: 'I can talk about daily life' },
-  { level: 5, text: 'I can follow the news and films' },
+  { level: 5, text: 'I can follow the news' },
 ];
 
 const TONES: Page = {
@@ -221,7 +221,7 @@ export function Onboarding({ open, ask, onClose }: {
                   <p id={i === index ? 'onboarding-body' : undefined} className="mt-1.5 text-body text-ios-secondary text-tidy">{page.body}</p>
                   {shows === 'tones' && <div className="mt-4 short:mt-3"><Tones /></div>}
                   {shows === 'levels' && (
-                    <div role="radiogroup" aria-label={page.title} className="mt-4 short:mt-3 mb-1 flex flex-col gap-2.5 short:gap-2 flat:grid flat:grid-cols-2">
+                    <div role="radiogroup" aria-label={page.title} className={`mt-4 short:mt-3 mb-1 flex flex-col gap-2.5 ${answers.length > 4 ? 'short:gap-1.5' : 'short:gap-2'} flat:grid flat:grid-cols-2`}>
                       {answers.map((option, n) => {
                         const words = ask?.levels[String(option.level)]?.words;
                         return (
@@ -233,7 +233,7 @@ export function Onboarding({ open, ask, onClose }: {
                             state={answer === option.level ? 'picked' : 'idle'}
                             hotkey={n + 1}
                             onClick={() => choose(option.level)}
-                            className="!pr-4 !py-2 leading-tight"
+                            className={`!pr-4 !py-2 leading-tight ${answers.length > 4 ? 'short:!py-1' : ''}`}
                           >
                             <span>
                               <span className="block leading-snug flat:text-body">{option.text}</span>

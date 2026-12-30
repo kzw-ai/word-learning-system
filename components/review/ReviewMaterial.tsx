@@ -6,11 +6,13 @@ import { PrimaryButton } from '@/components/app/PillButton';
 import Screen from '@/components/app/Screen';
 import PracticeBar from '@/components/learning/PracticeBar';
 import { CharacterBreakdown, CharacterCards, CollocationList, DefinitionBlock, ExampleList, WordHero } from '@/components/learning/WordBlocks';
+import WordNotes from '@/components/learning/WordNotes';
 import RoundNoteLine from '@/components/review/RoundNoteLine';
 import type { UseWordDataValue, WordData } from '@/hooks/useWordData';
 import { useAnswerKeys } from '@/src/hooks/useAnswerKeys';
 import { hasNoCharacterPage, hasNoPhrases, isSingleCharacter } from '@/src/hooks/useLearningNavigation';
 import type { MaterialModule, RoundView } from '@/src/lib/reviewRound';
+import { notesFrom } from '@/src/lib/wordNotes';
 
 /** 这个词没有那一页的（没有讲解的单字词没有字页，有的词没有搭配、例句），看别的页，同学习页的跳法 */
 const pageOf = (word: WordData, module: MaterialModule): MaterialModule => {
@@ -32,6 +34,7 @@ export default function ReviewMaterial({ view, data, exitLabel, onExit, onContin
   useAnswerKeys({ optionCount: 0, onChoose: () => undefined, primary, audio });
   const { word } = data;
   const page = word && pageOf(word, view.module);
+  const notes = notesFrom(word?.notes, view.word.notes);
   return (
     <Screen
       wide
@@ -61,12 +64,14 @@ export default function ReviewMaterial({ view, data, exitLabel, onExit, onContin
               <div className="flat:col-start-1 flat:row-start-1 flat:row-span-2"><WordHero word={word} audio={audio} /></div>
               <div className="flex flex-col gap-5 short:gap-4 flat:col-start-2">
                 <DefinitionBlock word={word} />
+                <WordNotes notes={notes} />
                 {!isSingleCharacter(word) && <CharacterBreakdown word={word} />}
               </div>
             </div>
           )}
           {page === 'collocation' && <CollocationList word={word} audio={audio} />}
           {page === 'sentence' && <ExampleList word={word} audio={audio} />}
+          {(page === 'collocation' || page === 'sentence') && <WordNotes notes={notes} className="mt-5 short:mt-4" />}
         </main>
       )}
     </Screen>

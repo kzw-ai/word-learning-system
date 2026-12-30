@@ -431,6 +431,7 @@ export default function ReviewQuestion({ view, actions, word, exitLabel, onExit,
           selected={selected}
           beginner={beginner || info.characters.some(hasCharacterNotes)}
           copying={stage === 'copy'}
+          copyPinyin={view.word.pinyin}
           sentence={sentence}
           sentenceAudioRef={isFill ? audioRef : undefined}
           onPlaySentence={() => played('answer-sentence')}

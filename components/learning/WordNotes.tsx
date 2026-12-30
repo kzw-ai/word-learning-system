@@ -6,7 +6,7 @@ import { TONES, type WordNotes as Notes } from '@/src/lib/wordNotes';
 
 /** 句子里夹着的小标签：和旁边的字一行，不拆开 */
 const Tag = ({ onSheet, children }: { onSheet: boolean; children: React.ReactNode }) => (
-  <span className={`inline-block px-2 rounded-lg font-semibold whitespace-nowrap text-ios-label ${onSheet ? 'bg-ios-surface' : 'bg-ios-bg'}`}>{children}</span>
+  <span className={`inline-block mr-1.5 px-2 rounded-lg font-semibold whitespace-nowrap text-ios-label ${onSheet ? 'bg-ios-surface' : 'bg-ios-bg'}`}>{children}</span>
 );
 
 /**
@@ -20,8 +20,8 @@ export default function WordNotes({ notes, onSheet = false, className = '' }: { 
   return (
     <div data-word-notes="" className={`flex flex-col text-tidy text-ios-label ${onSheet ? 'gap-1.5 text-note leading-snug' : 'gap-2.5 text-body'} ${className}`}>
       {tag && !(onSheet && use) && <p>{tag}</p>}
-      {use && <p data-note="use">{onSheet && tag && <>{tag}{' '}</>}<Phrases text={curly(use)} /></p>}
-      {unlike && <p data-note="unlike"><Tag onSheet={onSheet}>vs <Zh>{unlike.word}</Zh></Tag>{' '}<Phrases text={curly(unlike.text)} /></p>}
+      {use && <p data-note="use">{onSheet && tag && <>{tag}</>}<Phrases text={curly(use)} /></p>}
+      {unlike && <p data-note="unlike"><Tag onSheet={onSheet}>vs <Zh>{unlike.word}</Zh></Tag><Phrases text={curly(unlike.text)} /></p>}
     </div>
   );
 }

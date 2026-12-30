@@ -8,9 +8,11 @@ import { useFollowingAway, useLearningSession, useStudyingMark } from '@/src/con
 import { hasNoPhrases, skipsCharacterPage, useLearningNavigation } from '@/src/hooks/useLearningNavigation';
 import { useSwipeNavigation } from '@/src/hooks/useSwipeNavigation';
 import NoWordNotice from '@/components/learning/NoWordNotice';
+import WordNotes from '@/components/learning/WordNotes';
 import { useLearningContext } from '@/src/context/LearningContext';
 import { useComprehensiveTracking } from '@/hooks/useTimeTracking';
 import { isRealWordForm } from '@/src/lib/wordForm';
+import { missedWordPage, notesFrom } from '@/src/lib/wordNotes';
 
 export default function Component() {
   const { session: learningSession, hydrated: sessionHydrated, restored: sessionRestored, serverStateLoaded, updateSession: updateLearningSession } = useLearningSession();
@@ -125,6 +127,8 @@ export default function Component() {
       onRetry={reloadWord}
     >
       {word && <CollocationList word={word} audio={firstAudio} />}
+      {/* 五级：自评说知道意思、从这一步或后面开始的，没看过词页上的这几句 */}
+      {word && missedWordPage(learningSession.entryModule) && <WordNotes notes={notesFrom(word.notes)} className="mt-5 short:mt-4" />}
     </LearningScreen>
   );
 }

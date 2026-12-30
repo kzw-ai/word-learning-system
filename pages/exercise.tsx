@@ -1313,6 +1313,7 @@ const Exercise = () => {
           selected={selectedOption}
           beginner={beginnerWord}
           copying={copyMode && !tracing}
+          copyPinyin={word?.pinyin ?? wordPinyin}
           tracing={tracing}
           sentence={filledSentence}
           // 空格键：填字题放整句，选择题放选项里正确的那个词
