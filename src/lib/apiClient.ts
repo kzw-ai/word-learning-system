@@ -2,6 +2,7 @@ import type { ExerciseSetResponse, RecentSessionSummary, UserProfileSummary, Wor
 import { getAuthHeaders } from './authHeaders';
 import { fetchWithTimeout } from './fetchWithTimeout';
 import { noteRejectedRequest } from './loginCheck';
+import type { Level } from './levels';
 import { hideGuestId } from './selfPath';
 
 const getDefaultBase = () => {
@@ -118,8 +119,8 @@ export const fetchWordExercises = async (
   wordId: number | string,
   params?: { limit?: number; options?: number; quiet?: boolean }
 ) => {
-  // can：这个前端认得的新题。没说的（旧版 App）后端只给论文的三种
-  const searchParams = new URLSearchParams({ can: 'listen,part,order' });
+  // can：这个前端认得的新题，后两种只有五级的词有。没说的（旧版 App）后端只给论文的三种
+  const searchParams = new URLSearchParams({ can: 'listen,part,order,sentence,typed' });
   if (params?.limit) {
     searchParams.set('limit', String(params.limit));
   }
@@ -281,8 +282,8 @@ export const saveLearningState = async (
   };
 };
 
-/** 学习者选等级：一到四级。之后推荐的新词、首页进度只看这一级 */
-export const saveHskLevel = async (userId: string, level: 1 | 2 | 3 | 4): Promise<void> => {
+/** 学习者选等级。之后推荐的新词、首页进度只看这一级。词库里还没有五级的词时，存五级会被拒（400） */
+export const saveHskLevel = async (userId: string, level: Level): Promise<void> => {
   const result = await fetchJson<{ success: boolean; error?: string }>(
     `/api/users/${userId}/hsk-level`,
     {

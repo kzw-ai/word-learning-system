@@ -13,6 +13,7 @@ import PartQuestion, { wrongPart } from '@/components/exercise/PartQuestion';
 import { usePartData } from '@/components/exercise/PartStem';
 import PracticeNav from '@/components/exercise/PracticeNav';
 import QuestionCard from '@/components/exercise/QuestionCard';
+import WholeWordAnswer, { type TypedNotice } from '@/components/exercise/WholeWordAnswer';
 import { ListenStem, MeaningStem } from '@/components/review/ExtraStem';
 import { noteText } from '@/components/review/RoundNoteLine';
 import type { WordData } from '@/hooks/useWordData';
@@ -25,9 +26,11 @@ import { asksForPart, asPractice, choicesOf, fillPinyin, isBeginnerQuestion } fr
 import { arrangedTiles, orderText, placeTile, takeLast, type Slot } from '@/src/lib/exercise/order';
 import { answerSentence, isHanzi, sentenceToSay, type FillMode } from '@/src/lib/exercise/questions';
 import type { WroteInstead } from '@/src/lib/exercise/soundAlikes';
+import { firstCharacter, gradeWholeWord, isWholeWord } from '@/src/lib/exercise/upper';
 import type { Stroke } from '@/src/lib/handwriting';
 import type { RoundView } from '@/src/lib/reviewRound';
 import type { RoundActions } from '@/src/lib/reviewRound/useReviewRound';
+import { notesFrom } from '@/src/lib/wordNotes';
 
 type QuestionView = Extract<RoundView, { phase: 'question' }>;
 
@@ -48,6 +51,8 @@ interface Draft {
   instead: WroteInstead | null;
   /** 只打了拼音 */
   needHanzi: boolean;
+  /** 打整词：打的不能交（也说得通的另一个词、只有拼音）时说的那句话 */
+  typedNotice: TypedNotice;
   /** 只管这一道的作答方式，不改记在本机的选择：补部件改成手写，判不了手写改成打字。空：照本机记的 */
   mode: FillMode | null;
   /** 笔画数据取不到、判不了手写：说明为什么改成打字 */
@@ -57,7 +62,7 @@ interface Draft {
 }
 
 const emptyDraft = (step: string): Draft =>
-  ({ step, selected: '', placed: [], hesitations: 0, text: '', strokes: [], hint: null, instead: null, needHanzi: false, mode: null, writeUnavailable: false, writeInstead: false });
+  ({ step, selected: '', placed: [], hesitations: 0, text: '', strokes: [], hint: null, instead: null, needHanzi: false, typedNotice: null, mode: null, writeUnavailable: false, writeInstead: false });
 
 /** 滚的是 Screen 中间那一块，不是整页 */
 const scrollToTop = () => document.querySelector('[data-screen-scroll]')?.scrollTo(0, 0);
@@ -94,7 +99,9 @@ export default function ReviewQuestion({ view, actions, word, exitLabel, onExit,
   const beginner = isBeginnerQuestion(question);
   // 这一次打开里自己选的；没选过按本机记的、按设备
   const [preferred, setPreferred] = useState<FillMode | null>(null);
-  const mode: FillMode = draft.mode ?? preferred ?? preferredFillMode(beginner);
+  // 五级的打整词：只能打字，没有「改成手写」
+  const wholeWord = isWholeWord(question);
+  const mode: FillMode = wholeWord ? 'type' : draft.mode ?? preferred ?? preferredFillMode(beginner);
   const writing = isFill && mode === 'write';
   const correct = result?.correct === true;
   // 揭晓以后以交上去的为准
@@ -133,7 +140,7 @@ export default function ReviewQuestion({ view, actions, word, exitLabel, onExit,
   }, [step]);
   // 手写要用的笔画先取着；补部件改成手写的也是
   useEffect(() => {
-    if (isFill) prefetchWriting(question);
+    if (isFill && !wholeWord) prefetchWriting(question);
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [step, isFill]);
   // 刚点的选项、按钮不在了，焦点交给结果面板、「再选一个」那句提示：不然有的浏览器收不到按键，读屏器也没有反应。
@@ -187,7 +194,19 @@ export default function ReviewQuestion({ view, actions, word, exitLabel, onExit,
     if (revealed || gradingRef.current) return;
     if (!answered) return;
     // 只打了拼音：不判分，当场全选，接着打的汉字直接换掉它
-    if (isFill && !writing && needsHanzi(draft.text, question.correctAnswer)) {
+    // 打整词打成也说得通的另一个词：清空、请他换一个，不交、不算错；只打了拼音的同下
+    if (wholeWord) {
+      const verdict = gradeWholeWord(draft.text, question);
+      if (verdict === 'empty') return;
+      if (verdict === 'also' || verdict === 'pinyin') {
+        if (verdict === 'also') actions.track('also_right', 'fill-input', { questionId: question.id, answer: draft.text.trim() });
+        change({ typedNotice: verdict, ...(verdict === 'also' ? { text: '' } : {}) });
+        inputRef.current?.focus({ preventScroll: true });
+        if (verdict === 'pinyin') inputRef.current?.select();
+        return;
+      }
+    }
+    if (isFill && !writing && !wholeWord && needsHanzi(draft.text, question.correctAnswer)) {
       change({ needHanzi: true });
       inputRef.current?.focus({ preventScroll: true });
       inputRef.current?.select();
@@ -225,7 +244,7 @@ export default function ReviewQuestion({ view, actions, word, exitLabel, onExit,
       ({ instead } = graded);
     } else if (isFill) {
       answer = draft.text.trim();
-      isCorrect = gradeTyped(answer, question.correctAnswer, question.options);
+      isCorrect = wholeWord ? undefined : gradeTyped(answer, question.correctAnswer, question.options);
     }
     const outcome = actions.answer({ answer, correct: isCorrect, byPart: asPart, hesitations, mark });
     if (outcome === 'ignored') return;
@@ -261,7 +280,7 @@ export default function ReviewQuestion({ view, actions, word, exitLabel, onExit,
   const again = () => {
     actions.track('button_click', 'copy-again-button', { buttonText: writing ? 'Write it again' : 'Type it again', questionId: question.id });
     flushSync(() => {
-      change({ text: '', strokes: [], hint: null, instead: null, needHanzi: false, hesitations: 0 });
+      change({ text: '', strokes: [], hint: null, instead: null, needHanzi: false, typedNotice: null, hesitations: 0 });
       actions.writeAgain();
     });
     // 再打一遍：直接进框里（手写时没有输入框，这句不起作用）
@@ -348,6 +367,7 @@ export default function ReviewQuestion({ view, actions, word, exitLabel, onExit,
           whole={sentenceToSay(question, wrote)}
           speak={asPart || Boolean(ordering)}
           fill={isFill ? { mode, strokes: draft.strokes, text: draft.text, hint: draft.hint, instead: draft.instead } : undefined}
+          notes={notesFrom(word?.notes, view.word.notes)}
           onPlay={played}
           action={(
             <>
@@ -437,7 +457,21 @@ export default function ReviewQuestion({ view, actions, word, exitLabel, onExit,
                 <TextButton onClick={cannotListen}>I can’t listen right now</TextButton>
               )}
             </>
-          ) : !revealed && (
+          ) : !revealed && (wholeWord ? (
+            <WholeWordAnswer
+              text={draft.text}
+              onText={text => change({ text, typedNotice: null })}
+              onSubmit={() => void submit()}
+              notice={draft.typedNotice}
+              hint={view.hinted && stage !== 'copy' ? firstCharacter(question) : null}
+              onShowHint={stage === 'copy' ? undefined : () => {
+                actions.track('button_click', 'show-hint-button', { buttonText: 'Show the first character', questionId: question.id });
+                actions.showHint();
+                inputRef.current?.focus({ preventScroll: true });
+              }}
+              inputRef={inputRef}
+            />
+          ) : (
             <FillAnswer
               mode={mode}
               strokes={draft.strokes}
@@ -454,7 +488,7 @@ export default function ReviewQuestion({ view, actions, word, exitLabel, onExit,
               onShowMe={beginner && stage !== 'copy' ? showMe : undefined}
               beginner={beginner}
             />
-          )}
+          ))}
         </QuestionCard>
       )}
       {isFill && saidLine}

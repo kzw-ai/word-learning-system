@@ -25,6 +25,7 @@ import type { WordResponse } from '@/src/lib/types';
 import { isRealWordForm } from '@/src/lib/wordForm';
 import { useAnswerKeys } from '@/src/hooks/useAnswerKeys';
 import { finishedTitle, LEVEL_NOT_SAVED, startLevel, useLevelUp, type FinishedLevel } from '@/src/hooks/useHskLevel';
+import { MAX_LEVEL } from '@/src/lib/levels';
 import { skipsCharacterPage } from '@/src/hooks/useLearningNavigation';
 
 const DEFAULT_WORD_ID = 1;
@@ -333,7 +334,7 @@ function EntranceBody() {
     }
     // 这一页只问新词：有到期复习时推荐引擎默认先推复习，那是学过的词，不能当新词再自评一次
     const context = encodeURIComponent(JSON.stringify({ new_only: true }));
-    authenticatedFetch(`/api/adaptive/recommendation/${userId}?context=${context}`, { cache: 'no-cache' })
+    authenticatedFetch(`/api/adaptive/recommendation/${userId}?context=${context}&maxLevel=${MAX_LEVEL}`, { cache: 'no-cache' })
       .then(resp => resp.json())
       .then(result => {
         if (cancelled) return;

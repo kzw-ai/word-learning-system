@@ -2,6 +2,7 @@ import { cleanCollocation } from '@/components/CollocationText';
 import type { WordData } from '@/hooks/useWordData';
 import { definitionSenses, loosen } from '@/src/lib/definition';
 import { isRightOrder, orderText } from '@/src/lib/exercise/order';
+import { facedSentence, isWholeWord } from '@/src/lib/exercise/upper';
 import { completeSentence, parseFillHint } from '@/src/lib/fillHint';
 import { pinyinLine } from '@/src/lib/pinyinLine';
 import type { ExerciseQuestionPayload, PracticeQuestion } from '@/src/lib/types';
@@ -31,12 +32,12 @@ export const shuffled = <T,>(items: T[]): T[] => {
 };
 
 /** 题目上面的大标题：这一题要做什么。tracing：格子里垫着字，照着描 */
-export const questionTitle = (type: ExerciseQuestionPayload['type'], mode: FillMode, tracing = false): string => ({
+export const questionTitle = (question: ExerciseQuestionPayload, mode: FillMode, tracing = false): string => ({
   definition: 'Which word means this?',
-  collocation: 'Complete the phrase',
+  collocation: question.face === 'sentence' ? 'Complete the sentence' : 'Complete the phrase',
   choose_word: 'Complete the sentence',
-  fill_word: tracing ? 'Trace the character' : `${mode === 'write' ? 'Write' : 'Type'} the missing character`
-})[type];
+  fill_word: isWholeWord(question) ? 'Type the missing word' : tracing ? 'Trace the character' : `${mode === 'write' ? 'Write' : 'Type'} the missing character`
+})[question.type];
 
 export const isHanzi = (text: string): boolean => /[\u4e00-\u9fa5]/.test(text);
 
@@ -57,8 +58,10 @@ export interface AnswerText {
   another?: boolean;
 }
 
-/** 填好的整句：正好是这个词的例句就带上它的拼音、翻译和录音，不是就只有原文（用浏览器朗读） */
+/** 填好的整句：正好是这个词的例句就带上它的拼音、翻译和录音，不是就只有原文（用浏览器朗读）。五级的两种题整句跟着题来 */
 export const answerSentence = (question: ExerciseQuestionPayload, word: WordData | null): AnswerText | null => {
+  const faced = facedSentence(question);
+  if (faced) return faced;
   if (question.type !== 'choose_word' && question.type !== 'fill_word') return null;
   const stem = question.type === 'fill_word' ? parseFillHint(question.question).stem : question.question;
   const text = completeSentence(stem, question.correctAnswer);
@@ -68,9 +71,9 @@ export const answerSentence = (question: ExerciseQuestionPayload, word: WordData
     : { text, pinyin: '', translation: question.translation ?? '' };
 };
 
-/** 填好的整条搭配：词条里有这一条就带上它的拼音、翻译和录音 */
+/** 填好的整条搭配：词条里有这一条就带上它的拼音、翻译和录音。句子里选词的不是搭配，用 answerSentence */
 export const answerPhrase = (question: ExerciseQuestionPayload, word: WordData | null): AnswerText | null => {
-  if (question.type !== 'collocation') return null;
+  if (question.type !== 'collocation' || question.face) return null;
   const text = completeSentence(question.question, question.correctAnswer);
   const item = word?.collocations?.find(({ collocation }) => compact(cleanCollocation(collocation)) === compact(text));
   return {

@@ -1,6 +1,6 @@
 // 本机存储：一轮的进度、没交上的作答、当天的安排。按身份分键
 import { today, unique } from './plan';
-import { ROUND_FORMAT, ROUND_FORMAT_WITH_PUZZLES, type ReviewDay, type StoredRound } from './types';
+import { ROUND_FORMAT, ROUND_FORMAT_WITH_PUZZLES, ROUND_FORMAT_WITH_UPPER, type ReviewDay, type StoredRound } from './types';
 import { wordsLeft } from './round';
 
 /** 放了这么久的不再用：服务器认的作答时间最多往前推 31 天（ANSWER_MAX_DELAY） */
@@ -130,7 +130,12 @@ const isTexts = (value: unknown): value is string[] => Array.isArray(value) && v
 const isRecord = (value: unknown): value is Record<string, Record<string, unknown>> =>
   typeof value === 'object' && value !== null && !Array.isArray(value) && isList(Object.keys(value).map(key => (value as Record<string, unknown>)[key]));
 
-const isKnownFormat = (format: unknown): boolean => format === ROUND_FORMAT || format === ROUND_FORMAT_WITH_PUZZLES;
+const KNOWN_FORMATS: unknown[] = [ROUND_FORMAT, ROUND_FORMAT_WITH_PUZZLES, ROUND_FORMAT_WITH_UPPER];
+const isKnownFormat = (format: unknown): boolean => KNOWN_FORMATS.indexOf(format) >= 0;
+
+/** 五级的两种题：界面要用整句和英文，打整词还要知道哪些词也说得通 */
+const hasFace = ({ face, sentence, translation, also }: Record<string, unknown>): boolean =>
+  face === undefined || (isText(sentence) && typeof translation === 'string' && (face === 'sentence' || (face === 'typed' && isTexts(also))));
 
 /** 界面和续做要用到的都在、互相对得上，才接着用；差一样就整轮不要（作答另外存着，不受影响） */
 const isUsable = (value: Record<string, unknown>): boolean => {
@@ -144,7 +149,7 @@ const isUsable = (value: Record<string, unknown>): boolean => {
     && Object.keys(questions).every(id => {
       const question = questions[id];
       return question.id === id && isText(question.type) && isText(question.correctAnswer) && typeof question.question === 'string'
-        && isTexts(question.options) && ids.indexOf(question.wordId) >= 0
+        && isTexts(question.options) && ids.indexOf(question.wordId) >= 0 && hasFace(question)
         && (question.type !== 'part' || Boolean(question.part)) && (question.type !== 'order' || Boolean(question.order));
     })
     && steps.every(step => ids.indexOf(step.wordId) >= 0

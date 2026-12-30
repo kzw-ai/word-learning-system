@@ -18,6 +18,7 @@ import { todayReviewKey, useLearningSession, useNotStudyingPage } from '@/src/co
 import { shownDay, useForegroundRefresh, type FetchState } from '@/src/hooks/useForegroundRefresh';
 import { useAnswerKeys } from '@/src/hooks/useAnswerKeys';
 import { finishedTitle, LEVEL_NOT_SAVED, startLevel, useLevelUp, type FinishedLevel } from '@/src/hooks/useHskLevel';
+import { MAX_LEVEL, type Level } from '@/src/lib/levels';
 import { moduleRouteMap } from '@/src/hooks/useLearningNavigation';
 import { useRoundProgress } from '@/src/hooks/useRoundProgress';
 import { atPosition, atStudyStep, partwayWord, resumePosition, type UnfinishedWord } from '@/src/lib/resume';
@@ -66,8 +67,8 @@ interface Recommendation {
 interface DashboardData {
   overallProgress: {
     totalWords: number;
-    /** 学习者选的等级，三级、四级词各一共几个、学过几个；和首页的进度条同一口径（一二级的易混淆词不算） */
-    hskLevel?: 1 | 2 | 3 | 4;
+    /** 学习者选的等级，各级的词一共几个、学过几个；和首页的进度条同一口径（一二级的易混淆词不算） */
+    hskLevel?: Level;
     /** 这一级学完、没有新词了才有 */
     finishedLevel?: FinishedLevel;
     levels?: Record<string, { words: number; studied: number }>;
@@ -133,7 +134,7 @@ const LearningDashboardBody = () => {
     let data: DashboardData | null = null;
     try {
       // 带上本地时区偏移：「今天」的数字按用户的本地日期算（后端默认按 UTC）
-      const response = await authenticatedFetch(`/api/analytics/user/${userId}/dashboard?tzOffset=${new Date().getTimezoneOffset()}`);
+      const response = await authenticatedFetch(`/api/analytics/user/${userId}/dashboard?maxLevel=${MAX_LEVEL}&tzOffset=${new Date().getTimezoneOffset()}`);
       const result = await response.json();
       if (response.ok && result.success) data = result.data;
     } catch (err) {
@@ -165,7 +166,7 @@ const LearningDashboardBody = () => {
     }
     let failed = false;
     try {
-      const response = await authenticatedFetch(`/api/adaptive/recommendation/${userId}`);
+      const response = await authenticatedFetch(`/api/adaptive/recommendation/${userId}?maxLevel=${MAX_LEVEL}`);
       const result = await response.json();
       if (recommendationSeqRef.current !== seq) return;
       if (response.ok && result.success) {

@@ -1,14 +1,20 @@
 import React from 'react';
 import { Clauses } from '@/components/ZhText';
+import { TextWithTarget } from '@/components/learning/WordChip';
 import type { WordData } from '@/hooks/useWordData';
 import { curly } from '@/src/lib/definition';
 import { asPractice } from '@/src/lib/exercise/kinds';
+import { isSentenceChoice, isWholeWord } from '@/src/lib/exercise/upper';
 import { answerPhrase, answerSentence } from '@/src/lib/exercise/questions';
 import type { PracticeQuestion } from '@/src/lib/types';
 
 const NAMES: Record<PracticeQuestion['type'], string> = {
   definition: 'Meaning', meaning: 'Meaning', collocation: 'Phrase', choose_word: 'Sentence', fill_word: 'Writing', listen: 'Listening', part: 'Character', order: 'Word order'
 };
+
+/** 考的是什么。五级的句子选词、打整词题型记的是搭配、填字，另有叫法 */
+const nameOf = (question: PracticeQuestion): string =>
+  (question.part ? NAMES.part : isWholeWord(question) ? 'Typing' : isSentenceChoice(question) ? NAMES.choose_word : NAMES[question.type]);
 
 /** 一道第一次就答错的题。word 是词条，没有时搭配用题目自带的英文 */
 export interface Missed {
@@ -32,21 +38,21 @@ const answerOf = ({ question, word, wordLabel, definition }: Missed): { text: st
  * shown：意思在上面写全了的那个词，这里不再写一遍
  */
 export default function MissedRows({ items, full = false, shown }: { items: Missed[]; full?: boolean; shown?: string }) {
-  const rows: { text: string; translation: string; names: string[]; whole: boolean }[] = [];
+  const rows: { text: string; translation: string; names: string[]; whole: boolean; target?: string }[] = [];
   items.forEach(item => {
     const { text, translation } = answerOf(item);
-    const name = item.question.part ? NAMES.part : NAMES[item.question.type];
+    const name = nameOf(item.question);
     const same = rows.find(row => row.text === text);
-    if (!same) rows.push({ text, translation: text === shown ? '' : translation, names: [name], whole: full || Boolean(item.question.order) });
+    if (!same) rows.push({ text, translation: text === shown ? '' : translation, names: [name], whole: full || Boolean(item.question.order || item.question.face), target: item.question.face ? item.wordLabel : undefined });
     else if (!same.names.includes(name)) same.names.push(name);
   });
   return (
     <ul data-missed="">
-      {rows.map(({ text, translation, names, whole }) => (
+      {rows.map(({ text, translation, names, whole, target }) => (
         <li key={text} className="ml-4 pr-4 min-h-[56px] py-2.5 flex items-center gap-3 border-t border-ios-separator first:border-t-0">
           <div className="flex-1 min-w-0">
-            <p className="text-[18px] leading-snug font-medium text-balance" lang="zh-CN"><Clauses text={text} /></p>
-            {/* 连词成句的整句翻译总是写全 */}
+            <p className="text-[18px] leading-snug font-medium text-balance" lang="zh-CN">{target ? <TextWithTarget text={text} target={target} /> : <Clauses text={text} />}</p>
+            {/* 连词成句、五级那两种题的整句翻译总是写全 */}
             {translation && <p className={`text-note leading-snug text-ios-secondary ${whole ? 'text-tidy' : 'line-clamp-2'}`}>{curly(translation)}</p>}
             {names.length > 1 && <p className="mt-0.5 text-note leading-snug text-ios-secondary">{names.join(' · ')}</p>}
           </div>

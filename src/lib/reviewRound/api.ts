@@ -37,7 +37,7 @@ export const reviewApi: ReviewApi = {
   // can：除了听音、看词选意思，这个前端还认得哪些新题
   round: async (userId, words, extras, quiet) => {
     const payload = await checked(fetchJson<RoundPayload & { success: boolean }>(
-      `/api/review/user/${userId}/round?words=${words.join(',')}&extras=${extras ? 1 : 0}&can=part,order${quiet ? '&quiet=1' : ''}`, FRESH));
+      `/api/review/user/${userId}/round?words=${words.join(',')}&extras=${extras ? 1 : 0}&can=part,order,sentence,typed${quiet ? '&quiet=1' : ''}`, FRESH));
     payload.data.forEach(({ questions, extra }) => [...questions, extra?.part].forEach(question => question?.part && prefetchPart(question.part)));
     return payload;
   },

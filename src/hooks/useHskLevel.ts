@@ -4,21 +4,29 @@ import { isIdentityCurrent } from '@/src/context/LearningContext';
 import { todayReviewKey } from '@/src/context/LearningSessionContext';
 import { shownDay, useForegroundRefresh, type FetchState } from '@/src/hooks/useForegroundRefresh';
 import { isGuestId, safeGetItem, safeSetItem } from '@/src/lib/guestIdentity';
+import { isLevel, MAX_LEVEL, offeredLevels, type Level, type LevelCounts } from '@/src/lib/levels';
 
 /**
  * 学几级的词，和这一级学了多少。首页（第一次来的人选等级、按等级显示进度）和设置页（随时换）共用：
  * 在设置页换了等级马上回首页，首页接着用没存完的那次保存。
  */
 
-export type Level = 1 | 2 | 3 | 4;
+export type { Level };
 
-/** 分段控件的四项。四个并排，每个里面再放一行词数的话小屏上放不下：词数写在控件下面，见 levelNote */
-export const LEVEL_OPTIONS: { value: Level; label: string }[] = [
-  { value: 1, label: 'HSK 1' },
-  { value: 2, label: 'HSK 2' },
-  { value: 3, label: 'HSK 3' },
-  { value: 4, label: 'HSK 4' },
-];
+/** 看板接口：说清这个前端认得几级，不说的不会告诉它「接着去五级」 */
+const dashboardOf = (userId: string) => `/api/analytics/user/${userId}/dashboard?maxLevel=${MAX_LEVEL}`;
+
+/**
+ * 词库里有没有五级的词，上次取统计时记下的。统计回来以前先照它摆几个等级：不记的话每次打开都是四个、过一会儿变五个，
+ * 正要点的那个会挪开
+ */
+const UPPER_KEY = 'learningSystem.hasLevel5';
+const levelsToOffer = (userId: string, stats: LevelStats | null, level: Level | null): Level[] => {
+  // 首帧（身份还没读出来）和服务器生成的页面一致
+  if (!userId) return offeredLevels(undefined);
+  const known = stats?.studiedWords !== undefined;
+  return offeredLevels(known ? stats.levels : safeGetItem(UPPER_KEY) === '1' ? { 5: { words: 1, studied: 0 } } : undefined, level);
+};
 
 /**
  * 选中的那一级有多少新词（词库里数的）、出自哪一版词表（各级都按 2025 年的新大纲），备考的人要知道。
@@ -38,8 +46,8 @@ export interface LevelStats {
   hskLevel: Level;
   /** 服务器上选过等级。没选过的 hskLevel 也是 4；旧版后端没有这一项 */
   levelChosen?: boolean;
-  /** 各级的词一共几个、学过几个（键是 "1" 到 "4"） */
-  levels: Record<string, { words: number; studied: number }>;
+  /** 各级的词一共几个、学过几个（键是 "1" 到 "5"；词库里没有五级的词时没有 "5"） */
+  levels: LevelCounts;
   /** 这一级学完、没有新词了，上面还有没学完的一级才有 */
   finishedLevel?: FinishedLevel;
 }
@@ -80,7 +88,7 @@ export const chosenLevel = (): ChosenLevel | null => {
   if (chosenInMemory) return chosenInMemory;
   try {
     const chosen = JSON.parse(safeGetItem(CHOSEN_KEY) ?? 'null') as ChosenLevel | null;
-    return chosen && [1, 2, 3, 4].includes(chosen.level) && typeof chosen.userId === 'string' ? chosen : null;
+    return chosen && isLevel(chosen.level) && typeof chosen.userId === 'string' ? chosen : null;
   } catch {
     return null;
   }
@@ -97,6 +105,8 @@ const levelOnServer = ({ hskLevel, levelChosen }: LevelStats): Level | null => (
 const unsavedLevel = (userId: string, stats: LevelStats | null): Level | null => {
   const chosen = chosenLevel();
   if (!userId || chosen?.userId !== userId || stats?.studiedWords !== 0 || (chosen.saved && !isGuestId(userId))) return null;
+  // 词库里没有五级的词了（换回了旧的词库）：存不上，不再试
+  if (offeredLevels(stats.levels).indexOf(chosen.level) < 0) return null;
   const { confirmed } = levelSavesFor(userId);
   return chosen.level === (confirmed === undefined ? levelOnServer(stats) : confirmed) ? null : chosen.level;
 };
@@ -154,7 +164,7 @@ const READ_BACK_TIMEOUT_MS = 8_000;
 
 // 服务器上现在存的等级（null：没选过）；取不到、被中止时 undefined
 const readServerLevel = (userId: string, signal: AbortSignal): Promise<Level | null | undefined> =>
-  fetchJson<Dashboard>(`/api/analytics/user/${userId}/dashboard`, { cache: 'no-store', signal })
+  fetchJson<Dashboard>(dashboardOf(userId), { cache: 'no-store', signal })
     .then(result => (result.success ? levelOnServer(result.data.overallProgress) : undefined))
     .catch(() => undefined);
 
@@ -328,7 +338,7 @@ export const useHskLevel = (userId: string, onSaved?: () => void) => {
     // 屏幕上的是昨天的：照常显示（学过几个词是累计的），但不再算作「有昨天的数要换」，这次又没取到时不会每分钟重试
     if (statsDayRef.current !== requestedDay) statsDayRef.current = null;
     const readNo = ++saves.reads;
-    fetchJson<Dashboard>(`/api/analytics/user/${userId}/dashboard`)
+    fetchJson<Dashboard>(dashboardOf(userId))
       .then(result => {
         if (cancelled) return;
         statsStateRef.current = result.success ? 'done' : 'failed';
@@ -348,6 +358,7 @@ export const useHskLevel = (userId: string, onSaved?: () => void) => {
             if (!saves.latest && chosen?.userId === userId && chosen.level === saves.confirmed) rememberChosen({ ...chosen, saved: true });
           }
           statsLoadedHere.current = true;
+          safeSetItem(UPPER_KEY, offeredLevels(loaded.levels).length > 4 ? '1' : '0');
           setStats(loaded);
         }
       })
@@ -361,5 +372,5 @@ export const useHskLevel = (userId: string, onSaved?: () => void) => {
     };
   }, [userId, statsRefresh, statsReload]);
 
-  return { level, levelKnown, levelError, levelUnsaved: unsaved !== null, chooseLevel, stats, statsFailed, reloadStats: () => setStatsReload(n => n + 1) };
+  return { level, levels: levelsToOffer(userId, stats, levelKnown ? level : null), levelKnown, levelError, levelUnsaved: unsaved !== null, chooseLevel, stats, statsFailed, reloadStats: () => setStatsReload(n => n + 1) };
 };

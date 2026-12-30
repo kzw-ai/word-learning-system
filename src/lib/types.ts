@@ -1,3 +1,5 @@
+import type { WordNotes } from './wordNotes';
+
 /** 字的一个部件 */
 export interface CharacterPart {
   part: string;
@@ -20,7 +22,7 @@ export interface WordCharacter {
   parts?: CharacterPart[];
   note?: string;
   family?: { part: string; meaning?: string; chars: { character: string; pinyin: string; definition: string }[] };
-  /** 以前学过的别的词里有这个字、读音也相同。只有一、二级的词带，没有这一项就当没学过 */
+  /** 以前学过的别的词里有这个字、读音也相同（五级的字换了意思的不算）。一、二级和五级的词带，没有这一项就当没学过 */
   known?: boolean;
 }
 
@@ -62,6 +64,8 @@ export interface WordResponse {
   characters: WordCharacter[];
   /** 带出的词，只有一、二级的单字词有（data/word_builds.json） */
   builds?: WordBuild[];
+  /** 五级的词：偏书面还是口语、怎么用、和哪个词容易混（见 wordNotes.ts，用 notesFrom 取）。三样都没有的词没有这一项 */
+  notes?: WordNotes;
   /** 照片（/word-photos/<指纹>.webp，正方形），只有一、二级能拍出来的词有（data/word_photos.json） */
   photo?: string;
 }
@@ -127,8 +131,6 @@ export type ExtraQuestionType = 'listen' | 'meaning' | 'part' | 'order';
 /** 练习页、混合复习里的一道题：论文的几种，加上面几种。整理成同样的形状 */
 export interface PracticeQuestion extends Omit<ExerciseQuestionPayload, 'type'> {
   type: ExerciseQuestionType | ExtraQuestionType;
-  /** 听音题放的录音 */
-  audio?: string;
   /** 看词选意思：多音字要带上的拼音，别的词为空 */
   pinyin?: string | null;
 }
@@ -136,6 +138,16 @@ export interface PracticeQuestion extends Omit<ExerciseQuestionPayload, 'type'> 
 export interface ExerciseQuestionPayload {
   id: string;
   type: ExerciseQuestionType;
+  /** 五级只在复习里出的两种题：sentence 没见过的句子里选词（type 是 collocation），typed 打出整个词（type 是 fill_word）。平常的题没有。见 exercise/upper.ts */
+  face?: 'sentence' | 'typed';
+  /** 上面两种题的整句。英文是 translation：选词的答完才显示，打整词的和题面一起显示 */
+  sentence?: string;
+  /** 上面两种题整句的录音（空的用浏览器朗读），听音题放的录音 */
+  audio?: string;
+  /** 打整词：也说得通的词。打了它不算错，请他换一个 */
+  also?: string[];
+  /** 打整词：上次答错了，一打开就给第一个字 */
+  startWithHint?: boolean;
   question: string;
   options: string[];
   /** 中文选项的发音地址（晓晓录音，见 学习资料制作/工具/step8b_option_audio.py）；没有的选项用浏览器朗读 */
@@ -150,7 +162,7 @@ export interface ExerciseQuestionPayload {
   gloss?: string | null;
   correctAnswer: string;
   feedback?: string;
-  /** 一、二级的填字题：整句的英文。旧后端没有，用词条里的 */
+  /** 一、二级的填字题、五级的两种题（face）：整句的英文。旧后端没有，用词条里的 */
   translation?: string;
   /** 一、二级的题：题干那句话（那条搭配）的拼音行，标在每个词上面。含要考的词的，答完以前不显示那一个 */
   reading?: string;
@@ -166,6 +178,8 @@ export interface ExerciseSetResponse {
   /** 整词的拼音。词条接口出错时补部件的题面用它。旧后端没有 */
   pinyin?: string;
   definition: string;
+  /** 五级的词，同 WordResponse 的 notes；别的词是空对象。旧后端没有 */
+  notes?: WordNotes;
   options: string[];
   questionCount: number;
   questions: PracticeQuestion[];

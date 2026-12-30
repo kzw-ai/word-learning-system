@@ -8,6 +8,7 @@ import ZhText, { Phrases, Spoken, Unbroken } from '@/components/ZhText';
 import { halfPart } from '@/components/learning/CharacterParts';
 import { HandwritingThumb } from '@/components/learning/HandwritingPad';
 import ResultSheet from '@/components/learning/ResultSheet';
+import WordNotes from '@/components/learning/WordNotes';
 import StrokeOrderAnimation from '@/components/learning/StrokeOrderAnimation';
 import type { WordData } from '@/hooks/useWordData';
 import { autoPlayOn } from '@/src/lib/autoPlay';
@@ -16,8 +17,10 @@ import { normaliseAnswer } from '@/src/lib/exercise/answers';
 import type { WroteInstead } from '@/src/lib/exercise/soundAlikes';
 import { answerPhrase, answerSentence, briefMeaning, everyMeaning, isHanzi, type AnswerText, type FillMode } from '@/src/lib/exercise/questions';
 import { isQuiet } from '@/src/lib/exercise/quiet';
+import { facedSentence, isWholeWord, tidyTyped } from '@/src/lib/exercise/upper';
 import type { Stroke } from '@/src/lib/handwriting';
 import type { ExerciseQuestionPayload } from '@/src/lib/types';
+import type { WordNotes as Notes } from '@/src/lib/wordNotes';
 
 /** 自己写的字和标准写法并排对照，两个方格一样大（--pair 在下面按屏幕定，横过来的手机上小一号） */
 const PAIR = 'var(--pair)';
@@ -60,6 +63,7 @@ const WroteAnother = ({ wrote, answer }: WroteInstead) => {
 /**
  * 面板高了，上面的选项可能放不下：先收起「一轮末尾还会考」（data-comes-back），几处英文意思再写短一点，
  * 最后收起选错的那个词（data-option-note），正确答案不收。没有选错的那一行时，末尾还会考的那句不收：面板本来就矮。
+ * 五级的词答错了面板里还有怎么用、和哪个词容易混（data-word-notes）：这几句最要紧，面板总归要高，只收「末尾还会考」那句。
  * 量的是从头看的时候最后一个选项露不露得全。直接改样式：页面紧接着就要把选项滚到看得见的地方，得先定下来
  */
 const fitSheet = (sheet: HTMLElement) => {
@@ -79,7 +83,7 @@ const fitSheet = (sheet: HTMLElement) => {
   // 选项下面留 12px：滚到看得见时也留这么多（OptionGrid 的 scroll-my-3），少于它还是会挪
   const tooTall = () => options[options.length - 1].getBoundingClientRect().bottom - page.getBoundingClientRect().bottom + page.scrollTop > -12
     || body.scrollHeight > body.clientHeight + 1;
-  const shorter = [
+  const shorter = sheet.querySelector('[data-word-notes]') ? [() => hide(comesBack, true)] : [
     () => hide(comesBack, true),
     () => glosses.forEach(gloss => fitGloss(gloss, 2)),
     () => glosses.forEach(gloss => fitGloss(gloss, 1)),
@@ -110,6 +114,8 @@ const AnswerSheet = React.forwardRef<HTMLDivElement, {
   /** 填字题交上去的那份答案：手写的笔迹，或者打的字 */
   fill?: { mode: FillMode; strokes: Stroke[]; text: string; hint: string | null; instead?: WroteInstead | null };
   onPlay: (id: string) => void;
+  /** 五级的词：怎么用、和哪个词容易混。答错了才写 */
+  notes?: Notes | null;
   /** 补部件：缺的部件是什么意思、读音（字页上的那句讲解） */
   about?: string;
   /** 补部件：选错的那一项（照笔画画的，见 wrongPart） */
@@ -119,7 +125,7 @@ const AnswerSheet = React.forwardRef<HTMLDivElement, {
   /** 补部件、连词成句答对了就念出来 */
   speak?: boolean;
   action: React.ReactNode;
-}>(({ question, wordLabel, word, definition, correct, retried, streak, comesBack, wrongPick, fill, onPlay, about, wrongOne, whole, speak = false, action }, ref) => {
+}>(({ question, wordLabel, word, definition, correct, retried, streak, comesBack, wrongPick, fill, notes = null, onPlay, about, wrongOne, whole, speak = false, action }, ref) => {
   const meaning = definitionPlain(definition);
   // 几个词性的词（花：flower；to spend）题里用的不一定是第一条，只写第一条会对不上（「花钱」下面写 flower）
   const several = definitionSenses(definition).length > 1;
@@ -127,10 +133,14 @@ const AnswerSheet = React.forwardRef<HTMLDivElement, {
   const brief = several ? meaning : briefMeaning(definition);
   const phrase = answerPhrase(question, word);
   const sentence = question.type === 'choose_word' ? answerSentence(question, word) : null;
+  // 五级的句子选词：整句就在上面的题干里，填好了，这里只写英文、放录音
+  const inContext = question.type === 'collocation' ? facedSentence(question) : null;
+  // 五级的打整词：写词、拼音、意思，不摆田字格。整句和它的英文、录音在上面的画板里
+  const wholeWord = isWholeWord(question);
   // 搭配、整句上面已经带着拼音和英文。不再重复；搭配答错了多给一行这个词本身的意思（整句的英文已经有两三行，不再加；几个词性的也不加）
   const complete = phrase?.pinyin || sentence?.pinyin;
   const typed = fill?.mode === 'type' ? fill.text.trim() : '';
-  const own = fill && (
+  const own = fill && !wholeWord && (
     fill.mode === 'write' && fill.strokes.length > 0 ? <HandwritingThumb strokes={fill.strokes} size={PAIR} result={correct ? 'right' : 'wrong'} />
       // 打的就是答案字时不放：和右边的标准写法一模一样。用系统字体：楷体只收了词库里的字
       : typed && normaliseAnswer(typed) !== normaliseAnswer(question.correctAnswer) ? (
@@ -149,7 +159,7 @@ const AnswerSheet = React.forwardRef<HTMLDivElement, {
   const fillMeanings = everyMeaning(definition);
   const below = Boolean(own) && fillMeanings.map(text => splitMeanings(text)[0]).join('; ').length > BESIDE;
 
-  const sense = (phrase || sentence) && (!complete || (phrase && !correct && !several)) && brief && (
+  const sense = (phrase || sentence || inContext) && (!complete || (phrase && !correct && !several)) && brief && (
     <Gloss
       className={complete ? '[--lines:1]' : '[--lines:2]'}
       before={<><Zh className="font-medium text-ios-label">{wordLabel}</Zh>{!complete && word?.pinyin ? ` ${word.pinyin}` : ''}: </>}
@@ -192,6 +202,14 @@ const AnswerSheet = React.forwardRef<HTMLDivElement, {
         {/* 搭配的英文题目里就有：矮屏上只写一行，这个词本身的意思也不写，少把选项顶上去 */}
         {phrase && <AnswerLine answer={phrase} lines={question.gloss ? '[--lines:3] short:[--lines:1]' : undefined} label="Play the phrase" onPlay={() => onPlay('answer-phrase')} />}
         {sentence && <AnswerLine answer={sentence} label="Play the sentence" onPlay={() => onPlay('answer-sentence')} />}
+        {inContext && (
+          <div className="flex items-center gap-3">
+            <p className="flex-1 min-w-0 text-body leading-snug text-tidy text-ios-label" data-sentence-meaning="">{curly(inContext.translation)}</p>
+            <span className="inline-flex rounded-full bg-ios-surface">
+              <AudioPlayer text={inContext.text} audioUrl={inContext.audio} language="zh-CN" label="Play the sentence" onPlay={() => onPlay('answer-sentence')} />
+            </span>
+          </div>
+        )}
         {/* 补部件：词、拼音、意思都在上面的画板里，这里只说缺的那块管什么，和整个词的发音 */}
         {about && (
           <div className="flex items-center gap-3">
@@ -212,7 +230,21 @@ const AnswerSheet = React.forwardRef<HTMLDivElement, {
           />
         )}
         {whole?.another && <p className="text-note text-ios-secondary" data-another="">Your order is right too.</p>}
-        {fill && (
+        {wholeWord && (
+          <>
+            <AnswerLine
+              answer={{ text: wordLabel, pinyin: word?.pinyin ?? '', translation: meaning, audio: word?.audio || undefined }}
+              lines="[--lines:2]"
+              label="Play the word"
+              onPlay={() => onPlay('answer-word')}
+            />
+            {/* 打的和这个词不完全一样：答错了的，和答对了、带上旁边的字的（随时都） */}
+            {typed && tidyTyped(typed) !== tidyTyped(question.correctAnswer) && (
+              <MarkedLine correct={correct} label={correct ? 'Accepted' : 'Not this'} data-you-typed="">You typed <span className="font-zh font-medium text-ios-label" lang="zh-CN">{typed}</span></MarkedLine>
+            )}
+          </>
+        )}
+        {fill && !wholeWord && (
           <>
             {!correct && (fill.instead ? <WroteAnother {...fill.instead} /> : fill.hint && <p className="text-body text-ios-secondary">{fill.hint}</p>)}
             {/* 另一种也对的写法（options），对错都告诉学习者 */}
@@ -239,6 +271,7 @@ const AnswerSheet = React.forwardRef<HTMLDivElement, {
         {sense && (correct && !wrong ? <p className="text-note leading-snug text-ios-secondary">{sense}</p>
           : <MarkedLine correct className={complete ? 'short:hidden' : ''}>{sense}</MarkedLine>)}
         {wrong && <MarkedLine correct={false} data-option-note=""><OptionNote option={wrong} /></MarkedLine>}
+        {!correct && <WordNotes notes={notes} onSheet />}
         {comesBack && <p className={`text-note text-ios-secondary ${fill ? 'flat:hidden' : ''}`} data-comes-back="">You’ll see this one again at the end.</p>}
       </div>
     </ResultSheet>

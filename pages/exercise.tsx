@@ -23,6 +23,7 @@ import { usePartData, useStrokes } from '@/components/exercise/PartStem';
 import PracticeNav from '@/components/exercise/PracticeNav';
 import PracticeSummary, { type PracticeResult } from '@/components/exercise/PracticeSummary';
 import QuestionCard from '@/components/exercise/QuestionCard';
+import WholeWordAnswer, { type TypedNotice } from '@/components/exercise/WholeWordAnswer';
 import NoWordNotice from '@/components/learning/NoWordNotice';
 import { ListenStem } from '@/components/review/ExtraStem';
 import type { QuestionState } from '@/components/learning/PracticeBar';
@@ -34,9 +35,12 @@ import { arrangedTiles, orderQuestion, orderText, placeTile, takeLast, type Slot
 import { goQuiet, isQuiet } from '@/src/lib/exercise/quiet';
 import { answerSentence, isHanzi, sentenceToSay, shuffled, type FillMode, type RoundQuestion } from '@/src/lib/exercise/questions';
 import type { WroteInstead } from '@/src/lib/exercise/soundAlikes';
+import { firstCharacter, gradeWholeWord, isWholeWord } from '@/src/lib/exercise/upper';
 import type { HandwritingResult, Stroke } from '@/src/lib/handwriting';
 import { activeNow } from '@/src/lib/activeClock';
+import { MAX_LEVEL } from '@/src/lib/levels';
 import { reviewedInRounds, stillToReview, unfinishedRound } from '@/src/lib/reviewRound';
+import { notesFrom, type WordNotes } from '@/src/lib/wordNotes';
 import type { ExerciseData } from '@/utils/timeTracker';
 import { useAnswerKeys } from '@/src/hooks/useAnswerKeys';
 import { useClickSettle } from '@/src/hooks/useClickSettle';
@@ -106,7 +110,12 @@ const Exercise = () => {
   // 作答方式：savedMode 是本机记的（没记过按设备）；modeNow 只管这一道，不改本机记的：补部件改成手写、判不了手写改成打字
   const [savedMode, setSavedMode] = useState<FillMode>('write');
   const [modeNow, setModeNow] = useState<FillMode | null>(null);
-  const fillMode = modeNow ?? savedMode;
+  // 五级的打整词：只能打字，也没有「改成手写」，和本机记的打字、手写互不相干
+  const wholeWord = currentQuestion !== null && isWholeWord(currentQuestion);
+  const fillMode = wholeWord ? 'type' : modeNow ?? savedMode;
+  // 打整词：点了「给第一个字」；打的不能交（也说得通的另一个词、只有拼音）时说的那句话
+  const [hintShown, setHintShown] = useState(false);
+  const [typedNotice, setTypedNotice] = useState<TypedNotice>(null);
   const [handStrokes, setHandStrokes] = useState<Stroke[]>([]);
   // 连词成句：排好的词块（options 里的第几块），和中间拿走留下的空位
   const [placed, setPlaced] = useState<Slot[]>([]);
@@ -130,7 +139,7 @@ const Exercise = () => {
   const beginnerWord = exerciseQuestions.some(isBeginnerQuestion);
   useEffect(() => setSavedMode(preferredFillMode(beginner)), [beginner]);
   useEffect(() => {
-    if (currentQuestion?.type === 'fill_word') prefetchWriting(currentQuestion);
+    if (currentQuestion?.type === 'fill_word' && !isWholeWord(currentQuestion)) prefetchWriting(currentQuestion);
   }, [currentQuestion]);
   // 取不到答案字的笔画数据、没法判手写：这一道改用打字并说明原因
   const [writeUnavailable, setWriteUnavailable] = useState(false);
@@ -265,6 +274,8 @@ const Exercise = () => {
   const [wordDefinition, setWordDefinition] = useState('');
   // 练习接口给的整词拼音：词条没取到时补部件的题面用它
   const [wordPinyin, setWordPinyin] = useState('');
+  // 五级的词：用法和区别。词条没取到时答错的讲解里用它
+  const [wordNotes, setWordNotes] = useState<WordNotes | undefined>(undefined);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
   ownerRef.current = { userId, wordId };
@@ -363,6 +374,7 @@ const Exercise = () => {
       setWordLabel(effectiveWordLabel);
       setWordDefinition(data.definition ?? '');
       setWordPinyin(data.pinyin ?? '');
+      setWordNotes(data.notes);
       finishedOwnerRef.current = null;
       setRoundFinished(false);
       setSummary(null);
@@ -385,6 +397,8 @@ const Exercise = () => {
       setCurrentQuestion(normalizedQuestions[0]);
       setSelectedOption('');
       setFillInAnswer(''); // 重置填空答案
+      setHintShown(false);
+      setTypedNotice(null);
       setHandStrokes([]);
       setPlaced([]);
       // 只有一道题的词重新取题时，题号和题目都可能没变，切题的 effect 不一定跑：只管一道题的都在这里也清掉
@@ -489,6 +503,8 @@ const Exercise = () => {
     setShownIndex(questionIndex);
     setSelectedOption('');
     setFillInAnswer(''); // 重置填空答案
+    setHintShown(false);
+    setTypedNotice(null);
     setHandStrokes([]);
     setPlaced([]);
     // 回到本机记住的作答方式：下一个字的笔画数据可能取得到
@@ -611,11 +627,26 @@ const Exercise = () => {
     if (gradingRef.current === key) return;
     // 只打了拼音，或者汉字里还夹着拼音（「sheng生」）：不判分。当场全选，接着打的汉字直接换掉它。
     // 要赶在判分禁用输入框之前：iPhone 上一禁用键盘就收起来，之后再聚焦也弹不出来
-    if (!gaveUp && currentQuestion && isFillNow && fillMode === 'type' && needsHanzi(fillInAnswer, currentQuestion.correctAnswer)) {
+    if (!gaveUp && currentQuestion && isFillNow && !wholeWord && fillMode === 'type' && needsHanzi(fillInAnswer, currentQuestion.correctAnswer)) {
       setNeedHanzi(true);
       fillInputRef.current?.focus({ preventScroll: true });
       fillInputRef.current?.select();
       return;
+    }
+    // 打整词：打成也说得通的另一个词，清空、请他换一个，不交、不算错；只打了拼音同上
+    if (currentQuestion && wholeWord) {
+      const verdict = gradeWholeWord(fillInAnswer, currentQuestion);
+      if (verdict === 'empty') return;
+      if (verdict === 'also' || verdict === 'pinyin') {
+        if (verdict === 'also') {
+          trackEvent('also_right', 'fill-input', { questionId: currentQuestion.id, answer: fillInAnswer.trim() });
+          setFillInAnswer('');
+        }
+        setTypedNotice(verdict);
+        fillInputRef.current?.focus({ preventScroll: true });
+        if (verdict === 'pinyin') fillInputRef.current?.select();
+        return;
+      }
     }
     gradingRef.current = key;
     setGradingKey(key);
@@ -688,7 +719,7 @@ const Exercise = () => {
       userAnswer = writtenAnswerText(written);
     } else if (isFillNow) {
       userAnswer = fillInAnswer.trim();
-      correct = gradeTyped(userAnswer, currentQuestion.correctAnswer, alsoCorrect);
+      correct = wholeWord ? gradeWholeWord(userAnswer, currentQuestion) === 'right' : gradeTyped(userAnswer, currentQuestion.correctAnswer, alsoCorrect);
     } else {
       const chosen = ordering ? wrote : selectedOption;
       userAnswer = asPart ? partAnswerText(currentQuestion, chosen) : chosen;
@@ -762,6 +793,8 @@ const Exercise = () => {
       confidenceLevel,
       attemptCount,
       attemptId: newAttemptId(),
+      // 照着再打的那次答案就在眼前，不算用了提示
+      ...(wholeWord ? { hintUsed: hintShown && !copyMode } : {}),
       ...(isExtraType(currentQuestion.type) ? { extra: { selectedAnswer: userAnswer, options: currentQuestion.options } } : {})
     };
     const recordOwner = owner;
@@ -827,6 +860,7 @@ const Exercise = () => {
       setIsCorrect(false);
       setHandStrokes([]);
       setFillInAnswer('');
+      setTypedNotice(null);
     });
     // 再打一遍：直接进框里，同 typeInstead（手写时没有输入框，这句不起作用）
     fillInputRef.current?.focus();
@@ -919,7 +953,7 @@ const Exercise = () => {
     const timer = setTimeout(() => controller.abort(), NEXT_REVIEW_WAIT_MS);
     try {
       const result = await fetchJson<{ success: boolean; data: { overallProgress: { hskLevel?: number; levels?: Record<string, { words: number; studied: number }> } } }>(
-        `/api/analytics/user/${owner.userId}/dashboard`, { cache: 'no-store', signal: controller.signal });
+        `/api/analytics/user/${owner.userId}/dashboard?maxLevel=${MAX_LEVEL}`, { cache: 'no-store', signal: controller.signal });
       const { hskLevel, levels } = result.data.overallProgress;
       const progress = hskLevel ? levels?.[String(hskLevel)] : undefined;
       return hskLevel && progress && progress.studied > 0 ? { hskLevel, ...progress } : null;
@@ -1156,6 +1190,9 @@ const Exercise = () => {
     return results[i] === undefined ? 'todo' : results[i] ? 'right' : 'wrong';
   });
 
+  // 打整词：给出来的第一个字（点了按钮，或者上次答错、一打开就给）
+  const hint = wholeWord && !copyMode && (hintShown || currentQuestion.startWithHint) ? firstCharacter(currentQuestion) : null;
+
   return (
     <Screen
       wide
@@ -1205,6 +1242,7 @@ const Exercise = () => {
           whole={sentenceToSay(currentQuestion, wrote)}
           speak={asPart || Boolean(ordering)}
           fill={isFill ? { mode: fillMode, strokes: handStrokes, text: fillInAnswer, hint: handwritingHint, instead: writtenInstead } : undefined}
+          notes={notesFrom(word?.notes, wordNotes)}
           onPlay={playAudio}
           action={(
             <>
@@ -1315,7 +1353,21 @@ const Exercise = () => {
                 </TextButton>
               )}
             </>
-          ) : !showFeedback && (
+          ) : !showFeedback && (wholeWord ? (
+            <WholeWordAnswer
+              text={fillInAnswer}
+              onText={(text) => { setFillInAnswer(text); setTypedNotice(null); }}
+              onSubmit={() => void handleSubmit()}
+              notice={typedNotice}
+              hint={hint}
+              onShowHint={copyMode ? undefined : () => {
+                trackButtonClick('show-hint-button', 'Show the first character', { questionId: currentQuestion.id });
+                setHintShown(true);
+                fillInputRef.current?.focus({ preventScroll: true });
+              }}
+              inputRef={fillInputRef}
+            />
+          ) : (
             <FillAnswer
               mode={fillMode}
               strokes={handStrokes}
@@ -1333,7 +1385,7 @@ const Exercise = () => {
               onShowMe={beginner && !tracing && !copyMode ? () => void handleSubmit(true) : undefined}
               beginner={beginner}
             />
-          )}
+          ))}
         </QuestionCard>
       )}
       {partsFailed && !showFeedback && (

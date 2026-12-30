@@ -1,9 +1,11 @@
 import React, { useRef } from 'react';
 
 /** 分段控件（同 iOS）：几个选项选一个，选中的是白色滑块。单选一组只占一个 Tab 位，方向键换 */
-export default function Segmented<T extends string | number>({ label, options, value, onChange }: {
+export default function Segmented<T extends string | number>({ label, lead, options, value, onChange }: {
   label: string;
-  options: { value: T; label: string; note?: string }[];
+  /** 写在最前面、几项共有的字，不能点；这时每一项用 name 给读屏器念全称 */
+  lead?: string;
+  options: { value: T; label: string; name?: string; note?: string }[];
   /** 还不知道选的是哪个时传 null，都不选中 */
   value: T | null;
   onChange: (value: T) => void;
@@ -11,7 +13,8 @@ export default function Segmented<T extends string | number>({ label, options, v
   const buttons = useRef<(HTMLButtonElement | null)[]>([]);
   const tabStop = Math.max(0, options.findIndex(o => o.value === value));
   return (
-    <div role="radiogroup" aria-label={label} className="grid auto-cols-fr grid-flow-col gap-1 p-1 rounded-[18px] bg-ios-fill">
+    <div role="radiogroup" aria-label={label} className={`grid auto-cols-fr grid-flow-col gap-1 p-1 rounded-[18px] bg-ios-fill ${lead ? 'grid-cols-[auto]' : ''}`}>
+      {lead && <span aria-hidden="true" className="pl-3 pr-2 flex items-center text-body font-semibold text-ios-secondary">{lead}</span>}
       {options.map((option, i) => {
         const selected = option.value === value;
         return (
@@ -21,6 +24,7 @@ export default function Segmented<T extends string | number>({ label, options, v
             type="button"
             role="radio"
             aria-checked={selected}
+            aria-label={option.name !== option.label ? option.name : undefined}
             tabIndex={i === tabStop ? 0 : -1}
             onClick={() => onChange(option.value)}
             onKeyDown={e => {

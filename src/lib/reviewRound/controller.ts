@@ -2,6 +2,7 @@
 import { pickNow, studyDay, today, unique, wantsExtras } from './plan';
 import { RoundClock } from './clock';
 import { isRightChoice, partAnswerText } from '@/src/lib/exercise/kinds';
+import { gradeWholeWord, isWholeWord } from '@/src/lib/exercise/upper';
 import { reviewMillis } from '@/src/lib/reviewTime';
 import { isMissingOrBroken, isOffline, type ReviewApi } from './api';
 import { EventLog } from './events';
@@ -9,7 +10,7 @@ import type { AnswerOutbox, SessionStart } from './outbox';
 import type { PageHandlers } from './page';
 import {
   addTime, advance, createRound, currentStep, isAnswered, isExtra, nextRestart, progressOf, questionAt, removeWords, splitOff, summaryOf,
-  takeAnswer, withoutListening, wordsLeft, wordsToRestart, writeAgain,
+  showHint, takeAnswer, withoutListening, wordsLeft, wordsToRestart, writeAgain,
   type AnswerOutcome, type Shuffle
 } from './round';
 import {
@@ -76,7 +77,7 @@ export interface CheckMark {
 export interface AnswerInput {
   /** 选的那一项；填字题是写的（打的）字，手写判错时是 writtenAnswerText 给的说明 */
   answer: string;
-  /** 填字题界面判好的对错（gradeTyped、gradeWritten）。选择题不用给，按答案判 */
+  /** 填字题界面判好的对错（gradeTyped、gradeWritten）。选择题、打整词不用给，按答案判。打整词打成别的说得通的词、只打了拼音的不要交（见 gradeWholeWord） */
   correct?: boolean;
   /** 补部件：answer 是选的部件 */
   byPart?: boolean;
@@ -221,7 +222,7 @@ export class ReviewRoundController {
     if (!round || view.phase !== 'question' || mark.key !== view.key || !this.owns()) return 'ignored';
     if (this.startsOver(mark.endedAt)) return 'ignored';
     const { question } = view;
-    const isCorrect = question.type === 'fill_word' && !byPart
+    const isCorrect = isWholeWord(question) ? gradeWholeWord(answer, question) === 'right' : question.type === 'fill_word' && !byPart
       ? correct ?? [question.correctAnswer, ...question.options].indexOf(answer) >= 0 : isRightChoice(question, answer, byPart);
     const taken = takeAnswer(round, answer, isCorrect, mark.endedAt, byPart);
     if (!taken) return 'ignored';
@@ -245,6 +246,8 @@ export class ReviewRoundController {
       attemptCount: tries,
       isFirstAttempt: tries === 1,
       isRetry: tries > 1,
+      // 照着再打的那次答案就在眼前，不算用了提示
+      ...(isWholeWord(question) ? { hintUsed: round.current.hint === true && !round.current.copying } : {}),
       ...(isExtra(question) ? { selectedAnswer: answer, options: question.options, materialVersion: round.materialVersion } : {})
     });
     this.move(taken.round);
@@ -254,6 +257,14 @@ export class ReviewRoundController {
   /** 填字题答错以后照着再写一遍 */
   writeAgain = (): void => {
     if (this.round && this.owns()) this.move(writeAgain(this.round));
+  };
+
+  /** 打整词：点了「给第一个字」 */
+  showHint = (): void => {
+    const { round } = this;
+    if (!round || !this.owns() || this.startsOver(this.deps.now())) return;
+    const hinted = showHint(round);
+    if (hinted !== round) this.move(hinted);
   };
 
   /** 「现在不方便听」：这一轮剩下的听音题都换成看词选意思，没有的去掉；同一次打开里之后的轮、练习页也不再出 */
@@ -586,6 +597,7 @@ export class ReviewRoundController {
       question,
       stage,
       eliminated: current.eliminated,
+      hinted: isWholeWord(question) && (current.hint === true || question.startWithHint === true),
       result: current.done && mark
         ? { ...current.done, firstTry: mark.tries === 1, comesBack: round.missed.indexOf(question.id) >= 0 }
         : null,
@@ -597,8 +609,8 @@ export class ReviewRoundController {
   }
 
   private info(round: StoredRound, wordId: number): WordInfo {
-    const { word, pinyin, audio, definition, reviewsRemaining, missedTypes } = round.words.find(item => item.wordId === wordId)!;
-    return { wordId, word, pinyin, audio, definition, reviewsRemaining, missedTypes };
+    const { word, pinyin, audio, definition, reviewsRemaining, missedTypes, notes } = round.words.find(item => item.wordId === wordId)!;
+    return { wordId, word, pinyin, audio, definition, reviewsRemaining, missedTypes, ...(notes ? { notes } : {}) };
   }
 
   private wordOf(wordId: number): RoundWord {

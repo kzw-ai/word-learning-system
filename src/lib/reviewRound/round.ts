@@ -1,11 +1,13 @@
 // 一轮的状态怎么变：都是纯函数，收一个 StoredRound、返回新的一个，不碰存储、网络和时钟
 import { asksForPart, choicesOf, isExtraType, isOffered, mixedChoices, withChoices } from '@/src/lib/exercise/kinds';
 import { orderQuestion } from '@/src/lib/exercise/order';
+import { isWholeWord } from '@/src/lib/exercise/upper';
 import type { ExerciseQuestionPayload } from '@/src/lib/types';
+import { notesFrom } from '@/src/lib/wordNotes';
 import { arrange } from './order';
 import { dueAgainAt, PASS_ACCURACY } from './plan';
 import {
-  ROUND_FORMAT, ROUND_FORMAT_WITH_PUZZLES,
+  ROUND_FORMAT, ROUND_FORMAT_WITH_PUZZLES, ROUND_FORMAT_WITH_UPPER,
   type ExtraPayload, type MaterialModule, type QuestionMark, type ReviewQuestion, type RoundItemPayload, type RoundProgress,
   type RoundStep, type RoundWord, type SegmentState, type StoredRound, type WordSummary
 } from './types';
@@ -51,18 +53,26 @@ const chooseExtra = (extra: RoundItemPayload['extra'], quiet: boolean): ExtraPay
   return preferred === 'listen' ? listen ?? meaning : meaning ?? listen;
 };
 
-/** 一步属于哪一段：先看材料，再释义、搭配、填字、新题，重考在最后 */
+/** 一步属于哪一段：先看材料，再打整词（要自己想的，不能让别的题的选项先露出答案）、释义、搭配和句子选词、填字、新题，重考在最后 */
+const SECTIONS = [0, 1, 2, 3, 4, 5, 6];
 const sectionOf = (round: Pick<StoredRound, 'questions'>, step: RoundStep): number => {
   if (step.kind === 'material') return 0;
-  if (step.repeat) return 5;
-  const { type } = round.questions[step.questionId];
-  if (type === 'definition') return 1;
-  if (type === 'collocation') return 2;
-  return isExtraType(type) ? 4 : 3;
+  if (step.repeat) return 6;
+  const question = round.questions[step.questionId];
+  if (isWholeWord(question)) return 1;
+  if (question.type === 'definition') return 2;
+  if (question.type === 'collocation') return 3;
+  return isExtraType(question.type) ? 5 : 4;
 };
 
 const inOrder = (round: Pick<StoredRound, 'questions'>, steps: RoundStep[], last: number | null): RoundStep[] =>
-  arrange([0, 1, 2, 3, 4, 5].map(section => steps.filter(step => sectionOf(round, step) === section)), step => step.wordId, last);
+  arrange(SECTIONS.map(section => steps.filter(step => sectionOf(round, step) === section)), step => step.wordId, last);
+
+/** 存储格式写哪个版本：里面有以前的网页画不出来的题，就用它认不得的 */
+const formatFor = (questions: ReviewQuestion[]): StoredRound['format'] => {
+  if (questions.some(question => question.face)) return ROUND_FORMAT_WITH_UPPER;
+  return questions.some(question => question.type === 'part' || question.order) ? ROUND_FORMAT_WITH_PUZZLES : ROUND_FORMAT;
+};
 
 /** 用接口给的几个词开一轮。quiet：不方便听，新题一律用看词选意思 */
 export const createRound = ({ id, items, startedAt, version, now, sessionIdFor, quiet = false }: {
@@ -89,6 +99,7 @@ export const createRound = ({ id, items, startedAt, version, now, sessionIdFor, 
     // 出的是听音、补部件：看词选意思也留着，不方便听、笔画画不出来时换上
     const spare = (extra?.type === 'listen' || extra?.type === 'part') && item.extra?.meaning ? extraQuestion(wordId, item.extra.meaning) : null;
     if (spare) questions[spare.id] = spare;
+    const notes = notesFrom(item.notes);
     return {
       wordId,
       word: item.word,
@@ -98,6 +109,7 @@ export const createRound = ({ id, items, startedAt, version, now, sessionIdFor, 
       phase: item.phase,
       reviewsRemaining: item.reviewsRemaining,
       missedTypes: item.missedTypes,
+      ...(notes ? { notes } : {}),
       sessionId: sessionIdFor(wordId),
       openedAt: null,
       activeMs: 0,
@@ -107,7 +119,7 @@ export const createRound = ({ id, items, startedAt, version, now, sessionIdFor, 
     };
   });
   return {
-    format: Object.keys(questions).some(key => questions[key].type === 'part' || questions[key].order) ? ROUND_FORMAT_WITH_PUZZLES : ROUND_FORMAT,
+    format: formatFor(Object.keys(questions).map(key => questions[key])),
     id,
     startedAt,
     materialVersion: version,
@@ -211,6 +223,14 @@ export const writeAgain = (round: StoredRound): StoredRound => {
   if (step?.kind !== 'question' || round.questions[step.questionId].type !== 'fill_word') return round;
   if (!current.done || current.done.correct || current.copying) return round;
   return { ...round, current: { ...current, copying: true } };
+};
+
+/** 打整词：给第一个字。答完了、照着再打的时候不用给 */
+export const showHint = (round: StoredRound): StoredRound => {
+  const step = currentStep(round);
+  const { current } = round;
+  if (step?.kind !== 'question' || !isWholeWord(round.questions[step.questionId]) || current.done || current.copying || current.hint) return round;
+  return { ...round, current: { ...current, hint: true } };
 };
 
 /** 改动还没做的步骤：change 返回换成的步骤，返回 null 去掉；后面的重新排一遍，免得同一个词连着了。做过的、正在看结果的不动 */
@@ -359,6 +379,7 @@ export const summaryOf = (round: StoredRound): WordSummary[] =>
       definition: word.definition,
       reviewsRemaining: word.reviewsRemaining,
       missedTypes: word.missedTypes,
+      ...(word.notes ? { notes: word.notes } : {}),
       total: questions.length,
       right,
       missed: questions.length - right,

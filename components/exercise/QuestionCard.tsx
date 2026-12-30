@@ -8,6 +8,7 @@ import { RubyText } from '@/components/learning/WordBlocks';
 import { curly, definitionSenses, splitLastAside } from '@/src/lib/definition';
 import { parseFillHint } from '@/src/lib/fillHint';
 import { hasLongOptions, questionTitle, type AnswerText, type FillMode } from '@/src/lib/exercise/questions';
+import { isSentenceChoice, isWholeWord } from '@/src/lib/exercise/upper';
 import { stemWords, tilePinyin } from '@/src/lib/exercise/reading';
 import type { ExerciseQuestionPayload } from '@/src/lib/types';
 
@@ -95,13 +96,13 @@ export default function QuestionCard({ question, word, mode, revealed, selected,
   revealed: boolean;
   /** 选择题选中、还没揭晓的那一项，直接填进空位 */
   selected?: string;
-  /** 填字题答错以后照着再写一遍：给出答案字 */
+  /** 填字题答错以后照着再写一遍：给出答案字（打整词是整个词） */
   copying?: boolean;
   /** 填字题：手写格里垫着字，照着描（一、二级第一次练习） */
   tracing?: boolean;
   /**
    * 填字题整句的英文和发音，答完才给：不然不用想就知道缺哪个字。一、二级的英文答题前就给：拼音本来就写着，考的是字形，
-   * 句子里别的词又多半没学过，没有英文分不出 tā 是 他 还是 她
+   * 句子里别的词又多半没学过，没有英文分不出 tā 是 他 还是 她。五级的打整词也是答题前就给：没有英文，说得通的词太多
    */
   sentence?: AnswerText | null;
   sentenceAudioRef?: React.Ref<HTMLDivElement>;
@@ -114,7 +115,8 @@ export default function QuestionCard({ question, word, mode, revealed, selected,
   beginner?: boolean;
   children?: React.ReactNode;
 }) {
-  const title = prompt?.title ?? questionTitle(question.type, mode, tracing);
+  const title = prompt?.title ?? questionTitle(question, mode, tracing);
+  const wholeWord = isWholeWord(question);
 
   if (question.type === 'fill_word') {
     const { stem, hint, initialOnly } = parseFillHint(question.question, question.reading !== undefined);
@@ -135,17 +137,19 @@ export default function QuestionCard({ question, word, mode, revealed, selected,
                 lang="zh-CN"
                 data-stem=""
               >
-                <Stem text={stem} answer={revealed ? question.correctAnswer : null} word={word} oneChar />
+                {wholeWord ? <Stem text={joined(stem)} answer={revealed ? question.correctAnswer : null} typing />
+                  : <Stem text={stem} answer={revealed ? question.correctAnswer : null} word={word} oneChar />}
               </p>
             )}
-            {ruby && !revealed && sentence?.translation && (
+            {(ruby || wholeWord) && !revealed && sentence?.translation && (
               <p className="mt-2 short:mt-1.5 text-body short:text-note leading-snug text-tidy text-ios-label" data-sentence-hint="">{curly(sentence.translation)}</p>
             )}
             {copying && !revealed ? (
               // 照着再写：答案字放在这里对照
               <p className="mt-2 flex items-center gap-3 text-body font-semibold text-ios-secondary">
-                {mode === 'write' ? 'Copy this character:' : 'Type this character:'}
-                <span className="font-hanzi font-normal text-[40px] short:text-[34px] leading-none text-ios-label" lang="zh-CN">{question.correctAnswer}</span>
+                {wholeWord ? 'Type this word:' : mode === 'write' ? 'Copy this character:' : 'Type this character:'}
+                {wholeWord ? <span className="font-zh font-semibold text-[28px] short:text-[26px] leading-tight text-ios-label" lang="zh-CN">{question.correctAnswer}</span>
+                  : <span className="font-hanzi font-normal text-[40px] short:text-[34px] leading-none text-ios-label" lang="zh-CN">{question.correctAnswer}</span>}
               </p>
             ) : hint && !revealed && (
               // 括号里的字母是答案那个字的拼音提示（还能填别的字时才给）
@@ -174,17 +178,19 @@ export default function QuestionCard({ question, word, mode, revealed, selected,
   const tone = revealed ? 'right' : 'picked';
   const long = hasLongOptions(question.options);
   const isDefinition = question.type === 'definition';
-  const tiles = question.type === 'collocation' && fitsTiles(question.question, question.options, question.correctAnswer, word);
+  // 五级的句子选词：总是照句子排，空位宽窄固定
+  const inSentence = isSentenceChoice(question);
+  const tiles = question.type === 'collocation' && !inSentence && fitsTiles(question.question, question.options, question.correctAnswer, word);
   const ruby = question.type === 'collocation' && !tiles ? stemWords(question, word, revealed) : null;
   return (
     <main className={`${tall ? TALL_TILES : TILES} flex-1 flex flex-col flat:grid flat:grid-cols-2 flat:grid-rows-[auto_1fr] flat:gap-x-5`}>
       <Instruction className="mb-3 flat:mb-2">{title}</Instruction>
       <Panel className={`shrink-0 flex flex-col justify-center ${isDefinition ? 'p-6 short:px-5 short:py-4' : 'p-5 short:py-4 gap-4 short:gap-3'} ${long ? 'min-h-[130px]' : isDefinition ? 'min-h-[170px] short:min-h-[130px] short:narrow:min-h-[100px]' : 'min-h-[190px] short:min-h-[150px]'} flat:min-h-0 flat:self-start`}>
         {/* 释义题的题干是英文释义，学习者自己读；不给朗读 */}
-        {prompt || ruby ? <div data-stem="">{prompt?.stem ?? <RubyStem stem={ruby!} missing={question.correctAnswer} filled={filled} tone={tone} className={RUBY_SIZE} />}</div> : <p lang={isDefinition ? 'en' : 'zh-CN'} data-stem="" className={tiles || isDefinition ? '' : 'text-[24px] short:text-[22px] leading-[1.6] font-medium text-balance'}>
+        {prompt || ruby ? <div data-stem="">{prompt?.stem ?? <RubyStem stem={ruby!} missing={question.correctAnswer} filled={filled} tone={tone} className={RUBY_SIZE} />}</div> : <p lang={isDefinition ? 'en' : 'zh-CN'} data-stem="" className={tiles || isDefinition ? '' : `${inSentence ? 'text-[22px] short:text-[20px] leading-[1.55]' : 'text-[24px] short:text-[22px] leading-[1.6]'} font-medium text-balance`}>
           {isDefinition ? <DefinitionStem definition={question.question} asideBelow={beginner} />
             : tiles ? <PhraseStem stem={question.question} options={question.options} filled={filled} tone={tone} pinyin={tilePinyin(question, word, revealed)} />
-              : <Stem text={question.type === 'collocation' ? joined(question.question) : question.question} answer={filled} tone={tone} word={word} />}
+              : <Stem text={question.type === 'collocation' ? joined(question.question) : question.question} answer={filled} tone={tone} word={inSentence ? undefined : word} />}
         </p>}
         {/* 搭配的英文意思：「知道 ( )」后面几乎什么词都能接上，按意思选才只有一个答案 */}
         {question.type === 'collocation' && question.gloss && <p className="text-[20px] short:text-[18px] leading-snug font-medium tracking-[-0.015em] text-tidy" lang="en">{curly(question.gloss)}</p>}
