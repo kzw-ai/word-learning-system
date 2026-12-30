@@ -74,6 +74,10 @@ export const wroteLookAlike = async (strokes: Stroke[], answer: string, accepted
   return better ? null : { wrote: describe(wrote.char), answer: describeAnswer(answer, pinyin) };
 };
 
+// 五级的「拨」名单没收后来教的「拔」。报字前补比一次，免得在「犹」「状」上写「拔」被说成「拨」。
+// 只影响报字，不改答案的判分。网页打包时也带上这份中线（scripts/copy_hanzi_data.js）。
+const namingRivals = (char: string) => char === '拨' ? [...closeTo(char), '拔'] : closeTo(char);
+
 /**
  * 已经判错，只在明确写成另一个字时说明。比较用的笔画随答案一起取，只有旧文件才需要补取。
  * 两份名单里只用来对比、没教过的生僻字不报。候选字还要胜过它自己容易混的字，以及答案的其他写法。
@@ -91,14 +95,14 @@ export const wroteCloseTo = async (strokes: Stroke[], answer: string, accepted: 
   if (!candidates.length) return null;
   const rightData = await strokesInTime(right);
   if (!rightData[0]) return null;
-  const chars = Array.from(new Set([...right, ...all, ...candidates.flatMap(closeTo)]));
+  const chars = Array.from(new Set([...right, ...all, ...candidates.flatMap(namingRivals)]));
   const data = [...rightData, ...await strokesBeside(rightData[0], chars.slice(right.length))];
   const forms = right.flatMap(other => otherForms(other, strokes).map(data => ({ char: other, data })));
   const written = candidates.filter(char => {
     const own = data[chars.indexOf(char)];
     if (!own || strokes.length !== own.medians.length) return false;
     const rivals: Rival[] = [...forms];
-    for (const other of Array.from(new Set([...right, ...all, ...closeTo(char)]))) {
+    for (const other of Array.from(new Set([...right, ...all, ...namingRivals(char)]))) {
       if (other === char) continue;
       const rival = data[chars.indexOf(other)];
       if (!rival) return false;

@@ -1,8 +1,8 @@
-// 算出放宽比例判分时要一起比的字 src/lib/exercise/closeCharacters.json：学习者可能写成的字（五个等级教的，加 3755 个一级常用字）里，
+// 算出放宽比例判分时要一起比的字 src/lib/exercise/closeCharacters.json：学习者可能写成的字（六个等级教的，加 3755 个一级常用字）里，
 // 笔画数一样，写它的笔迹放宽了比也会像答案的（写「正」像「平」、写「丁」像「厂」）。
 // 判分时答案要比它们都更像才算对，见 src/lib/handwritingLoose.ts、src/lib/exercise/closeCharacters.ts。
-// 用法：node --no-warnings scripts/build_close_characters.js <词库副本.db 或五级素材目录>     （只读，约十分钟）
-// 传五级素材目录时只补五级新字，保留原名单。
+// 用法：node --no-warnings scripts/build_close_characters.js <词库副本.db 或五级或六级素材目录>     （只读，约十分钟）
+// 传五级或六级素材目录时只补本级新字，保留原名单。
 // 什么时候重跑：词表加了字、改了 src/lib/handwritingLoose.ts。跑完再跑 tests/handwriting/eval_loose.js。
 const fs = require('fs');
 const path = require('path');
@@ -61,10 +61,10 @@ if (!isMainThread) {
 } else {
   const [dbFile] = process.argv.slice(2);
   if (!dbFile) {
-    console.error('用法：node --no-warnings scripts/build_close_characters.js <词库副本.db 或五级素材目录>');
+    console.error('用法：node --no-warnings scripts/build_close_characters.js <词库副本.db 或五级或六级素材目录>');
     process.exit(2);
   }
-  void inThreads(__filename, { dbFile }, 8).then(rows => {
+  void inThreads(__filename, { dbFile }).then(rows => {
     const previous = fs.statSync(dbFile).isDirectory() && fs.existsSync(OUT) ? JSON.parse(fs.readFileSync(OUT, 'utf8')) : {};
     for (const [answer, close] of rows) {
       previous[answer] = [...new Set((previous[answer] ?? '') + close)].slice(0, MOST).join('');

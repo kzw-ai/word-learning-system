@@ -199,27 +199,38 @@ const strokeData = char => {
   return cache.get(char);
 };
 
-/** 只补五级：一二级的字表、三四级的词表都在仓库里。按批次里的 characters 取全部新字，不限于当前填空题挖出的字。 */
-const levelFive = dir => {
+/** 五、六级素材不进仓库，词频表收齐了本级词条里的字。 */
+const tierCharacters = level => {
+  const rows = fs.readFileSync(path.join(ROOT, `data/hsk${level}_frequency_tiers.csv`), 'utf8').trim().split('\n');
+  return new Set(rows.slice(1).map(row => row.split(',')[1]).join(''));
+};
+
+/** 只补本级：一二级的字表、三四级的词表都在仓库里。按批次里的 characters 取全部新字，不限于当前填空题挖出的字。 */
+const upperLevel = dir => {
+  const files = fs.readdirSync(dir).filter(name => name.endsWith('.json')).sort();
+  // 旧用法允许五级批次放在任意目录。六级用 hsk6 目录或「六级01.json」这样的批次名识别。
+  const level = path.basename(dir) === 'hsk6' || files.some(name => name.startsWith('六级')) ? 6 : 5;
   const { gloss, noMeaning } = require('../../data/review_questions.json');
   const lower = new Set([...Object.keys(require('../../data/character_parts.json').characters), ...Object.keys(gloss).join(''), ...noMeaning.join('')]);
+  // 五级教过的仍拿来比，不重算旧答案。
+  if (level === 6) for (const char of tierCharacters(5)) lower.add(char);
   const chars = new Set(lower);
   const answers = new Map();
-  for (const file of fs.readdirSync(dir).filter(name => name.endsWith('.json')).sort()) {
+  for (const file of files) {
     const { words } = JSON.parse(fs.readFileSync(path.join(dir, file), 'utf8'));
     for (const word of words) for (const { character } of word.characters) {
       if (!strokeData(character)) throw new Error(`${file}：缺少 ${character} 的笔画`);
       chars.add(character);
-      if (!lower.has(character)) answers.set(character, new Set([5]));
+      if (!lower.has(character)) answers.set(character, new Set([level]));
     }
   }
-  if (!answers.size) throw new Error(`${dir} 里没有五级新字`);
+  if (!answers.size) throw new Error(`${dir} 里没有本级新字`);
   return { answers, chars };
 };
 
 /** 词库里要写的字（手写题的答案，和另一种也对的写法）各在哪几级，和学到的全部汉字。dbFile：词库副本，只读 */
 const vocabulary = dbFile => {
-  if (fs.statSync(dbFile).isDirectory()) return levelFive(dbFile);
+  if (fs.statSync(dbFile).isDirectory()) return upperLevel(dbFile);
   const { DatabaseSync } = require('node:sqlite');
   const db = new DatabaseSync(dbFile, { readOnly: true });
   const answers = new Map();
@@ -246,4 +257,4 @@ const inThreads = async (file, data, parts = 4) => (await Promise.all(Array.from
   new Worker(file, { workerData: { ...data, part, parts } }).on('message', resolve).on('error', reject);
 })))).flat();
 
-module.exports = { ROOT, LEVELS, KINDS, random, vary, uneven, dotted, commonCharacters, warp, turn, lift, lifted, tapped, awkward, strokeData, vocabulary, inThreads };
+module.exports = { ROOT, LEVELS, KINDS, random, vary, uneven, dotted, commonCharacters, warp, turn, lift, lifted, tapped, awkward, strokeData, tierCharacters, vocabulary, inThreads };

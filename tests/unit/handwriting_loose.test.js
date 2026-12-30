@@ -4,7 +4,7 @@
 const assert = require('node:assert/strict');
 const { test } = require('node:test');
 const { loader } = require('./load_ts');
-const { LEVELS, random, strokeData, uneven, vary } = require('../handwriting/simulate');
+const { LEVELS, random, strokeData, tierCharacters, uneven, vary } = require('../handwriting/simulate');
 const { withClose } = require('../../scripts/copy_hanzi_data');
 const close = require('../../src/lib/exercise/closeCharacters.json');
 
@@ -44,7 +44,8 @@ const quick = async (strokes, answer) => {
   const real = globalThis.fetch;
   globalThis.fetch = async url => new Response(fileOf(decodeURIComponent(/hanzi-data\/(.+)\.json/.exec(url)[1])));
   try {
-    const { result, instead } = await shared.gradeWritten(strokes, answer, [], () => true);
+    const { status, result, instead } = await shared.gradeWritten(strokes, answer, [], () => true);
+    assert.equal(status, 'graded', answer);
     return { correct: result.correct, wrote: instead?.wrote.char ?? null };
   } finally {
     globalThis.fetch = real;
@@ -263,11 +264,12 @@ test('浏览器里存着的旧文件没有带要比的字：另外取；取不�
   assert.equal((await judge(standard('井'), '开', { file: oldFileOf, only: ['开'] })).status, 'unavailable');
   assert.equal((await judge(three, '三', { missing: '三' })).status, 'unavailable');
   for (const [wrote, answer] of ['白百', '牛午', '体休']) assert.equal((await judge(standard(wrote), answer, { file: oldFileOf, only: [answer] })).status, 'unavailable', `${wrote} → ${answer}`);
-  // 照原样就判对的、写错了不像的，不去取别的字，不多等
-  for (const drawn of [standard('三'), standard('川')]) {
+  // 旧文件：照原样就判对，或者没有能报字的候选（口），不补取。六级的「亡」能反查到「三」，
+  // 写错「三」时也要和「亡」比，现行文件带齐了这些笔画，仍只请求一次。
+  for (const [answer, wrote, file] of [['三', '三', oldFileOf], ['口', '川', oldFileOf], ['三', '川', fileOf]]) {
     const once = [];
-    await judge(drawn, '三', { file: oldFileOf, asked: once });
-    assert.deepEqual(once, ['三']);
+    const grade = await judge(standard(wrote), answer, { file, asked: once });
+    assert.deepEqual([grade.correct, grade.wrote, once], [answer === wrote, null, [answer]]);
   }
 });
 
@@ -461,4 +463,52 @@ test('五级「兔」漏了最后一点写成「免」：笔画初判会放过�
   const grade = await judge(ink, '兔', { only: ['兔'] });
   // 免没有对照字，能判错但不点名。
   assert.deepEqual([grade.correct, grade.wrote], [false, null]);
+});
+
+// 连低级学过的也跑，新增的对照字会影响判错后的复核。
+const six = tierCharacters(6);
+
+test('六级全部字的标准笔迹都判对', async () => {
+  assert.equal(six.size, 1341);
+  for (const char of six) assert.deepEqual(await quick(standard(char), char), { correct: true, wrote: null }, char);
+});
+
+test('六级全部字写潦草，判错也不能报成另一个字', async () => {
+  let rejected = 0;
+  for (const char of six) {
+    const rand = random(char.codePointAt(0) + 601);
+    for (let i = 0; i < 3; i += 1) {
+      const grade = await quick(vary(standard(char), LEVELS.sloppy, rand), char);
+      if (!grade.correct) rejected += 1;
+      assert.equal(grade.wrote, null, char);
+    }
+  }
+  assert.ok(rejected > 0);
+});
+
+test('六级写成形近字：初判放过的，复核判错并指出写成了哪个字', async () => {
+  for (const [answer, wrote] of ['吉古', '归旧', '胞抱']) {
+    const ink = standard(wrote);
+    assert.equal(strictly(ink, answer), true, answer);
+    const grade = await judge(ink, answer, { only: [answer] });
+    assert.deepEqual([grade.correct, grade.wrote], [false, wrote], answer);
+  }
+});
+
+test('六级形近字放宽比例时也要比，不能把「由」算成「田」', async () => {
+  for (const [answer, wrote] of ['田由', '击去', '娃挂']) {
+    const ink = standard(wrote);
+    assert.notEqual(gradeAnswer(ink, answer, strokeData(answer), []), null, answer);
+    const grade = await judge(ink, answer, { only: [answer] });
+    assert.deepEqual([grade.correct, grade.wrote], [false, wrote], answer);
+  }
+});
+
+test('「犹」「状」写成「拔」不能误报「拨」，只用随答案带来的笔画也能分清', async () => {
+  for (const answer of '犹状') {
+    for (const wrote of '拔拨') {
+      const grade = await judge(standard(wrote), answer, { only: [answer] });
+      assert.deepEqual([grade.correct, grade.wrote], [false, wrote === '拨' ? '拨' : null], answer + wrote);
+    }
+  }
 });

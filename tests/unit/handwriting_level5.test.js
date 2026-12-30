@@ -1,4 +1,4 @@
-// 五级手写名单。测试不需要另外复制整套五级素材或词库。
+// 五、六级手写名单。测试不需要另外复制整套五、六级素材或词库。
 const assert = require('node:assert/strict');
 const fs = require('node:fs');
 const path = require('node:path');
@@ -28,4 +28,14 @@ test('两份名单都保留一到四级的字对，也收录五级新字', () =>
   assert.ok(count(close, row => Array.from(row).length) >= 2887);
   assert.equal(pairs['兔'], '免-8');
   assert.ok(close['石'].includes('右'));
+});
+
+test('六级批次扣除一到五级，五级的旧字仍参与比较', t => {
+  const dir = fs.mkdtempSync(path.join(__dirname, '.hsk6-'));
+  t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
+  const batch = { words: [{ characters: Array.from('狮子木蝴狮', character => ({ character })) }] };
+  fs.writeFileSync(path.join(dir, '六级01.json'), JSON.stringify(batch));
+  const { answers, chars } = vocabulary(dir);
+  assert.deepEqual([...answers], [['狮', new Set([6])]]);
+  assert.ok([...'子木蝴蝶'].every(char => chars.has(char)));
 });

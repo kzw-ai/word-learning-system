@@ -22,6 +22,8 @@ const withClose = answer => {
   const direct = comparedWith(answer);
   if (direct.length === 0) return null;
   const nearby = new Set([...direct, ...direct.flatMap(char => Array.from(close[char] ?? ''))]);
+  // 报「拨」前还要和「拔」比（lookAlikes.ts 的 namingRivals），不能等第二次请求。
+  if (direct.includes('拨')) nearby.add('拔');
   nearby.delete(answer);
   const medians = char => read(path.join(src, `${char}.json`)).medians;
   return JSON.stringify({ ...read(path.join(src, `${answer}.json`)), close: Object.fromEntries([...nearby].map(char => [char, medians(char)])) });
