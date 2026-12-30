@@ -101,6 +101,7 @@ exports.ORDER = {
 
 /**
  * words：{ 12: { phase, remaining: {definition, collocation, fill_word}, wrong, noMeaning, pending, beginner } }，一开始都到期。
+ * upper：五级的词，第一道搭配换成句子选词，填字题换成打整词；带用法和区别。hint：上次打错了，一打开就给第一个字。
  * beginner：一、二级的词，字形题先补部件，新题出哪种（'part'、'order'，还有别的词那几种）
  */
 exports.fakeServer = (time, words) => {
@@ -112,6 +113,9 @@ exports.fakeServer = (time, words) => {
       id: `${type}-${id}-${i}`, type, question: `${type} ${id}`,
       options: type === 'fill_word' ? [] : [`词${id}`, 'x', 'y', 'z'], correctAnswer: `词${id}`,
       ...(words[id].beginner ? { reading: '词/cí', ...(type === 'fill_word' ? { part: exports.PART } : {}) } : {}),
+      ...(words[id].upper && type === 'collocation' && i === 0 ? { face: 'sentence', sentence: `他有词${id}。`, translation: 'He has it.', audio: '' } : {}),
+      ...(words[id].upper && type === 'fill_word'
+        ? { face: 'typed', sentence: `我要词${id}。`, translation: 'I want it.', audio: '', also: ['别的'], startWithHint: words[id].hint === true } : {}),
     }));
     const { remaining } = server.state(id);
     const learning = Object.values(remaining).some(n => n > 0);
@@ -240,7 +244,7 @@ exports.fakeServer = (time, words) => {
         data: server.enabled ? ids.filter(id => words[id] && !words[id].pending).map(id => ({
           wordId: id, word: `词${id}`, pinyin: 'cí', audio: `a${id}`, definition: 'word', phase: words[id].phase ?? 'learning',
           recommendedModule: server.state(id).lastWrong ? { definition: 'word', collocation: 'collocation', fill_word: 'sentence' }[server.state(id).lastWrong] : 'exercise',
-          missedTypes: [], reviewsRemaining: 2, questions: questionsOf(id),
+          missedTypes: [], reviewsRemaining: 2, notes: words[id].upper ? { tone: 'written', use: 'Use it.' } : {}, questions: questionsOf(id),
           extra: extras ? {
             preferred: words[id].beginner ?? (id % 2 ? 'listen' : 'meaning'),
             listen: { id: `listen-${id}`, type: 'listen', audio: `a${id}`, options: [`词${id}`, 'x', 'y', 'z'].map(text => ({ text, audio: `${text}.mp3`, ...(text === 'z' ? {} : { pinyin: `pīn ${text}` }) })), answer: `词${id}` },
