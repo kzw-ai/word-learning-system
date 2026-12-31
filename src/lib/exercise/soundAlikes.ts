@@ -1,6 +1,7 @@
 // 一、二级的写字题写错了：是不是写成了读音相同的另一个字（他、她，在、再）。是的话说出写的是哪个，不说「笔画不对」
-import { gradeHandwriting, isMedians, loadCharacterData, type CharacterData, type Stroke } from '@/src/lib/handwriting';
+import { gradeHandwriting, isMedians, loadCharacterData, type CharacterData, type HandwritingResult, type Stroke } from '@/src/lib/handwriting';
 import homophones from './homophones.json';
+import soundRivals from './soundRivals.json';
 
 /** 一个字、它的拼音、很短的意思（形近字里没写的就没有）。虚字没有对应的英文，写的是说明，放在括号里 */
 export interface KnownCharacter {
@@ -66,7 +67,16 @@ export const soundAlikes = (answer: string, pinyin: string): KnownCharacter[] =>
 export const prefetchSoundAlikes = (answer: string, pinyin: string): void =>
   soundAlikes(answer, pinyin).forEach(({ char }) => void loadCharacterData(char).catch(() => undefined));
 
-/** 判为写错的笔迹像哪个同音字：写成它也能判对的才算，几个都像时取最像的。都不像、笔画没取到时为 null */
+/** 笔迹和这个字差多少：先看多了、漏了几笔，再看笔画走样多少 */
+const misfit = ({ expected, matched, extra }: HandwritingResult): number => expected - matched + extra;
+/** 别的字要是也对得上，走样得没有明显更多，就说不准写的是哪个 */
+const CLEARLY = 1.15;
+
+/**
+ * 判为写错的笔迹像哪个同音字：写成它也能判对的才算，几个都像时取最像的。都不像、笔画没取到时为 null。
+ * 判分宽松，写的可能是第三个字（写「几」也像「儿」）：和容易跟它混的字（soundRivals.json，由 App 仓库的 mobile/scripts/build_sound_rivals.js 算）都比过，
+ * 它最像才说；说不准就不说，照旧说笔画不对
+ */
 export const wroteInstead = async (strokes: Stroke[], answer: string, pinyin: string): Promise<WroteInstead | null> => {
   const own = sameSound(pinyin).find(item => item.char === answer);
   const others = soundAlikes(answer, pinyin);
@@ -74,5 +84,12 @@ export const wroteInstead = async (strokes: Stroke[], answer: string, pinyin: st
   const strokeData = await strokesInTime(others.map(({ char }) => char));
   const alike = others.map((item, i) => ({ item, result: strokeData[i] && gradeHandwriting(strokes, strokeData[i]!) }))
     .filter(({ result }) => result?.correct).sort((a, b) => a.result!.meanCost - b.result!.meanCost)[0];
-  return alike ? { wrote: alike.item, answer: own } : null;
+  if (!alike) return null;
+  const rivals = await strokesInTime(Array.from((soundRivals as Record<string, string>)[alike.item.char] ?? '').filter(char => char !== answer));
+  const clear = rivals.every(data => {
+    if (!data) return false;
+    const rival = gradeHandwriting(strokes, data);
+    return !rival.correct || misfit(rival) > misfit(alike.result!) || rival.meanCost > alike.result!.meanCost * CLEARLY;
+  });
+  return clear ? { wrote: alike.item, answer: own } : null;
 };

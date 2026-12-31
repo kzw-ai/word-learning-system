@@ -162,7 +162,7 @@ test('写错的字像哪个同音字就说哪个，声调不同的也比；写�
   const wrote = (char, answer, pinyin) => withStrokes(fresh => fresh('src/lib/exercise/soundAlikes').wroteInstead(written(char), answer, pinyin));
   const { result, asked } = await wrote('她', '他', 'tā');
   assert.deepEqual(result, { wrote: { char: '她', pinyin: 'tā', meaning: 'she' }, answer: { char: '他', pinyin: 'tā', meaning: 'he' } });
-  assert.deepEqual([...asked].sort(), ['她', '它'].sort(), '只比同音的几个');
+  assert.deepEqual([...asked].sort(), ['她', '它', '地', '把'].sort(), '只比同音的几个，和跟「她」容易混的');
   assert.equal((await wrote('再', '在', 'zài')).result.wrote.char, '再');
   assert.equal((await wrote('买', '卖', 'mài')).result.wrote.char, '买');
   assert.equal((await wrote('得', '的', 'de')).result.wrote.pinyin, 'de', '有两个读音的，先取和题目一样的那个');
@@ -170,6 +170,14 @@ test('写错的字像哪个同音字就说哪个，声调不同的也比；写�
   assert.equal((await wrote('一', '他', 'tā')).result, null);
   assert.equal((await wrote('我', '你', 'nǐ')).result, null, '没有同音字');
   assert.equal((await withStrokes(fresh => fresh('src/lib/exercise/soundAlikes').wroteInstead(written('她'), '他', 'tā'), ['她', '它'])).result, null, '笔画没取到');
+});
+
+test('写的是第三个字，不说成同音字；要比的字没取到也不说', async () => {
+  const wrote = (char, answer, pinyin, missing) => withStrokes(fresh => fresh('src/lib/exercise/soundAlikes').wroteInstead(written(char), answer, pinyin), missing);
+  for (const [answer, pinyin, char] of [['二', 'èr', '几'], ['的', 'de', '她'], ['会', 'huì', '四'], ['百', 'bǎi', '句']]) {
+    assert.equal((await wrote(char, answer, pinyin)).result, null, `${answer} 写成 ${char}`);
+  }
+  assert.equal((await wrote('她', '他', 'tā', ['地'])).result, null);
 });
 
 test('手写判分：给了拼音的（一、二级）才比同音字，不改对错', async () => {

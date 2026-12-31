@@ -279,6 +279,7 @@ function EntranceBody() {
   const askedInfo = askedWord?.id === askedWordId ? askedWord : null;
   const singleCharacter = targetWord !== null && Array.from(targetWord.word).length === 1;
   // 单字词等知道要不要带拼音了再显示：先显示字、再冒出拼音的话，手快的人已经按另一个读音选了
+  // 几个字的词先显示，但要等到知道有没有「Not …」（六级的「结果」不是三级学过的那个）才能按 Continue，最多等 READING_WAIT_MS
   const wordShown = targetWord !== null && (!singleCharacter || askedInfo !== null) ? targetWord : null;
 
   // 从推荐引擎获取本次学习的目标词。从看板点「开始」学新词时，看板已经拿到推荐并写进会话，
@@ -586,7 +587,7 @@ function EntranceBody() {
       || submittingRef.current) return;
 
     // 还没取到要问的词、词还没显示出来（按钮本来就不可点，这里兜底）
-    if (!targetWord || !wordShown) return;
+    if (!targetWord || !wordShown || !askedInfo) return;
 
     if (!selectedOption) {
       alert('Please choose an answer first');
@@ -882,7 +883,7 @@ function EntranceBody() {
       footer={recommendationFailed && !targetWord ? undefined : (
         <>
           {recommendationError && <NoticeLine role="alert" className="mb-3 justify-center">{recommendationError}</NoticeLine>}
-          <PrimaryButton ref={continueButton} onClick={handleContinue} loading={isSubmitting} disabled={!selectedOption || navBlocked || !wordShown}>Continue</PrimaryButton>
+          <PrimaryButton ref={continueButton} onClick={handleContinue} loading={isSubmitting} disabled={!selectedOption || navBlocked || !wordShown || !askedInfo}>Continue</PrimaryButton>
           <KeyHint><Key>1</Key> to <Key>{learningOptions.length}</Key> to choose, <Key>Enter</Key> to continue</KeyHint>
         </>
       )}
