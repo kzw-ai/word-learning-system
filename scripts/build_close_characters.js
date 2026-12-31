@@ -1,7 +1,8 @@
-// 算出放宽比例判分时要一起比的字 src/lib/exercise/closeCharacters.json：学习者可能写成的字（四个等级教的，加 3755 个一级常用字）里，
+// 算出放宽比例判分时要一起比的字 src/lib/exercise/closeCharacters.json：学习者可能写成的字（六个等级教的，加 3755 个一级常用字）里，
 // 笔画数一样，写它的笔迹放宽了比也会像答案的（写「正」像「平」、写「丁」像「厂」）。
 // 判分时答案要比它们都更像才算对，见 src/lib/handwritingLoose.ts、src/lib/exercise/closeCharacters.ts。
-// 用法：node --no-warnings scripts/build_close_characters.js <词库副本.db>     （只读，约十分钟）
+// 用法：node --no-warnings scripts/build_close_characters.js <词库副本.db 或五级或六级素材目录>     （只读，约十分钟）
+// 传五级或六级素材目录时只补本级新字，保留原名单。
 // 什么时候重跑：词表加了字、改了 src/lib/handwritingLoose.ts。跑完再跑 tests/handwriting/eval_loose.js。
 const fs = require('fs');
 const path = require('path');
@@ -26,7 +27,7 @@ const HANDS = [
 const compare = ({ dbFile, part, parts }) => {
   const load = loader();
   const { targetStrokes } = load('src/lib/handwriting');
-  const { compareLoosely, gradeLoosely, looksLike } = load('src/lib/handwritingLoose');
+  const { compareLoosely, gradeAnswer, looksLikeAnswer, otherForms } = load('src/lib/handwritingLoose');
   const { answers, chars } = vocabulary(dbFile);
   const taught = new Set([...chars, ...answers.keys()]);
   const known = [...new Set([...taught, ...commonCharacters()])].filter(strokeData);
@@ -42,11 +43,14 @@ const compare = ({ dbFile, part, parts }) => {
   return [...answers.keys()].filter((char, i) => strokeData(char) && i % parts === part).map(answer => {
     const data = strokeData(answer);
     const rand = random(answer.codePointAt(0) * 13 + 31);
-    const right = Array.from({ length: 20 }, () => uneven(standard(answer), rand, 0.6)).filter(strokes => looksLike(strokes, data));
-    const close = known.filter(char => char !== answer && strokeData(char).medians.length === data.medians.length && compareLoosely(standard(char), data).cost <= FAR)
-      .map(char => ({ char, times: samples(char).filter(strokes => looksLike(strokes, data)).length }))
+    const like = strokes => looksLikeAnswer(strokes, answer, data);
+    const right = Array.from({ length: 20 }, () => uneven(standard(answer), rand, 0.6)).filter(like);
+    /** 离答案（或者它的另一种写法）多远 */
+    const far = strokes => Math.min(...[data, ...otherForms(answer, strokes)].map(item => compareLoosely(strokes, item).cost));
+    const close = known.filter(char => char !== answer && strokeData(char).medians.length === data.medians.length && far(standard(char)) <= FAR)
+      .map(char => ({ char, times: samples(char).filter(like).length }))
       .filter(({ char, times }) => times > 0
-        && (taught.has(char) || right.filter(strokes => gradeLoosely(strokes, data, [strokeData(char)]) === null).length <= HARMFUL * right.length))
+        && (taught.has(char) || right.filter(strokes => gradeAnswer(strokes, answer, data, [{ char, data: strokeData(char) }]) === null).length <= HARMFUL * right.length))
       .sort((a, b) => b.times - a.times || (a.char < b.char ? -1 : 1));
     return [answer, close.slice(0, MOST).map(({ char }) => char).join('')];
   });
@@ -57,13 +61,17 @@ if (!isMainThread) {
 } else {
   const [dbFile] = process.argv.slice(2);
   if (!dbFile) {
-    console.error('用法：node --no-warnings scripts/build_close_characters.js <词库副本.db>');
+    console.error('用法：node --no-warnings scripts/build_close_characters.js <词库副本.db 或五级或六级素材目录>');
     process.exit(2);
   }
-  void inThreads(__filename, { dbFile }, 8).then(rows => {
-    const listed = rows.filter(([, close]) => close).sort(([a], [b]) => (a < b ? -1 : 1));
+  void inThreads(__filename, { dbFile }).then(rows => {
+    const previous = fs.statSync(dbFile).isDirectory() && fs.existsSync(OUT) ? JSON.parse(fs.readFileSync(OUT, 'utf8')) : {};
+    for (const [answer, close] of rows) {
+      previous[answer] = [...new Set((previous[answer] ?? '') + close)].slice(0, MOST).join('');
+    }
+    const listed = Object.entries(previous).filter(([, close]) => close).sort(([a], [b]) => (a < b ? -1 : 1));
     fs.writeFileSync(OUT, `{\n${listed.map(([answer, close]) => `  ${JSON.stringify(answer)}: ${JSON.stringify(close)}`).join(',\n')}\n}\n`);
     const counts = listed.map(([, close]) => Array.from(close).length);
-    console.log(`要写的字 ${rows.length} 个，有容易混的 ${listed.length} 个，平均比 ${(counts.reduce((a, b) => a + b, 0) / rows.length).toFixed(1)} 个字`);
+    console.log(`本次计算 ${rows.length} 个字，名单共 ${listed.length} 个字、${counts.reduce((a, b) => a + b, 0)} 对`);
   });
 }

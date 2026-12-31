@@ -103,7 +103,7 @@ Zici（字词）是给外国学习者用的汉语词汇网站，收了 HSK 一�
 | 已经学过哪些词 | 下一个新词学什么（三、四级在高、中、低频之间均衡），一对易混淆词什么时候开放辨析 |
 | 在别的词里学过哪些字 | 哪些字还要讲（一、二级） |
 
-打字、手写天然比选择题慢，用时先折算再比较。每一步停留了多久、中途离开的时间、播放录音等也有记录，但不影响复习排期。
+打字、手写天然比选择题慢，用时先折算再比较。每一步的总时长和有效学习时长也有记录，不影响复习排期。点击、停顿和播放录音等操作不逐条记录。
 
 ## 复习怎么排
 
@@ -170,7 +170,7 @@ node scripts/copy_hanzi_data.js       # 手写要用的笔画数据；没有的�
 python3 scripts/import_sample_materials.py   # 建好数据库 words_extended.db，装上 100 个词的样例
 ```
 
-样例（`data/sample_materials/`）有四个级别的 100 个词和 12 对易混淆词，文字内容和线上网站一样，学习、练习、复习、辨析在本地都能试。
+样例（`data/sample_materials/`）有四个级别的 100 个词和 13 对易混淆词，文字内容和线上网站一样，学习、练习、复习、辨析在本地都能试。
 
 [线上网站](https://learnchinese.kzwbelieve.top)有 1,989 个词。完整素材和发音录音没有放进仓库，因为有些句子出自已出版的教材。本地没有录音，点喇叭时用浏览器自带的语音朗读，也不出听音题。
 
@@ -222,7 +222,7 @@ npx tsc --noEmit   # 前端类型检查
 | 登录、注册 | `/login`、`/register` | |
 | 隐私政策 | `/privacy` | |
 
-开发和演示用的页面：`/system-status`（服务状态）、`/learning-stats`（全站数据概览）、`/phase-demo`（推荐引擎演示）、`/time-tracking-demo`（学习时间追踪演示）。
+开发和演示用的页面：`/system-status`（服务状态）、`/learning-stats`（全站数据概览）、`/phase-demo`（推荐引擎演示）。
 
 </details>
 
@@ -246,9 +246,9 @@ GET  /api/users/{user_id}/learning-state          # 学习位置（多设备）
 PUT  /api/users/{user_id}/learning-state
 
 POST /api/learning/session/start                  # 学习会话
+POST /api/learning/session/initial-level          # 补写会话开始后才收到的自评档位
 POST /api/learning/session/end
 POST /api/learning/exercise/record                # 练习作答
-POST /api/learning/events/batch                   # 学习行为事件
 GET  /api/confusable/pair/{pair_id}               # 易混淆词对
 ```
 

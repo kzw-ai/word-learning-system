@@ -2,10 +2,10 @@
 弱网下作答不逐条重试、收尾跨午夜不记成今天已复习。用法、前置准备见 tests/README.md「网页浏览器回归」。
 
 T1 (B12) character page: no step back to self-check; top-left button leaves to Home.
-T2 (C2) first session/start fails: the page rebuilds the session within 30 s, events get through.
+T2 (C2) first session/start fails: the page rebuilds the session within 30 s and ends it on leaving.
 T2b (C2) first session/start fails, the learner leaves within a few seconds: the session is rebuilt and ended.
 T2c (C2) self-check session/start fails, the learner picks A at once: the rebuilt session stays 'entrance'.
-T2d (C2) first session/start still pending when the learner leaves, then fails: rebuilt once, ended, events saved.
+T2d (C2) first session/start still pending when the learner leaves, then fails: rebuilt once and ended.
 T2e (C2) first session/start reaches the server but the response is lost after leaving: one session, ended.
 T3 (A2) double-clicking Continue after the last base question does not skip the repeat round.
 T3b (A2) Continue clicked again in the next microtask, task and frame: advances one question only.
@@ -16,7 +16,7 @@ T5 (R5) finishing a review after midnight does not mark it as reviewed today.
 T5b (R5) last base answer yesterday, repeat-round answer after midnight: not marked reviewed today.
 T7 (B12) browser Back from the character page goes to the page before self-check, not to self-check.
 T7a (B12) Home clicked while self-check is ending and its code is slow; Continue again on the way out: ignored,
-    and one completion event (also after the full page load that follows).
+    and the session ends once, even after a full page load.
 T7b (B12) Home clicked (and loads normally) while self-check is ending: Back skips self-check.
 T7c (B12) the list of due reviews arrives after self-check was submitted: "review first" does not replace it.
 T7d (B12) Home clicked (twice; its code is slow), then Continue: self-check is not submitted on the way out.
@@ -35,16 +35,13 @@ T8 (B12) the character page's code does not load in time (Next falls back to a f
 T8a (B12) that full page load is stopped by the learner: self-check unlocks again.
 T8b (B12) that full page load is just very slow: after 15 s self-check unlocks and the old load is called off;
     the session end, which timed out while waiting, is sent again.
-T8c (B12) calling off that load also cuts off the events upload in flight (the session end was already confirmed):
-    the events are sent again.
-T8d (B12) the learner goes to the home page while that load is pending: it is called off, and the session end and
-    events upload it cuts off are sent again.
+T8c (B12) 整页加载被取消前，自评会话已经重建、确认结束，不再重复结束。
+T8d (B12) 整页加载卡住时回首页，被取消的结束请求会补发。
 T8e (B12) as T8d, but the session was not created at first and its second try (sent at Continue) is what gets cut off:
-    it is created after all, ended, with its events.
+    it is created after all and ended.
 T8f (B12) as T8d, but what gets cut off is what an earlier self-check left behind when the learner left it
     (that one was not submitted: ended as not completed).
-T8g (B12) as T8e, but creating the session again takes 12 s and the first events upload after it fails: a later
-    round sends the events.
+T8g (B12) 同 T8e，重建会话花了 12 秒，随后结束请求失败，下一轮补发。
 T9 a word without phrases: rating C starts at Sentences, the Phrases step cannot be opened, Continue skips it.
 
   python3 tests/web/learning_flow.py            # 全部（约 18 分钟），最后一行应为 98/98 passed
@@ -204,11 +201,10 @@ def next_question(page):
 
 def session_row(sid):
     con = sqlite3.connect(DB)
-    row = con.execute('select module_type, end_time, duration_seconds from learning_session where session_id = ?',
-                      (sid,)).fetchone()
-    events = con.execute('select count(*) from learning_event where session_id = ?', (sid,)).fetchone()[0]
+    rows = con.execute('select module_type, end_time, duration_seconds, active_time_seconds, initial_level, completed '
+                       'from learning_session where session_id = ?', (sid,)).fetchall()
     con.close()
-    return row, events
+    return (rows[0] if rows else None), len(rows)
 
 
 def session_end_state(sid):
@@ -232,12 +228,8 @@ def ended_as(sent, sid):
     return sorted({body.get('completed') for body in sent if body.get('sessionId') == sid})
 
 
-def session_events(sid):
-    con = sqlite3.connect(DB)
-    rows = con.execute('select event_type, page_url from learning_event where session_id = ? order by id', (sid,)).fetchall()
-    count = con.execute('select count(*) from learning_session where session_id = ?', (sid,)).fetchone()[0]
-    con.close()
-    return rows, count
+def completed_once(sent, sid):
+    return bool(sid) and [body.get('completed') for body in sent if body.get('sessionId') == sid] == [True]
 
 
 def hold_first_start(page, module):
@@ -430,7 +422,7 @@ with sync_playwright() as p:
         ctx = context(browser, guest)
         print('T2 multi-character word:', prepare_multichar(guest))
         page = ctx.new_page()
-        state = {'aborted': 0, 'sid': None, 'starts_ok': [], 'batch': [], 'end': []}
+        state = {'aborted': 0, 'sid': None, 'starts_ok': [], 'end': []}
 
         def route_start(route, request):
             body = request.post_data_json or {}
@@ -448,8 +440,6 @@ with sync_playwright() as p:
                 return
             if '/api/learning/session/start' in resp.url:
                 state['starts_ok'].append(resp.status)
-            if '/api/learning/events/batch' in resp.url:
-                state['batch'].append(resp.status)
             if '/api/learning/session/end' in resp.url:
                 state['end'].append(resp.status)
         page.on('response', on_response)
@@ -457,7 +447,8 @@ with sync_playwright() as p:
         page.wait_for_timeout(36000)
         check('T2 first character session/start was aborted', state['aborted'] == 1)
         check('T2 character session rebuilt within 30 s', 200 in state['starts_ok'], str(state['starts_ok']))
-        check('T2 events batch accepted', 200 in state['batch'] and 404 not in state['batch'], str(state['batch']))
+        row, count = session_row(state['sid'])
+        check('T2 重建后仍是原来字页的会话和档位', count == 1 and row[0] == 'character' and row[4] == 'A', str(row))
         page.get_by_role('button', name='Continue', exact=True).click()
         page.wait_for_timeout(3000)
         check('T2 session end accepted after leaving', 200 in state['end'] and 404 not in state['end'], str(state['end']))
@@ -475,17 +466,12 @@ with sync_playwright() as p:
         page.get_by_role('button', name='Continue', exact=True).click()
         page.wait_for_url(re.compile(r'/word-learning$'))
         page.wait_for_timeout(4000)
-        row, events = session_row(aborted['sid']) if aborted['sid'] else (None, None)
-        evs, _ = session_events(aborted['sid']) if aborted['sid'] else ([], 0)
-        types = {t: u for t, u in evs}
+        row, _ = session_row(aborted['sid']) if aborted['sid'] else (None, None)
         check('T2b character session/start was aborted', aborted['sid'] is not None)
         check('T2b character session rebuilt and ended after a short stay',
               row is not None and row[0] == 'character' and row[1] is not None, f'row={row}')
-        check('T2b its events were saved (page_enter, session_start, session_end)',
-              {'page_enter', 'session_start', 'session_end'} <= set(types), f'events={[t for t, _ in evs]}')
-        check('T2b session_start and session_end keep the character page URL',
-              types.get('session_start') == '/character-learning' and types.get('session_end') == '/character-learning',
-              f'start={types.get("session_start")} end={types.get("session_end")}')
+        check('T2b 离开时仍按自评档位完成会话', row is not None and row[4:] == ('A', 1), str(row))
+        check('T2b 离开前的停留时间计入有效时长', row is not None and row[3] is not None and 3 <= row[3] <= row[2], str(row))
         ctx.close()
 
     if not ONLY or 'T2c' in ONLY:
@@ -531,21 +517,16 @@ with sync_playwright() as p:
             route.abort()      # but the page sees a failure
         page.wait_for_timeout(5000)
         sid = held['sid']
-        row, events = session_row(sid) if sid else (None, None)
-        evs, count = session_events(sid) if sid else ([], 0)
+        row, count = session_row(sid) if sid else (None, 0)
         check(f'{variant} first character session/start was held until after leaving', route is not None)
         if variant == 'T2e':
             check('T2e the held first request really created the session on the server', reached is True, f'{reached}')
         check(f'{variant} the session exists once and was ended',
               count == 1 and row is not None and row[0] == 'character' and row[1] is not None, f'row={row} count={count}')
-        types = [t for t, _ in evs]
-        urls = {t: u for t, u in evs}
         check(f'{variant} session/start sent exactly twice (first + one rebuild)', held['starts'].get(sid) == 2,
               f'starts={held["starts"].get(sid)}')
-        check(f'{variant} its events were saved once each, on the character page',
-              all(types.count(t) == 1 for t in ('page_enter', 'session_start', 'session_end'))
-              and urls.get('session_start') == '/character-learning' and urls.get('session_end') == '/character-learning',
-              f'events={types}')
+        check(f'{variant} 重建保留档位和离开前的时长',
+              row is not None and row[4:] == ('A', 1) and row[3] is not None and 2 <= row[3] <= row[2], str(row))
         ctx.close()
 
     if not ONLY or 'T3' in ONLY:
@@ -842,6 +823,7 @@ with sync_playwright() as p:
         print('T7a multi-character word:', prepare_multichar(guest))
         page = ctx.new_page()
         held = hold_page_code(page, 'index', 'exercise')
+        ends = watch_ends(page)
         starts = {}
         page.on('request', lambda r: starts.setdefault((r.post_data_json or {}).get('moduleType'),
                                                        (r.post_data_json or {}).get('sessionId'))
@@ -896,10 +878,10 @@ with sync_playwright() as p:
               f'held={sorted(held["names"])} loads={held["loads"]} url={page.url}')
         check('T7a Continue on the way out does not submit again', unlocked and not resubmitted)
         sid = starts.get('entrance')
-        evs, _ = session_events(sid) if sid else ([], 0)
-        types = [t for t, _ in evs]
-        check('T7a the self-check session recorded its completion once', types.count('vks_test_complete') == 1,
-              f'sid={sid} vks={types.count("vks_test_complete")} url={page.url}')
+        state = session_end_state(sid)
+        check('T7a 自评只结束一次且已保存完成状态',
+              completed_once(ends, sid) and state is not None and state[0] is not None and state[1] == 1,
+              f'sid={sid} state={state} ends={ended_as(ends, sid)}')
         ctx.close()
 
     if not ONLY or 'T7b' in ONLY:
@@ -1047,13 +1029,11 @@ with sync_playwright() as p:
                 break
         page.wait_for_timeout(3000)
         sid = starts.get('entrance')
-        evs, _ = session_events(sid) if sid else ([], 0)
-        types = [t for t, _ in evs]
         check('T7d the home page opened after all (precondition)', at_home(page)
               and 'index' in held['names'], f'url={page.url} held={sorted(held["names"])}')
         check('T7d Continue on the way out is off and does not submit self-check (ended as not completed)',
-              off and not submitting and types.count('vks_test_complete') == 0 and ended_as(ends, sid) == [False],
-              f'off={off} submitting={submitting} ended={ended_as(ends, sid)} events={types}')
+              off and not submitting and ended_as(ends, sid) == [False],
+              f'off={off} submitting={submitting} ended={ended_as(ends, sid)}')
         ctx.close()
 
     for variant in ('T7e', 'T7f'):
@@ -1087,13 +1067,11 @@ with sync_playwright() as p:
                     break
             page.wait_for_timeout(3000)
             sid = starts.get('entrance')
-            evs, _ = session_events(sid) if sid else ([], 0)
-            types = [t for t, _ in evs]
             check('T7e the dashboard opened after all (precondition)', page.url.endswith('/learning-dashboard')
                   and 'learning-dashboard' in held['names'], f'url={page.url} held={sorted(held["names"])}')
             check('T7e Continue on the way out is off and does not submit self-check (ended as not completed)',
-                  off and not submitting and types.count('vks_test_complete') == 0 and ended_as(ends, sid) == [False],
-                  f'off={off} submitting={submitting} ended={ended_as(ends, sid)} events={types}')
+                  off and not submitting and ended_as(ends, sid) == [False],
+                  f'off={off} submitting={submitting} ended={ended_as(ends, sid)}')
         else:
             off = go_on.count() > 0 and go_on.first.is_disabled()
             # that navigation is called off by another one that stays on this page (only the address changes)
@@ -1108,12 +1086,10 @@ with sync_playwright() as p:
                     break
             page.wait_for_timeout(2500)
             sid = starts.get('entrance')
-            evs, _ = session_events(sid) if sid else ([], 0)
-            types = [t for t, _ in evs]
             check('T7f Continue was off while the other navigation was on its way (precondition)', off)
             check('T7f once it is called off, Continue works again and self-check is recorded once',
-                  back_on and '/character-learning' in page.url and types.count('vks_test_complete') == 1,
-                  f'back_on={back_on} url={page.url} vks={types.count("vks_test_complete")}')
+                  back_on and '/character-learning' in page.url and completed_once(ends, sid),
+                  f'back_on={back_on} url={page.url} ends={ended_as(ends, sid)}')
         ctx.close()
 
     for variant in ('T7g', 'T7h'):
@@ -1160,6 +1136,7 @@ with sync_playwright() as p:
         print('T7i multi-character word:', prepare_multichar(guest))
         page = ctx.new_page()
         held = hold_page_code(page, 'index')
+        ends = watch_ends(page)
         starts = {}
         page.on('request', lambda r: starts.setdefault((r.post_data_json or {}).get('moduleType'),
                                                        (r.post_data_json or {}).get('sessionId'))
@@ -1191,14 +1168,12 @@ with sync_playwright() as p:
                 break
         page.wait_for_timeout(2500)
         sid = starts.get('entrance')
-        evs, _ = session_events(sid) if sid else ([], 0)
-        types = [t for t, _ in evs]
         check('T7i Home was called off by the hash-only navigation (precondition)',
               'index' in held['names'] and not at_home(page),
               f'held={sorted(held["names"])} url={page.url}')
         check('T7i Continue works again and self-check is recorded once',
-              back_on and '/character-learning' in page.url and types.count('vks_test_complete') == 1,
-              f'back_on={back_on} url={page.url} vks={types.count("vks_test_complete")}')
+              back_on and '/character-learning' in page.url and completed_once(ends, sid),
+              f'back_on={back_on} url={page.url} ends={ended_as(ends, sid)}')
         ctx.close()
 
     if not ONLY or 'T7k' in ONLY:
@@ -1338,7 +1313,7 @@ with sync_playwright() as p:
         page.wait_for_timeout(4000)
         check('T8b the old page load, arriving late, does not take the learner away',
               page.url.endswith('/word-learning-entrance'), page.url)
-        # the learner tries again with another choice: on to practice, and self-check is still recorded once
+        posts_before_retry = end_hold['posts']
         page.get_by_text('I can use it in a sentence.').click()
         page.get_by_role('button', name='Continue').click()
         try:
@@ -1346,12 +1321,10 @@ with sync_playwright() as p:
         except Exception:
             pass
         page.wait_for_timeout(2500)
-        sid = starts_b.get('entrance')
-        evs, _ = session_events(sid) if sid else ([], 0)
-        types = [t for t, _ in evs]
-        check('T8b trying again goes on to practice; self-check completion recorded once',
-              page.url.endswith('/exercise') and types.count('vks_test_complete') == 1,
-              f'url={page.url} vks={types.count("vks_test_complete")}')
+        check('T8b 再选一次进入练习，已确认的自评不会再次结束',
+              page.url.endswith('/exercise') and end_hold['posts'] == posts_before_retry
+              and state is not None and session_end_state(sid) == state,
+              f'url={page.url} posts={end_hold["posts"]} state={state}')
         release(stalled)
         ctx.close()
 
@@ -1361,10 +1334,10 @@ with sync_playwright() as p:
         print('T8c multi-character word:', prepare_multichar(guest))
         page = ctx.new_page()
         stalled = stall_pages(page, 'character-learning')
-        net = {'sid': None, 'starts': 0, 'start': None, 'batch': None, 'sent': None, 'failed': None, 'end_ok': None}
+        net = {'sid': None, 'starts': 0, 'start': None}
+        ends = watch_ends(page)
 
-        # the self-check session is not created at first, and the second try (at Continue) answers 10 s later:
-        # the session end and the events upload go out then, and are still within their 20 s limit at the 15 s stop
+        # 继续按钮只等 8 秒。让第二次建会话在这之后、整页加载被取消之前返回。
         def route_start(route, request):
             body = request.post_data_json or {}
             if body.get('moduleType') != 'entrance':
@@ -1379,23 +1352,7 @@ with sync_playwright() as p:
             else:
                 route.continue_()
 
-        def route_batch(route, request):
-            body = request.post_data_json or {}
-            if net['sid'] and body.get('sessionId') == net['sid'] and net['batch'] is None \
-                    and any(e.get('type') == 'vks_test_complete' for e in body.get('events', [])):
-                net['batch'] = route
-                net['sent'] = time.time()
-                return
-            route.continue_()
-
-        def on_failed(request):
-            if request.url.endswith('/api/learning/events/batch') and net['sent'] and net['failed'] is None:
-                net['failed'] = time.time()
         page.route('**/api/learning/session/start', route_start)
-        page.route('**/api/learning/events/batch', route_batch)
-        page.on('requestfailed', on_failed)
-        page.on('response', lambda r: net.__setitem__('end_ok', time.time())
-                if r.url.endswith('/api/learning/session/end') and r.ok and net['end_ok'] is None else None)
         page.goto(BASE + '/', wait_until='load')
         page.wait_for_timeout(1500)
         open_self_check(page)
@@ -1406,23 +1363,21 @@ with sync_playwright() as p:
             net['start'].continue_()
         # Continue gave up waiting for the end at 8 s; the character page's code times out, then the full page load
         # stalls; 15 s later the page calls it off
-        page.wait_for_timeout(19000)
-        if not page_free(page):
+        page.wait_for_timeout(3000)
+        before_stop = session_end_state(net['sid'])
+        page.wait_for_timeout(16000)
+        freed = page_free(page)
+        if not freed:
             stop_loading(page)
             page.wait_for_timeout(1000)
         page.wait_for_timeout(3000)
         sid = net['sid']
         state = session_end_state(sid) if sid else None
-        evs, _ = session_events(sid) if sid else ([], 0)
-        types = [t for t, _ in evs]
-        cut = net['failed'] - net['sent'] if net['failed'] and net['sent'] else None
-        check('T8c the session end was confirmed (as completed) before the events upload was cut off by the page '
-              'calling off the load, not by its own 20 s limit (precondition)',
-              bool(stalled['loads']) and state is not None and state[0] is not None and state[1] == 1
-              and cut is not None and cut < 19 and net['end_ok'] is not None and net['end_ok'] < net['failed'],
-              f'loads={len(stalled["loads"])} state={state} cut_after={cut}')
-        check('T8c the events cut off are sent again (self-check completion recorded once)',
-              types.count('vks_test_complete') == 1, f'events={types}')
+        check('T8c 整页加载被取消前已经重建并完成自评',
+              bool(stalled['loads']) and net['starts'] == 2 and before_stop is not None
+              and before_stop[0] is not None and before_stop[1] == 1, str(before_stop))
+        check('T8c 取消加载不会重发已经确认的结束请求',
+              freed and completed_once(ends, sid) and state == before_stop, str(ends))
         release(stalled)
         ctx.close()
 
@@ -1432,7 +1387,7 @@ with sync_playwright() as p:
         print('T8d multi-character word:', prepare_multichar(guest))
         page = ctx.new_page()
         stalled = stall_pages(page, 'character-learning')
-        hold = {'sid': None, 'end': None, 'batch': None, 'ends': 0, 'sent': None, 'failed': []}
+        hold = {'sid': None, 'end': None, 'ends': 0, 'sent': None, 'failed': []}
 
         def note_start(request):
             body = (request.post_data_json or {}) if request.method == 'POST' else {}
@@ -1441,7 +1396,6 @@ with sync_playwright() as p:
                 hold['sid'] = body.get('sessionId')
         page.on('request', note_start)
 
-        # the session end and the events upload sent at Continue get no answer (until they are cut off)
         def route_end(route, request):
             if hold['sid'] and (request.post_data_json or {}).get('sessionId') == hold['sid']:
                 hold['ends'] += 1
@@ -1450,18 +1404,9 @@ with sync_playwright() as p:
                     hold['sent'] = time.time()
                     return
             route.continue_()
-
-        def route_batch(route, request):
-            body = request.post_data_json or {}
-            if hold['sid'] and body.get('sessionId') == hold['sid'] and hold['batch'] is None \
-                    and any(e.get('type') == 'vks_test_complete' for e in body.get('events', [])):
-                hold['batch'] = route
-                return
-            route.continue_()
         page.route('**/api/learning/session/end', route_end)
-        page.route('**/api/learning/events/batch', route_batch)
-        page.on('requestfailed', lambda r: hold['failed'].append((r.url.rsplit('/', 1)[-1], round(time.time() - hold['sent'], 1)))
-                if hold['sent'] and '/api/learning/' in r.url else None)
+        page.on('requestfailed', lambda r: hold['failed'].append(time.time() - hold['sent'])
+                if hold['end'] and r == hold['end'].request else None)
         page.goto(BASE + '/', wait_until='load')
         page.wait_for_timeout(1500)
         open_self_check(page)
@@ -1486,19 +1431,14 @@ with sync_playwright() as p:
         page.wait_for_timeout(4000)
         sid = hold['sid']
         state = session_end_state(sid) if sid else None
-        evs, _ = session_events(sid) if sid else ([], 0)
-        types = [t for t, _ in evs]
-        cut = [f for f in hold['failed'] if f[0] in ('end', 'batch')]
-        check('T8d a full page load was pending; the held session end and events upload (one each) were cut off when the '
-              'learner left, within their 20 s limit (precondition)',
-              bool(stalled['loads']) and hold['end'] is not None and hold['batch'] is not None
-              and sorted(n for n, _ in cut) == ['batch', 'end'] and all(t < 19 for _, t in cut),
+        check('T8d 离开时结束请求被取消，尚未超时',
+              bool(stalled['loads']) and len(hold['failed']) == 1 and hold['failed'][0] < 19,
               f'loads={len(stalled["loads"])} failed={hold["failed"]}')
         check('T8d the learner stays on the home page (the old page load was called off)',
               at_home(page), page.url)
-        check('T8d the cut-off session end (as completed) and events are sent again',
-              state is not None and state[0] is not None and state[1] == 1 and types.count('vks_test_complete') == 1,
-              f'ends={hold["ends"]} state={state} events={types}')
+        check('T8d 补发结束请求，保留已完成状态',
+              hold['ends'] >= 2 and state is not None and state[0] is not None and state[1] == 1,
+              f'ends={hold["ends"]} state={state}')
         release(stalled)
         ctx.close()
 
@@ -1555,18 +1495,16 @@ with sync_playwright() as p:
         page.wait_for_timeout(3000)
         sid = e8['sid']
         state = session_end_state(sid) if sid else None
-        evs, _ = session_events(sid) if sid else ([], 0)
-        types = [t for t, _ in evs]
         cut = e8['failed'] - e8['sent'] if e8['failed'] and e8['sent'] else None
         check('T8e the second try to create the session was cut off when the learner left, within its 20 s limit '
               '(precondition)', bool(stalled['loads']) and e8['held'] is not None and cut is not None and cut < 19,
               f'loads={len(stalled["loads"])} starts={e8["starts"]} cut_after={cut}')
         check('T8e the learner stays on the home page (the old page load was called off)',
               at_home(page), page.url)
-        check('T8e the same session is created after all (a third try), ended as completed, with the completion event',
+        check('T8e the same session is created after all (a third try), ended as completed',
               e8['starts'] >= 3 and len(set(e8['sids'])) == 1 and state is not None and state[0] is not None
-              and state[1] == 1 and types.count('vks_test_complete') == 1,
-              f'starts={e8["starts"]} same_id={len(set(e8["sids"])) == 1} state={state} events={types}')
+              and state[1] == 1,
+              f'starts={e8["starts"]} same_id={len(set(e8["sids"])) == 1} state={state}')
         release(stalled)
         ctx.close()
 
@@ -1577,7 +1515,8 @@ with sync_playwright() as p:
         make_due(guest)  # with nothing due there is no way to Review from this page
         page = ctx.new_page()
         stalled = stall_pages(page, 'today-review')
-        f8 = {'sids': [], 'end': None, 'batch': None, 'sent': None, 'failed': []}
+        f8 = {'sids': [], 'end': None, 'sent': None, 'failed': []}
+        ends = watch_ends(page)
 
         def note_entrance(request):
             body = (request.post_data_json or {}) if request.method == 'POST' else {}
@@ -1586,23 +1525,15 @@ with sync_playwright() as p:
                 f8['sids'].append(body.get('sessionId'))
         page.on('request', note_entrance)
 
-        # the first self-check's session end and events upload (sent when the learner leaves it) get no answer
         def route_end(route, request):
             if f8['sids'] and (request.post_data_json or {}).get('sessionId') == f8['sids'][0] and f8['end'] is None:
                 f8['end'] = route
                 f8['sent'] = time.time()
                 return
             route.continue_()
-
-        def route_batch(route, request):
-            if f8['sids'] and (request.post_data_json or {}).get('sessionId') == f8['sids'][0] and f8['batch'] is None:
-                f8['batch'] = route
-                return
-            route.continue_()
         page.route('**/api/learning/session/end', route_end)
-        page.route('**/api/learning/events/batch', route_batch)
-        page.on('requestfailed', lambda r: f8['failed'].append((r.url.rsplit('/', 1)[-1], round(time.time() - f8['sent'], 1)))
-                if f8['sent'] and '/api/learning/' in r.url else None)
+        page.on('requestfailed', lambda r: f8['failed'].append(time.time() - f8['sent'])
+                if f8['end'] and r == f8['end'].request else None)
         open_self_check(page)
         page.get_by_text('I’ve never seen this word.').click()
         # leave the first self-check for the home page, then come back to self-check in the same page
@@ -1634,22 +1565,18 @@ with sync_playwright() as p:
         page.wait_for_timeout(3000)
         first = f8['sids'][0] if f8['sids'] else None
         state = session_end_state(first) if first else None
-        evs, _ = session_events(first) if first else ([], 0)
-        types = [t for t, _ in evs]
-        cut = [f for f in f8['failed'] if f[0] in ('end', 'batch')]
-        check('T8f the first self-check\'s session end and events upload were cut off when the second self-check was '
-              'left, within their 20 s limit (precondition)',
-              bool(stalled['loads']) and len(f8['sids']) >= 2 and sorted(n for n, _ in cut) == ['batch', 'end']
-              and all(t < 19 for _, t in cut), f'loads={len(stalled["loads"])} sids={len(f8["sids"])} failed={f8["failed"]}')
+        check('T8f 离开第二次自评时，第一次自评的结束请求被取消，尚未超时',
+              bool(stalled['loads']) and len(f8['sids']) >= 2 and len(f8['failed']) == 1 and f8['failed'][0] < 19,
+              f'loads={len(stalled["loads"])} sids={len(f8["sids"])} failed={f8["failed"]}')
         check('T8f the learner stays on the home page (the old page load was called off)',
               at_home(page), page.url)
         second = session_end_state(f8['sids'][1]) if len(f8['sids']) >= 2 else None
-        check('T8f the first self-check\'s session end (as not completed: it was not submitted) and events are sent '
-              'again; the second one (not submitted either) is ended as not completed',
-              state is not None and state[0] is not None and state[1] == 0 and 'page_enter' in types
-              and 'selection_change' in types and 'vks_test_complete' not in types
+        first_ends = [body for body in ends if body.get('sessionId') == first]
+        check('T8f 第一次自评原样补发，两次自评都按未完成结束',
+              len(first_ends) >= 2 and first_ends[0] == first_ends[1]
+              and state is not None and state[0] is not None and state[1] == 0
               and second is not None and second[0] is not None and second[1] == 0,
-              f'state={state} second={second} events={types}')
+              f'state={state} second={second}')
         release(stalled)
         ctx.close()
 
@@ -1662,7 +1589,8 @@ with sync_playwright() as p:
         g8 = {'sid': None, 'sids': [], 'starts': 0, 'held': [], 'third': None, 'third_at': None, 'bad': 0, 'posts': 0,
               'cut': None, 'sent': None}
 
-        # as T8e; then the third try (after the learner left) is held 12 s, and the first events upload after it fails
+        ends = watch_ends(page)
+
         def route_start(route, request):
             body = request.post_data_json or {}
             if body.get('moduleType') != 'entrance':
@@ -1683,7 +1611,7 @@ with sync_playwright() as p:
             else:
                 route.continue_()
 
-        def route_batch(route, request):
+        def route_end(route, request):
             if (request.post_data_json or {}).get('sessionId') == g8['sid'] and g8['third_at']:
                 g8['posts'] += 1
                 if g8['bad'] == 0:
@@ -1696,7 +1624,7 @@ with sync_playwright() as p:
             if g8['held'] and request == g8['held'][0].request and g8['cut'] is None:
                 g8['cut'] = time.monotonic()
         page.route('**/api/learning/session/start', route_start)
-        page.route('**/api/learning/events/batch', route_batch)
+        page.route('**/api/learning/session/end', route_end)
         page.on('requestfailed', on_failed)
         page.goto(BASE + '/', wait_until='load')
         page.wait_for_timeout(1500)
@@ -1717,24 +1645,22 @@ with sync_playwright() as p:
         page.wait_for_timeout(12000)
         if g8['third']:
             g8['third'].continue_()
-        # the end goes through; the events upload right after it fails; the next round (3 s later) sends them
         page.wait_for_timeout(8000)
         let_through(stalled)
         page.wait_for_timeout(2000)
         sid = g8['sid']
         state = session_end_state(sid) if sid else None
-        evs, _ = session_events(sid) if sid else ([], 0)
-        types = [t for t, _ in evs]
         check('T8g the second try was cut off when the learner left; the same session was created again (third try) '
-              '12 s later, and the first events upload after it failed (precondition)',
+              '12 s later, and the first session end after it failed (precondition)',
               bool(stalled['loads']) and g8['cut'] is not None and g8['sent'] is not None and g8['cut'] - g8['sent'] < 19
               and g8['third'] is not None and g8['third_at'] > g8['cut'] and g8['starts'] == 3
               and len(set(g8['sids'])) == 1 and g8['bad'] == 1 and g8['posts'] >= 2,
               f'loads={len(stalled["loads"])} cut_after={round(g8["cut"] - g8["sent"], 1) if g8["cut"] and g8["sent"] else None} '
               f'starts={g8["starts"]} same_id={len(set(g8["sids"])) == 1} posts={g8["posts"]}')
-        check('T8g the session is ended as completed and its events are sent by a later round',
+        retried = [body for body in ends if body.get('sessionId') == sid]
+        check('T8g 后续重试沿用第一次的结束时间和时长',
               at_home(page) and state is not None and state[0] is not None and state[1] == 1
-              and types.count('vks_test_complete') == 1, f'url={page.url} state={state} events={types}')
+              and len(retried) >= 2 and retried[0] == retried[1], f'url={page.url} state={state}')
         for route in g8['held']:
             try:
                 route.abort()

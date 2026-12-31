@@ -8,6 +8,7 @@ const { act, fakeDevice, fakeServer, fakeTime, play, seeded, settle, DAY, HOUR }
 const load = loader();
 const REVIEW = { definition: 1, collocation: 1, fill_word: 1 };
 const KNOWN = { definition: 0, collocation: 0, fill_word: 0 };
+const MINUTE = 60_000;
 /** ids 各词都到期；给了 word 就用它的状态 */
 const setup = (ids, { word = () => ({ remaining: REVIEW }), ...options } = {}) => {
   const time = fakeTime();
@@ -38,6 +39,7 @@ test('一轮从头到尾：四个词、每个词一节会话、作答齐全、�
   assert.deepEqual(view.words.map(w => [w.wordId, w.total, w.right, w.missed, w.fixed]), [[1, 5, 4, 1, 1], [2, 5, 4, 1, 1], [3, 5, 5, 0, 0], [4, 5, 5, 0, 0]]);
   assert.ok(view.words.every(w => /^\d{4}-\d\d-\d\d \d\d:\d\d:\d\d$/.test(w.nextReviewAt)));
   assert.equal(Object.keys(server.sessions).length, 4);
+  assert.ok(!server.log.some(line => line.startsWith('batch ')));
   assert.equal(new Set(server.records.map(r => r.attemptId)).size, server.records.length);
   server.records.forEach(r => {
     assert.equal(typeof r.isRetry, 'boolean');
@@ -351,6 +353,23 @@ test('不方便听：换成看词选意思，下一轮也不出听音题；放�
   assert.equal(new Set(server.records.filter(r => r.questionId.startsWith('meaning')).map(r => r.questionId)).size, 5, '没有看词选意思的那个词就不考');
 });
 
+test('听音题第一次选错以后说不方便听：剩下的不做了，小结里这次错照样算', async () => {
+  const { time, server, device } = setup([1, 3]);
+  const page = await device.open();
+  while (page.view().question?.type !== 'listen') await act(page, time);
+  const { wordId } = page.view().word;
+  await act(page, time, { right: () => false });
+  assert.equal(page.view().stage, 'again');
+  page.round.cannotListen();
+  await play(page, time);
+  const view = page.view();
+  assert.equal(view.phase, 'summary');
+  assert.equal(server.records.filter(r => r.questionId === `listen-${wordId}`).length, 1);
+  assert.deepEqual(view.words.find(word => word.wordId === wordId).questions.map(({ question, first }) => [question.type, first]).at(-1), ['listen', false]);
+  assert.deepEqual(view.words.map(w => [w.wordId, w.total, w.right, w.missed, w.fixed]).sort(),
+    [1, 3].map(id => (id === wordId ? [id, 5, 4, 1, 0] : [id, 5, 5, 0, 0])), '交上去几道、错几道，小结就是几道');
+});
+
 test('连点不多走、不多交；旧的 key 不算到新的一步上', async () => {
   const { time, server, device } = setup([1, 2], { word: () => ({ remaining: REVIEW, wrong: 'definition' }) });
   const page = await device.open();
@@ -398,6 +417,7 @@ test('用时：切到后台的不算；判不了、改用打字时等的那段�
   const [end] = Object.values(server.ends);
   assert.equal(end.activeTimeSeconds, 15, '后台那一分钟不算有效时长');
   assert.equal(end.durationSeconds, 75);
+  assert.ok(!server.log.some(line => line.startsWith('batch ')));
 });
 
 test('做完时断网：小结照样看，说没交上；连上以后自己补，再查出下次复习时间', async () => {
@@ -435,12 +455,159 @@ test('没交上的词不会又排进下一轮', async () => {
   assert.equal(page.view().phase, 'question');
 });
 
-test('服务器认不得作答、词一直到期：同一天不会一遍遍重做', async () => {
+/** 题库更新：之前取的题里 stale 的那些判不了（同后端：200、recorded: false，记在会话上），之后取的轮次都是新题 */
+const updateMaterial = (server, stale) => {
+  const old = new Set();
+  server.changed = body => {
+    if (!server.updated && stale(body)) old.add(body.sessionId);
+    return old.has(body.sessionId) && stale(body);
+  };
+};
+const isPaper = body => /^(definition|collocation|fill_word)/.test(body.questionId);
+const GOOD = () => ({ phase: 'consolidation', remaining: KNOWN });
+
+test('断网答完、这期间题目更新了，一道都没存上：不当成存好了，小结说清楚，这个词马上放回来重做', async () => {
+  const { time, server, device } = setup([1, 2], { word: GOOD });
+  let page = await device.open();
+  server.online = false;
+  await play(page, time);
+  assert.deepEqual([page.view().saving, page.view().note], ['waiting', null]);
+  updateMaterial(server, body => isPaper(body) && wordAt(body.questionId) === 1);
+  server.online = true;
+  await time.pass(MINUTE);
+  assert.equal(page.view().saving, 'saved', '不再一直重发');
+  assert.equal(page.outbox.pending(), 0);
+  assert.deepEqual(page.view().note, { kind: 'updated', words: 1 });
+  assert.equal(page.view().dueLeft, 1);
+  server.updated = true;
+  void page.round.nextRound();
+  await settle();
+  assert.deepEqual(page.view().note, { kind: 'updated', words: 1 }, '刚做过的词又来了：说一声为什么');
+  const asked = await play(page, time);
+  assert.ok(asked.length >= 4 && asked.every(id => wordAt(id) === 1), `${asked}`);
+  assert.deepEqual([page.view().note, page.view().dueLeft], [null, 0]);
+  assert.equal(server.state(1).level, 1);
+  void page.round.nextRound();
+  await settle();
+  assert.equal(page.view().phase, 'empty');
+  page.round.leave();
+  await time.nextMorning(20);
+  page = await device.open();
+  assert.equal(page.view().phase, 'question');
+  assert.equal(page.view().note, null, '重做过了，下次到期不再说');
+});
+
+test('四道错一道、对的那道题目更新了没存上：照四对三算通过，不打回明天，也不说还要再来', async () => {
+  const run = async changed => {
+    const { time, server, device } = setup([1], { word: GOOD });
+    const page = await device.open();
+    if (changed) updateMaterial(server, body => body.questionId === 'fill_word-1-0');
+    await play(page, time, { right: (q, view) => view.repeat || view.stage === 'again' || q.id !== 'definition-1-0' });
+    const { due, level } = server.state(1);
+    return { due: new Date(due).toDateString(), level, view: page.view(), page, time, device };
+  };
+  const full = await run(false);
+  const changed = await run(true);
+  assert.deepEqual([changed.due, changed.level], [full.due, full.level]);
+  assert.ok(Date.parse(changed.due) > new Date(2026, 11, 27).getTime());
+  assert.deepEqual([changed.view.saving, changed.view.note, changed.view.dueLeft], ['saved', null, 0]);
+  // 过一阵自然到期再来：不再提题目更新的事
+  changed.page.round.leave();
+  await changed.time.nextMorning(20);
+  assert.equal((await changed.device.open()).view().note, null);
+});
+
+test('一节里两道题目更新了没存上：这一节不算，不升不降，今天再来一次', async () => {
+  for (const right of [() => true, q => q.type !== 'definition']) {
+    const { time, server, device } = setup([1], { word: GOOD });
+    const page = await device.open();
+    updateMaterial(server, body => /^collocation-1/.test(body.questionId));
+    await play(page, time, { right });
+    assert.deepEqual([server.state(1).due, server.state(1).level], [0, 0]);
+    assert.deepEqual([page.view().note, page.view().dueLeft], [{ kind: 'updated', words: 1 }, 1]);
+    server.updated = true;
+    void page.round.nextRound();
+    await settle();
+    await play(page, time);
+    assert.deepEqual([server.state(1).level, page.view().note, page.view().dueLeft], [1, null, 0]);
+  }
+});
+
+test('学习期搭配收到了、填字题目更新了没存上：两种次数都减，不说还要再来', async () => {
+  const { time, server, device } = setup([1]);
+  const page = await device.open();
+  updateMaterial(server, body => body.questionId === 'fill_word-1-0');
+  server.api.nextReviews = async () => { throw new Error('timeout'); }; // 下次时间查不到时看到期列表，不乱说
+  await play(page, time);
+  assert.deepEqual(server.state(1).remaining, KNOWN);
+  assert.deepEqual([page.view().note, page.view().dueLeft], [null, 0]);
+});
+
+test('第一天有作答没存上、第二天才做完，服务器还排着要复习：小结照样说一声，今天再来一次', async () => {
+  const { time, server, device } = setup([1], { word: GOOD });
+  // 服务器没记下是哪道题（记的时候出错）：少一道，不算通过，也不算没通过
+  server.override = (path, body) => (path.endsWith?.('/record') && body.questionId === server.lost
+    ? { status: 200, body: { success: true, recorded: false, code: 'QUESTION_CHANGED' } } : null);
+  let page = await device.open();
+  server.lost = page.view().question.id;
+  await play(page, time, { limit: 1 });
+  page.round.leave();
+  await time.nextMorning();
+  page = await device.open();
+  await play(page, time);
+  assert.equal(page.view().phase, 'summary');
+  assert.deepEqual([page.view().note, page.view().dueLeft], [{ kind: 'updated', words: 1 }, 1]);
+  server.lost = null;
+  void page.round.nextRound();
+  await settle();
+  assert.deepEqual(page.view().note, { kind: 'updated', words: 1 });
+  await play(page, time);
+  assert.deepEqual([page.view().note, page.view().dueLeft], [null, 0]);
+});
+
+test('关掉以后才补交、题目已经更新：下次打开复习时这个词还在，说一声为什么', async () => {
+  const { time, server, device } = setup([1], { word: GOOD });
+  let page = await device.open();
+  server.online = false;
+  await play(page, time);
+  page.round.leave();
+  await settle();
+  updateMaterial(server, () => true);
+  server.online = true;
+  page = await device.open();
+  assert.equal(page.view().phase, 'question');
+  assert.deepEqual(page.view().note, { kind: 'updated', words: 1 });
+});
+
+test('新题没记上（不影响日程）、同一条重发答「已经存过」：都不用重做', async () => {
+  const { time, server, device } = setup([1, 2], { word: GOOD });
+  const page = await device.open();
+  server.override = (path, body) => {
+    if (!path.endsWith?.('/record')) return null;
+    if (/^(listen|meaning)/.test(body.questionId)) return { status: 200, body: { success: true, recorded: false, reason: 'QUESTION_CHANGED' } };
+    if (body.questionId !== 'definition-1-0' || server.repeated) return null;
+    // 存上了、响应丢了
+    server.repeated = true;
+    return server.api.post(path, body).then(() => { throw new Error('timeout'); });
+  };
+  await play(page, time);
+  await time.pass(MINUTE);
+  assert.deepEqual([page.view().saving, page.view().note, page.view().dueLeft], ['saved', null, 0]);
+});
+
+for (const online of [true, false]) test(`服务器一直认不得作答、词一直到期：当天只放回来一次，不会一遍遍重做；每次都说清楚没存上（第二遍${online ? '联着网' : '断网做完再补交'}）`, async () => {
   const { time, server, device } = setup([1, 2]);
-  server.override = path => (path.endsWith('/record') ? { status: 200, body: { success: true, recorded: false, code: 'QUESTION_CHANGED' } } : null);
+  server.override = path => (path.endsWith?.('/record') ? { status: 200, body: { success: true, recorded: false, code: 'QUESTION_CHANGED' } } : null);
   const page = await device.open();
   await play(page, time);
-  assert.equal(page.view().dueLeft, 0);
+  assert.deepEqual([page.view().dueLeft, page.view().note], [2, { kind: 'updated', words: 2 }]);
+  void page.round.nextRound();
+  await settle();
+  server.online = online;
+  await play(page, time);
+  server.online = true;
+  await time.pass(MINUTE);
+  assert.deepEqual([page.view().dueLeft, page.view().note], [0, { kind: 'updated', words: 2 }]);
   void page.round.nextRound();
   await settle();
   assert.equal(page.view().phase, 'empty');
@@ -517,7 +684,6 @@ const away = async (page, time, ms) => {
   page.handlers.onShow();
   await settle();
 };
-const MINUTE = 60_000;
 /** 数续做检查问了几次 */
 const countChecks = server => {
   const { superseded } = server.api;
@@ -546,6 +712,81 @@ test('离开超过 10 分钟回来：别处做过的词去掉。正在做别的�
   const asked = await play(page, time);
   assert.ok(asked.length > 0 && asked.every(id => wordAt(id) !== other), `${asked}`);
   assert.deepEqual(wordsOf(page.view()), [here.word.wordId]);
+});
+
+/** 手机取了一轮（巩固期的词 1，还有词 2）停在词 1 的题上，切走一分钟，词 1 在网页上复习完了；回到手机，还没答 */
+const twoDevices = async () => {
+  const env = setup([1, 2], { word: id => (id === 1 ? GOOD() : { remaining: REVIEW }) });
+  const { time, server, device } = env;
+  const web = fakeDevice(load, { time, server });
+  const page = await device.open();
+  while (page.view().word.wordId !== 1) await act(page, time);
+  time.isHidden = true;
+  page.handlers.onHide();
+  await time.pass(MINUTE);
+  await play(await web.open({ words: [1] }), time);
+  const planned = server.state(1).due;
+  assert.ok(planned > time.real + 5 * DAY);
+  time.isHidden = false;
+  page.handlers.onShow();
+  await settle();
+  assert.equal(page.view().word.wordId, 1, '(前提) 短暂切走不查');
+  return { ...env, page, planned };
+};
+
+test('手机切走几分钟，同一个词在网页上复习完了，回来才答第一题、答错：作答照记，刚排好的日程不变，剩下的不用做', async () => {
+  const { time, server, page, planned } = await twoDevices();
+  await act(page, time, { right: () => false });
+  assert.equal(server.records.filter(r => r.wordId === 1 && !r.ok).length, 1);
+  assert.equal(server.state(1).due, planned);
+  assert.deepEqual(page.view().note, { kind: 'elsewhere', words: 1 });
+  const asked = await play(page, time);
+  assert.ok(asked.length > 0 && asked.every(id => wordAt(id) === 2), `${asked}`);
+  assert.equal(page.view().dueLeft, 0);
+});
+
+test('旧的一轮交上了、响应丢了：重发时一样知道已经在别处复习完', async () => {
+  const { time, server, page } = await twoDevices();
+  server.override = (path, body) => {
+    if (!path.endsWith?.('/record')) return null;
+    server.override = null;
+    return server.api.post(path, body).then(() => { throw new Error('timeout'); });
+  };
+  await act(page, time, { right: () => false });
+  await time.pass(MINUTE);
+  assert.equal(server.records.filter(r => r.wordId === 1 && !r.ok).length, 1);
+  assert.deepEqual(page.view().note, { kind: 'elsewhere', words: 1 });
+});
+
+test('旧的一轮断网答错、过了夜再打开：说在别处做过了，不说「重新来」', async () => {
+  const { time, server, device, page, planned } = await twoDevices();
+  server.online = false;
+  await act(page, time, { right: () => false });
+  page.kill();
+  await time.nextMorning();
+  server.online = true;
+  const again = await device.open();
+  assert.equal(server.state(1).due, planned);
+  assert.deepEqual(again.view().note, { kind: 'elsewhere', words: 1 });
+  assert.notEqual(again.view().word?.wordId, 1);
+});
+
+test('到期列表取回来以后、取题以前，这个词在网页上复习完了：这一轮算旧的，答错不改日程', async () => {
+  const { time, server, device } = setup([1], { word: GOOD });
+  const web = fakeDevice(load, { time, server });
+  const { round } = server.api;
+  server.api.round = async (...args) => {
+    server.api.round = round;
+    await play(await web.open(), time);
+    return round(...args);
+  };
+  const page = await device.open();
+  while (page.view().phase === 'loading') await settle();
+  assert.equal(page.view().word.wordId, 1, '(前提) 照旧的列表取到了题');
+  const planned = server.state(1).due;
+  await act(page, time, { right: () => false });
+  assert.equal(server.state(1).due, planned);
+  assert.deepEqual(page.view(), { phase: 'empty', nextReviewAt: '2026-12-28 20:00:00', note: { kind: 'elsewhere', words: 1 } });
 });
 
 test('断网时留在这一页接着做，连上以后马上查：这期间在别处做过的词去掉', async () => {
@@ -651,14 +892,14 @@ test('页面放在后台过夜：巩固期昨天答错的词按新会话重新�
   const page = await device.open();
   await play(page, time, { limit: 2, right: () => false }); // 选错两次，看完结果停在下一题
   const old = Object.values(server.sessions)[0].sessionId;
-  await time.nextMorning();
+  const here = page.view();
   time.isHidden = true;
   page.handlers.onHide();
   await time.pass(1000);
   time.isHidden = false;
   page.handlers.onShow();
   await settle();
-  assert.equal(page.view().phase, 'question', '刚切走一下：不查');
+  assert.equal(page.view(), here, '刚切走一下：不查');
   // 停在 3:58，4:03 回来：没到 10 分钟，但换了天
   const date = new Date(time.real);
   await time.pass(new Date(date.getFullYear(), date.getMonth(), date.getDate() + 1, 3, 58).getTime() - time.real);
@@ -726,6 +967,71 @@ for (const [name, broken] of [
     assert.ok(today.length > 0 && today.every(record => record.sessionId !== old), '今天的作答都在新会话里');
   });
 }
+
+/** 一直停在前台过夜：昨天前两题都答错，停在第三题。timers 为 false 时到点的定时器不跑（电脑睡着过、浏览器压着没跑） */
+const overnight = async ({ timers }) => {
+  const env = setup([1], { word: () => ({ phase: 'consolidation', remaining: KNOWN }) });
+  const { time, server, device } = env;
+  if (!timers) time.delay = () => new Promise(() => undefined);
+  const page = await device.open();
+  await play(page, time, { limit: 4, right: () => false }); // 两题各选错两次
+  assert.equal(server.records.length, 4);
+  await time.nextMorning();
+  return { ...env, page, old: Object.values(server.sessions)[0].sessionId };
+};
+const restarted = async ({ time, server, device, page, old }) => {
+  await play(page, time);
+  assert.equal(page.view().phase, 'summary');
+  const today = server.records.slice(4);
+  assert.ok(today.length >= 4 && today.every(r => r.sessionId !== old), '今天的作答都在新会话里');
+  assert.equal(Object.keys(server.sessions).length, 2);
+  assert.equal(server.state(1).level, 0, '新会话全对，算通过');
+  assert.equal(new Date(server.state(1).due).getDate(), 29, '隔三天再来，不是明天');
+  assert.ok(device);
+};
+
+test('页面一直停在前台过夜：到点就把昨天答错的词去掉、说一声，不等点按', async () => {
+  const env = await overnight({ timers: true });
+  assert.deepEqual(env.page.view().note, { kind: 'new-day', words: 1 });
+  await restarted(env);
+});
+
+test('页面一直停在前台过夜、到点的定时器没跑：交答案时先换掉，不记进昨天的会话', async () => {
+  const env = await overnight({ timers: false });
+  const { page, server } = env;
+  const { question } = page.view();
+  assert.equal(page.view().note, null, '(前提) 还停在昨天那道题');
+  assert.equal(page.round.answer({ answer: question.correctAnswer, correct: true }), 'ignored');
+  await settle();
+  assert.equal(server.records.length, 4);
+  assert.deepEqual(page.view().note, { kind: 'new-day', words: 1 });
+  await restarted(env);
+});
+
+test('页面一直停在前台过夜、停在看结果或材料：往下走时换掉；别的词照旧接着做', async () => {
+  for (const stop of ['result', 'other']) {
+    const { time, server, device } = setup([1, 2], { word: id => (id === 1 ? { phase: 'consolidation', remaining: KNOWN } : { remaining: REVIEW }) });
+    time.delay = () => new Promise(() => undefined);
+    const page = await device.open();
+    const right = question => wordAt(question.id) !== 1;
+    while (!Object.values(server.records).some(r => r.wordId === 1 && r.attemptCount === 2)) await act(page, time, { right });
+    assert.equal(page.view().stage, 'result');
+    if (stop === 'other') await act(page, time);
+    await time.nextMorning();
+    const before = server.records.length;
+    if (stop === 'other') {
+      const { question } = page.view();
+      assert.equal(wordAt(question.id), 2);
+      assert.equal(page.round.answer({ answer: question.correctAnswer, correct: true }), 'right', '别的词的作答照收');
+    }
+    page.round.next(page.view().key);
+    assert.deepEqual(page.view().note, { kind: 'new-day', words: 1 });
+    const asked = await play(page, time);
+    assert.ok(asked.every(id => wordAt(id) === 2), `${asked}`);
+    assert.ok(server.records.slice(before).every(r => r.wordId === 2));
+    assert.equal(page.view().dueLeft, 1);
+  }
+});
 
 test('检查请求到得比作答还晚：刚在这里答的不当成别处做的', async () => {
   const { time, server, device } = setup([1, 2]);
@@ -1006,35 +1312,4 @@ test('随机走很多遍（断网、退出、隔天、答错、不方便听）�
     Object.keys(got).forEach(key => assert.equal(got[key], truth[key], `seed ${seed} ${key}`));
     assert.deepEqual(Object.keys(truth).filter(key => !(key in got)), [], `seed ${seed} 丢了作答`);
   }
-});
-
-test('行为事件：算在当时那个词的会话上，会话建好以后才发，断网的下次再发', async () => {
-  const { time, server, device } = setup([1, 2]);
-  const page = await device.open();
-  const first = page.view().word.wordId;
-  page.round.track('audio_play', 'option-0', { questionId: page.view().question.id });
-  page.handlers.onHide();
-  await settle();
-  assert.equal(server.events.length, 0, '还没交过作答，会话还没建');
-  await play(page, time, { limit: 1 });
-  const second = page.view().word.wordId;
-  assert.notEqual(second, first);
-  page.round.track('button_click', 'cannot-listen-button');
-  await play(page, time, { limit: 1 });
-  server.online = false;
-  page.handlers.onHide();
-  await settle();
-  assert.equal(server.events.length, 0);
-  server.online = true;
-  await play(page, time);
-  assert.equal(page.view().phase, 'summary');
-  await settle();
-  const wordOf = event => server.sessions[event.sessionId].wordId;
-  assert.deepEqual(server.events.map(event => [event.type, event.target, wordOf(event)]).sort(),
-    [['audio_play', 'option-0', first], ['button_click', 'cannot-listen-button', second]].sort());
-  assert.ok(server.events.every(event => event.pageUrl === '/review' && !Number.isNaN(Date.parse(event.timestamp))));
-  page.round.track('button_click', 'home');
-  page.round.leave();
-  await settle();
-  assert.equal(server.events.length, 2, '小结里没有哪个词，不记');
 });

@@ -9,7 +9,7 @@ import { hasCharacterNotes, hasNoPhrases, isSingleCharacter, skipsCharacterPage,
 import { useSwipeNavigation } from "@/src/hooks/useSwipeNavigation";
 import NoWordNotice from "@/components/learning/NoWordNotice";
 import { useLearningContext } from "@/src/context/LearningContext";
-import { useComprehensiveTracking } from "@/hooks/useTimeTracking";
+import { useTimeTracking } from "@/hooks/useTimeTracking";
 import { isRealWordForm } from '@/src/lib/wordForm';
 
 export default function Component() {
@@ -29,7 +29,7 @@ export default function Component() {
   const { userId } = useLearningContext();
   const router = useRouter();
 
-  const tracking = useComprehensiveTracking({
+  useTimeTracking({
     userId,
     // 没有学习词时不建会话（ready 要等词取到），这个 0 不会发出去
     wordId: learningSession.wordId ?? 0,
@@ -42,14 +42,6 @@ export default function Component() {
     // 还要等词取到：取不到（出错）不建会话；单字词马上转去词页，不在字页多记一条极短的会话
     ready: sessionHydrated && sessionRestored && Boolean(word) && word?.id === learningSession.wordId && !noCharacterPage
   });
-  const { pageTracking, interactionTracking, trackEvent } = tracking;
-
-  useEffect(() => {
-    pageTracking.trackPageEnter('character-learning');
-    return () => {
-      pageTracking.trackPageLeave('character-learning');
-    };
-  }, [pageTracking]);
 
   // 等服务器上的学习位置真的取到了再记（serverStateLoaded）：提前记会把本地旧位置的时间刷成现在，另一台设备上的
   // 新进度随后到了会因为「比本地旧」被丢掉。没有学习词（页面显示的是兜底的默认词）不记
@@ -82,23 +74,12 @@ export default function Component() {
   const handleNavigate = (direction: "previous" | "next") => {
     const target = direction === "previous" ? previous : next;
     if (!target) return;
-    interactionTracking.trackButtonClick(`navigate-${direction}`, target.label);
-    trackEvent('module_navigate', 'character', { direction, to: target.key });
     goTo(target.key);
   };
 
   // 顶栏左边离开学习步骤，见 useLearningNavigation 的 exit
   const handleExit = () => {
-    interactionTracking.trackButtonClick('navigate-exit', exit.label);
-    trackEvent('module_navigate', 'character', { direction: 'exit', to: exit.path });
     void leave();
-  };
-
-  // 点上方的步骤直接跳过去
-  const handleStepSelect = (key: string) => {
-    interactionTracking.trackButtonClick('step-progress', key);
-    trackEvent('module_navigate', 'character', { direction: 'step', to: key });
-    goTo(key);
   };
 
   // 左滑 / → 下一步，右滑 / ← 上一步；词加载出来以后才能翻。单字词正要转去词页时也不翻（会打断那次跳转，多留一条历史）
@@ -123,7 +104,7 @@ export default function Component() {
     <LearningScreen
       title={word && isRealWordForm(word.hanzi) ? <>{isSingleCharacter(word) ? 'The character' : oneRepeated ? 'The character in' : 'Characters in'} <Zh>{word.hanzi}</Zh></> : 'Characters'}
       // 带讲解的（一、二级）不放这一句：页面上不只是看笔顺，两个字的词也正好一屏放得下
-      sub={word?.characters?.length && !word.characters.some(hasCharacterNotes) ? 'Watch how each one is written.'
+      sub={word?.characters?.length && !word.characters.some(hasCharacterNotes) && known.length === 0 ? 'Watch how each one is written.'
         : known.length === 0 ? undefined : (
           <>
             <span className="inline-block">You already know {known.map((item, i) => <React.Fragment key={i}>{i > 0 && (i === known.length - 1 ? ' and ' : ', ')}<Zh className="font-medium">{item.character}</Zh></React.Fragment>)}.</span>{' '}
@@ -138,7 +119,7 @@ export default function Component() {
       skipCollocation={noPhrases}
       exitLabel={exit.label}
       onExit={handleExit}
-      onStepSelect={handleStepSelect}
+      onStepSelect={goTo}
       onContinue={() => handleNavigate('next')}
       status={status}
       loadingText="Loading characters…"

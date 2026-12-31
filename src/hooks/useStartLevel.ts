@@ -1,6 +1,7 @@
 import { useEffect } from 'react';
 import { onboardingSeen } from '@/components/Onboarding';
 import { chosenLevel, type Level, type useHskLevel } from '@/src/hooks/useHskLevel';
+import { offeredLevels } from '@/src/lib/levels';
 import { isGuestId } from '@/src/lib/guestIdentity';
 
 /** 没说过自己的水平时从一级学起 */
@@ -40,7 +41,9 @@ export const useStartLevel = (userId: string, hsk: ReturnType<typeof useHskLevel
   const undecided = Boolean(userId) && !returning && (guest || isNewLearner) && (!levelKnown || (saved === 4 && !stats?.levelChosen))
     && !onboardingSeen() && !hasChosen(userId);
   // 服务器上选没选过还不知道时也先照访客答的显示：标题和下面的词对得上
-  const fromGuest = !returning && (stats?.studiedWords === undefined ? !looked : stats.levelChosen === false) ? guestLevel(userId) : null;
+  const inherited = !returning && (stats?.studiedWords === undefined ? !looked : stats.levelChosen === false) ? guestLevel(userId) : null;
+  // 访客选过五级以后词库可能退回了四级，统计回来就只继承还能选的等级
+  const fromGuest = inherited && stats?.studiedWords !== undefined && !offeredLevels(stats.levels).includes(inherited) ? null : inherited;
   const pending = fromGuest !== null;
   const unsure = undecided || pending || (Boolean(userId) && !guest && !returning && !stats?.levelChosen && !onboardingSeen() && !hasChosen(userId));
   const level = undecided ? DEFAULT_LEVEL : fromGuest ?? saved;

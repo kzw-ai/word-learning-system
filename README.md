@@ -98,12 +98,12 @@ For every question the site records whether the answer was right, how long it to
 | First practice: right or wrong, for each question type | How many times that question type is reviewed |
 | Question types missed last time | Which study material is shown again before the review |
 | Time per question | How long the next interval is in the consolidation phase: quick answers lengthen it, slow answers shorten it |
-| Changed choices | Whether the word moves on to a longer interval or stays where it is once more |
+| Number of answer changes | Whether the word moves on to a longer interval or stays where it is once more |
 | Recent accuracy, mistakes in a row, days overdue | Which of the due words comes first |
 | Words already learned | Which new word comes next (HSK 3 and 4 balance high-, mid- and low-frequency words), and when a pair of confusable words opens |
 | Characters already learned in other words | Which characters still need explaining (HSK 1 and 2) |
 
-Typing and handwriting take longer than choosing an option, so their times are scaled before they are compared. Time spent on each learning step, idle time and audio plays are recorded too, but they do not affect the schedule.
+Typing and handwriting take longer than choosing an option, so their times are scaled before they are compared. We record total and active time for each step. Neither affects the review schedule. We don’t log individual clicks, pauses, or audio plays.
 
 ## How reviews are scheduled
 
@@ -170,7 +170,7 @@ node scripts/copy_hanzi_data.js       # stroke data for handwriting; without it,
 python3 scripts/import_sample_materials.py   # creates words_extended.db with 100 sample words
 ```
 
-The sample (`data/sample_materials/`) has 100 words from all four levels and 12 pairs of confusable words, with the same text as the live site: enough to try learning, practice, review and contrast locally.
+The sample (`data/sample_materials/`) has 100 words from all four levels and 13 pairs of confusable words, with the same text as the live site: enough to try learning, practice, review and contrast locally.
 
 The [live site](https://learnchinese.kzwbelieve.top) has 1,989 words. The full materials and the audio recordings are not in the repository, because some of the sentences come from published textbooks. Without the recordings, the speaker buttons use the browser's speech synthesis, and there are no listening questions.
 
@@ -222,7 +222,7 @@ End-to-end tests and the browser regression tests are described in [tests/README
 | Sign in, sign up | `/login`, `/register` | |
 | Privacy policy | `/privacy` | |
 
-Development and demo pages: `/system-status` (service status), `/learning-stats` (site-wide data overview), `/phase-demo` (recommendation engine demo), `/time-tracking-demo` (learning-time tracking demo).
+Development and demo pages: `/system-status` (service status), `/learning-stats` (site-wide data overview), `/phase-demo` (recommendation engine demo).
 
 </details>
 
@@ -246,9 +246,9 @@ GET  /api/users/{user_id}/learning-state          # learning position (multi-dev
 PUT  /api/users/{user_id}/learning-state
 
 POST /api/learning/session/start                  # learning sessions
+POST /api/learning/session/initial-level          # self-rating received after the session starts
 POST /api/learning/session/end
 POST /api/learning/exercise/record                # practice answers
-POST /api/learning/events/batch                   # learning behavior events
 GET  /api/confusable/pair/{pair_id}               # a confusable-word pair
 ```
 

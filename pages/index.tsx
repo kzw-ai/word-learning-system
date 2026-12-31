@@ -9,7 +9,7 @@ import { PageTitle, Zh } from '@/components/app/PageTitle';
 import { PrimaryButton } from '@/components/app/PillButton';
 import Screen from '@/components/app/Screen';
 import { Panel } from '@/components/app/Section';
-import Segmented from '@/components/app/Segmented';
+import LevelPicker from '@/components/app/LevelPicker';
 import { DoneIcon, NoticeLine } from '@/components/app/icons';
 import WordTiles from '@/components/learning/WordTiles';
 import { fetchJson, fetchWord } from '@/src/lib/apiClient';
@@ -20,10 +20,11 @@ import { todayReviewKey, useLearningSession, useNotStudyingPage } from '@/src/co
 import { useForegroundRefresh, type ShownDay } from '@/src/hooks/useForegroundRefresh';
 import { useAnswerKeys } from '@/src/hooks/useAnswerKeys';
 import { useCarriedClickGuard } from '@/src/hooks/useClickSettle';
-import { finishedTitle, LEVEL_NOT_SAVED, levelNote, LEVEL_OPTIONS, levelSaved, startLevel, useHskLevel, type Level } from '@/src/hooks/useHskLevel';
+import { finishedTitle, LEVEL_NOT_SAVED, levelNote, levelSaved, startLevel, useHskLevel, type Level } from '@/src/hooks/useHskLevel';
 import { moduleRouteMap } from '@/src/hooks/useLearningNavigation';
 import { useRoundProgress } from '@/src/hooks/useRoundProgress';
 import { useStartLevel } from '@/src/hooks/useStartLevel';
+import { levelAfter } from '@/src/lib/levels';
 import { atPosition, atStudyStep, partwayWord, resumePosition, type UnfinishedWord } from '@/src/lib/resume';
 import { formatReviewTime, laterToday } from '@/src/lib/reviewTime';
 import { calendarDates, weekLabel, type StudyCalendar } from '@/src/lib/studyCalendar';
@@ -43,6 +44,8 @@ const EXAMPLES: Record<Level, { chars: string; pinyin: string; meaning: string }
   2: { chars: '一起', pinyin: 'yìqǐ', meaning: 'together' },
   3: { chars: '礼物', pinyin: 'lǐwù', meaning: 'gift; present' },
   4: { chars: '师傅', pinyin: 'shīfu', meaning: 'master; qualified worker' },
+  5: { chars: '传统', pinyin: 'chuántǒng', meaning: 'tradition; traditional' },
+  6: { chars: '狮子', pinyin: 'shīzi', meaning: 'lion' },
 };
 
 /** 一级的第一个词是「一」：单独一格里一道横，像减号、像没加载出来。第一次来的人把前三个词一起摆出来，一眼看得出是数字 */
@@ -128,7 +131,7 @@ const HomeBody = () => {
     setDueReload(n => n + 1);
     setFirstWordStale(true);
   });
-  const { levelKnown: levelLoaded, levelError, levelUnsaved, chooseLevel, stats, statsFailed, reloadStats } = hsk;
+  const { levels, levelKnown: levelLoaded, levelError, levelUnsaved, chooseLevel, stats, statsFailed, reloadStats } = hsk;
   // 开始按钮要等等级存完：每次点记一个编号，等的时候开始了别的跳转（点了看板、登录）、离开了首页就作废，等完不再跳
   const startRef = useRef(0);
   useEffect(() => {
@@ -357,8 +360,8 @@ const HomeBody = () => {
   const example = EXAMPLES[level];
   // 这一级的词都学过了：不再说「该学个新词了」
   const levelDone = levelKnown && progress !== undefined && progress.words > 0 && progress.studied >= progress.words;
-  // 学完了去哪一级：上一级；四级上面没有了，回三级
-  const otherLevel = (level === 4 ? 3 : level + 1) as Level;
+  // 学完了去哪一级：上一级；最高的上面没有了，回下一级
+  const otherLevel = levelAfter(level, levels);
   const other = stats?.levels?.[String(otherLevel)];
 
   // 这一级学完了、没有新词了：带到下一级，不让人点进「Learn a new word」却什么都没有。刚换了等级、统计还是旧的时不算
@@ -516,7 +519,7 @@ const HomeBody = () => {
                 // 第一次来的人先选等级，画板里的词跟着变
                 : (
                   <div className="mt-5 short:mt-3">
-                    <Segmented label="Your level" value={level} onChange={chooseLevel} options={LEVEL_OPTIONS} />
+                    <LevelPicker levels={levels} value={level} onChange={chooseLevel} />
                     <p className="mt-2 short:mt-1.5 text-note text-ios-secondary">{levelNote(level, stats, statsFailed)}</p>
                   </div>
                 )}

@@ -785,7 +785,7 @@ export default function ConfusableWordsPage() {
 
   // 停留时长：每对按目标词（word1）记一个学习会话，模块记作 contrast；不计入论文表 4.2 的复习
   // （复习进度只看练习作答）。换到另一对时结束上一个会话，目标词相同的两对也分开记（sessionKey）
-  const { trackEvent } = useTimeTracking({
+  useTimeTracking({
     userId,
     wordId: currentPair?.word1.id ?? 0,
     sessionKey: currentPair?.id,
@@ -795,10 +795,6 @@ export default function ConfusableWordsPage() {
     // 加载另一对的过程中、加载出错时，页面上已经不是这一对：结束它的会话
     ready: !!currentPair && !loading && !error,
   });
-
-  useEffect(() => {
-    if (currentPair) trackEvent('contrast_pair', String(currentPair.id), { revisit });
-  }, [currentPair, trackEvent, revisit]);
 
   // 辨析题有作答正在保存或没存上：离开这一页、换一对之前先问一句
   const quizUnsavedRef = useRef(false);
@@ -896,7 +892,6 @@ export default function ConfusableWordsPage() {
   const showComparison = () => {
     setJustExpanded(true);
     setShowAnswer(true);
-    if (currentPair) trackEvent('contrast_expand', String(currentPair.id));
   };
 
   // 换一对不离开页面：只问，不记「已确认离开」（之后真离开时还要再问）

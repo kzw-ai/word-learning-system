@@ -12,7 +12,7 @@ const SPOKEN: Partial<Record<OptionState, string>> = { right: '(correct answer)'
  * 选择题的选项：两列大方块，有英文或四个字以上的排成一列。第一次选错先不揭晓，划掉那一项（eliminated）再选一次；
  * 揭晓（revealed）以后几个选项都留着，标出正确的和选错的
  */
-export default function OptionGrid({ options, answer, selected, eliminated, revealed, optionAudio, wrongOf, onChoose, onPlay, gridRef, noticeRef, answerAudioRef, draw, waiting = false }: {
+export default function OptionGrid({ options, answer, selected, eliminated, revealed, optionAudio, wrongOf, onChoose, gridRef, noticeRef, answerAudioRef, draw, waiting = false }: {
   options: string[];
   answer: string;
   selected: string;
@@ -22,7 +22,6 @@ export default function OptionGrid({ options, answer, selected, eliminated, reve
   /** 选错的那一项是什么词、什么意思，写在「再选一个」下面 */
   wrongOf: (option: string) => WrongOption | null;
   onChoose: (option: string) => void;
-  onPlay?: (index: number) => void;
   gridRef?: React.Ref<HTMLDivElement>;
   /** 「再选一个」那句提示：刚点的那一项划掉后就禁用了，焦点移到这里 */
   noticeRef?: React.Ref<HTMLDivElement>;
@@ -81,7 +80,6 @@ export default function OptionGrid({ options, answer, selected, eliminated, reve
                     audioUrl={optionAudio?.[option]}
                     language="zh-CN"
                     label={state === 'right' ? 'Play the correct answer' : 'Play your answer'}
-                    onPlay={() => onPlay?.(index)}
                   />
                 </div>
               )}

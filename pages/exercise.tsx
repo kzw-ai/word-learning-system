@@ -1,7 +1,7 @@
 import React, { useCallback, useEffect, useRef, useState } from 'react';
 import { flushSync } from 'react-dom';
 import { useRouter } from 'next/router';
-import { useComprehensiveTracking } from '@/hooks/useTimeTracking';
+import { useExerciseTimer, useTimeTracking } from '@/hooks/useTimeTracking';
 import { fetchJson, fetchWordExercises } from '@/src/lib/apiClient';
 import { authenticatedFetch, authenticatedGet } from '@/src/lib/authClient';
 import { useLearningContext } from '@/src/context/LearningContext';
@@ -23,6 +23,7 @@ import { usePartData, useStrokes } from '@/components/exercise/PartStem';
 import PracticeNav from '@/components/exercise/PracticeNav';
 import PracticeSummary, { type PracticeResult } from '@/components/exercise/PracticeSummary';
 import QuestionCard from '@/components/exercise/QuestionCard';
+import WholeWordAnswer, { type TypedNotice } from '@/components/exercise/WholeWordAnswer';
 import NoWordNotice from '@/components/learning/NoWordNotice';
 import { ListenStem } from '@/components/review/ExtraStem';
 import type { QuestionState } from '@/components/learning/PracticeBar';
@@ -34,9 +35,12 @@ import { arrangedTiles, orderQuestion, orderText, placeTile, takeLast, type Slot
 import { goQuiet, isQuiet } from '@/src/lib/exercise/quiet';
 import { answerSentence, isHanzi, sentenceToSay, shuffled, type FillMode, type RoundQuestion } from '@/src/lib/exercise/questions';
 import type { WroteInstead } from '@/src/lib/exercise/soundAlikes';
+import { firstCharacter, gradeWholeWord, isWholeWord } from '@/src/lib/exercise/upper';
 import type { HandwritingResult, Stroke } from '@/src/lib/handwriting';
 import { activeNow } from '@/src/lib/activeClock';
+import { MAX_LEVEL } from '@/src/lib/levels';
 import { reviewedInRounds, stillToReview, unfinishedRound } from '@/src/lib/reviewRound';
+import { notesFrom, type WordNotes } from '@/src/lib/wordNotes';
 import type { ExerciseData } from '@/utils/timeTracker';
 import { useAnswerKeys } from '@/src/hooks/useAnswerKeys';
 import { useClickSettle } from '@/src/hooks/useClickSettle';
@@ -106,7 +110,12 @@ const Exercise = () => {
   // 作答方式：savedMode 是本机记的（没记过按设备）；modeNow 只管这一道，不改本机记的：补部件改成手写、判不了手写改成打字
   const [savedMode, setSavedMode] = useState<FillMode>('write');
   const [modeNow, setModeNow] = useState<FillMode | null>(null);
-  const fillMode = modeNow ?? savedMode;
+  // 五级的打整词：只能打字，也没有「改成手写」，和本机记的打字、手写互不相干
+  const wholeWord = currentQuestion !== null && isWholeWord(currentQuestion);
+  const fillMode = wholeWord ? 'type' : modeNow ?? savedMode;
+  // 打整词：点了「给第一个字」；打的不能交（也说得通的另一个词、只有拼音）时说的那句话
+  const [hintShown, setHintShown] = useState(false);
+  const [typedNotice, setTypedNotice] = useState<TypedNotice>(null);
   const [handStrokes, setHandStrokes] = useState<Stroke[]>([]);
   // 连词成句：排好的词块（options 里的第几块），和中间拿走留下的空位
   const [placed, setPlaced] = useState<Slot[]>([]);
@@ -130,7 +139,7 @@ const Exercise = () => {
   const beginnerWord = exerciseQuestions.some(isBeginnerQuestion);
   useEffect(() => setSavedMode(preferredFillMode(beginner)), [beginner]);
   useEffect(() => {
-    if (currentQuestion?.type === 'fill_word') prefetchWriting(currentQuestion);
+    if (currentQuestion?.type === 'fill_word' && !isWholeWord(currentQuestion)) prefetchWriting(currentQuestion);
   }, [currentQuestion]);
   // 取不到答案字的笔画数据、没法判手写：这一道改用打字并说明原因
   const [writeUnavailable, setWriteUnavailable] = useState(false);
@@ -163,8 +172,6 @@ const Exercise = () => {
   // （copyMode）；第一次就答错的题在这一轮最后再考一次（repeatQueue，选项换顺序）。
   // 同一道题每交一次都记一条作答（attemptCount），复习日程只看第一次（后端 session_first_answers）
   const [baseCount, setBaseCount] = useState(0);
-  const baseCountRef = useRef(0);
-  baseCountRef.current = baseCount;
   const [eliminated, setEliminated] = useState<string[]>([]);
   // 第一次选错的提示在选项下面，小屏上会被底部按钮挡住半行：滚到刚好露出它
   const tryAgainRef = useRef<HTMLDivElement>(null);
@@ -180,9 +187,11 @@ const Exercise = () => {
   const [results, setResults] = useState<(boolean | undefined)[]>([]);
   // 每道题第一次作答的对错（按 originIndex 存），小结算首次正确率用：results 会被最后再考的结果改掉，不能用它
   const firstTryRef = useRef<(boolean | undefined)[]>([]);
+  // 听音题选错后才跳过：不重考，仍计入小结。其余题会重新编号，另存这道。
+  const missedListeningRef = useRef<RoundQuestion[]>([]);
   // 连着几道第一次就答对
   const [streak, setStreak] = useState(0);
-  // 手写判错时说清楚差在哪；instead：写成了读音相同的另一个字
+  // 手写判错时说清楚差在哪；instead：写成了同音或形近的另一个字
   const [handwritingHint, setHandwritingHint] = useState<string | null>(null);
   const [writtenInstead, setWrittenInstead] = useState<WroteInstead | null>(null);
   // 以前练过这个词（一、二级）：写字题默写。第一次练习照着描
@@ -225,8 +234,6 @@ const Exercise = () => {
   const [roundFinished, setRoundFinished] = useState(false);
   // 做完以后的小结（没有带出辨析时）。身份或词变了就不是现在这个人、这个词的，不显示
   const [summaryState, setSummary] = useState<WordSummary | null>(null);
-  // 同理，这一轮的「进入辨析」也只记一次（跳转没成、再点 Continue 会再查一次）。单独记：第一次没查到、第二次查到时照样要记
-  const confusableTrackedRef = useRef<string | null>(null);
   // 只看这个人、这个词的：换了词以后，上一个词没存上的作答已经发不出去，不该让新词的离开也弹提醒
   const hasUnsavedAnswers = (owner: { userId: string; wordId: number } = ownerRef.current) =>
     (inFlightRecordsRef.current.get(ownerKey(owner)) ?? 0) > 0
@@ -251,8 +258,6 @@ const Exercise = () => {
   const [saveFailures, setSaveFailures] = useState(0);
   const repeatQueueRef = useRef<RoundQuestion[]>([]);
   const isRepeat = questionIndex >= baseCount && baseCount > 0;
-  // 这一轮题开始的时刻：页面不卸载、换了词（学习位置换了）时，「做完了」的总用时从新一轮算起
-  const roundStartRef = useRef(Date.now());
   // 手上这套题的词；0：还没取到题
   const [wordId, setWordId] = useState(learningSession.wordId ?? 0);
   const grading = gradingKey !== null && gradingKey === ownerKey({ userId, wordId });
@@ -265,6 +270,8 @@ const Exercise = () => {
   const [wordDefinition, setWordDefinition] = useState('');
   // 练习接口给的整词拼音：词条没取到时补部件的题面用它
   const [wordPinyin, setWordPinyin] = useState('');
+  // 五级的词：用法和区别。词条没取到时答错的讲解里用它
+  const [wordNotes, setWordNotes] = useState<WordNotes | undefined>(undefined);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
   ownerRef.current = { userId, wordId };
@@ -282,15 +289,7 @@ const Exercise = () => {
     Boolean(summary) || finishingRef.current || hasUnsavedAnswers()
     || (!showFeedback && (selectedOption !== '' || fillInAnswer.trim() !== '' || handStrokes.length > 0 || placed.length > 0)));
 
-  const {
-    pageTracking,
-    interactionTracking,
-    exerciseTimer,
-    trackEvent,
-    trackExercise,
-    endSession,
-    sessionInfo
-  } = useComprehensiveTracking({
+  const { trackExercise, endSession } = useTimeTracking({
     userId,
     wordId,
     moduleType: 'exercise',
@@ -305,8 +304,7 @@ const Exercise = () => {
     // 这一轮做完（收尾时作答都存上了）才算做完：只答了几道就离开、有作答没存上都不算
     isComplete: (owner) => finishedOwnerRef.current === ownerKey(owner) && !hasUnsavedAnswers(owner)
   });
-  const { trackPageEnter, trackPageLeave } = pageTracking;
-  const { trackButtonClick, trackSelectionChange, trackAudioPlay } = interactionTracking;
+  const exerciseTimer = useExerciseTimer();
   const {
     startTimer,
     submitAnswer,
@@ -363,16 +361,16 @@ const Exercise = () => {
       setWordLabel(effectiveWordLabel);
       setWordDefinition(data.definition ?? '');
       setWordPinyin(data.pinyin ?? '');
+      setWordNotes(data.notes);
       finishedOwnerRef.current = null;
       setRoundFinished(false);
       setSummary(null);
-      confusableTrackedRef.current = null;
-      roundStartRef.current = Date.now();
       setExerciseQuestions(normalizedQuestions);
       setQuestionsOwner(owner);
       setBaseCount(normalizedQuestions.length);
       attemptsRef.current = {};
       firstTryRef.current = [];
+      missedListeningRef.current = [];
       setResults([]);
       setStreak(0);
       setHandwritingHint(null);
@@ -385,6 +383,8 @@ const Exercise = () => {
       setCurrentQuestion(normalizedQuestions[0]);
       setSelectedOption('');
       setFillInAnswer(''); // 重置填空答案
+      setHintShown(false);
+      setTypedNotice(null);
       setHandStrokes([]);
       setPlaced([]);
       // 只有一道题的词重新取题时，题号和题目都可能没变，切题的 effect 不一定跑：只管一道题的都在这里也清掉
@@ -398,33 +398,19 @@ const Exercise = () => {
       setEliminated([]);
       setCopyMode(false);
       roundRef.current += 1;
-      // 不在这里 updateConfig({ wordId })：追踪器随 wordId 重建，提前改旧追踪器的词，它重建会话时
-      // 会拿旧会话号配新词，把上一个词的作答记到这个词上。学习位置也不在这里写，见下面「取到题以后记学习位置」
-
-      trackEvent('exercise_data_loaded', 'exercise', {
-        wordId: data.wordId,
-        questionCount: normalizedQuestions.length
-      });
-    } catch (err) {
+    } catch {
       if (requestId !== loadRequestRef.current || !mountedRef.current) return;
-      const message = err instanceof Error ? err.message : 'Failed to load the exercises';
-      trackEvent('exercise_load_failed', 'exercise', {
-        wordId: targetWordId,
-        error: message
-      });
-
       // 不要回退到默认词：那样会把会话的词覆盖成「发生」，用户前几个模块
       // 学的是 A，练习记录却记在 B 头上。如实报错，让用户重试或离开。
       setExerciseQuestions([]);
       setCurrentQuestion(null);
-      // 原始报错（状态码、超时）只记进事件，给学习者看的是能照着做的话
       setError('Couldn’t load the exercises');
     } finally {
       if (requestId === loadRequestRef.current) {
         setLoading(false);
       }
     }
-  }, [trackEvent]);
+  }, []);
 
   // 取到题以后记学习位置（练习这一步）。等服务器上的位置取到了再记：提前记会把本地旧位置的时间刷成现在，
   // 另一台设备上的新进度随后到了会被丢掉。只记学习位置里的那个词。
@@ -454,27 +440,6 @@ const Exercise = () => {
     }
   }, [sessionHydrated, sessionRestored, followingAway, desiredWordId, learningSession.word, wordId, exerciseQuestions.length, loadExercises, userId]);
 
-  // 有题就是开始了一节。一轮最后补上再考的题、去掉听音题时题数变了，不能当成又开始了一节
-  const started = baseCount > 0;
-  useEffect(() => {
-    if (!started) {
-      return;
-    }
-
-    trackPageEnter('exercise');
-    trackEvent('exercise_session_start', 'exercise', {
-      wordId,
-      word: wordLabel,
-      totalQuestions: baseCountRef.current,
-      // 这一轮题开始的时刻：页面不卸载、换了词时不沿用第一次打开的时刻
-      startTime: new Date(roundStartRef.current).toISOString()
-    });
-
-    return () => {
-      trackPageLeave('exercise');
-    };
-  }, [started, trackEvent, trackPageEnter, trackPageLeave, wordId, wordLabel]);
-
   useEffect(() => {
     if (!exerciseQuestions.length) {
       return;
@@ -489,6 +454,8 @@ const Exercise = () => {
     setShownIndex(questionIndex);
     setSelectedOption('');
     setFillInAnswer(''); // 重置填空答案
+    setHintShown(false);
+    setTypedNotice(null);
     setHandStrokes([]);
     setPlaced([]);
     // 回到本机记住的作答方式：下一个字的笔画数据可能取得到
@@ -503,15 +470,7 @@ const Exercise = () => {
     startTimer();
     // 上一题滚下去过的话，新题从头看
     scrollToTop();
-
-    trackEvent('question_display', 'exercise', {
-      questionId: nextQuestion.id,
-      questionType: nextQuestion.type,
-      questionIndex: questionIndex + 1,
-      totalQuestions: exerciseQuestions.length,
-      repeat: questionIndex >= baseCount
-    });
-  }, [exerciseQuestions, questionIndex, baseCount, startTimer, trackEvent]);
+  }, [exerciseQuestions, questionIndex, startTimer]);
 
   // 新题真正换上、反馈收起（Continue 随之消失）以后才放开 Continue。在上面的切题 effect 里放开太早：那时新题号已经
   // 提交，旧题的反馈和 Continue 却还在页面上，这一刻再点会按新题号再前进一次
@@ -566,33 +525,15 @@ const Exercise = () => {
     fillInputRef.current?.focus();
   };
 
-  // 发音由 AudioPlayer 负责，这里只记录埋点
-  const playAudio = (id: string) => {
-    trackAudioPlay(id, 'exercise-audio');
-    trackEvent('audio_play', id, {
-      questionId: currentQuestion?.id,
-      questionType: currentQuestion?.type,
-      audioType: id
-    });
-  };
-
   const handleOptionChange = (value: string) => {
     if (!currentQuestion) {
       return;
     }
 
     if (selectedOption && selectedOption !== value) {
-      const nextHesitation = hesitationCount + 1;
       recordHesitation();
-      trackEvent('answer_change', 'option-change', {
-        questionId: currentQuestion.id,
-        from: selectedOption,
-        to: value,
-        hesitationCount: nextHesitation
-      });
     }
 
-    trackSelectionChange('exercise-option', selectedOption, value);
     setSelectedOption(value);
   };
 
@@ -611,30 +552,41 @@ const Exercise = () => {
     if (gradingRef.current === key) return;
     // 只打了拼音，或者汉字里还夹着拼音（「sheng生」）：不判分。当场全选，接着打的汉字直接换掉它。
     // 要赶在判分禁用输入框之前：iPhone 上一禁用键盘就收起来，之后再聚焦也弹不出来
-    if (!gaveUp && currentQuestion && isFillNow && fillMode === 'type' && needsHanzi(fillInAnswer, currentQuestion.correctAnswer)) {
+    if (!gaveUp && currentQuestion && isFillNow && !wholeWord && fillMode === 'type' && needsHanzi(fillInAnswer, currentQuestion.correctAnswer)) {
       setNeedHanzi(true);
       fillInputRef.current?.focus({ preventScroll: true });
       fillInputRef.current?.select();
       return;
     }
+    // 打整词：打成也说得通的另一个词，清空、请他换一个，不交、不算错；只打了拼音同上
+    if (currentQuestion && wholeWord) {
+      const verdict = gradeWholeWord(fillInAnswer, currentQuestion);
+      if (verdict === 'empty') return;
+      if (verdict === 'also' || verdict === 'pinyin') {
+        if (verdict === 'also') {
+          setFillInAnswer('');
+        }
+        setTypedNotice(verdict);
+        fillInputRef.current?.focus({ preventScroll: true });
+        if (verdict === 'pinyin') fillInputRef.current?.select();
+        return;
+      }
+    }
     gradingRef.current = key;
     setGradingKey(key);
-    let submitted: { saved: Promise<void> } | undefined;
     try {
-      submitted = await gradeAndQueue(gaveUp);
+      await gradeAndQueue(gaveUp);
     } finally {
       if (gradingRef.current === key) gradingRef.current = null;
       if (mountedRef.current) setGradingKey(current => (current === key ? null : current));
     }
-    await submitted?.saved;
   };
 
-  /** 判分、排进上报队列。返回存完以后的那一步（包在对象里，免得被 await 一起等掉） */
-  const gradeAndQueue = async (gaveUp: boolean): Promise<{ saved: Promise<void> } | undefined> => {
+  const gradeAndQueue = async (gaveUp: boolean): Promise<void> => {
     if (!currentQuestion || !questionStartTime) {
       return;
     }
-    // 下面要等（手写判分取笔画数据、存作答）：等完先确认还是这一轮、这个人、这个词，页面也还在
+    // 下面要等（手写判分取笔画数据）：等完先确认还是这一轮、这个人、这个词，页面也还在
     const owner = { userId, wordId };
     const round = roundRef.current;
     const stillHere = () => mountedRef.current && round === roundRef.current && isCurrentOwner(owner);
@@ -669,11 +621,6 @@ const Exercise = () => {
       written = graded;
     }
 
-    const pressed = gaveUp ? 'show-me-button' : 'submit-button';
-    trackButtonClick(pressed, gaveUp ? 'Show me' : 'CHECK', {
-      questionId: currentQuestion.id
-    });
-
     submitAnswer();
     const currentHesitations = hesitationCount;
     
@@ -688,7 +635,7 @@ const Exercise = () => {
       userAnswer = writtenAnswerText(written);
     } else if (isFillNow) {
       userAnswer = fillInAnswer.trim();
-      correct = gradeTyped(userAnswer, currentQuestion.correctAnswer, alsoCorrect);
+      correct = wholeWord ? gradeWholeWord(userAnswer, currentQuestion) === 'right' : gradeTyped(userAnswer, currentQuestion.correctAnswer, alsoCorrect);
     } else {
       const chosen = ordering ? wrote : selectedOption;
       userAnswer = asPart ? partAnswerText(currentQuestion, chosen) : chosen;
@@ -762,6 +709,8 @@ const Exercise = () => {
       confidenceLevel,
       attemptCount,
       attemptId: newAttemptId(),
+      // 照着再打的那次答案就在眼前，不算用了提示
+      ...(wholeWord ? { hintUsed: hintShown && !copyMode, contentVersion: currentQuestion.contentVersion } : {}),
       ...(isExtraType(currentQuestion.type) ? { extra: { selectedAnswer: userAnswer, options: currentQuestion.options } } : {})
     };
     const recordOwner = owner;
@@ -785,26 +734,6 @@ const Exercise = () => {
       changeInFlight(recordOwner, -1);
     });
     pendingRecordRef.current = recordTask;
-    const question = currentQuestion;
-    const responseTime = activeSeconds;
-    return {
-      saved: recordTask.then(() => {
-        // 存的时候换了人或词、离开了页面：事件也别记进新会话
-        if (!stillHere()) return;
-        trackEvent('exercise_submit', pressed, {
-          questionId: question.id,
-          questionType: question.type,
-          isCorrect: correct,
-          responseTime,
-          hesitationCount: currentHesitations,
-          selectedAnswer: userAnswer,
-          correctAnswer: question.correctAnswer,
-          attemptCount,
-          copy: copyMode,
-          repeat: isRepeat
-        });
-      })
-    };
   };
 
   // 填字题答错后照着再写（打）一遍：收起反馈，答案字放在题目卡里对照
@@ -815,9 +744,6 @@ const Exercise = () => {
     // 这一轮已经收尾：作答都存好、会话已经结束，只是跳转没成（被取消、整页跳转还没完成）。这时只能点 Continue 再走，
     // 不能再作答：新作答会写进已经结束的会话，时间在结束之后、也不算进它的时长
     if (finishedOwnerRef.current === ownerKey(ownerRef.current)) return;
-    trackButtonClick('copy-again-button', fillMode === 'write' ? 'Write it again' : 'Type it again', {
-      questionId: currentQuestion?.id
-    });
     flushSync(() => {
       setCopyMode(true);
       setShowFeedback(false);
@@ -827,6 +753,7 @@ const Exercise = () => {
       setIsCorrect(false);
       setHandStrokes([]);
       setFillInAnswer('');
+      setTypedNotice(null);
     });
     // 再打一遍：直接进框里，同 typeInstead（手写时没有输入框，这句不起作用）
     fillInputRef.current?.focus();
@@ -846,7 +773,9 @@ const Exercise = () => {
     }
     const rest = exerciseQuestions.filter(question => question.type !== 'listen');
     if (rest.length === 0) return;
+    advancingRef.current = true;
     repeatQueueRef.current = repeatQueueRef.current.filter(question => question.type !== 'listen');
+    missedListeningRef.current = exerciseQuestions.filter(question => question.type === 'listen' && firstTryRef.current[question.originIndex] === false);
     firstTryRef.current = [];
     setResults([]);
     setSkippedAudio(failed);
@@ -856,16 +785,11 @@ const Exercise = () => {
 
   const handleContinue = async () => {
     if (advancingRef.current) return;
-    trackButtonClick('continue-button', 'CONTINUE', {
-      questionIndex: questionIndex + 1,
-      totalQuestions: exerciseQuestions.length
-    });
 
     // 一轮做完：第一次答错的题接在后面再考一次
     if (questionIndex === exerciseQuestions.length - 1 && repeatQueueRef.current.length > 0) {
       const repeats = repeatQueueRef.current;
       repeatQueueRef.current = [];
-      trackEvent('repeat_round', 'continue-button', { questionIds: repeats.map(q => q.id) });
       advancingRef.current = true;
       setExerciseQuestions([...exerciseQuestions, ...repeats]);
       setQuestionIndex(questionIndex + 1);
@@ -873,10 +797,6 @@ const Exercise = () => {
     }
 
     if (questionIndex < exerciseQuestions.length - 1) {
-      trackEvent('next_question', 'continue-button', {
-        completedQuestionIndex: questionIndex + 1,
-        remainingQuestions: exerciseQuestions.length - questionIndex - 1
-      });
       advancingRef.current = true;
       setQuestionIndex(questionIndex + 1);
       return;
@@ -919,7 +839,7 @@ const Exercise = () => {
     const timer = setTimeout(() => controller.abort(), NEXT_REVIEW_WAIT_MS);
     try {
       const result = await fetchJson<{ success: boolean; data: { overallProgress: { hskLevel?: number; levels?: Record<string, { words: number; studied: number }> } } }>(
-        `/api/analytics/user/${owner.userId}/dashboard`, { cache: 'no-store', signal: controller.signal });
+        `/api/analytics/user/${owner.userId}/dashboard?maxLevel=${MAX_LEVEL}`, { cache: 'no-store', signal: controller.signal });
       const { hskLevel, levels } = result.data.overallProgress;
       const progress = hskLevel ? levels?.[String(hskLevel)] : undefined;
       return hskLevel && progress && progress.studied > 0 ? { hskLevel, ...progress } : null;
@@ -964,23 +884,11 @@ const Exercise = () => {
       return false;
     }
     setSaveError(null);
-    // 这一轮的「做完了」只记一次：收尾以后跳转没成（被别的跳转取消）、再点 Continue 会再走一遍收尾
-    const firstFinish = finishedOwnerRef.current !== ownerKey(owner);
     finishedOwnerRef.current = ownerKey(owner);
     setRoundFinished(true);
     firstPractice.set(null);
 
-    if (firstFinish) {
-      trackEvent('exercise_complete', 'exercise-end', {
-        totalQuestions: exerciseQuestions.length,
-        totalTime: Date.now() - roundStartRef.current,
-        sessionId: sessionInfo?.sessionId
-      });
-    }
-
     // 主线收尾环节：若本词存在易混淆词，先进入辨析再看学习分析。
-    // 必须在 endSession 之前查询并埋点：endSession 会发出最后一批事件并把追踪器
-    // 标记为已结束，之后记的事件只在关页时补发一次（站内跳走就丢了）。
     let confusablePairId: number | null = null;
     let confusableAttempted = false;
     try {
@@ -991,10 +899,6 @@ const Exercise = () => {
       if (result.success && result.pair_id) {
         confusablePairId = result.pair_id;
         confusableAttempted = result.attempted === true;
-        if (confusableTrackedRef.current !== ownerKey(owner)) {
-          confusableTrackedRef.current = ownerKey(owner);
-          trackEvent('confusable_step', 'exercise-end', { wordId, pairId: result.pair_id });
-        }
       }
     } catch {
       // 查询失败不阻塞主流程
@@ -1031,10 +935,11 @@ const Exercise = () => {
       learningSession.reviewMode ? fetchDueLeft(owner, [...reviewed, ...reviewedInRounds(owner.userId)]) : null
     ]);
     if (!alive()) return false;
+    const round = exerciseQuestions.slice(0, baseCount);
     setSummary({
       owner: ownerKey(owner),
-      firstTries: Array.from({ length: baseCount }, (_, i) => firstTryRef.current[i] === true),
-      missed: exerciseQuestions.slice(0, baseCount).filter(question => firstTryRef.current[question.originIndex] !== true),
+      firstTries: [...missedListeningRef.current.map(() => false), ...round.map(question => firstTryRef.current[question.originIndex] === true)],
+      missed: [...missedListeningRef.current, ...round.filter(question => firstTryRef.current[question.originIndex] !== true)],
       nextReviewAt,
       level,
       dueLeft
@@ -1071,7 +976,6 @@ const Exercise = () => {
   const reviewing = Boolean(learningSession.reviewMode);
   const exitLabel = reviewing ? 'Back to reviews' : 'Back to home';
   const handleExit = () => {
-    trackButtonClick('leave-button', exitLabel);
     if (confirmLeave()) router.push(reviewing ? afterWordRoute(learningSession) : '/');
   };
 
@@ -1092,7 +996,6 @@ const Exercise = () => {
   const handleRetry = () => {
     // 正被带去别处（学习位置换了词、或被清空正回首页）：不取这一页的题
     if (followingAway || !desiredWordId) return;
-    trackButtonClick('retry-button', 'Try again');
     // 用会话里的目标词：加载失败时本地 wordId 没有更新，可能还是初始值 1
     loadExercises(desiredWordId, learningSession.word);
   };
@@ -1119,13 +1022,11 @@ const Exercise = () => {
         definition={wordDefinition}
         audioRef={answerAudioRef}
         primaryRef={primaryButtonRef}
-        onPlay={() => trackAudioPlay(wordLabel, 'summary-audio')}
         reviewing={reviewing}
         hiddenToday={reviewing && reviewedToday(learningSession).includes(wordId)}
         fullMeaning={beginnerWord}
         exitLabel={exitLabel}
         onExit={() => {
-          trackButtonClick('leave-button', exitLabel);
           leaveSummary(reviewing ? afterWordRoute(learningSession) : '/');
         }}
         onNextWord={() => leaveSummary('/word-learning-entrance')}
@@ -1155,6 +1056,9 @@ const Exercise = () => {
     if (i === currentQuestion.originIndex && !showFeedback) return results[i] === false ? 'again' : 'now';
     return results[i] === undefined ? 'todo' : results[i] ? 'right' : 'wrong';
   });
+
+  // 打整词：给出来的第一个字（点了按钮，或者上次答错、一打开就给）
+  const hint = wholeWord && !copyMode && (hintShown || currentQuestion.startWithHint) ? firstCharacter(currentQuestion) : null;
 
   return (
     <Screen
@@ -1205,7 +1109,7 @@ const Exercise = () => {
           whole={sentenceToSay(currentQuestion, wrote)}
           speak={asPart || Boolean(ordering)}
           fill={isFill ? { mode: fillMode, strokes: handStrokes, text: fillInAnswer, hint: handwritingHint, instead: writtenInstead } : undefined}
-          onPlay={playAudio}
+          notes={notesFrom(word?.notes, wordNotes)}
           action={(
             <>
               {/* 收尾没存上：提示下面只留一个「Try again」，不让人在「再写一次」和 Continue 之间猜该点哪个 */}
@@ -1241,12 +1145,10 @@ const Exercise = () => {
           correct={isCorrect}
           onChoose={handleOptionChange}
           onUnavailable={() => {
-            trackEvent('part_failed', 'part-question', { questionId: currentQuestion.id });
             insteadOfPart();
             setPartsFailed(true);
           }}
           onWriteInstead={() => {
-            trackButtonClick('write-instead-button', 'Write it instead', { questionId: currentQuestion.id });
             insteadOfPart();
           }}
           gridRef={optionsRef}
@@ -1264,7 +1166,6 @@ const Exercise = () => {
           correct={isCorrect}
           checkRef={primaryButtonRef}
           lineRef={optionsRef}
-          onPlay={() => playAudio('order-hint')}
         />
       ) : (
         <QuestionCard
@@ -1275,14 +1176,14 @@ const Exercise = () => {
           selected={selectedOption}
           beginner={beginnerWord}
           copying={copyMode && !tracing}
+          copyPinyin={word?.pinyin ?? wordPinyin}
           tracing={tracing}
           sentence={filledSentence}
           // 空格键：填字题放整句，选择题放选项里正确的那个词
           sentenceAudioRef={isFill ? answerAudioRef : undefined}
-          onPlaySentence={() => playAudio('answer-sentence')}
           prompt={listening ? {
             title: 'Which word do you hear?',
-            stem: <ListenStem key={shownIndex} id={currentQuestion.id} audio={currentQuestion.audio ?? ''} buttonRef={showFeedback ? undefined : answerAudioRef as React.RefObject<HTMLSpanElement>} onPlay={() => playAudio('listen-question')} onFailed={() => skipListening(true)} />
+            stem: <ListenStem key={shownIndex} id={currentQuestion.id} audio={currentQuestion.audio ?? ''} buttonRef={showFeedback ? undefined : answerAudioRef as React.RefObject<HTMLSpanElement>} onFailed={() => skipListening(true)} />
           } : undefined}
         >
           {/* 填字题答完以后作答区收起：写的（打的）字缩小放进结果面板，和标准写法并排 */}
@@ -1297,7 +1198,6 @@ const Exercise = () => {
                 optionAudio={currentQuestion.optionAudio}
                 wrongOf={option => wrongOption(practice!, option)}
                 onChoose={handleOptionChange}
-                onPlay={index => playAudio(`option-${index}`)}
                 gridRef={optionsRef}
                 noticeRef={tryAgainRef}
                 answerAudioRef={listening && !showFeedback ? undefined : answerAudioRef}
@@ -1307,7 +1207,6 @@ const Exercise = () => {
               )}
               {listening && !showFeedback && (
                 <TextButton disabled={finishing} onClick={() => {
-                  trackButtonClick('cannot-listen-button', 'I can’t listen right now', { questionId: currentQuestion.id });
                   skipListening();
                 }}
                 >
@@ -1315,7 +1214,20 @@ const Exercise = () => {
                 </TextButton>
               )}
             </>
-          ) : !showFeedback && (
+          ) : !showFeedback && (wholeWord ? (
+            <WholeWordAnswer
+              text={fillInAnswer}
+              onText={(text) => { setFillInAnswer(text); setTypedNotice(null); }}
+              onSubmit={() => void handleSubmit()}
+              notice={typedNotice}
+              hint={hint}
+              onShowHint={copyMode ? undefined : () => {
+                setHintShown(true);
+                fillInputRef.current?.focus({ preventScroll: true });
+              }}
+              inputRef={fillInputRef}
+            />
+          ) : (
             <FillAnswer
               mode={fillMode}
               strokes={handStrokes}
@@ -1333,7 +1245,7 @@ const Exercise = () => {
               onShowMe={beginner && !tracing && !copyMode ? () => void handleSubmit(true) : undefined}
               beginner={beginner}
             />
-          )}
+          ))}
         </QuestionCard>
       )}
       {partsFailed && !showFeedback && (

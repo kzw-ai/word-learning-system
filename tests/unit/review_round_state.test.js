@@ -257,7 +257,7 @@ test('存了再读出来一样；坏了的、对不上的删掉，不影响别�
 test('不认得的格式版本：不用也不删，30 天后清掉', () => {
   const raw = fakeStorage();
   const store = new storage.LocalStore(() => raw);
-  raw.setItem('reviewRound:u:new', JSON.stringify({ format: 3, savedAt: NOW }));
+  raw.setItem('reviewRound:u:new', JSON.stringify({ format: 99, savedAt: NOW }));
   assert.deepEqual(storage.readRounds(store, 'u'), []);
   assert.equal(storage.unfinishedOf(store, 'u', NOW), null);
   storage.pruneRounds(store, NOW + 29 * DAY);
@@ -324,6 +324,110 @@ test('访客注册后改名：只动自己的键，新账号已有的不盖掉�
   });
   storage.forgetStored(store, 'user9');
   assert.deepEqual(raw.all(), { 'reviewRound:guest_ab:r1': '别人' });
+});
+
+test('改名时浏览器存不下：旧的留在存储里，重开页面接着挪；这一页里照常用新的', () => {
+  const disk = fakeStorage();
+  const page = () => new storage.LocalStore(() => disk);
+  let store = page();
+  const mine = () => storage.readRounds(store, 'user9').map(({ id }) => id);
+  storage.writeRound(store, 'guest_a', create([item(1)]));
+  storage.writeDay(store, 'guest_a', { day: '2026-12-25', done: [3] });
+  const before = disk.getItem('reviewRound:guest_a:r1');
+  disk.full = key => key.startsWith('reviewRound:'); // 一轮有几十 KB，写不下；短的写得下
+  storage.renameStored(store, 'guest_a', 'user9');
+  assert.deepEqual([mine(), storage.readRounds(store, 'guest_a')], [['r1'], []]);
+  assert.equal(disk.getItem('reviewRound:guest_a:r1'), before, '新的没存住，旧的不能删');
+  assert.equal(disk.getItem('reviewRoundMove:reviewRound:guest_a:r1'), 'reviewRound:user9:r1', '记下没搬完的是哪个键');
+
+  store = page(); // 重开，这时有空间了
+  disk.full = false;
+  storage.resumeMoves(store);
+  assert.deepEqual(mine(), ['r1']);
+  assert.deepEqual(Object.keys(disk.all()).sort(), ['reviewRound:user9:r1', 'reviewRoundDay:user9']);
+});
+
+test('存满以后又答过、旧的那份已经不是最新的，再改名：存储里那份照样留着，重开接着搬', () => {
+  const disk = fakeStorage();
+  let store = new storage.LocalStore(() => disk);
+  storage.writeRound(store, 'guest_a', { ...create([item(1)]), savedAt: 1 });
+  disk.full = key => key.startsWith('reviewRound:');
+  storage.writeRound(store, 'guest_a', { ...create([item(1)]), savedAt: 2 });
+  assert.ok(!store.persists('reviewRound:guest_a:r1'), '(前提) 最新的只在内存里');
+  storage.renameStored(store, 'guest_a', 'user9');
+  assert.equal(storage.readRounds(store, 'user9')[0].savedAt, 2, '这一页用最新的');
+  assert.ok(disk.getItem('reviewRound:guest_a:r1'), '存储里的旧一份不能删');
+  store = new storage.LocalStore(() => disk);
+  disk.full = false;
+  storage.resumeMoves(store);
+  assert.equal(storage.readRounds(store, 'user9')[0].savedAt, 1);
+  assert.deepEqual(Object.keys(disk.all()), ['reviewRound:user9:r1']);
+});
+
+test('没搬完的键只搬那几个：之后这个访客新开的一轮、新答的题不跟着走；搬完记号马上清掉', () => {
+  const disk = fakeStorage();
+  let store = new storage.LocalStore(() => disk);
+  storage.writeRound(store, 'guest_a', create([item(1)]));
+  disk.full = key => key.startsWith('reviewRound:user9');
+  storage.renameStored(store, 'guest_a', 'user9');
+  // 没登录上，还是原来的访客，又开了一轮
+  storage.writeRound(store, 'guest_a', { ...create([item(2)]), id: 'r2' });
+  store.set('reviewRoundAnswer:guest_a:00000001:x', '{}');
+  store = new storage.LocalStore(() => disk);
+  disk.full = false;
+  storage.resumeMoves(store);
+  assert.deepEqual(Object.keys(disk.all()).sort(), ['reviewRound:guest_a:r2', 'reviewRound:user9:r1', 'reviewRoundAnswer:guest_a:00000001:x']);
+});
+
+test('退出时同意丢掉的才删：清理进行到一半别的标签页又写进来一条，留着', () => {
+  const disk = fakeStorage();
+  const store = new storage.LocalStore(() => disk);
+  const answer = n => `reviewRoundAnswer:user9:0000000${n}:x`;
+  [1, 2].forEach(n => store.set(answer(n), '{}'));
+  storage.writeRound(store, 'user9', create([item(1)]));
+  const { removeItem } = disk;
+  disk.removeItem = key => {
+    disk.removeItem = removeItem;
+    disk.setItem(answer(3), '{}');
+    removeItem(key);
+  };
+  storage.forgetStored(store, 'user9', [answer(1)]);
+  assert.deepEqual(Object.keys(disk.all()).sort(), [answer(2), answer(3)]);
+  storage.forgetStored(store, 'user9');
+  assert.deepEqual(disk.all(), {});
+});
+
+test('退出时，注册那会儿没搬完的作答不在同意丢掉的清单里：原来那份和记号都留着', () => {
+  const disk = fakeStorage();
+  const signedUp = new storage.LocalStore(() => disk);
+  signedUp.set('reviewRoundAnswer:guest_a:00000001:x', '{}');
+  storage.writeRound(signedUp, 'guest_a', create([item(1)]));
+  disk.full = key => /^reviewRound(Answer)?:user9/.test(key);
+  storage.renameStored(signedUp, 'guest_a', 'user9');
+  // 另一个早就开着的标签页退出：看不到那一页内存里的
+  storage.forgetStored(new storage.LocalStore(() => disk), 'user9', []);
+  assert.deepEqual(Object.keys(disk.all()).sort(), ['reviewRoundAnswer:guest_a:00000001:x', 'reviewRoundMove:reviewRoundAnswer:guest_a:00000001:x']);
+});
+
+test('改名时存不下、之后同一页里存住了或者做完删掉了：旧的跟着删，不会又冒出来；删账号也不留', () => {
+  for (const [name, then] of [
+    ['存住了', store => storage.writeRound(store, 'user9', { ...create([item(1)]), savedAt: NOW })],
+    ['做完删掉', store => storage.deleteRound(store, 'user9', 'r1')],
+    ['删账号', store => storage.forgetStored(store, 'user9')],
+  ]) {
+    const disk = fakeStorage();
+    const store = new storage.LocalStore(() => disk);
+    storage.writeRound(store, 'guest_a', create([item(1)]));
+    disk.full = key => key.startsWith('reviewRound:');
+    storage.renameStored(store, 'guest_a', 'user9');
+    disk.full = false;
+    then(store);
+    const left = name === '存住了' ? ['reviewRound:user9:r1'] : [];
+    assert.deepEqual(Object.keys(disk.all()), left, `${name}：旧的和记号当场就清`);
+    const again = new storage.LocalStore(() => disk);
+    storage.resumeMoves(again);
+    assert.deepEqual(Object.keys(disk.all()), left, name);
+  }
 });
 
 // ---- 计时 ----

@@ -35,6 +35,9 @@ const PAGE_TITLES: Record<string, string> = {
   '/login': 'Sign in',
   '/register': 'Sign up',
   '/privacy': 'Privacy policy',
+  '/licenses': 'Third-party licenses',
+  '/delete-account': 'Delete your account and data',
+  '/delete-data': 'Delete your learning data',
   '/404': 'Page not found',
 };
 const APP_TITLE = 'Zici';

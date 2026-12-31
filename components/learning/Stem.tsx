@@ -30,13 +30,15 @@ const neighbour = (text: string, side: 'before' | 'after'): number => {
  * tone：填的是选中的（picked）还是正确答案，不写就是正确答案。
  * word：正在练的词。空位是词里的一个字时（「发 ( ) 的事情」），这个词连同空位不拆到两行。
  * oneChar：填字题，缺的总是一个字（单字词也是），空位和填上的字一样宽；是蓝框，和下面正在写的格子是一回事。空位和前后的字词不拆到两行
+ * typing：打整词，也是蓝框，宽窄固定，看不出缺几个字
  */
-export default function Stem({ text, answer, tone = 'right', word, oneChar: fill = false }: {
+export default function Stem({ text, answer, tone = 'right', word, oneChar: fill = false, typing = false }: {
   text: string;
   answer?: string | null;
   tone?: FilledTone;
   word?: string | null;
   oneChar?: boolean;
+  typing?: boolean;
 }) {
   const at = text.search(BLANK);
   if (at < 0) return <ZhText text={text} />;
@@ -66,7 +68,7 @@ export default function Stem({ text, answer, tone = 'right', word, oneChar: fill
   const one = answer ? (
     <span className={`${box} inline-block text-center leading-[1.3] ${oneChar ? '' : 'px-[0.3em]'} ${FILLED[tone]}`}>{answer}</span>
   ) : (
-    <span className={`${box} inline-block h-[1.2em] align-[-0.24em] border-2 border-dashed ${oneChar ? '' : 'w-[2.4em]'} ${fill ? 'border-ios-tint bg-ios-tint-bg' : 'border-[#b3bac9]'}`} />
+    <span className={`${box} inline-block h-[1.2em] align-[-0.24em] border-2 border-dashed ${oneChar ? '' : 'w-[2.4em]'} ${fill || typing ? 'border-ios-tint bg-ios-tint-bg' : 'border-[#b3bac9]'}`} />
   );
   const filled = twin ? <>{one}{one}</> : one;
   const spoken = answer || ' (blank) ';

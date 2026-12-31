@@ -6,6 +6,7 @@ import Tones from '@/components/learning/Tones';
 import { ReviewArt, SelfCheckArt, StepsArt } from '@/components/OnboardingArt';
 import type { Level, LevelStats } from '@/src/hooks/useHskLevel';
 import { safeGetItem, safeSetItem } from '@/src/lib/guestIdentity';
+import { offeredLevels } from '@/src/lib/levels';
 
 /**
  * 新用户引导：第一次打开首页时先问会多少中文（定从几级学起），再说明怎么学。说明的三步对应论文的学习流程：
@@ -26,12 +27,14 @@ const HOW_MUCH: Page = {
   body: 'This sets your first words. You can change it\u00a0any\u00a0time.',
 };
 
-/** 按会做什么选，不按词数：多数人不知道自己认识几个词。知道自己是 HSK 几的看下面那行小字 */
+/** 按会做什么选，不按词数：多数人不知道自己认识几个词。知道自己是 HSK 几的看下面那行小字。五级起词库里有才列出来 */
 const ANSWERS: { level: Level; text: string }[] = [
   { level: 1, text: 'I’m new to Chinese' },
   { level: 2, text: 'I know the basics' },
   { level: 3, text: 'I can have a simple chat' },
   { level: 4, text: 'I can talk about daily life' },
+  { level: 5, text: 'I can read simple articles' },
+  { level: 6, text: 'I can read novels' },
 ];
 
 const TONES: Page = {
@@ -76,6 +79,10 @@ export function Onboarding({ open, ask, onClose }: {
   const [answer, setAnswer] = useState<Level | null>(null);
   const pages = !ask ? [...STEPS, TONES] : answer === 1 ? [HOW_MUCH, TONES, ...STEPS] : [HOW_MUCH, ...STEPS];
   const asking = Boolean(ask) && index === 0;
+  const offered = offeredLevels(ask?.levels, answer);
+  const answers = ANSWERS.filter(option => offered.includes(option.level));
+  const latestAnswers = useRef(answers);
+  latestAnswers.current = answers;
   const choose = (next: Level) => {
     setAnswer(next);
     ask?.onAnswer(next);
@@ -136,7 +143,7 @@ export function Onboarding({ open, ask, onClose }: {
         return;
       }
       // 数字键选会多少中文，同自评页、练习题
-      const option = asking && !event.ctrlKey && !event.metaKey && !event.altKey ? ANSWERS[Number(event.key) - 1] : undefined;
+      const option = asking && !event.ctrlKey && !event.metaKey && !event.altKey ? latestAnswers.current[Number(event.key) - 1] : undefined;
       if (option) {
         event.preventDefault();
         latestChoose.current(option.level);
@@ -201,7 +208,7 @@ export function Onboarding({ open, ask, onClose }: {
           right={<NavButton onClick={close}>Skip</NavButton>}
         />
 
-        <div className="px-5">
+        <div className="px-5 narrow:px-3">
           {/* 几页叠在同一格里，高度按最长的一页：翻页时面板不忽高忽低，按钮不动 */}
           <div className="mt-1 grid grid-cols-[minmax(0,1fr)]">
             {pages.map((page, i) => {
@@ -215,8 +222,8 @@ export function Onboarding({ open, ask, onClose }: {
                   <p id={i === index ? 'onboarding-body' : undefined} className="mt-1.5 text-body text-ios-secondary text-tidy">{page.body}</p>
                   {shows === 'tones' && <div className="mt-4 short:mt-3"><Tones /></div>}
                   {shows === 'levels' && (
-                    <div role="radiogroup" aria-label={page.title} className="mt-4 short:mt-3 mb-1 flex flex-col gap-2.5 short:gap-2 flat:grid flat:grid-cols-2">
-                      {ANSWERS.map((option, n) => {
+                    <div role="radiogroup" aria-label={page.title} className={`mt-4 short:mt-3 mb-1 flex flex-col gap-2.5 ${answers.length > 4 ? 'short:gap-1.5' : 'short:gap-2'} flat:grid flat:grid-cols-2`}>
+                      {answers.map((option, n) => {
                         const words = ask?.levels[String(option.level)]?.words;
                         return (
                           <OptionTile
@@ -227,10 +234,10 @@ export function Onboarding({ open, ask, onClose }: {
                             state={answer === option.level ? 'picked' : 'idle'}
                             hotkey={n + 1}
                             onClick={() => choose(option.level)}
-                            className="!pr-4 !py-2 leading-tight"
+                            className={`!pr-4 !py-2 narrow:!px-2.5 narrow:[&>span[aria-hidden]]:hidden leading-tight ${answers.length > 4 ? 'short:!py-1' : ''}`}
                           >
                             <span>
-                              <span className="block leading-snug flat:text-body">{option.text}</span>
+                              <span className="block leading-snug flat:text-body narrow:text-note">{option.text}</span>
                               <span className="block text-note font-normal text-ios-secondary">HSK {option.level}{words ? ` · ${words} words` : ''}</span>
                             </span>
                           </OptionTile>

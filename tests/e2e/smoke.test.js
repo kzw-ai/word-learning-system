@@ -25,13 +25,13 @@ const CHROME =
 
 const ROUTES = [
   '/', '/character-learning', '/collocation-learning', '/confusable-words',
-  '/exercise', '/learning-dashboard',
+  '/delete-account', '/delete-data', '/exercise', '/learning-dashboard', '/licenses',
   '/login', '/privacy', '/register', '/sentence-learning', '/settings',
   '/review', '/today-review', '/word-learning', '/word-learning-entrance',
 ];
 
 // 只给开发用的页面：正式构建里要取不到（404）
-const DEV_ROUTES = ['/learning-stats', '/phase-demo', '/system-status', '/time-tracking-demo'];
+const DEV_ROUTES = ['/learning-stats', '/phase-demo', '/system-status'];
 
 // 底部标签栏：四个主页面都有，点哪个到哪个，当前的那个标出来（对应 components/app/TabBar.tsx）
 const TABS = { Learn: '/', Review: '/today-review', Progress: '/learning-dashboard', Settings: '/settings' };
@@ -42,6 +42,8 @@ const ENTRANCES = [
   ['/settings', 'Sign up', '/register'],
   ['/settings', 'Sign in', '/login'],
   ['/settings', 'Privacy policy', '/privacy'],
+  ['/settings', 'Third-party licenses', '/licenses'],
+  ['/settings', 'Delete my learning data', '/delete-data'],
 ];
 
 // 学习链路页面：每页要能点的按钮（aria-label 或文字）→ 点了之后该到的地方。

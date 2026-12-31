@@ -206,7 +206,9 @@ const TodayReview = () => {
 
   /** 去混合复习：不给词就从到期的里挑一轮，有没做完的一轮就接着做；点了单个词只复习它 */
   const startRound = (wordId?: number) => {
-    if (reloadIfOutdated()) return;
+    // 本机没做完的题不依赖到期列表。断网取不到列表时，也能接着做整轮或其中一个词。
+    const mine = openRound !== null && (wordId === undefined || openRound.words.some(word => word.wordId === wordId));
+    if (!mine && reloadIfOutdated()) return;
     void router.push(wordId === undefined ? '/review' : `/review?words=${wordId}`).catch(() => false);
   };
 

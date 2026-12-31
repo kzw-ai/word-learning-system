@@ -2,6 +2,8 @@ import type { ExerciseSetResponse, RecentSessionSummary, UserProfileSummary, Wor
 import { getAuthHeaders } from './authHeaders';
 import { fetchWithTimeout } from './fetchWithTimeout';
 import { noteRejectedRequest } from './loginCheck';
+import type { Level } from './levels';
+import { hideGuestId } from './selfPath';
 
 const getDefaultBase = () => {
   const envBase = process.env.NEXT_PUBLIC_API_BASE_URL ?? process.env.API_BASE_URL;
@@ -78,12 +80,15 @@ export const buildApiUrl = (path: string) => {
 };
 
 export const fetchJson = async <T>(path: string, init?: RequestInit): Promise<T> => {
+  const target = hideGuestId(path);
   const headers: Record<string, string> = {
     ...getAuthHeaders(),
+    ...target.headers,
     ...(init?.headers as Record<string, string> | undefined),
   };
+  // 不用浏览器缓存的：访客的网址都一样，留着的可能是上一个访客的（后端也说了 no-store，这里再保一层）。
   // 带超时：取题、到期列表、学习位置这些请求挂住时，页面会一直停在加载或「检查中」
-  const response = await fetchWithTimeout(buildApiUrl(path), { ...init, headers });
+  const response = await fetchWithTimeout(buildApiUrl(target.path), { cache: 'no-store', ...init, headers });
   // 带着登录凭证被拒：可能是登录在页面开着时失效了，马上查一次（见 loginCheck）
   noteRejectedRequest(response.status, path, headers['X-Session-Token']);
   if (!response.ok) {
@@ -114,8 +119,8 @@ export const fetchWordExercises = async (
   wordId: number | string,
   params?: { limit?: number; options?: number; quiet?: boolean }
 ) => {
-  // can：这个前端认得的新题。没说的（旧版 App）后端只给论文的三种
-  const searchParams = new URLSearchParams({ can: 'listen,part,order' });
+  // can：这个前端认得的新题，后两种只有五级的词有。没说的（旧版 App）后端只给论文的三种
+  const searchParams = new URLSearchParams({ can: 'listen,part,order,sentence,typed' });
   if (params?.limit) {
     searchParams.set('limit', String(params.limit));
   }
@@ -277,8 +282,8 @@ export const saveLearningState = async (
   };
 };
 
-/** 学习者选等级：一到四级。之后推荐的新词、首页进度只看这一级 */
-export const saveHskLevel = async (userId: string, level: 1 | 2 | 3 | 4): Promise<void> => {
+/** 学习者选等级。之后推荐的新词、首页进度只看这一级。词库里还没有五级的词时，存五级会被拒（400） */
+export const saveHskLevel = async (userId: string, level: Level): Promise<void> => {
   const result = await fetchJson<{ success: boolean; error?: string }>(
     `/api/users/${userId}/hsk-level`,
     {

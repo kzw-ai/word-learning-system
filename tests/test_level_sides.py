@@ -22,7 +22,7 @@ import app_phase as mod
 if len(sys.argv) > 1:
     from datetime import datetime, timedelta
     client, db, seen = mod.app.test_client(), mod.db, {}
-    volatile = {'nextReviewAt', 'next_review_at', 'calendar', 'startedAt', 'recommendationId', 'dailyProgress'}
+    volatile = {'nextReviewAt', 'next_review_at', 'calendar', 'startedAt', 'asOf', 'recommendationId', 'dailyProgress'}
 
     def clean(value):
         if isinstance(value, dict):
@@ -37,7 +37,7 @@ if len(sys.argv) > 1:
 
     with mod.app.app_context():
         words = {mod.get_word_hanzi(w.id): w.id for w in mod.Word.query.order_by(mod.Word.id)
-                 if w.hsk_level not in (1, 2)}
+                 if w.hsk_level not in (1, 2, 5, 6)}
         for level in (3, 4):
             for count in (0, 3, len(words)):
                 user = f'guest_side{level}x{count:04d}xxxxxxxxxx'
@@ -103,7 +103,7 @@ def databases(tmp_path_factory):
         (home / name / '第01批.json').write_text(json.dumps(batch, ensure_ascii=False), encoding='utf-8')
     for level, words in ((4, '发生 考虑 讨论 安排'), (3, '自己 跟')):
         (home / f'tiers{level}.csv').write_text('rank,word,tier\n' + ''.join(f'{i},{w},高频\n' for i, w in enumerate(words.split(), 1)), encoding='utf-8')
-    env = {'PYTHONHASHSEED': '0', 'HSK4_TIERS': str(home / 'tiers4.csv'), 'HSK3_TIERS': str(home / 'tiers3.csv'), 'HSK4_BATCH_DIR': str(home / 'hsk4'), 'HSK3_BATCH_DIR': str(home / 'hsk3'), 'AUDIO_MANIFEST': str(home / '论文词库.json')}
+    env = {'PYTHONHASHSEED': '0', 'HSK4_TIERS': str(home / 'tiers4.csv'), 'HSK3_TIERS': str(home / 'tiers3.csv'), 'HSK4_BATCH_DIR': str(home / 'hsk4'), 'HSK3_BATCH_DIR': str(home / 'hsk3'), 'HSK5_BATCH_DIR': str(home / 'none'), 'HSK6_BATCH_DIR': str(home / 'none'), 'AUDIO_MANIFEST': str(home / '论文词库.json')}
     (home / '论文词库.json').write_text(json.dumps({'words': [{'hanzi': '发生', 'audio': '/api/audio/f.mp3', 'characters': [], 'collocations': [], 'examples': []}]}), encoding='utf-8')
     plain, both = home / 'plain.db', home / 'both.db'
     start(plain, env)
@@ -133,7 +133,7 @@ def start(db, env, output=None):
     result = subprocess.run([sys.executable, '-c', PROBE, *([str(output)] if output else [])], cwd=PROJECT_ROOT,
                             env={**inherited, **env, 'WORDS_DB_PATH': str(db)}, capture_output=True, text=True, timeout=120)
     assert result.returncode == 0, result.stderr[-3000:]
-    return result.stdout
+    return result.stdout + result.stderr
 
 
 def tables(db):
@@ -159,16 +159,93 @@ def test_starting_the_server_leaves_beginner_words_alone(databases, tmp_path):
         assert '找不到审核通过的批次素材' not in log, '一、二级的词不在三、四级的批次里，不是丢了素材'
 
 
+@pytest.mark.parametrize('bad,good_level', [(5, 6), (6, 5)])
+def test_bad_upper_material_does_not_block_other_levels(databases, tmp_path, bad, good_level):
+    """先写入一个好批次再碰到坏批次。坏的那一级全部撤回，另一级启动、再启动都能用。"""
+    _, both, env = databases
+    db = tmp_path / 'words.db'
+    shutil.copy(both, db)
+    env = env.copy()
+    for level, name in ((5, '五级'), (6, '六级')):
+        folder = tmp_path / name
+        folder.mkdir()
+        env[f'HSK{level}_BATCH_DIR'] = str(folder)
+        good = {**lesson('冲', 'x'), 'near': [], 'gloss': 'rush', 'reviews': [], 'typing': []}
+        batch = {'batch': name + '01', 'status': '审核通过', 'words': [good]}
+        (folder / '01.json').write_text(json.dumps(batch), encoding='utf-8')
+        if level == bad:
+            broken = {**batch, 'batch': name + '02', 'words': [{**good, 'near': 1}]}
+            (folder / '02.json').write_text(json.dumps(broken), encoding='utf-8')
+    log = start(db, env)
+    assert ('五级' if bad == 5 else '六级') + '词批次导入失败' in log and '冲' in log and 'near' in log
+    with sqlite3.connect(db) as conn:
+        assert conn.execute('SELECT hsk_level FROM word WHERE hsk_level >= 5').fetchall() == [(good_level,)]
+        for table in ('character', 'collocation', 'example'):
+            plan = conn.execute(f'EXPLAIN QUERY PLAN SELECT * FROM {table} WHERE word_id = 1').fetchone()[3]
+            assert 'SEARCH' in plan and 'word_id' in plan, plan
+    before = tables(db)
+    assert '找不到审核通过的批次素材' not in start(db, env)
+    assert tables(db) == before
+
+
 def test_other_learners_see_no_difference(databases, tmp_path):
-    """三、四级学习者的推荐（含退路）、到期列表、看板、复习的一轮题、辨析列表、单词和练习，有没有一、二级的词都一样"""
+    """三、四级学习者的推荐（含退路）、到期列表、看板、复习的一轮题、辨析列表、单词和练习，有没有一、二级、五级和六级的词都一样"""
     plain, both, env = databases
+    # 五级：写法和三、四级一样的（考虑、要）和五级才有的
+    words = [{**lesson(hanzi, 'x'), 'tier': 'use', 'gloss': f'to {hanzi}', 'near': ['讨论'], 'exercises': lesson(hanzi, 'x')['exercises'][:1],
+              'reviews': [{'sentence': f'他{hanzi}了。', 'translation': 'x', 'options': [hanzi, '甲', '乙', '丙']}],
+              'typing': [{'sentence': f'他{hanzi}了。', 'translation': 'x', 'also': [], 'from': 'review', 'index': 0}]} for hanzi in ('考虑', '要', '采购', '发生')]
+    (tmp_path / 'hsk5').mkdir()
+    (tmp_path / 'hsk5' / '五级01.json').write_text(json.dumps({'batch': '五级01', 'status': '审核通过', 'words': words, 'confusable_pairs': []}, ensure_ascii=False), encoding='utf-8')
+    (tmp_path / 'hsk6').mkdir()
+    (tmp_path / 'hsk6' / '六级01.json').write_text(json.dumps({'batch': '六级01', 'status': '审核通过', 'words': words}), encoding='utf-8')
+    five = {'HSK5_BATCH_DIR': str(tmp_path / 'hsk5')}
+    six = {**five, 'HSK6_BATCH_DIR': str(tmp_path / 'hsk6')}
     seen = []
-    for source in (plain, both):
-        db = tmp_path / source.name
+    for name, source, more in (('plain', plain, {}), ('both', both, {}), ('five', both, five), ('six', both, six)):
+        db, output = tmp_path / f'{name}.db', tmp_path / f'{name}.json'
         shutil.copy(source, db)
-        output = tmp_path / f'{source.stem}.json'
-        start(db, env, output)
+        start(db, {**env, **more}, output)
         seen.append(json.loads(output.read_text(encoding='utf-8')))
-    assert seen[0].keys() == seen[1].keys()
-    assert {key: (seen[0][key], seen[1][key]) for key in seen[0] if seen[0][key] != seen[1][key]} == {}
+    conn = sqlite3.connect(tmp_path / 'six.db')
+    assert conn.execute('SELECT hsk_level, COUNT(*) FROM word WHERE hsk_level >= 5 GROUP BY 1').fetchall() == [(5, 4), (6, 4)]
+    conn.close()
+    for other in seen[1:]:
+        assert seen[0].keys() == other.keys()
+        assert {key: (seen[0][key], other[key]) for key in seen[0] if seen[0][key] != other[key]} == {}
     assert seen[0]['lexicon'].keys() == {'发生', '考虑', '讨论', '安排', '要', '自己', '跟'}
+
+
+def test_six_frequency_uses_its_own_batches(tmp_path):
+    """词表的 twin 只标到四级；六级还要折算五级教过的同形词，不能混入五级试点的次数。"""
+    import csv
+    import runpy
+    script = PROJECT_ROOT / '学习资料制作/工具/五六级/排词序.py'
+    generator = runpy.run_path(str(script))
+    folder = tmp_path / '2_加工结果/五六级'
+    batch = folder / '批次/六级01'
+    batch.mkdir(parents=True)
+    (folder / '试点').mkdir()
+    (folder / '试点/试一-备料.json').write_text('五级试点不应读取', encoding='utf-8')
+    tools = tmp_path / '工具/五六级'
+    tools.mkdir(parents=True)
+    (tools / '特殊词.json').write_text('{"skip": {"6|略": "略"}}', encoding='utf-8')
+    twins = set('冲划炸结扇')
+    counts = {w: (0, 0) for w in [*generator['START6'], *generator['SHARE6']]}
+    counts.update({'甲': (10, 0), '乙': (0, 20), '丙': (5, 10), '冲': (10, 0)})
+    with (folder / '词表.csv').open('w', encoding='utf-8', newline='') as f:
+        writer = csv.writer(f)
+        writer.writerow(['level', 'word', 'twin'])
+        writer.writerows([5, w, ''] for w in twins)
+        writer.writerows([6, w, '低级' if w in generator['SHARE6'] and w not in twins else ''] for w in [*counts, '略'])
+    words = [{'word': w, 'textbook_total': a, 'bcc': b} for w, (a, b) in counts.items()]
+    out = tmp_path / 'six.csv'
+    material = batch / '备料.json'
+    material.write_text(json.dumps({'words': words}), encoding='utf-8')
+    subprocess.run([sys.executable, script, '--level', '6', tmp_path, out], check=True)
+    with out.open(encoding='utf-8') as f:
+        ranked = [r['word'] for r in csv.DictReader(f)]
+    assert set(ranked) == set(counts) and ranked[:10] == [*generator['START6'], '甲', '丙', '乙', '冲']
+    material.write_text(json.dumps({'words': words[:-1]}), encoding='utf-8')
+    with pytest.raises(SystemExit, match='词表和备料对不上'):
+        generator['main'](tmp_path, out, 6)

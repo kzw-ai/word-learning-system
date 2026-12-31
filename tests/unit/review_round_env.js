@@ -1,5 +1,7 @@
 // 混合复习单元测试用的假环境：时钟、浏览器存储、后端。后端照 app_phase.py 的 review_state 写了最要紧的几条规则：
-// 每节每题只认先到的一次；学习期每种题型练满一次减一次、到期才算；巩固期一节对七成五才算通过，没通过排到明天
+// 每节每题只认先到的一次；学习期每种题型练满一次减一次、到期才算；巩固期一节对七成五才算通过，没通过排到明天；
+// 判不了分的题（server.changed）一节里一道的当在、没答错，两道以上这一节不算；别处先复习完、通过了的旧轮次不算。
+// 真后端对照：review_round_backend.test.js、tests/test_api.py
 const HOUR = 3600_000;
 const DAY = 24 * HOUR;
 const INTERVALS = [1, 2, 2, 3, 3, 3];
@@ -58,7 +60,7 @@ exports.fakeTime = () => {
   return time;
 };
 
-/** 假 localStorage。full：写不进去；写操作通知同一浏览器里别的页面 */
+/** 假 localStorage。full：写不进去，给函数就是哪些键写不进去；写操作通知同一浏览器里别的页面 */
 exports.fakeStorage = () => {
   const data = new Map();
   const storage = {
@@ -68,7 +70,7 @@ exports.fakeStorage = () => {
     key: i => Array.from(data.keys())[i] ?? null,
     getItem: key => data.get(key) ?? null,
     setItem: (key, value) => {
-      if (storage.full) throw new Error('QuotaExceededError');
+      if (typeof storage.full === 'function' ? storage.full(key) : storage.full) throw new Error('QuotaExceededError');
       data.set(key, String(value));
       storage.watchers.slice().forEach(watch => watch(key));
     },
@@ -99,17 +101,21 @@ exports.ORDER = {
 
 /**
  * words：{ 12: { phase, remaining: {definition, collocation, fill_word}, wrong, noMeaning, pending, beginner } }，一开始都到期。
+ * upper：五级的词，第一道搭配换成句子选词，填字题换成打整词；带用法和区别。hint：上次打错了，一打开就给第一个字。
  * beginner：一、二级的词，字形题先补部件，新题出哪种（'part'、'order'，还有别的词那几种）
  */
 exports.fakeServer = (time, words) => {
   const server = {
-    words, sessions: {}, records: [], ends: {}, events: [], log: [], online: true, enabled: true, override: null, extrasAsked: [], quietAsked: [],
+    words, sessions: {}, records: [], ends: {}, log: [], online: true, enabled: true, override: null, changed: null, extrasAsked: [], quietAsked: [],
   };
   const questionsOf = id => {
     const list = type => Array.from({ length: NEED[type] }, (_, i) => ({
       id: `${type}-${id}-${i}`, type, question: `${type} ${id}`,
       options: type === 'fill_word' ? [] : [`词${id}`, 'x', 'y', 'z'], correctAnswer: `词${id}`,
       ...(words[id].beginner ? { reading: '词/cí', ...(type === 'fill_word' ? { part: exports.PART } : {}) } : {}),
+      ...(words[id].upper && type === 'collocation' && i === 0 ? { face: 'sentence', sentence: `他有词${id}。`, translation: 'He has it.', audio: '' } : {}),
+      ...(words[id].upper && type === 'fill_word'
+        ? { face: 'typed', contentVersion: `v${id}`, sentence: `我要词${id}。`, translation: 'I want it.', audio: '', also: ['别的'], startWithHint: words[id].hint === true } : {}),
     }));
     const { remaining } = server.state(id);
     const learning = Object.values(remaining).some(n => n > 0);
@@ -123,19 +129,30 @@ exports.fakeServer = (time, words) => {
     let lastWrong = word.wrong ?? null;
     let reviews = 0;
     let level = 0;
+    let passedAt = null;
+    let relearned = false;
+    const oldRounds = new Set();
     const bySession = {};
     server.records.filter(r => r.wordId === Number(id) && r.questionType in NEED).forEach(r => {
       const answers = bySession[r.sessionId] ??= {};
       answers[r.questionId] ??= r;
     });
     Object.values(bySession).map(Object.values).sort((a, b) => a[0].at - b[0].at).forEach(answers => {
-      const first = Math.min(...answers.map(r => r.at));
-      const last = Math.max(...answers.map(r => r.at));
+      const { sessionId } = answers[0];
       lastWrong = answers.find(r => !r.ok)?.questionType ?? null;
+      const have = Object.fromEntries(Object.keys(NEED).map(type => [type, answers.filter(r => r.questionType === type).length]));
+      const lost = Object.entries(server.sessions[sessionId]?.unjudged ?? {})
+        .filter(([questionId, { type }]) => !answers.some(r => r.questionId === questionId) && have[type] < NEED[type]).map(([, question]) => question);
+      if (lost.length > 1) return;
+      lost.forEach(({ type }) => { have[type] += 1; });
+      const extra = lost.length;
+      const moments = [...answers, ...lost].map(({ at }) => at);
+      const first = Math.min(...moments);
+      const last = Math.max(...moments);
       if (Object.values(remaining).some(n => n > 0)) {
         let changed = false;
         Object.keys(NEED).forEach(type => {
-          if (remaining[type] > 0 && first >= due && answers.filter(r => r.questionType === type).length >= NEED[type]) {
+          if (remaining[type] > 0 && first >= due && have[type] >= NEED[type]) {
             remaining[type] -= 1;
             changed = true;
           }
@@ -143,48 +160,63 @@ exports.fakeServer = (time, words) => {
         if (changed) {
           reviews += 1;
           due = dueAt(last, INTERVALS[Math.min(reviews, 5)]);
+          passedAt = Object.values(remaining).some(n => n > 0) ? null : last;
         }
         return;
       }
+      // 到了那天清早、或者满 20 小时，才算下一次
+      const spaced = passedAt === null || first >= Math.min(passedAt + 20 * HOUR, dueAt(passedAt, level === 0 && relearned ? 3 : 1));
+      const since = Date.parse(server.sessions[sessionId]?.roundStartedAt);
+      if (!spaced && since <= passedAt && passedAt <= first) {
+        oldRounds.add(sessionId);
+        return;
+      }
       // 同后端 SESSION_PASS_ACCURACY：4 道错 1 道算通过，留在原档；全对才升
-      if (answers.filter(r => r.ok).length / answers.length < 0.75) {
+      if ((answers.filter(r => r.ok).length + extra) / (answers.length + extra) < 0.75) {
         level = -1;
+        passedAt = null;
         due = dueAt(last, 1);
-      } else if (first >= due && answers.length >= 4) {
+      } else if (first >= due && Object.keys(NEED).every(type => have[type] >= NEED[type])) {
         // 没通过之后的第一次通过：不管错没错一道，隔 3 天再来
         const relearning = level < 0;
+        relearned = relearning;
         if (relearning || answers.every(r => r.ok)) level += 1;
+        passedAt = last;
         due = dueAt(last, relearning ? 3 : 7 * (level + 1));
       }
     });
-    return { remaining, due, reviews, level, lastWrong };
+    return { remaining, due, reviews, level, lastWrong, oldRounds };
   };
   const reply = (status, body) => ({ status, body });
+  /** 访客注册：服务器把他的会话并进账号 */
+  server.merge = (guest, account) => Object.values(server.sessions).filter(s => s.userId === guest).forEach(s => { s.userId = account; });
+  const forbidden = () => reply(403, { success: false, code: 'PERMISSION_DENIED' });
   const post = (path, body) => {
     if (path.endsWith('/session/start')) {
-      if (server.sessions[body.sessionId] && server.sessions[body.sessionId].userId !== body.userId) {
-        return reply(403, { success: false, code: 'PERMISSION_DENIED' });
-      }
-      server.sessions[body.sessionId] ??= body;
+      if (server.sessions[body.sessionId] && server.sessions[body.sessionId].userId !== body.userId) return forbidden();
+      server.sessions[body.sessionId] ??= { ...body };
       return reply(200, { success: true });
     }
     const session = server.sessions[body.sessionId];
     if (!session) return reply(404, { success: false, error: 'Session not found', ...(path.endsWith('/end') ? {} : { code: 'SESSION_NOT_FOUND' }) });
-    if (path.endsWith('/events/batch')) {
-      server.events.push(...body.events.map(event => ({ ...event, sessionId: body.sessionId })));
-      return reply(200, { success: true });
-    }
-    if (session.userId !== body.userId) return reply(403, { success: false, code: 'PERMISSION_DENIED' });
+    if (session.userId !== body.userId) return forbidden();
     if (path.endsWith('/session/end')) {
       server.ends[body.sessionId] = body;
       return reply(200, { success: true });
     }
-    if (server.records.some(r => r.attemptId === body.attemptId)) return reply(200, { success: true, duplicate: true });
-    server.records.push({
-      ...body, wordId: session.wordId, ok: body.isCorrect,
-      at: time.real - Math.max(0, Date.parse(body.sentAt) - Date.parse(body.endTime)),
-    });
-    return reply(200, { success: true });
+    const superseded = () => (words[session.wordId] && server.state(session.wordId).oldRounds.has(body.sessionId) ? { superseded: true } : {});
+    // 同后端：按会话去重
+    if (server.records.some(r => r.sessionId === body.sessionId && r.attemptId === body.attemptId)) {
+      return reply(200, { success: true, duplicate: true, ...superseded() });
+    }
+    const at = time.real - Math.max(0, Date.parse(body.sentAt) - Date.parse(body.endTime));
+    if (server.changed?.(body)) {
+      const paper = body.questionType in NEED;
+      if (paper) (session.unjudged ??= {})[body.questionId] ??= { type: body.questionType, at };
+      return reply(200, { success: true, recorded: false, [paper ? 'code' : 'reason']: 'QUESTION_CHANGED' });
+    }
+    server.records.push({ ...body, wordId: session.wordId, ok: body.isCorrect, at });
+    return reply(200, { success: true, ...superseded() });
   };
   const get = answer => async (...args) => {
     await null;
@@ -195,6 +227,7 @@ exports.fakeServer = (time, words) => {
   };
   server.api = {
     due: get(() => ({
+      asOf: new Date(time.real).toISOString(),
       words: Object.keys(words).map(Number).filter(id => server.state(id).due <= time.real),
       nextReviewAt: '2026-12-28 20:00:00',
     })),
@@ -207,7 +240,7 @@ exports.fakeServer = (time, words) => {
         data: server.enabled ? ids.filter(id => words[id] && !words[id].pending).map(id => ({
           wordId: id, word: `词${id}`, pinyin: 'cí', audio: `a${id}`, definition: 'word', phase: words[id].phase ?? 'learning',
           recommendedModule: server.state(id).lastWrong ? { definition: 'word', collocation: 'collocation', fill_word: 'sentence' }[server.state(id).lastWrong] : 'exercise',
-          missedTypes: [], reviewsRemaining: 2, questions: questionsOf(id),
+          missedTypes: [], reviewsRemaining: 2, notes: words[id].upper ? { tone: 'written', use: 'Use it.' } : {}, questions: questionsOf(id),
           extra: extras ? {
             preferred: words[id].beginner ?? (id % 2 ? 'listen' : 'meaning'),
             listen: { id: `listen-${id}`, type: 'listen', audio: `a${id}`, options: [`词${id}`, 'x', 'y', 'z'].map(text => ({ text, audio: `${text}.mp3`, ...(text === 'z' ? {} : { pinyin: `pīn ${text}` }) })), answer: `词${id}` },
@@ -280,7 +313,7 @@ exports.fakeDevice = (load, { time, server, storage = exports.fakeStorage(), use
         page.unwatch = () => { storage.watchers = storage.watchers.filter(other => other !== watcher); };
         return page.unwatch;
       },
-      deviceType: () => 'web', pageUrl: () => '/review', delay: time.delay,
+      deviceType: () => 'web', delay: ms => time.delay(ms).then(() => (page.alive ? undefined : new Promise(() => undefined))),
       isQuiet: () => device.quiet, goQuiet: () => { device.quiet = true; },
     });
     // 自己写的不通知自己（storage 事件只发给别的页面）

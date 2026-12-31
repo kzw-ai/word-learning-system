@@ -8,9 +8,11 @@ import { useFollowingAway, useLearningSession, useStudyingMark } from '@/src/con
 import { hasNoPhrases, skipsCharacterPage, useLearningNavigation } from '@/src/hooks/useLearningNavigation';
 import { useSwipeNavigation } from '@/src/hooks/useSwipeNavigation';
 import NoWordNotice from '@/components/learning/NoWordNotice';
+import WordNotes from '@/components/learning/WordNotes';
 import { useLearningContext } from '@/src/context/LearningContext';
-import { useComprehensiveTracking } from '@/hooks/useTimeTracking';
+import { useTimeTracking } from '@/hooks/useTimeTracking';
 import { isRealWordForm } from '@/src/lib/wordForm';
+import { missedWordPage, notesFrom } from '@/src/lib/wordNotes';
 
 export default function Component() {
   const { session: learningSession, hydrated: sessionHydrated, restored: sessionRestored, serverStateLoaded, updateSession: updateLearningSession } = useLearningSession();
@@ -25,7 +27,7 @@ export default function Component() {
   const router = useRouter();
   const { userId } = useLearningContext();
 
-  const tracking = useComprehensiveTracking({
+  useTimeTracking({
     userId,
     // 没有学习词时不建会话（ready 要等词取到），这个 0 不会发出去
     wordId: learningSession.wordId ?? 0,
@@ -38,14 +40,6 @@ export default function Component() {
     // 还要等词取到：取不到（出错）时不建一条什么也没学的会话；没有搭配的词马上转去例句页，也不在这里记
     ready: sessionHydrated && sessionRestored && Boolean(word) && word?.id === learningSession.wordId && !noPhrases
   });
-  const { pageTracking, interactionTracking, trackEvent } = tracking;
-
-  useEffect(() => {
-    pageTracking.trackPageEnter('collocation-learning');
-    return () => {
-      pageTracking.trackPageLeave('collocation-learning');
-    };
-  }, [pageTracking]);
 
   // 等服务器上的学习位置真的取到了再记（serverStateLoaded）：提前记会把本地旧位置的时间刷成现在，另一台设备上的
   // 新进度随后到了会因为「比本地旧」被丢掉。没有学习词（页面显示的是兜底的默认词）不记
@@ -75,23 +69,12 @@ export default function Component() {
   const handleNavigate = (direction: 'previous' | 'next') => {
     const target = direction === 'previous' ? previous : next;
     if (!target) return;
-    interactionTracking.trackButtonClick(`navigate-${direction}`, target.label);
-    trackEvent('module_navigate', 'collocation', { direction, to: target.key });
     goTo(target.key);
   };
 
   // 顶栏左边离开学习步骤，见 useLearningNavigation 的 exit
   const handleExit = () => {
-    interactionTracking.trackButtonClick('navigate-exit', exit.label);
-    trackEvent('module_navigate', 'collocation', { direction: 'exit', to: exit.path });
     void leave();
-  };
-
-  // 点上方的步骤直接跳过去
-  const handleStepSelect = (key: string) => {
-    interactionTracking.trackButtonClick('step-progress', key);
-    trackEvent('module_navigate', 'collocation', { direction: 'step', to: key });
-    goTo(key);
   };
 
   // 左滑 / → 下一步，右滑 / ← 上一步；词加载出来以后才能翻。没有搭配的词正要转去例句页时也不翻（同字页）
@@ -117,7 +100,7 @@ export default function Component() {
       skipCollocation={noPhrases}
       exitLabel={exit.label}
       onExit={handleExit}
-      onStepSelect={handleStepSelect}
+      onStepSelect={goTo}
       onContinue={() => handleNavigate('next')}
       status={status}
       loadingText="Loading phrases…"
@@ -125,6 +108,8 @@ export default function Component() {
       onRetry={reloadWord}
     >
       {word && <CollocationList word={word} audio={firstAudio} />}
+      {/* 五级：自评说知道意思、从这一步或后面开始的，没看过词页上的这几句 */}
+      {word && missedWordPage(learningSession.entryModule) && <WordNotes notes={notesFrom(word.notes)} className="mt-5 short:mt-4" />}
     </LearningScreen>
   );
 }

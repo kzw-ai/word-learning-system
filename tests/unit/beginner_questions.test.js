@@ -141,12 +141,15 @@ const HANZI = path.join(__dirname, '../../node_modules/hanzi-writer-data');
 const strokesOf = char => JSON.parse(fs.readFileSync(path.join(HANZI, `${char}.json`), 'utf8'));
 const written = char => strokesOf(char).medians.map(stroke => stroke.map(([x, y]) => [x * 0.2 + 10, (900 - y) * 0.2 + 10]));
 const withStrokes = async (run, missing = []) => {
+  const { withClose } = await import('../../scripts/copy_hanzi_data.js');
   const real = globalThis.fetch;
   const asked = [];
   globalThis.fetch = async url => {
     const char = decodeURIComponent(/hanzi-data\/(.+)\.json/.exec(url)[1]);
     asked.push(char);
-    return missing.includes(char) ? new Response('', { status: 404 }) : new Response(JSON.stringify(strokesOf(char)));
+    // 六级的「仗」也用来和「他」比。和网页一样随答案带上形近字，才能单独检查有没有多取同音字。
+    return missing.includes(char) ? new Response('', { status: 404 })
+      : new Response(withClose(char) ?? JSON.stringify(strokesOf(char)));
   };
   try {
     return { asked, result: await run(loader()) };

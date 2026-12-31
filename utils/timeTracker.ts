@@ -1,14 +1,6 @@
-/**
- * 学习时间追踪工具类
- * 用于记录用户学习行为和时间数据，支持自适应学习算法
- */
-import { getApiBaseUrl } from '@/src/lib/apiClient';
 import { authenticatedFetch } from '@/src/lib/authClient';
-import { getAuthHeaders } from '@/src/lib/authHeaders';
-import { noteRejectedRequest } from '@/src/lib/loginCheck';
-import { fetchWithTimeout } from '@/src/lib/fetchWithTimeout';
 import { isIdentityCurrent } from '@/src/context/LearningContext';
-import { DEFAULT_IDLE_CAP_SECONDS, splitGap } from '@/utils/activeTime';
+import { DEFAULT_IDLE_CAP_SECONDS, activeGapMs } from '@/utils/activeTime';
 
 export interface TimeTrackingConfig {
   userId: string;
@@ -45,14 +37,6 @@ export interface TimeTrackingConfig {
   sessionKey?: string | number;
 }
 
-export interface LearningEvent {
-  type: string;
-  target?: string;
-  data?: any;
-  timestamp: Date;
-  pageUrl?: string;
-}
-
 /** 这道题的用时（秒）：给了只算前台时间的用时就用它 */
 const responseSeconds = (data: ExerciseData): number =>
   Math.max(0, data.responseTimeSeconds ?? (data.endTime.getTime() - data.startTime.getTime()) / 1000);
@@ -78,17 +62,12 @@ export interface ExerciseData {
   attemptId?: string;
   /** 听音选词、连词成句（不排复习，后端另存一张表）：当时的几个选项和选的那个 */
   extra?: { selectedAnswer: string; options: string[] };
+  /** 五级的打整词：点了「给第一个字」没有 */
+  hintUsed?: boolean;
+  contentVersion?: string;
 }
 
-/** 建好追踪器以后还能改的配置：会话归属的几项（身份、词、模块、会话类型、推荐）和档位（走 setInitialLevel）不在里面，
- * 见 TimeTracker.updateConfig */
-export type TrackerConfigUpdate = Omit<Partial<TimeTrackingConfig>,
-  'userId' | 'wordId' | 'moduleType' | 'sessionType' | 'recommendationId' | 'initialLevel'>;
-
 export class TimeTracker {
-  /** 待发送事件队列的长度上限，防止后端持续失败时无限堆积 */
-  private static readonly MAX_QUEUED_EVENTS = 500;
-
   /** 用于判定「用户仍在活动」的 DOM 事件 */
   private static readonly ACTIVITY_EVENTS = ['mousedown', 'mousemove', 'keydown', 'scroll', 'wheel', 'touchstart'];
 
@@ -113,13 +92,9 @@ export class TimeTracker {
   private activeTime: number = 0;
   private lastActiveTime: Date;
   private isActive: boolean = true;
-  private events: LearningEvent[] = [];
   private config: TimeTrackingConfig;
   private readonly startFields: Pick<TimeTrackingConfig, 'userId' | 'wordId' | 'sessionType' | 'moduleType' | 'recommendationId'>;
-  private apiBaseUrl: string;
-  private batchEventTimer: NodeJS.Timeout | null = null;
-  /** 在途的事件上报（定时的、结束流程的、关页面的）：页面取消整页加载以后要等它们结算再补发（见 recoverAfterStop） */
-  private batchesInFlight = new Set<Promise<void>>();
+  private sessionRetryTimer: NodeJS.Timeout | null = null;
   /**
    * 还可能有请求在路上的追踪器：用着的，和换下以后还有请求在途、或者正在补发的（见 releaseIfIdle）。
    * window.stop() 掐掉的是整个页面文档的请求，之前离开的页面留下的收尾请求也在里面：都要补发（见 recoverAllAfterStop）
@@ -131,7 +106,7 @@ export class TimeTracker {
   private recovering: boolean = false;
   private recoverAgain: boolean = false;
   private disabled: boolean = false; // 未登录时停用网络上报，避免 401
-  /** 会话已在后端建好（补写档位、作答、事件、结束都要等它，否则后端还查不到这个会话） */
+  /** 会话已在后端建好（补写档位、作答、结束都要等它，否则后端还查不到这个会话） */
   private started: boolean = false;
   /** 在途的建会话请求：这期间来的作答、定时器、结束都等这一次，不各自再发 */
   private startInFlight: Promise<boolean> | null = null;
@@ -145,8 +120,6 @@ export class TimeTracker {
   private levelEndInFlight: Promise<void> | null = null;
   /** 补写进行中又有一次结束（练习页第一次结束没确认、再结束一次）：这一遍完了档位还没写上就再补一遍 */
   private levelEndAgain: boolean = false;
-  /** 建追踪器时所在的页面：会话的开始、结束事件记它（卸载时才重建、才结束的，那时地址已经是下一页） */
-  private readonly sessionPageUrl: string | undefined;
 
   /** 发一次建会话请求；正在建的就等那一次（同时来的几条只发一次）。后端对同一会话的重复建立返回成功 */
   private startAttempt(): Promise<boolean> {
@@ -180,7 +153,7 @@ export class TimeTracker {
 
   /**
    * 结束会话前确保会话建好。能不能建在调用 endSession 的这一刻判断：页面卸载时先结束、再 dispose，结束流程里的
-   * 重建不能被随后的 dispose 拦掉（以前在 then 里判断，停留不到 30 秒就离开的页面会话照样没建成、时长和事件全丢）。
+   * 重建不能被随后的 dispose 拦掉（以前在 then 里判断，停留不到 30 秒就离开的页面会话照样没建成、时长就丢了）。
    * 接手的是一次在途的建会话请求、它又失败了（弱网下离开页面以后才超时，或者服务器建好了、响应丢了）：
    * 再建一次，只一次（服务器已经建好的会答「已经建过」）
    */
@@ -193,14 +166,10 @@ export class TimeTracker {
     return joined ? first.then(ok => ok || this.startAttempt()) : first;
   }
 
-  constructor(config: TimeTrackingConfig, apiBaseUrl: string = getApiBaseUrl()) {
+  constructor(config: TimeTrackingConfig) {
     this.config = config;
-    this.apiBaseUrl = apiBaseUrl.replace(/\/$/, '');
     this.sessionId = this.generateSessionId();
     this.startTime = new Date();
-    this.sessionPageUrl = typeof window !== 'undefined' ? window.location.pathname : undefined;
-    // 建会话请求里的这几项在建追踪器时定下：之后 updateConfig 改了也不变（自评页提交时把模块改成下一步，
-    // 重建的会话就会被记成字页、词页）
     this.startFields = {
       userId: config.userId,
       wordId: config.wordId,
@@ -225,8 +194,9 @@ export class TimeTracker {
 
   private generateSessionId(): string {
     const timestamp = Date.now();
-    const random = Math.random().toString(36).substr(2, 9);
-    return `${this.config.userId}_${this.config.wordId}_${timestamp}_${random}`;
+    const random = Math.random().toString(36).slice(2, 11);
+    // 编号里不带身份：会话编号会写进日志，访客编号是凭证（见 src/lib/selfPath.ts）
+    return `study_${this.config.wordId}_${timestamp}_${random}`;
   }
 
   private initializeTracking() {
@@ -247,26 +217,18 @@ export class TimeTracker {
     // 开始学习会话
     void this.ensureSessionStarted();
 
-    // 每 30 秒发一批事件。会话第一次没建成（弱网）就先再建一次：以前只有交作答时才重建，字、词、搭配、例句、
-    // 自评、辨析页这一趟的事件一直 404、结束会话也 404，学习时长整段丢失（同 App）。还是没建成就先不发，留在队列里。
-    // 身份还没定（停用）不用定时
+    // 没有作答的页面也要重试建会话，否则结束时可能丢掉整段学习时长。
     if (this.disabled) return;
-    this.batchEventTimer = setInterval(() => {
+    this.sessionRetryTimer = setInterval(() => {
       if (!this.canFlushPeriodically()) return;
       void this.ensureSessionStarted().then(ok => {
-        // 等会话的时候开始结束了：同下，不抢先用普通请求把最后一批事件发走
         if (!ok || !this.canFlushPeriodically()) return;
         void this.flushInitialLevel();
-        return this.sendBatchEvents();
       });
     }, 30000);
   }
 
-  /**
-   * 定时器能不能发事件、补写档位：结束请求在路上时不能（剩下的归结束流程发，页面关掉时它改用 keepalive，
-   * 定时器抢先用普通请求发走就没了），已确认结束、已换下的也不用；结束没得到确认、页面还开着的照常发
-   * （网络恢复以后退回队列的事件、没写上的档位还有机会）
-   */
+  // 结束期间由结束流程补写档位，关页时它会改用 keepalive。结束失败后定时器仍能重试。
   private canFlushPeriodically(): boolean {
     return !this.disposed && !this.disabled && !this.endConfirmed && this.ending === null;
   }
@@ -287,15 +249,15 @@ export class TimeTracker {
       window.removeEventListener('pagehide', this.boundPageUnload);
     }
 
-    if (this.batchEventTimer) {
-      clearInterval(this.batchEventTimer);
-      this.batchEventTimer = null;
+    if (this.sessionRetryTimer) {
+      clearInterval(this.sessionRetryTimer);
+      this.sessionRetryTimer = null;
     }
     this.releaseIfIdle();
   }
 
   private hasInFlight(): boolean {
-    return this.startInFlight !== null || this.ending !== null || this.batchesInFlight.size > 0
+    return this.startInFlight !== null || this.ending !== null
       || this.levelInFlight !== null || this.levelKeepaliveInFlight !== null || this.levelEndInFlight !== null;
   }
 
@@ -321,11 +283,6 @@ export class TimeTracker {
       const result = await response.json();
       if (result.success) {
         console.log('✅ Time tracking session started:', this.sessionId);
-        // 时间记成会话开始的时刻：第一次没建成、过一阵重建成功时，这条不能排在这期间的事件后面
-        this.trackEvent('session_start', 'timetracker', {
-          config: this.config,
-          deviceType: this.getDeviceType()
-        }, { timestamp: this.startTime, pageUrl: this.sessionPageUrl });
         return true;
       }
       console.error('❌ Failed to start session:', result.error);
@@ -433,35 +390,6 @@ export class TimeTracker {
   }
 
   /**
-   * 记录学习事件
-   */
-  public trackEvent(eventType: string, target?: string, data?: any,
-                    { timestamp = new Date(), pageUrl }: { timestamp?: Date; pageUrl?: string } = {}) {
-    // 身份还没定（停用）：不上报，也不攒
-    if (this.disabled) return;
-    const event: LearningEvent = {
-      type: eventType,
-      target,
-      data,
-      timestamp,
-      pageUrl: pageUrl ?? (typeof window !== 'undefined' ? window.location.pathname : undefined)
-    };
-    
-    this.events.push(event);
-    // 会话一直建不成时定时器不发事件，队列只进不出：同样限长（以前只在发送失败退回队列时限）
-    if (this.events.length > TimeTracker.MAX_QUEUED_EVENTS) {
-      this.events = this.events.slice(this.events.length - TimeTracker.MAX_QUEUED_EVENTS);
-    }
-    
-    console.log('📊 Event tracked:', eventType, target, data);
-    
-    // 立即发送重要事件
-    if (['exercise_submit', 'module_complete', 'error', 'session_end'].includes(eventType)) {
-      this.sendEvent(event);
-    }
-  }
-
-  /**
    * 记录练习数据。返回是否确实存进了服务器：失败时练习页要留着这条作答，收尾时重传，
    * 不能当作已经存好（以前只打一行日志，断网时作答就这样丢了，页面还显示做完）
    */
@@ -481,6 +409,7 @@ export class TimeTracker {
           questionId: exerciseData.questionId,
           questionType: exerciseData.questionType,
           questionContent: exerciseData.questionContent,
+          contentVersion: exerciseData.contentVersion,
           userAnswer: exerciseData.userAnswer,
           correctAnswer: exerciseData.correctAnswer,
           isCorrect: exerciseData.isCorrect,
@@ -493,6 +422,7 @@ export class TimeTracker {
           isFirstAttempt: (exerciseData.attemptCount ?? 1) === 1,
           attemptId: exerciseData.attemptId,
           ...exerciseData.extra,
+          ...(exerciseData.hintUsed === undefined ? {} : { hintUsed: exerciseData.hintUsed }),
           // 服务器据此把下次复习排到学习者当地那一天的清早
           tzOffset: exerciseData.tzOffset,
           // 发出这次请求时的设备时间（重传每次都是新的）：服务器用它校正设备时钟，算出真正答完的时间
@@ -503,11 +433,6 @@ export class TimeTracker {
       const result = await response.json();
       if (response.ok && result.success) {
         console.log('✅ Exercise tracked:', exerciseData.questionId);
-        this.trackEvent('exercise_recorded', 'exercise', {
-          questionId: exerciseData.questionId,
-          isCorrect: exerciseData.isCorrect,
-          responseTime: responseSeconds(exerciseData)
-        });
         return true;
       }
       console.error('❌ Failed to track exercise:', result.error);
@@ -518,34 +443,23 @@ export class TimeTracker {
     }
   }
 
-  /** 把上次操作到 now 的间隔记进有效时长（最多一个上限），超出的部分记一条 idle_gap 事件 */
   private accrue(now: Date) {
     const capMs = (this.config.idleCapSeconds ?? DEFAULT_IDLE_CAP_SECONDS) * 1000;
-    const { activeMs, idleMs } = splitGap(now.getTime() - this.lastActiveTime.getTime(), capMs);
-    this.activeTime += activeMs;
-    if (idleMs > 0) {
-      this.trackEvent('idle_gap', 'document', {
-        idleSeconds: Math.round(idleMs / 1000),
-        capSeconds: capMs / 1000,
-        lastActivityAt: this.lastActiveTime.toISOString(),
-      });
-    }
+    this.activeTime += activeGapMs(now.getTime() - this.lastActiveTime.getTime(), capMs);
     this.lastActiveTime = now;
   }
 
   private handleVisibilityChange() {
-    // 会话已结束（结束请求还没回来、组件还没卸载）：有效时长已经交了，不再累计、不再记 idle_gap
+    // 会话已结束（结束请求还没回来、组件还没卸载）：有效时长已经交了，不再累计
     if (this.ended) return;
     if (typeof document !== 'undefined') {
       if (document.hidden) {
         // 切到后台之前、最后一次操作之后的那段也算上（此前直接丢掉）
         if (this.isActive) this.accrue(new Date());
         this.isActive = false;
-        this.trackEvent('page_blur', 'document');
       } else {
         this.isActive = true;
         this.lastActiveTime = new Date();
-        this.trackEvent('page_focus', 'document');
       }
     }
   }
@@ -572,10 +486,8 @@ export class TimeTracker {
     { keepalive = false, afterDispose = false }: { keepalive?: boolean; afterDispose?: boolean } = {}
   ): Promise<boolean> {
     // 已确认结束：幂等（僵尸实例的 pagehide 会重复调用，不能把做完的会话改写成未完成）。
-    // 结束之后才记的事件（自评提交后的跳转、练习收尾以后的点击）、还没写上的档位再发一次：定时器已停，站内离开、
-    // 关页面都会走到这里，之后没有机会了。关页面用 keepalive
+    // 定时器已停，离开时再试一次未写入的档位。
     if (this.endConfirmed) {
-      void this.sendBatchEvents({ keepalive });
       void this.flushInitialLevel({ keepalive });
       return true;
     }
@@ -585,10 +497,8 @@ export class TimeTracker {
       if (keepalive && !this.endKeepalive && this.endBody) {
         this.endKeepalive = true;
         void this.postEnd(this.endBody, true).catch(() => false);
-        // 会话已经建好：还没发出去的事件、还没补写的档位也改用 keepalive 马上发（原先安排的那次页面关掉以后就没机会了）。
-        // 还没建好就不抢先发：会先于建会话到达、被 404 退回队列，那时结束已经确认、再没有发送的机会
+        // 未建好的会话先等建好，否则档位补写可能先到而被拒绝。
         if (this.started) {
-          void this.sendBatchEvents({ keepalive: true });
           void this.flushInitialLevel({ keepalive: true });
         }
       }
@@ -605,17 +515,10 @@ export class TimeTracker {
       const totalDuration = Math.round((endTime.getTime() - this.startTime.getTime()) / 1000);
       const activeDuration = Math.round(this.activeTime / 1000);
 
-      this.trackEvent('session_end', 'timetracker', {
-        completed,
-        totalDuration,
-        activeDuration,
-        eventCount: this.events.length
-      }, { pageUrl: this.sessionPageUrl });
-
       if (this.disabled) {
-        if (this.batchEventTimer) {
-          clearInterval(this.batchEventTimer);
-          this.batchEventTimer = null;
+        if (this.sessionRetryTimer) {
+          clearInterval(this.sessionRetryTimer);
+          this.sessionRetryTimer = null;
         }
         this.endConfirmed = true;
         return true;
@@ -626,8 +529,7 @@ export class TimeTracker {
         endTime: endTime.toISOString(),
         durationSeconds: totalDuration,
         activeTimeSeconds: activeDuration,
-        completed,
-        eventCount: this.events.length
+        completed
       });
     }
     this.endKeepalive = keepalive;
@@ -658,24 +560,16 @@ export class TimeTracker {
           return false;
         }
         this.endConfirmed = true;
-        if (this.batchEventTimer) {
-          clearInterval(this.batchEventTimer);
-          this.batchEventTimer = null;
+        if (this.sessionRetryTimer) {
+          clearInterval(this.sessionRetryTimer);
+          this.sessionRetryTimer = null;
         }
-        // 等结束结果的时候记的事件（自评等满 8 秒先往下走，那条跳转事件）：定时器停了，页面可能也已经离开，现在就发
-        void this.sendBatchEvents({ keepalive: this.endKeepalive });
-        // 发完再看是不是没事了：先看的话，这批事件在途时被 window.stop() 掐掉就没人补（见 recoverAllAfterStop）
         this.releaseIfIdle();
         return true;
       });
-    // 剩下的事件另外发，不等它：它挂住时练习页收尾会一直停在 SAVING。同样要等会话建好（事件接口也认会话），
-    // 页面要关了（keepalive）就马上发
     if (keepalive) {
-      void this.sendBatchEvents({ keepalive: true });
-      // 档位补写不先取走什么，会话还没确认建好也试一次（建好了只是响应丢了的话能写上；没建好就是 404，不清待补写）
+      // 关页后可能没机会再补，建会话的响应丢了也试一次。
       void this.flushInitialLevel({ keepalive: true });
-    } else {
-      void sessionReady!.then(ok => (ok ? this.sendBatchEvents({ keepalive: this.endKeepalive }) : undefined));
     }
     return this.ending;
   }
@@ -689,25 +583,6 @@ export class TimeTracker {
     }
     console.error('❌ Failed to end session:', result?.error);
     return false;
-  }
-
-  private async sendEvent(event: LearningEvent) {
-    try {
-      // 对于单个重要事件，可以考虑单独发送
-      console.log('📤 Sending critical event:', event.type);
-    } catch (error) {
-      console.error('❌ Failed to send event:', error);
-    }
-  }
-
-  private sendBatchEvents(options: { keepalive?: boolean } = {}): Promise<void> {
-    const sending = this.postBatchEvents(options);
-    this.batchesInFlight.add(sending);
-    void sending.finally(() => {
-      this.batchesInFlight.delete(sending);
-      this.releaseIfIdle();
-    });
-    return sending;
   }
 
   /**
@@ -739,10 +614,10 @@ export class TimeTracker {
     })();
   }
 
-  /** 等在途的请求都结算（结算时可能接着发出下一个：建好会话才发结束和事件），最多等几轮 */
+  /** 等在途的请求都结算（结算时可能接着发出下一个：建好会话才发结束），最多等几轮 */
   private async settleInFlight(): Promise<void> {
     for (let round = 0; round < 5 && this.hasInFlight(); round += 1) {
-      const pending: Promise<unknown>[] = Array.from(this.batchesInFlight);
+      const pending: Promise<unknown>[] = [];
       if (this.startInFlight) pending.push(this.startInFlight);
       if (this.ending) pending.push(this.ending);
       if (this.levelInFlight) pending.push(this.levelInFlight);
@@ -752,23 +627,15 @@ export class TimeTracker {
     }
   }
 
-  /**
-   * 还有没送到服务器、又没有别人会发的：已经开始结束、还没确认的结束；结束了（或换下了）、定时器已停的追踪器里
-   * 退回队列的事件、没写上的档位。用着、没在结束的追踪器，事件和档位由定时器照常发，不用这里补。
-   * 共用凭证代表的已经不是这个身份（换号、退出）：发了也会被后端以 403 拒绝，不补
-   */
+  // 还在用的会话由定时器补写档位，已换下的会话只能在这里补。
   private needsRecovery(): boolean {
     if (this.disabled || !isIdentityCurrent(this.startFields.userId)) return false;
     if (this.endBody !== null && !this.endConfirmed) return true;
     if (this.canFlushPeriodically()) return false;
-    return this.started && (this.events.length > 0 || (this.levelUnsent && Boolean(this.config.initialLevel)));
+    return this.started && this.levelUnsent && Boolean(this.config.initialLevel);
   }
 
-  /**
-   * 补发：每轮先等在途的请求都以成败结算（被掐掉的会以失败结算，事件退回队列），再看还缺什么。
-   * 结束还没确认的再结束一次（沿用第一次的请求体；会话没建好就先重建，换下以后也建，见 afterDispose），事件、档位由
-   * 结束流程跟着发；只缺事件、档位的直接发。这一轮发的又失败了（网络还在抖），隔一会儿下一轮再来，最多三轮
-   */
+  // 重建会话可能跨过下一轮的重试时间，等在途请求都结束再判断还缺什么。
   private async runRecovery(): Promise<void> {
     for (const delay of TimeTracker.RECOVERY_DELAYS_MS) {
       if (delay > 0) await new Promise(resolve => setTimeout(resolve, delay));
@@ -777,76 +644,8 @@ export class TimeTracker {
       if (this.endBody !== null && !this.endConfirmed) {
         await this.endSession(true, { afterDispose: true });
       } else {
-        if (this.events.length > 0) void this.sendBatchEvents();
-        if (this.levelUnsent) void this.flushInitialLevel();
+        void this.flushInitialLevel();
       }
-    }
-  }
-
-  private async postBatchEvents({ keepalive = false }: { keepalive?: boolean } = {}) {
-    // 身份还没定（停用）时不上报：没有身份的请求只会失败、退回队列，每 30 秒重来一次
-    if (this.disabled) {
-      this.events = [];
-      return;
-    }
-    if (this.events.length === 0) return;
-
-    const eventsToSend = [...this.events];
-    this.events = [];
-
-    try {
-      console.log('📦 Sending batch events:', eventsToSend.length);
-      
-      // 带超时：挂住的请求不会一直占着（见 fetchWithTimeout）
-      const authHeaders = getAuthHeaders();
-      const response = await fetchWithTimeout(`${this.apiBaseUrl}/api/learning/events/batch`, {
-        method: 'POST',
-        keepalive,
-        headers: { 'Content-Type': 'application/json', ...authHeaders },
-        body: JSON.stringify({
-          sessionId: this.sessionId,
-          userId: this.config.userId,
-          events: eventsToSend.map(e => ({
-            type: e.type,
-            target: e.target,
-            data: e.data,
-            pageUrl: e.pageUrl,
-            timestamp: e.timestamp.toISOString()
-          }))
-        })
-      });
-
-      // 带着登录凭证被拒：可能是登录失效了，马上查一次（见 loginCheck）
-      noteRejectedRequest(response.status, '/api/learning/events/batch', authHeaders['X-Session-Token']);
-      const result = await response.json();
-      if (result.success) {
-        console.log(`✅ Batch events sent: ${result.count} recorded`);
-      } else {
-        console.error('❌ Failed to send batch events:', result.error);
-        // 发送失败则重新加回队列
-        this.requeueFailed(eventsToSend);
-      }
-    } catch (error) {
-      console.error('❌ Failed to send batch events:', error);
-      // 网络错误也重新加回队列
-      this.requeueFailed(eventsToSend);
-    }
-  }
-
-  /**
-   * 把发送失败的事件放回队列头部，并限制队列长度。
-   * 后端持续报错时（如 5xx）定时器会不断重发，无上限会让队列无限膨胀。
-   * 超出上限时丢弃最旧的事件——新事件对分析更有价值。
-   */
-  private requeueFailed(failedEvents: LearningEvent[]) {
-    const merged = [...failedEvents, ...this.events];
-    const overflow = merged.length - TimeTracker.MAX_QUEUED_EVENTS;
-
-    if (overflow > 0) {
-      console.warn(`⚠️ 事件队列超过 ${TimeTracker.MAX_QUEUED_EVENTS} 条上限，丢弃最旧的 ${overflow} 条`);
-      this.events = merged.slice(overflow);
-    } else {
-      this.events = merged;
     }
   }
 
@@ -858,45 +657,6 @@ export class TimeTracker {
     }
     return 'web';
   }
-
-  /**
-   * 获取会话信息
-   */
-  public getSessionInfo() {
-    const now = new Date();
-    const duration = Math.round((now.getTime() - this.startTime.getTime()) / 1000);
-    const activeDuration = Math.round(this.activeTime / 1000);
-
-    return {
-      sessionId: this.sessionId,
-      startTime: this.startTime,
-      duration,
-      activeDuration,
-      activeRate: duration > 0 ? activeDuration / duration : 0,
-      eventCount: this.events.length,
-      isActive: this.isActive
-    };
-  }
-
-  /**
-   * 手动更新配置。会话归属的几项（身份、词、模块、会话类型、推荐）不能改：建会话请求按建追踪器时的那份发
-   * （见 startFields），改了会让重建的会话和之后的请求对不上；身份、词、模块、会话类型变了 useTimeTracking 会换一个
-   * 追踪器，推荐晚到的不改已有会话。档位走 setInitialLevel（要记下待补写）
-   */
-  public updateConfig(newConfig: TrackerConfigUpdate) {
-    // 类型挡不住从变量传进来的多余字段：运行时也只留能改的
-    const allowed: Partial<TimeTrackingConfig> = { ...newConfig };
-    for (const key of ['userId', 'wordId', 'moduleType', 'sessionType', 'recommendationId', 'initialLevel'] as const) {
-      delete allowed[key];
-    }
-    this.config = { ...this.config, ...allowed };
-    this.trackEvent('config_update', 'timetracker', allowed);
-  }
 }
-
-// 导出工具函数
-export const createTimeTracker = (config: TimeTrackingConfig) => {
-  return new TimeTracker(config);
-};
 
 export default TimeTracker;

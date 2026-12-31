@@ -10,13 +10,12 @@ const AUDIO_TIMEOUT_MS = 5_000;
  * 听音选词的题干：只有一个大的播放钮，出来时自动播一遍（尊重设置里的「Play words automatically」）。
  * 一次都没出过声就放不出来的，由外面换题（onFailed）；听到过以后再放不出来，按钮变成出错的样子，照常可以答
  */
-export const ListenStem = ({ id, audio, buttonRef, onPlay, onFailed }: {
+export const ListenStem = ({ id, audio, buttonRef, onFailed }: {
   /** 题号 */
   id: string;
   audio: string;
   /** 播放钮外面那层：按空格就放它 */
   buttonRef?: React.Ref<HTMLSpanElement>;
-  onPlay: () => void;
   onFailed: () => void;
 }) => {
   const [autoPlay] = useState(autoPlayOn);
@@ -33,10 +32,7 @@ export const ListenStem = ({ id, audio, buttonRef, onPlay, onFailed }: {
           autoPlay={autoPlay}
           recordedOnly
           timeoutMs={AUDIO_TIMEOUT_MS}
-          onPlay={() => {
-            setState('heard');
-            onPlay();
-          }}
+          onPlay={() => setState('heard')}
           onBlocked={() => setState('waiting')}
           onError={() => {
             if (state !== 'heard') onFailed();

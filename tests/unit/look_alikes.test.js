@@ -7,6 +7,7 @@ const { loader } = require('./load_ts');
 const { LEVELS, random, strokeData, turn, vary } = require('../handwriting/simulate');
 const { characters, pairs } = require('../../src/lib/exercise/lookAlikes.json');
 const homophones = require('../../src/lib/exercise/homophones.json');
+const { withClose } = require('../../scripts/copy_hanzi_data');
 
 const { gradeHandwriting, resample, targetStrokes } = loader()('src/lib/handwriting');
 const { differenceOf, wroteOther } = loader()('src/lib/handwritingLookAlike');
@@ -48,7 +49,7 @@ const grade = async (strokes, answer, { alsoCorrect = [], pinyin, missing = '', 
 };
 
 test('写成形近的另一个字：判错，说出写的是哪个。只看笔画会判对', async () => {
-  for (const [wrote, answer] of ['白百', '牛午', '体休', '休体', '右有', '几儿', '儿几', '往住', '头买', '孝考', '杂条', '她地']) {
+  for (const [wrote, answer] of ['白百', '牛午', '体休', '休体', '右有', '几儿', '儿几', '往住', '头买', '杂条', '她地']) {
     assert.equal(gradeHandwriting(written(wrote), strokeData(answer)).correct, true, `${wrote} → ${answer} 只看笔画`);
     const graded = await grade(written(wrote), answer);
     assert.deepEqual([graded.correct, graded.wrote, graded.instead?.answer.char], [false, wrote, answer], `${wrote} → ${answer}`);
@@ -171,30 +172,38 @@ test('写对的，一般、潦草的笔迹：不会变成别的字', () => {
 
 test('只差长短、位置的不比；写得介于两个字中间的算对', async () => {
   for (const [a, b] of ['千干', '已己', '士土', '末未', '人入', '八入']) assert.ok(!(pairs[a] ?? '').includes(b) && !(pairs[b] ?? '').includes(a), a + b);
-  for (const [wrote, answer] of ['干千', '己已', '土士', '入人']) assert.equal((await grade(written(wrote), answer)).wrote, null, `${wrote} → ${answer}`);
+  for (const [wrote, answer] of ['干千', '己已', '土士']) assert.equal((await grade(written(wrote), answer)).wrote, null, `${wrote} → ${answer}`);
+  // 标准的「入」写在「人」的题上，原本就判错，现在也要说出写的是入。
+  const enter = await grade(written('入'), '人');
+  assert.deepEqual([enter.correct, enter.wrote], [false, '入']);
   // 午、牛的笔画一一对应，差在中间那一竖出不出头：竖只出一点头，算午
   const [wu, niu] = ['午', '牛'].map(char => written(char).map(stroke => resample(stroke)));
   assert.equal(called(wu.map((stroke, i) => stroke.map(([x, y], k) => [(x + niu[i][k][0]) / 2, (y + niu[i][k][1]) / 2])), '午'), undefined);
 });
 
-test('形近字的笔画取不到、来得太慢：按写对算，不多等，也不说成第三个字', async () => {
+test('旧文件里没带形近字、另外又取不到、来得太慢：不判（改用打字），不算对也不算错，不多等', async () => {
   const missing = await grade(written('白'), '百', { missing: '白' });
-  assert.deepEqual([missing.status, missing.correct, missing.wrote], ['graded', true, null]);
+  assert.equal(missing.status, 'unavailable');
+  assert.equal((await grade(written('百'), '百', { missing: '白' })).status, 'unavailable', '写对的也不冤枉');
   const from = performance.now();
   const slow = await grade(written('白'), '百', { late: '白' });
-  assert.deepEqual([slow.status, slow.correct, slow.wrote], ['graded', true, null]);
+  assert.equal(slow.status, 'unavailable');
   assert.ok(performance.now() - from < 2000, '最多等一秒');
-  // 天：写的是无，无到了、文没到
+  // 天：写的是无，无到了、文没到：已经知道写错了
   assert.deepEqual(lookAlikes('天').map(({ char }) => char), ['无', '文']);
-  assert.equal((await grade(written('无'), '天')).wrote, '无');
-  assert.equal((await grade(written('无'), '天', { missing: '文' })).wrote, null);
+  // 无的对照字已经有 12 个，可能截断。文缺不缺都判错，但不能报字。
+  for (const missing of ['', '文']) {
+    const graded = await grade(written('无'), '天', { missing });
+    assert.deepEqual([graded.correct, graded.wrote], [false, null]);
+  }
+  assert.equal((await grade(written('无'), '天', { missing: '无' })).status, 'unavailable');
 });
 
 test('笔画数据不完整：当没取到，下次重新取，不出错', async () => {
   for (const broken of [{}, null, { strokes: [], medians: [] }, { strokes: ['M'], medians: null }, { strokes: ['M'], medians: [[]] }, { strokes: ['M'], medians: [[['x', 1]]] }, { strokes: ['M'], medians: [[[1, 1]]] }, { strokes: [null], medians: [[[1, 1], [2, 2]]] }]) {
     const asked = [];
     const graded = await grade(written('百'), '百', { broken: { 白: broken }, asked, times: 2 });
-    assert.deepEqual([graded.status, graded.correct, graded.wrote], ['graded', true, null], JSON.stringify(broken));
+    assert.equal(graded.status, 'unavailable', JSON.stringify(broken));
     assert.equal(asked.filter(char => char === '白').length, 2, '坏的不留着');
     assert.equal(asked.filter(char => char === '百').length, 1);
     assert.equal((await grade(written('百'), '百', { broken: { 百: broken } })).status, 'unavailable', '答案字的坏了就改打字');
@@ -218,7 +227,7 @@ test('要写的字：三、四级的只写字，意思写错了就是教错（�
   for (const char of '地得行假着还觉乐长干几便应') assert.ok(!characters[char], char);
 });
 
-test('题目一出来就先取形近字的笔画，三、四级也取', async () => {
+test('题目一出来就先取笔画：答案的（形近字的跟着一起来，不另外取）、另一种也对的写法的，三、四级也取', async () => {
   const real = globalThis.fetch;
   const asked = [];
   globalThis.fetch = async url => {
@@ -231,8 +240,11 @@ test('题目一出来就先取形近字的笔画，三、四级也取', async ()
   } finally {
     globalThis.fetch = real;
   }
-  assert.deepEqual(asked.slice(0, 2), ['休', '体']);
-  assert.ok(asked.includes('父'), '另一种也对的写法也先取');
+  assert.deepEqual(asked, ['休', '傅', '父']);
+  for (const answer of Object.keys(pairs)) {
+    const beside = JSON.parse(withClose(answer)).close;
+    for (const { char } of lookAlikes(answer)) assert.deepEqual(beside[char], strokeData(char).medians, `${answer} 带着 ${char}`);
+  }
 });
 
 test('名单：都有笔画数据，拼音和意思写得对得上同音字表', () => {
@@ -250,4 +262,21 @@ test('名单：都有笔画数据，拼音和意思写得对得上同音字表',
     const alike = lookAlikes(answer).map(({ char }) => char);
     assert.ok(!alike.includes(answer) && new Set(alike).size === alike.length && alike.length < 10, answer);
   }
+});
+
+for (const [answer, actual] of ['坏杯', '不什', '打末', '他四', '只未', '推描', '单革', '考孝', '天无']) {
+  test(`「${answer}」写成「${actual}」：对照不全或像第三个字，判错但不报字`, async () => {
+    const { correct, instead, text } = await grade(written(actual), answer);
+    assert.equal(correct, false);
+    assert.equal(instead, null);
+    assert.doesNotMatch(text, /like/);
+  });
+}
+
+test('笔画数全对但判错时提示检查形状，判对或没有判分时不提示', () => {
+  const { describeHandwriting } = loader()('src/lib/exercise/answers');
+  const full = { matched: 7, expected: 7, extra: 0 };
+  assert.equal(describeHandwriting({ ...full, correct: false }), 'Check the stroke shapes.');
+  assert.equal(describeHandwriting({ ...full, correct: true }), null);
+  assert.equal(describeHandwriting(full), null);
 });

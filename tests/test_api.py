@@ -30,7 +30,7 @@ def app(tmp_path_factory):
     否则导入会对项目目录下的开发库跑一遍启动初始化。
     """
     # 调用 pytest 前的值：不管 fixture 中途失败还是正常结束都原样恢复（生成器在 yield 前出错不会走 yield 之后的代码）
-    path_keys = ('WORDS_DB_PATH', 'HSK4_BATCH_DIR', 'HSK3_BATCH_DIR', 'AUDIO_MANIFEST', 'HSK4_TIERS', 'HSK3_TIERS')
+    path_keys = ('WORDS_DB_PATH', 'HSK6_BATCH_DIR', 'HSK6_TIERS', 'HSK5_BATCH_DIR', 'HSK4_BATCH_DIR', 'HSK3_BATCH_DIR', 'AUDIO_MANIFEST', 'HSK5_TIERS', 'HSK4_TIERS', 'HSK3_TIERS')
     # SEED_TEST_DATA：建应用时会往空库灌假用户（本地开发用），测试库不要
     flask_keys = ('FLASK_DEBUG', 'FLASK_ENV', 'SEED_TEST_DATA')
     saved = {key: os.environ.get(key) for key in path_keys + flask_keys}
@@ -47,6 +47,8 @@ def app(tmp_path_factory):
         os.environ['WORDS_DB_PATH'] = db_file
         # 启动时会导入 data/learning_materials 下作者审核过的批次和音频清单：测试库不要它们
         os.environ['HSK4_BATCH_DIR'] = str(tmp_path_factory.mktemp('hsk4-batches'))
+        os.environ['HSK6_BATCH_DIR'] = str(tmp_path_factory.mktemp('hsk6-batches'))
+        os.environ['HSK5_BATCH_DIR'] = str(tmp_path_factory.mktemp('hsk5-batches'))
         os.environ['HSK3_BATCH_DIR'] = str(tmp_path_factory.mktemp('hsk3-batches'))
         os.environ['AUDIO_MANIFEST'] = str(tmp_path_factory.mktemp('audio') / '论文词库.json')
         # 哪个词在哪一级也用自己的小词表：正式的词表换了大纲，测试不跟着变
@@ -290,7 +292,6 @@ class TestSessionTracking:
             'durationSeconds': 300,
             'activeTimeSeconds': 250,
             'completed': True,
-            'eventCount': 3,
         }, headers=headers)
         assert end.get_json()['success'] is True, end.get_json()
 
@@ -599,6 +600,16 @@ def _practised(learner, *word_ids):
             mod.db.session.execute(text(
                 "INSERT INTO user_progress (user_id, word_id, mastery_level, review_count) VALUES (:user, :word, 0.5, 1)"),
                 {'user': learner, 'word': word_id})
+        mod.db.session.commit()
+
+
+def _insert_legacy_event(app, session_id):
+    import app_phase as mod
+    from datetime import datetime
+
+    with app.app_context():
+        mod.db.session.add(mod.LearningEvent(session_id=session_id, event_type='click',
+                                             timestamp=datetime(2026, 1, 1, 10, 0, 1)))
         mod.db.session.commit()
 
 
@@ -1267,7 +1278,7 @@ class TestGuestIdentity:
         conn = sqlite3.connect(db)
         columns = {row[1] for row in conn.execute("PRAGMA table_info(learning_session)")}
         conn.close()
-        assert {'recommendation_id', 'prior_next_review', 'prior_review_count'} <= columns
+        assert {'recommendation_id', 'prior_next_review', 'prior_review_count', 'round_started_at', 'unjudged'} <= columns
 
     def test_exercise_record_columns_migrate_old_databases(self, app, tmp_path, capsys):
         """旧库的 exercise_record 补上 attempt_id、answered_at 两列和作答编号的唯一索引；重复跑不出错。
@@ -1539,7 +1550,7 @@ class TestGuestIdentity:
         monkeypatch.setattr(imp, 'import_pairs_into', lambda db, level=4: calls.append(f'HSK{level} pairs') or 0)
         monkeypatch.setattr(imp, 'unsourced_words', lambda db: [(7, '壬癸', '第09批')])
         mod.initialize_database()
-        assert calls == ['HSK4', 'HSK3', 'HSK4 pairs']
+        assert calls == ['HSK4', 'HSK3', 'HSK4 pairs', 'HSK5', 'HSK6']
         assert '有 1 个归属批次的词找不到审核通过的批次素材，不会再同步：壬癸（第09批）' in capsys.readouterr().out
 
     def test_register_blocks_late_saves_of_a_guest_without_a_profile(self, app):
@@ -1613,6 +1624,7 @@ class TestGuestIdentity:
         c.put(f'/api/users/{guest}/learning-state', json={'wordId': 1, 'word': '发生'},
               headers=guest_headers(guest))
 
+        _insert_legacy_event(app, 's-guest-merge')
         reg = c.post('/api/auth/register', json={'username': 'merged_user', 'password': 'secret123'},
                      headers=guest_headers(guest)).get_json()
         assert reg['success'], reg
@@ -1623,6 +1635,10 @@ class TestGuestIdentity:
         try:
             owner = conn.execute("SELECT user_id FROM learning_session WHERE session_id='s-guest-merge'").fetchone()[0]
             assert owner == reg['data']['user_id']
+            assert conn.execute(
+                "SELECT user_id, event_type FROM learning_event JOIN learning_session USING (session_id) "
+                "WHERE session_id='s-guest-merge'"
+            ).fetchall() == [(owner, 'click')]
             word = conn.execute("SELECT current_word FROM user_profile WHERE user_id=?",
                                 (reg['data']['user_id'],)).fetchone()[0]
             assert word == '发生'
@@ -1868,7 +1884,7 @@ class TestDeleteAccount:
         token = login['data']['session_token']
         headers = {'X-Session-Token': token}
 
-        # 产生学习数据：会话 + 作答 + 事件 + 进度 + 推荐
+        # 产生学习数据：会话 + 作答 + 旧事件 + 进度 + 推荐
         session_id = f's-{user_id}-1'
         r = client.post('/api/learning/session/start', json={
             'sessionId': session_id, 'wordId': 1,
@@ -1879,9 +1895,7 @@ class TestDeleteAccount:
         question = _word_questions(1)[0]
         r = client.post('/api/learning/exercise/record', json=_answer_body(session_id, question, False), headers=headers)
         assert r.status_code == 200 and r.get_json().get('recorded', True), r.get_json()
-        r = client.post('/api/learning/events/batch', json={
-            'sessionId': session_id, 'events': [{'type': 'click'}]}, headers=headers)
-        assert r.status_code == 200, r.get_json()
+        _insert_legacy_event(app, session_id)
         # 学习位置（记下来源）
         r = client.put(f'/api/users/{user_id}/learning-state', json={
             'wordId': 1, 'module': 'word', 'clientId': 'tab-1', 'seq': 1}, headers=headers)
@@ -1996,71 +2010,51 @@ class TestDeleteAccount:
         assert resp.status_code == 200, resp.get_json()
 
 
+def test_legacy_events_are_discarded(app, anon_client, caplog, capsys):
+    import app_phase as mod
+    from sqlalchemy import event
+
+    sid = 's-legacy-events'
+    response = anon_client.post('/api/learning/session/start', json={
+        'sessionId': sid, 'wordId': 1, 'sessionType': 'learning', 'moduleType': 'word',
+        'startTime': '2026-01-01T10:00:00',
+    }, headers=guest_headers())
+    assert response.get_json()['success']
+    marker = 'private-lesson-input-735'
+    batch = {'sessionId': sid, 'events': [{'type': 'also_right', 'data': {'answer': marker}}]}
+    with app.app_context():
+        before = mod.LearningEvent.query.count()
+        engine = mod.db.engine
+
+    def unexpected_sql(*args):
+        pytest.fail('兼容接口不应查询或写入数据库')
+
+    caplog.set_level('DEBUG')
+    event.listen(engine, 'before_cursor_execute', unexpected_sql)
+    try:
+        for options in (
+            {'json': batch, 'headers': guest_headers()},
+            {'json': batch, 'headers': guest_headers(OTHER_GUEST)},
+            {'json': batch},
+            {'json': {'sessionId': 'unknown', 'events': 123}, 'headers': {'X-Session-Token': 'invalid'}},
+            {'json': [marker]},
+            {'data': marker, 'content_type': 'application/json'},
+            {'data': marker, 'environ_overrides': {'CONTENT_LENGTH': '100'}},
+            {},
+        ):
+            response = anon_client.post('/api/learning/events/batch', **options)
+            assert response.status_code == 200
+            assert response.get_json() == {'success': True, 'count': 0}
+    finally:
+        event.remove(engine, 'before_cursor_execute', unexpected_sql)
+    out, err = capsys.readouterr()
+    assert marker not in out + err + caplog.text
+    with app.app_context():
+        assert mod.LearningEvent.query.count() == before
+        assert mod.LearningEvent.query.filter_by(session_id=sid).count() == 0
+
+
 class TestSessionBoundWrites:
-    """事件与作答必须写进「自己的、真实存在的」会话"""
-
-    def test_events_require_identity(self, anon_client):
-        resp = anon_client.post('/api/learning/events/batch', json={
-            'sessionId': 's-guest-1', 'events': [{'type': 'click'}]})
-        assert resp.status_code == 401
-
-    def test_events_into_unknown_session_rejected(self, anon_client):
-        resp = anon_client.post('/api/learning/events/batch', json={
-            'sessionId': 's-does-not-exist', 'events': [{'type': 'click'}]}, headers=guest_headers())
-        assert resp.status_code == 404
-
-    def test_events_into_other_users_session_rejected(self, anon_client):
-        # s-guest-1 由 GUEST 创建（见 TestGuestIdentity），换一个访客写入
-        anon_client.post('/api/learning/session/start', json={
-            'sessionId': 's-guest-owned', 'userId': GUEST, 'wordId': 1,
-            'sessionType': 'learning', 'moduleType': 'word',
-            'startTime': '2026-01-01T10:00:00',
-        }, headers=guest_headers())
-        resp = anon_client.post('/api/learning/events/batch', json={
-            'sessionId': 's-guest-owned', 'events': [{'type': 'click'}]},
-            headers=guest_headers(OTHER_GUEST))
-        assert resp.status_code == 403
-        ok = anon_client.post('/api/learning/events/batch', json={
-            'sessionId': 's-guest-owned', 'events': [{'type': 'click'}]}, headers=guest_headers())
-        assert ok.get_json()['success'] is True
-
-    def test_resent_events_are_recorded_once(self, app, anon_client):
-        """响应丢了、请求被掐断时客户端原样再发一批：已经存好的不再记，没存过的照记"""
-        import app_phase as mod
-        sid = 's-guest-resend'
-        anon_client.post('/api/learning/session/start', json={
-            'sessionId': sid, 'userId': GUEST, 'wordId': 1, 'sessionType': 'learning', 'moduleType': 'word',
-            'startTime': '2026-01-01T10:00:00',
-        }, headers=guest_headers())
-
-        def event(kind, ms, **extra):
-            return {'type': kind, 'target': 't', 'pageUrl': '/word-learning', 'data': {'a': 1},
-                    'timestamp': f'2026-01-01T10:00:01.{ms:03d}Z', **extra}
-
-        def send(events):
-            r = anon_client.post('/api/learning/events/batch', json={'sessionId': sid, 'events': events}, headers=guest_headers())
-            assert r.status_code == 200, r.get_json()
-            return r.get_json()['count'], r.get_json()['duplicates']
-
-        # 同一毫秒里本来就有两条一样的：都是真的，第一次都记
-        first = [event('selection_change', 5), event('selection_change', 5), event('page_enter', 1)]
-        assert send(first) == (3, 0)
-        # 重传时队列里又多了一条新的
-        assert send(first + [event('session_end', 9)]) == (1, 3)
-        assert send(first) == (0, 3)
-        # 时刻、内容、对象有一样不同就是另一条；时区写法不同但是同一刻的算同一条
-        assert send([event('page_enter', 2), event('page_enter', 1, data={'a': 2}), event('page_enter', 1, target='u'),
-                     event('page_enter', 1, timestamp='2026-01-01T18:00:01.001+08:00')]) == (3, 1)
-        # 内容是 0、false、空对象、没有内容：各是各的
-        falsy = [event('tick', 7, data=0), event('tick', 7, data=False), event('tick', 7, data={}), event('tick', 7, data=None)]
-        assert [send([e]) for e in falsy] == [(1, 0)] * 4
-        assert send(falsy) == (0, 4)
-        # 没带时刻的认不出重复，照记
-        assert send([{'type': 'click'}]) == (1, 0)
-        assert send([{'type': 'click'}]) == (1, 0)
-        with app.app_context():
-            assert mod.LearningEvent.query.filter_by(session_id=sid).count() == 13
-
     def test_exercise_into_unknown_session_rejected(self, anon_client):
         resp = anon_client.post('/api/learning/exercise/record', json={
             'sessionId': 's-does-not-exist', 'questionId': 'q1', 'questionType': 'definition',
@@ -2082,6 +2076,8 @@ def _wait_until_due(learner, days=30):
     """模拟过了 days 天：把这个学习者已有的作答和已排的日程都往前挪 days 天。下一节练习就是到期以后做的，
     算一次复习（学习期的复习要等上次排的复习到期，见 review_state）。日程由作答历史推出（planned_review），
     只挪作答不挪日程，下次重排时会和库里的对不上"""
+    import json
+    from datetime import datetime, timedelta
     import app_phase as mod
     from sqlalchemy import text
     with mod.app.app_context():
@@ -2093,6 +2089,13 @@ def _wait_until_due(learner, days=30):
         mod.db.session.execute(text(
             "UPDATE user_progress SET next_review_suggested = datetime(next_review_suggested, :shift) "
             "WHERE user_id = :user"), shift)
+        # 取这一轮的时间、判不了分的题的作答时间也一起挪
+        mod.db.session.execute(text("UPDATE learning_session SET round_started_at = datetime(round_started_at, :shift) "
+                                    "WHERE user_id = :user AND round_started_at IS NOT NULL"), shift)
+        for session in mod.LearningSession.query.filter(mod.LearningSession.user_id == learner, mod.LearningSession.unjudged.isnot(None)):
+            session.unjudged = json.dumps({
+                question: [kind, (datetime.fromisoformat(at) - timedelta(days=days)).isoformat(), zone]
+                for question, (kind, at, zone) in json.loads(session.unjudged).items()})
         mod.db.session.commit()
 
 
@@ -2998,11 +3001,11 @@ class TestSessionReviewScheduling:
         spec.loader.exec_module(rs)
         conn = sqlite3.connect(tmp_path / 'fp.db')
         conn.execute("CREATE TABLE learning_session (id INTEGER PRIMARY KEY, session_id TEXT, user_id TEXT, "
-                     "word_id INTEGER, initial_level TEXT)")
+                     "word_id INTEGER, initial_level TEXT, round_started_at TEXT, unjudged TEXT)")
         conn.execute("CREATE TABLE exercise_record (id INTEGER PRIMARY KEY, session_id TEXT, question_id TEXT, "
                      "question_type TEXT, is_correct INTEGER, answered_at TEXT, created_at TEXT, hesitation_count INTEGER, "
                      "response_time_seconds REAL, confidence_level INTEGER, feedback_shown INTEGER, tz_offset INTEGER)")
-        conn.execute("INSERT INTO learning_session VALUES (1, 's1', 'u', 7, 'C')")
+        conn.execute("INSERT INTO learning_session VALUES (1, 's1', 'u', 7, 'C', NULL, NULL)")
         conn.execute("INSERT INTO exercise_record VALUES (1, 's1', 'q1', 'definition', 1, '2026-12-20 10:00:00.000000', "
                      "'2026-12-20 10:00:05.000000', 0, 4.5, 5, 0, -480)")
         base = rs.history_fingerprint(conn, 'u', 7)
@@ -3012,7 +3015,8 @@ class TestSessionReviewScheduling:
                 ('exercise_record', 'created_at', '2026-12-19 10:00:05.000000'),
                 ('exercise_record', 'hesitation_count', 2), ('exercise_record', 'response_time_seconds', 9.0),
                 ('exercise_record', 'confidence_level', 2), ('exercise_record', 'tz_offset', 300),
-                ('learning_session', 'initial_level', 'A')):
+                ('learning_session', 'initial_level', 'A'), ('learning_session', 'round_started_at', '2026-12-20 09:00:00.000000'),
+                ('learning_session', 'unjudged', '{"authored-4": "fill_word"}')):
             original = conn.execute(f"SELECT {column} FROM {table} WHERE id = 1").fetchone()[0]
             conn.execute(f"UPDATE {table} SET {column} = ? WHERE id = 1", (value,))
             assert rs.history_fingerprint(conn, 'u', 7) != base, column
@@ -6484,35 +6488,6 @@ class TestFixes1217:
         # 回滚了：账号和登录都还在
         assert c.get('/api/auth/validate', headers=headers).get_json()['valid'] is True
 
-    def test_event_batch_client_errors_are_400(self, anon_client):
-        """批量事件：请求体不是 JSON 对象、或请求体没收完客户端就断开（关页面时正在上传），是客户端的错，回 400（以前兜底成 500）"""
-        anon_client.post('/api/learning/session/start', json={
-            'sessionId': 's-batch-400', 'wordId': 1, 'sessionType': 'learning',
-            'moduleType': 'word', 'startTime': '2026-01-01T10:00:00'}, headers=guest_headers())
-        url = '/api/learning/events/batch'
-        bad_json = anon_client.post(url, data='{"sessionId": ', content_type='application/json',
-                                    headers=guest_headers())
-        assert bad_json.status_code == 400 and bad_json.get_json()['success'] is False
-        not_object = anon_client.post(url, json=['s-batch-400'], headers=guest_headers())
-        assert not_object.status_code == 400
-        # 声明 100 字节、只到了 20 字节就断了
-        cut = anon_client.post(url, data=b'{"sessionId": "s-bat', content_type='application/json',
-                               headers=guest_headers(), environ_overrides={'CONTENT_LENGTH': '100'})
-        assert cut.status_code == 400
-        # 字段类型不对：也是客户端的错
-        assert anon_client.post(url, json={'sessionId': ['s-batch-400']}, headers=guest_headers()).status_code == 400
-        assert anon_client.post(url, json={'sessionId': 's-batch-400', 'events': 123},
-                                headers=guest_headers()).status_code == 400
-        # 漏传整个 events：400，不回「成功，记了 0 条」
-        assert anon_client.post(url, json={'sessionId': 's-batch-400'}, headers=guest_headers()).status_code == 400
-        # 事件本身不对（不是对象、没有 type、type 不是字符串）：整批 400，不跳过后回「成功」，也不撞约束变 500
-        for bad in ([None], ['click'], [{'type': None}], [{'target': 'x'}], [{'type': 'click', 'pageUrl': 5}]):
-            resp = anon_client.post(url, json={'sessionId': 's-batch-400', 'events': bad}, headers=guest_headers())
-            assert resp.status_code == 400, (bad, resp.status_code)
-        ok = anon_client.post(url, json={'sessionId': 's-batch-400', 'events': [{'type': 'click'}]},
-                              headers=guest_headers())
-        assert ok.status_code == 200 and ok.get_json()['count'] == 1
-
     def test_delete_account_rejects_non_object_body(self, app):
         """删号的请求体是 JSON 却不是对象：回 400，账号不删（以前抛 AttributeError，500 并带出报错原文）"""
         c = app.test_client()
@@ -7543,6 +7518,158 @@ class TestReviewRound(_RoundCase):
         self._record(anon_client, learner, _answer_body('s-ros-2', _word_questions(self.IDS['水平'])[0], True))
         assert self._status(anon_client, learner, since, 水平='s-ros-round') == {'水平': True}
 
+    def _two_devices(self, client, learner, prefix, word='水平'):
+        """巩固期的词到期，手机先取了一轮、还没答；这时在网页上把它复习完、全对。返回手机那一轮的 startedAt"""
+        self._practise(client, learner, f'{prefix}-first', word)
+        _wait_until_due(learner)
+        time.sleep(0.01)
+        started = self._round(client, learner, word)
+        assert started['data'][0]['phase'] == 'consolidation', '(前提) 已达标'
+        self._practise(client, learner, f'{prefix}-web', word)
+        return started['startedAt']
+
+    def _schedule(self, app, learner, word='水平'):
+        import app_phase as mod
+        with app.app_context():
+            state = mod.review_state(learner, self.IDS[word])
+            row = mod.UserProgress.query.filter_by(user_id=learner, word_id=self.IDS[word]).one()
+            return state['consolidation_level'], row.next_review_suggested, row.review_count
+
+    def test_old_round_does_not_undo_a_review_finished_on_another_device(self, app, anon_client):
+        """手机上早先取的一轮，等网页复习完同一个词才答第一题、答错：作答照存，不把刚排好的日程打回明天"""
+        learner = _learner('roundstale')
+        since = self._two_devices(anon_client, learner, 's-st')
+        planned = self._schedule(app, learner)
+        self._start(anon_client, learner, 's-st-phone', '水平', roundStartedAt=since)
+        question = _word_questions(self.IDS['水平'])[0]
+        body = _answer_body('s-st-phone', question, False, attemptId='st-1', tzOffset=-480, **_sent())
+        reply = self._record(anon_client, learner, body).get_json()
+        assert reply['success'] is True and reply['isCorrect'] is False
+        import app_phase as mod
+        with app.app_context():
+            assert mod.ExerciseRecord.query.filter_by(session_id='s-st-phone').count() == 1, '答了什么照样记下'
+        assert self._schedule(app, learner) == planned
+        due = anon_client.get(f'/api/review/user/{learner}/due?limit=50', headers=guest_headers(learner)).get_json()['data']
+        assert due == []
+        # 到期列表那条路（一次查齐）算出来的也一样
+        item = next(r for r in anon_client.get(f'/api/analytics/user/{learner}/progress', headers=guest_headers(learner)
+                                               ).get_json()['data'] if r['wordId'] == self.IDS['水平'])
+        assert item['nextReview'].startswith(planned[1].strftime('%Y-%m-%d %H:%M:%S'))
+        # 过了一阵再到期，在新的一轮里答错：照常打回底档
+        _wait_until_due(learner, 60)
+        since = self._round(anon_client, learner, '水平')['startedAt']
+        self._start(anon_client, learner, 's-st-later', '水平', roundStartedAt=since)
+        self._record(anon_client, learner, _answer_body('s-st-later', question, False, **_sent()))
+        assert self._schedule(app, learner)[1] < planned[1]
+
+    def test_old_round_order_of_arrival_makes_no_difference(self, app, anon_client):
+        """网页那节断网、比手机的作答还晚传到：日程也一样（先后只看真正答的时间）"""
+        from datetime import datetime, timedelta
+        import app_phase as mod
+        learner = _learner('roundstalelate')
+        self._practise(anon_client, learner, 's-sl-first', '水平')
+        _wait_until_due(learner)
+        since = '2026-01-01T00:00:00Z'  # 远早于下面两节
+        question = _word_questions(self.IDS['水平'])[0]
+        self._start(anon_client, learner, 's-sl-phone', '水平', roundStartedAt=since)
+        self._record(anon_client, learner, _answer_body('s-sl-phone', question, False, **_sent(hours_ago=1)))
+        assert self._schedule(app, learner)[0] == 0
+        with app.app_context():
+            assert mod.review_state(learner, self.IDS['水平'])['last_wrong_types'] == ['definition']
+        self._start(anon_client, learner, 's-sl-web', '水平')
+        self._record(anon_client, learner, _answer_body('s-sl-web', question, True, **_sent(hours_ago=2)))
+        level, due, _ = self._schedule(app, learner)
+        assert level == 1 and due > datetime.utcnow() + timedelta(days=5)
+
+    def test_old_round_from_a_stale_due_list(self, app, anon_client):
+        """到期列表是网页复习完之前取的、这一轮的题是之后才取的：拿列表的时间（asOf）当这一轮的开始，照样认得出来"""
+        learner = _learner('roundstalelist')
+        self._practise(anon_client, learner, 's-so-first', '水平')
+        _wait_until_due(learner)
+        listed = anon_client.get(f'/api/review/user/{learner}/due', headers=guest_headers(learner)).get_json()
+        assert [row['word_id'] for row in listed['data']] == [self.IDS['水平']] and listed['asOf'].endswith('Z')
+        time.sleep(0.01)
+        self._practise(anon_client, learner, 's-so-web', '水平')
+        planned = self._schedule(app, learner)
+        self._start(anon_client, learner, 's-so-phone', '水平', roundStartedAt=listed['asOf'])
+        reply = self._record(anon_client, learner, _answer_body('s-so-phone', _word_questions(self.IDS['水平'])[0], False, **_sent())).get_json()
+        assert self._schedule(app, learner) == planned
+        assert reply['superseded'] is True, '告诉客户端剩下的不用做了'
+        # 响应丢了重发的也告诉
+        body = _answer_body('s-so-phone', _word_questions(self.IDS['水平'])[0], False, attemptId='so-1', **_sent())
+        assert self._record(anon_client, learner, body).get_json()['superseded'] is True
+        again = self._record(anon_client, learner, body).get_json()
+        assert (again['duplicate'], again['superseded']) == (True, True)
+
+    def test_old_round_does_not_change_the_later_plan(self, app, anon_client):
+        """不算数的旧轮次答错了，之后再排日程时掌握度、连对连错也不看它：和没有这一节排得一样"""
+        plans = {}
+        for name in ('roundclean', 'roundmixed'):
+            learner = _learner(name)
+            since = self._two_devices(anon_client, learner, f's-{name}')
+            if name == 'roundmixed':
+                self._start(anon_client, learner, f's-{name}-phone', '水平', roundStartedAt=since)
+                self._record(anon_client, learner, _answer_body(f's-{name}-phone', _word_questions(self.IDS['水平'])[0], False, **_sent()))
+            _wait_until_due(learner, 40)
+            self._practise(anon_client, learner, f's-{name}-later', '水平')
+            level, due, count = self._schedule(app, learner)
+            plans[name] = (level, due.replace(minute=0, second=0, microsecond=0), count)
+        assert plans['roundmixed'] == plans['roundclean']
+
+    def test_answers_that_still_count(self, app, anon_client):
+        """不能误伤的：旧轮次比另一台设备先答的（晚到也算）、没带 roundStartedAt 的旧客户端、复习完以后另开的练习、
+        隔到下一次能算的时候才答的、另一台设备没通过的"""
+        from datetime import datetime, timedelta
+        tomorrow = lambda learner: self._schedule(app, learner)[0] == 0 and \
+            self._schedule(app, learner)[1] < datetime.utcnow() + timedelta(days=1, minutes=1)
+        question = _word_questions(self.IDS['水平'])[0]
+
+        def wrong(name, *, session, since=None, hours_ago=0.0):
+            learner = _learner(name)
+            self._start(anon_client, learner, session, '水平', **({'roundStartedAt': since} if since else {}))
+            self._record(anon_client, learner, _answer_body(session, question, False, **_sent(hours_ago=hours_ago)))
+
+        # 旧 App：不带，照旧
+        self._two_devices(anon_client, _learner('stcountold'), 's-sc-old')
+        wrong('stcountold', session='s-sc-old-phone')
+        assert tomorrow(_learner('stcountold'))
+        # 复习完以后才取的一轮（比如那节没排好、又到期了）
+        self._two_devices(anon_client, _learner('stcountnew'), 's-sc-new')
+        time.sleep(0.01)
+        since = self._round(anon_client, _learner('stcountnew'), '水平')['startedAt']
+        wrong('stcountnew', session='s-sc-new-phone', since=since)
+        assert tomorrow(_learner('stcountnew'))
+        # 隔了几天、已经到了下一次能算的时候才答的旧轮次：是真忘了
+        learner = _learner('stcountdays')
+        since = self._two_devices(anon_client, learner, 's-sc-days')
+        _wait_until_due(learner, 3)
+        wrong('stcountdays', session='s-sc-days-phone', since='2026-01-01T00:00:00Z')
+        assert tomorrow(learner)
+        # 旧轮次的第一题比网页那节还早答，只是晚传到：按作答时间在前，打回底档；网页那节同一天，不算升档
+        learner = _learner('stcountearly')
+        self._practise(anon_client, learner, 's-sc-early-first', '水平')
+        _wait_until_due(learner)
+        self._practise(anon_client, learner, 's-sc-early-web', '水平')
+        wrong('stcountearly', session='s-sc-early-phone', since='2026-01-01T00:00:00Z', hours_ago=1)
+        assert self._schedule(app, learner)[0] == 0
+        # 另一台设备那节没通过：两节都没通过
+        learner = _learner('stcountfail')
+        self._practise(anon_client, learner, 's-sc-fail-first', '水平')
+        _wait_until_due(learner)
+        since = self._round(anon_client, learner, '水平')['startedAt']
+        self._practise(anon_client, learner, 's-sc-fail-web', '水平', wrong={'definition'})
+        before = self._schedule(app, learner)
+        wrong('stcountfail', session='s-sc-fail-phone', since=since)
+        assert tomorrow(learner) and self._schedule(app, learner)[2] == before[2] + 1
+
+    def test_bad_round_start_is_ignored(self, app, anon_client):
+        import app_phase as mod
+        learner = _learner('roundstalebad')
+        for number, value in enumerate((None, '', 'yesterday', 5, ['x'])):
+            self._start(anon_client, learner, f's-sb-{number}', '水平', roundStartedAt=value)
+        with app.app_context():
+            assert {s.round_started_at for s in mod.LearningSession.query.filter_by(user_id=learner)} == {None}
+
     def test_status_needs_a_time(self, anon_client):
         learner = _learner('roundstatusbad')
         for since in ('', 'yesterday', '2026-01-01'):
@@ -7553,6 +7680,193 @@ class TestReviewRound(_RoundCase):
                              query_string={'sessions': 'x:1,,3', 'since': '2026-01-01T00:00:00Z'},
                              headers=guest_headers(learner)).get_json()
         assert ok['success'] is True and ok['data'] == {'3': {'superseded': False}}, '不是词号的略过'
+
+
+class TestChangedStemKeepsItsNumber:
+    """换题库时题干改了、位置和题型没变的：还是原来那个题号，正在复习的人交上来的旧题才认得出"""
+
+    def test_sync(self, tmp_path):
+        import importlib.util
+        import sqlite3
+        import app_phase as mod
+        from pathlib import Path
+        path = Path(mod.__file__).resolve().parent / 'scripts' / 'import_hsk4_batches.py'
+        spec = importlib.util.spec_from_file_location('import_batches_sync', path)
+        batches = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(batches)
+        conn = sqlite3.connect(tmp_path / 'items.db')
+        conn.execute("""CREATE TABLE exercise_item (id INTEGER PRIMARY KEY, word_id INTEGER, question_type TEXT, stem TEXT, options_json TEXT,
+                        correct_answer TEXT, source_deck TEXT, source_slide INTEGER, created_at TEXT,
+                        UNIQUE (source_deck, source_slide, question_type, stem))""")
+        question = lambda kind, stem, answer, options=None: {'question_type': kind, 'stem': stem, 'options': options, 'correct_answer': answer}
+        rows = lambda: conn.execute('SELECT id, question_type, stem, options_json, correct_answer FROM exercise_item ORDER BY source_slide').fetchall()
+        first = [question('definition', 'd', '顺利', ['顺利', '甲']), question('collocation', 'a ( )', '顺利', ['顺利', '乙']),
+                 question('fill_word', '旧句 ( )', '利')]
+        assert batches.sync_exercises(conn, 1, 'deck', first, 'now') == (3, 0, 0)
+        ids = [row[0] for row in rows()]
+        # 填字换了句子和要填的字，搭配换了选项，释义换成了别的题型
+        second = [question('collocation', 'b ( )', '顺利', ['顺利', '丙']), question('collocation', 'a ( )', '顺利', ['顺利', '丁']),
+                  question('fill_word', '新句 ( )', '顺')]
+        assert batches.sync_exercises(conn, 1, 'deck', second, 'now') == (1, 2, 1)
+        after = rows()
+        assert [row[0] for row in after][1:] == ids[1:], '题号不变'
+        assert [(row[2], row[4]) for row in after] == [('b ( )', '顺利'), ('a ( )', '顺利'), ('新句 ( )', '顺')] and '丁' in after[1][3]
+        assert batches.sync_exercises(conn, 1, 'deck', second, 'now') == (0, 0, 0)
+
+
+class TestUnjudgedQuestions(_RoundCase):
+    """题库换了以后，正在复习的人交上来的旧题判不了分（recorded: false）：不能因为少了这道题就把词算成没通过"""
+
+    def _state(self, app, learner, word='顺利'):
+        import app_phase as mod
+        with app.app_context():
+            state = mod.review_state(learner, self.IDS[word])
+            row = mod.UserProgress.query.filter_by(user_id=learner, word_id=self.IDS[word]).first()
+            return state, row and row.next_review_suggested
+
+    def _mastered(self, app, client, learner):
+        """顺利（释义一道、搭配两道、填字一道）复习到巩固期，今天到期"""
+        for number in range(12):
+            self._practise(client, learner, f's-{learner[6:16]}-{number}', '顺利', initialLevel='E')
+            _wait_until_due(learner)
+            if self._state(app, learner)[0]['completed']:
+                return
+        raise AssertionError('没到巩固期')
+
+    def _session(self, client, learner, session_id, wrong=(), changed=(), skip=()):
+        """做一节四道题：wrong 里的题型错一道，changed 里的题型出题以后题库改过，skip 里的没答"""
+        self._start(client, learner, session_id, '顺利')
+        missed = set()
+        for question in _word_questions(self.IDS['顺利']):
+            kind = question['type']
+            if kind in skip:
+                continue
+            right = kind not in wrong or kind in missed
+            missed.add(kind)
+            body = _answer_body(session_id, question, right, **_sent())
+            if kind in changed:
+                body['correctAnswer'] = body['userAnswer'] = '旧'
+            reply = self._record(client, learner, body).get_json()
+            assert reply.get('recorded') is (False if kind in changed else None), reply
+
+    def test_a_changed_question_does_not_fail_the_review(self, app, anon_client):
+        """巩固期四道错一道，对的那道填字判不了：和四道都收到（四对三）排得一样，不是三对二没通过"""
+        results = {}
+        for name, session in (('ujfull', {'wrong': {'definition'}}), ('ujchanged', {'wrong': {'definition'}, 'changed': {'fill_word'}}),
+                              ('ujskipped', {'wrong': {'definition'}, 'skip': {'fill_word'}}), ('ujright', {'changed': {'fill_word'}}),
+                              ('ujallright', {})):
+            learner = _learner(name)
+            self._mastered(app, anon_client, learner)
+            self._session(anon_client, learner, f's-{name}', **session)
+            state, due = self._state(app, learner)
+            results[name] = (state['consolidation_level'], state['review_count'], due.replace(minute=0, second=0, microsecond=0), state['struggled'])
+        assert results['ujchanged'] == results['ujfull']
+        assert results['ujright'] == results['ujallright'], '其余全对：照常升档'
+        assert results['ujskipped'][2] < results['ujfull'][2], '(对照) 真没答的不补'
+
+    def test_two_changed_questions_set_the_session_aside(self, app, anon_client):
+        """两道以上判不了：说不准会不会，这一节不升不降，词留在今天到期；重做一次照常算。其余的对错都一样"""
+        for name, wrong in (('ujtworight', ()), ('ujtwowrong', ('definition',))):
+            learner = _learner(name)
+            self._mastered(app, anon_client, learner)
+            before, due = self._state(app, learner)
+            self._session(anon_client, learner, f's-{name}', wrong=wrong, changed={'collocation'})
+            after, now_due = self._state(app, learner)
+            keys = ('consolidation_level', 'review_count', 'last_change_session')
+            assert [after[k] for k in keys] == [before[k] for k in keys]
+            assert now_due == due, '还在今天到期'
+            self._session(anon_client, learner, f's-{name}-again')
+            assert self._state(app, learner)[0]['consolidation_level'] == before['consolidation_level'] + 1
+
+    def test_only_questions_the_server_knows_count(self, app, anon_client):
+        """编的题号、别的词的题、题型对不上的，都不记：不能靠它把没通过变成通过"""
+        import app_phase as mod
+        learner = _learner('ujunknown')
+        self._mastered(app, anon_client, learner)
+        self._session(anon_client, learner, 's-uju', wrong={'definition'}, skip={'fill_word'})
+        other = _word_questions(self.IDS['水平'])[0]
+        fill = next(q for q in _word_questions(self.IDS['顺利']) if q['type'] == 'fill_word')
+        for question in ({'id': 'authored-999999', 'type': 'fill_word'}, other, {**fill, 'type': 'definition'}):
+            body = {**_answer_body('s-uju', {**question, 'correctAnswer': 'x'}, True), **_sent()}
+            assert self._record(anon_client, learner, body).get_json()['recorded'] is False
+        with app.app_context():
+            assert mod.LearningSession.query.filter_by(session_id='s-uju').one().unjudged is None
+        from datetime import datetime, timedelta
+        assert self._state(app, learner)[1] < datetime.utcnow() + timedelta(days=1, minutes=1), '三道对两道，没通过'
+
+    def test_extra_ones_are_ignored_once_the_type_is_complete(self, app, anon_client):
+        """该有的道数都收到了，另外还有判不了的（同题型的别的题）：不影响这一节"""
+        states = []
+        for name, extra in (('ujcomplete', False), ('ujextra', True)):
+            learner = _learner(name)
+            self._mastered(app, anon_client, learner)
+            self._session(anon_client, learner, f's-{name}')
+            for question, kind in ((f"definition-{self.IDS['顺利']}", 'definition'), (f"collocation-{self.IDS['顺利']}-9", 'collocation')):
+                if extra:
+                    body = {**_answer_body(f's-{name}', {'id': question, 'type': kind, 'correctAnswer': 'x'}, True), **_sent()}
+                    assert self._record(anon_client, learner, body).get_json()['recorded'] is False
+            state, _ = self._state(app, learner)
+            states.append((state['consolidation_level'], state['review_count']))
+        assert states[0] == states[1] and states[0][0] == 1
+
+    def test_its_time_counts_too(self, app, anon_client):
+        """判不了的那道也是那时候答的：首答、末答都算上它，和能判的时候一样"""
+        questions = _word_questions(self.IDS['顺利'])
+        spans = set()
+        for name, stale in (('ujtimefull', None), ('ujtimefirst', 0), ('ujtimelast', 3)):
+            learner = _learner(name)
+            self._mastered(app, anon_client, learner)
+            self._start(anon_client, learner, f's-{name}', '顺利')
+            for index, question in enumerate(questions):
+                body = _answer_body(f's-{name}', question, True, **_sent(hours_ago=4 - index))
+                self._record(anon_client, learner, {**body, 'correctAnswer': '旧'} if index == stale else body)
+            state, _ = self._state(app, learner)
+            from datetime import datetime
+            spans.add((state['consolidation_level'], round((datetime.utcnow() - state['last_change_at']).total_seconds() / 60)))
+        assert spans == {(1, 60)}, spans
+
+    def test_learning_phase_counts_it_as_reviewed(self, app, anon_client):
+        """学习期：搭配都收到、填字判不了，两种的次数都减一，不是填字漏掉一次；第一次练习要真答过才定次数"""
+        learner = _learner('ujlearning')
+        self._session(anon_client, learner, 's-ujl-first', changed={'fill_word'})
+        state, _ = self._state(app, learner)
+        assert state['pending'] == ['fill_word'], '第一次练习判不了的不当成答对'
+        self._practise(anon_client, learner, 's-ujl-second', '顺利', initialLevel='E')
+        before = self._state(app, learner)[0]['remaining']
+        assert before['collocation'] > 0 and before['fill_word'] > 0, before
+        _wait_until_due(learner)
+        self._session(anon_client, learner, 's-ujl-third', changed={'fill_word'})
+        after = self._state(app, learner)[0]['remaining']
+        assert (after['collocation'], after['fill_word']) == (before['collocation'] - 1, before['fill_word'] - 1)
+
+    def test_nothing_recorded_changes_nothing(self, app, anon_client):
+        """一道都判不了：日程不动，今天还到期，重做一次照常算"""
+        learner = _learner('ujnothing')
+        self._mastered(app, anon_client, learner)
+        before = self._state(app, learner)
+        self._session(anon_client, learner, 's-ujn', changed={'definition', 'collocation', 'fill_word'})
+        assert self._state(app, learner)[1] == before[1]
+        self._session(anon_client, learner, 's-ujn-again')
+        assert self._state(app, learner)[0]['consolidation_level'] == before[0]['consolidation_level'] + 1
+
+    def test_order_of_arrival_makes_no_difference(self, app, anon_client):
+        """判不了的先到、最后到，一样"""
+        import itertools
+        questions = _word_questions(self.IDS['顺利'])
+        seen = set()
+        for number, order in enumerate(list(itertools.permutations(range(4)))[::5]):
+            learner = _learner(f'ujorder{number}')
+            self._mastered(app, anon_client, learner)
+            self._start(anon_client, learner, f's-ujo-{number}', '顺利')
+            for index in order:
+                question = questions[index]
+                body = _answer_body(f's-ujo-{number}', question, question['type'] != 'definition', **_sent())
+                if question['type'] == 'fill_word':
+                    body['correctAnswer'] = '旧'
+                self._record(anon_client, learner, body)
+            state, _ = self._state(app, learner)
+            seen.add((state['consolidation_level'], state['review_count'], state['struggled']))
+        assert len(seen) == 1, seen
 
 
 class TestExtraExerciseRecord(_RoundCase):
@@ -7833,6 +8147,9 @@ class TestExtraExerciseRecord(_RoundCase):
             mod.db.create_all()
             mod.ensure_extra_exercise_table()
             mod.ensure_extra_exercise_table()
+            # 换新连接再查：池里别的连接用 PRAGMA 看到的可能还是改之前的表结构
+            mod.db.session.remove()
+            mod.db.engine.dispose()
             indexes = {row[1]: row[2] for row in mod.db.session.execute(mod.text('PRAGMA index_list(extra_exercise_record)'))}
             assert indexes == {'uq_extra_exercise_attempt': 1, 'ix_extra_exercise_session': 0}
             mod.db.session.execute(mod.text('DROP TABLE extra_away'))
@@ -9011,3 +9328,1204 @@ class TestBeginnerLevels:
             level(4)
             with app.app_context():
                 assert mod.finished_level(learner, {**done, '3': {'words': 3, 'studied': 2}}) is None
+
+
+# ================================================
+# 五级
+# ================================================
+
+class TestLevelFive(_RoundCase):
+    """五级的词（scripts/import_hsk4_batches.py --level 5）：导入、等级、只在复习里出的两种题、词条、混合复习。
+    ROUND_WORDS 里的「喝、写」五级再教一个：读音不同的、读音一样意思不同的"""
+    CAN = 'sentence,typed'
+    SENTENCES = {'采购': ['公司派他去采购电脑。', '我们每周采购一次水果。'], '反而': ['他没生气，反而笑了。', '吃了药，反而更疼了。']}
+
+    @staticmethod
+    def _material(hanzi, pinyin, definition, tier='know', collocations=3, reviews=2, typing=(), new=True, fill=True, **changes):
+        """一个词的素材，格式同 学习资料制作/工具/五六级/合成.py 的成品"""
+        def item(kind, stem, options, answer):
+            return {'question_type': kind, 'stem': stem, 'options': options, 'correct_answer': answer}
+        options = lambda: [hanzi, '顺利', '水平', '睡觉']
+        texts = TestLevelFive.SENTENCES.get(hanzi) or [f'第{n}句话里有{hanzi}这个词。' for n in '一二三四'[:reviews]]
+        said = [{'sentence': s, 'translation': f'Review {i}.', 'sense': 0, 'options': options()} for i, s in enumerate(texts)]
+        return {'hanzi': hanzi, 'pinyin': pinyin, 'definition': definition, 'audio': f'/api/audio/{"5" * 16}.mp3', 'hsk_level': 5,
+                'characters': [{'character': c, 'pinyin': pinyin, 'definition': f'{c} now', 'new': new} for c in hanzi],
+                'collocations': [{'collocation': f'{hanzi} 第{n}', 'translation': f'phrase {n}'} for n in range(collocations)],
+                'examples': [{'sentence': f'我学{hanzi}。', 'pinyin': 'x', 'translation': 'Example.'}],
+                'exercises': [item('definition', definition, options(), hanzi),
+                              *(item('collocation', f'( ) 第{n}', options(), hanzi) for n in range(collocations)),
+                              *([item('fill_word', f'我学{hanzi[:-1]} ( ) 。', [], hanzi[-1])] if fill else [])],
+                'reviews': said, 'tier': tier, 'tone': '', 'use': '', 'unlike': None, 'gloss': f'gloss of {hanzi}', 'near': [], 'contrast': [['x', 'y']],
+                'typing': [{'sentence': said[i]['sentence'] if kind == 'review' else f'我学{hanzi}。', 'translation': 'Type it.', 'also': also, 'from': kind, 'index': i}
+                           for kind, i, also in typing], **changes}
+
+    @pytest.fixture
+    def imp(self, app, tmp_path, monkeypatch):
+        """导入脚本，五级的素材从临时目录读；用完把导入的词删掉"""
+        import sqlite3
+        import app_phase as mod
+        import same_words
+        sys.path.insert(0, str(PROJECT_ROOT / 'scripts'))
+        import import_hsk4_batches as batches  # pyrefly: ignore  # 运行时动态路径
+        for level in (5, 6):
+            folder = tmp_path / f'hsk{level}'
+            folder.mkdir()
+            monkeypatch.setattr(batches, f'HSK{level}_BATCH_DIR', folder)
+        batches.db, self.folder = app.config['SQLALCHEMY_DATABASE_URI'].replace('sqlite:///', ''), tmp_path
+        monkeypatch.setattr(mod, '_upper_extras_cache', {})
+        for cache in ('_review_lexicon_cache', '_beginner_extras_cache'):
+            monkeypatch.setitem(getattr(mod, cache), 'key', None)
+        same_words._cache.clear()
+        yield batches
+        same_words._cache.clear()
+        conn = sqlite3.connect(batches.db)
+        ids = [(i,) for i in batches.upper_ids(conn)]
+        for table in ('exercise_record', 'extra_exercise_record'):
+            conn.executemany(f'DELETE FROM {table} WHERE session_id IN (SELECT session_id FROM learning_session WHERE word_id = ?)', ids)
+        for table in ('learning_session', 'user_progress', 'character', 'collocation', 'example', 'exercise_item'):
+            conn.executemany(f'DELETE FROM {table} WHERE word_id = ?', ids)
+        conn.executemany('DELETE FROM word WHERE id = ?', ids)
+        conn.execute("DELETE FROM hsk4_batch_owner WHERE batch LIKE 'HSK5 %' OR batch LIKE 'HSK6 %'")
+        conn.commit()
+        conn.close()
+
+    def _import(self, imp, *words, status='审核通过', batch=None, level=5):
+        """导入，记下这些词的词号，返回 import_details"""
+        import json
+        import sqlite3
+        batch = batch or ('五级01' if level == 5 else '六级01')
+        for word in words:
+            word['hsk_level'] = level
+        (self.folder / f'hsk{level}' / f'{batch}.json').write_text(json.dumps({'batch': batch, 'status': status, 'words': words, 'confusable_pairs': []}, ensure_ascii=False), encoding='utf-8')
+        counts = imp.import_details(imp.db, level=level)
+        conn = sqlite3.connect(imp.db)
+        setattr(self, f'IDS{level}', imp.hanzi_map(conn, upper_level=level))
+        conn.close()
+        return counts
+
+    def _sql(self, imp, sql, *args):
+        import sqlite3
+        conn = sqlite3.connect(imp.db)
+        try:
+            return conn.execute(sql, args).fetchall()
+        finally:
+            conn.close()
+
+    @pytest.fixture
+    def lessons(self, imp, request):
+        self.level = level = getattr(request, 'param', 5)
+        self._import(imp, self._material('采购', 'cǎigòu', 'v. to buy', 'use', typing=[('review', 0, ['购买', '买'])]),
+                     self._material('反而', "fǎn'ér", 'adv. instead', 'use', collocations=0),
+                     self._material('运费', 'yùnfèi', 'n. shipping fee', collocations=2, typing=[('review', 0, [])]), level=level)
+        return getattr(self, f'IDS{level}')
+
+    def _pair(self, word1, word2, level2, **changes):
+        ask = lambda right: {'question_type': 'confusable', 'stem': f'( ) {right}', 'options': [word1, word2], 'correct_answer': right, 'explanation': 'x', 'translation': 'x'}
+        return {'word1': word1, 'word2': word2, 'reason': 'r', 'difference': 'd', 'examples': f'✓ {word1}。', 'tips': 't', 'difficulty_level': 2,
+                'questions': [ask(word1), ask(word2)], 'word2_level': level2, **changes}
+
+    def _put_pairs(self, imp, level, *pairs):
+        import json
+        path = self.folder / f'hsk{level}' / ('五级01.json' if level == 5 else '六级01.json')
+        path.write_text(json.dumps({**json.loads(path.read_text(encoding='utf-8')), 'confusable_pairs': pairs}, ensure_ascii=False), encoding='utf-8')
+        return {k: v for k, v in imp.import_details(imp.db, level=level).items() if k.startswith('pairs')}
+
+    @pytest.fixture
+    def pairs(self, app, imp):
+        """五级 采购 对四级 壬水（测试库里原有的 1 号词）、六级 运费 对五级 采购"""
+        self._import(imp, self._material('采购', 'cǎigòu', 'v. to buy', 'use'), self._material('冲', 'chòng', 'prep. toward', 'use'))
+        self._import(imp, self._material('运费', 'yùnfèi', 'n. shipping fee'), self._material('冲', 'chōng', 'v. to rush'), level=6)
+        old = self._sql(imp, 'SELECT id FROM confusable_pairs')
+        four = next(h for h, i in imp.hanzi_map(__import__('sqlite3').connect(imp.db)).items() if i == 1)
+        first = self._put_pairs(imp, 5, self._pair('采购', four, 4)), self._put_pairs(imp, 6, self._pair('运费', '采购', 5), self._pair('冲', '采购', 5))
+        assert first == ({'pairs_added': 1, 'pairs_updated': 0}, {'pairs_added': 2, 'pairs_updated': 0})
+        yield four
+        import sqlite3
+        conn = sqlite3.connect(imp.db)
+        keep = [0, *(i for i, in old)]   # NOT IN () 和 NOT IN (NULL) 都删不掉东西
+        marks = ','.join('?' * len(keep))
+        conn.execute(f'DELETE FROM confusable_exercise_records WHERE pair_id NOT IN ({marks})', keep)
+        conn.execute(f'DELETE FROM confusable_pairs WHERE id NOT IN ({marks})', keep)
+        conn.commit()
+        conn.close()
+
+    def test_pairs_join_the_words_of_their_own_levels(self, imp, pairs):
+        rows = set(self._sql(imp, 'SELECT p.word1_id, p.word2_id FROM confusable_pairs p JOIN word w ON w.id = p.word1_id WHERE w.hsk_level >= 5'))
+        assert rows == {(self.IDS5['采购'], 1), (self.IDS6['运费'], self.IDS5['采购']), (self.IDS6['冲'], self.IDS5['采购'])}
+        again = self._put_pairs(imp, 5, self._pair('采购', pairs, 4)), self._put_pairs(imp, 6, self._pair('运费', '采购', 5, tips='new'), self._pair('冲', '采购', 5))
+        assert again == ({'pairs_added': 0, 'pairs_updated': 0}, {'pairs_added': 0, 'pairs_updated': 1}), '重复导入不变，改了的只更新那一对'
+
+    def test_pair_list_shows_the_learners_own_level(self, imp, anon_client, pairs):
+        def firsts(level):
+            learner = _learner(f'pairlist{level}')
+            anon_client.put(f'/api/users/{learner}/hsk-level', json={'level': level}, headers=guest_headers(learner))
+            return {p['word1']['id'] for p in anon_client.get('/api/confusable/pairs?limit=100', headers=guest_headers(learner)).get_json()['pairs']}
+        assert firsts(5) == {self.IDS5['采购']}
+        assert firsts(6) == {self.IDS6['运费'], self.IDS6['冲']}
+        assert not firsts(4) & {*self.IDS5.values(), *self.IDS6.values()}
+
+    @pytest.mark.parametrize('done, unlocked', [(True, True), (False, False)])
+    def test_upper_pair_unlocks_without_the_easier_word(self, app, imp, pairs, monkeypatch, done, unlocked):
+        """直接从五、六级开始的人没学过低级的搭档：后学的词学完就解锁；同级的两个词都要学完"""
+        import app_phase as mod
+        target = self.IDS6['运费']
+        monkeypatch.setattr(mod, 'word_ready_for_contrast', lambda user, word, is_target: done and word == target)
+        with app.app_context():
+            assert mod.confusable_pair_unlocked('u', target, self.IDS5['采购'], 5) is unlocked
+            assert mod.confusable_pair_unlocked('u', target, 1, 4) is unlocked
+            assert mod.confusable_pair_unlocked('u', target, self.IDS6['冲'], 6) is False
+
+    def test_upper_partner_is_not_recommended_after_switching_down(self, imp, pairs):
+        import sqlite3
+        import adaptive_engine
+        conn = sqlite3.connect(imp.db)
+        try:
+            conn.execute("INSERT INTO user_profile (user_id, hsk_level) VALUES ('switchdown', 4)")
+            conn.execute("INSERT INTO user_progress (user_id, word_id, first_studied) VALUES ('switchdown', ?, '2026-01-01')", (self.IDS6['运费'],))
+            engine = adaptive_engine.AdaptiveRecommendationEngine(imp.db)
+            assert engine.next_new_word(conn.cursor(), 'switchdown')[0] != self.IDS5['采购']
+        finally:
+            conn.rollback()
+            conn.close()
+
+    def _questions(self, client, learner, word_id, can=CAN, **params):
+        reply = client.get(f'/api/learning/word/{word_id}/exercises', query_string={'can': can, **params}, headers=guest_headers(learner))
+        assert reply.status_code == 200, reply.get_json()
+        return reply.get_json()['data']['questions']
+
+    def _session(self, client, learner, word_id, name, wrong=(), can=CAN, kinds=None, wait=True, **extra):
+        """做一节（先等到到期）。wrong 里的题型或 face 答错。返回这一节的题"""
+        if wait:
+            _wait_until_due(learner)
+        questions = self._questions(client, learner, word_id, can)
+        client.post('/api/learning/session/start', json={'sessionId': name, 'wordId': word_id, 'sessionType': 'exercise', 'moduleType': 'exercise',
+                    'startTime': '2026-01-01T10:00:00'}, headers=guest_headers(learner))
+        for q in questions:
+            if kinds is None or q['type'] in kinds:
+                right = not {q['type'], q.get('face')} & set(wrong)
+                reply = client.post('/api/learning/exercise/record', json={**_answer_body(name, q, right, **_sent()), **extra}, headers=guest_headers(learner)).get_json()
+                assert reply['isCorrect'] is right, reply
+        return questions
+
+    @staticmethod
+    def _shape(questions):
+        """每道题的样子：题型／face，搭配题带上是第几条，句子的带上是第几句"""
+        said = [s for texts in TestLevelFive.SENTENCES.values() for s in texts]
+        return [q['face'] + str(said.index(q['sentence']) % 2 if q['sentence'] in said else q['sentence']) if 'face' in q
+                else q['type'] + (q['question'][-1] if q['type'] == 'collocation' else '') for q in questions]
+
+    # ---- 导入 ----
+
+    def test_import_keeps_each_side_apart(self, app, imp):
+        """写法和低级词一样的各是一行，低级那一行一个字不动；没审核通过的不导；重复导什么都不变，学过的题号也不变"""
+        words = [self._material('喝', 'hè', 'v. to shout'), self._material('采购', 'cǎigòu', 'v. to buy', 'use', typing=[('review', 0, ['购买'])], use='Say it.', near=['买'])]
+        whole = lambda word_id: [self._sql(imp, f'SELECT * FROM {table} WHERE {key} = ? ORDER BY id', word_id) for table, key in (
+            ('word', 'id'), ('character', 'word_id'), ('exercise_item', 'word_id'))]
+        old = whole(self.IDS['喝'])
+        assert self._import(imp, *words, status='待审')['words_added'] == 0 and self.IDS5 == {}
+        assert self._import(imp, *words)['words_added'] == 2
+        assert self.IDS5['喝'] != self.IDS['喝'] and whole(self.IDS['喝']) == old
+        import sqlite3
+        conn = sqlite3.connect(imp.db)
+        assert imp.hanzi_map(conn)['喝'] == self.IDS['喝'] and '采购' not in imp.hanzi_map(conn) and '采购' not in imp.hanzi_map(conn, beginner=True)
+        assert imp.owners(conn, 'word')[self.IDS5['采购']] == 'HSK5 五级01'
+        conn.close()
+        assert self._sql(imp, 'SELECT hsk_level, notes FROM word WHERE id = ?', self.IDS5['采购']) == [
+            (5, '{"tier": "use", "use": "Say it.", "gloss": "gloss of 采购", "near": ["买"]}')]
+        items = lambda: self._sql(imp, 'SELECT id, question_type, face, source_slide, stem FROM exercise_item WHERE word_id = ? ORDER BY source_slide', self.IDS5['采购'])
+        first = items()
+        assert [row[1:4] for row in first] == [('definition', None, 1), ('collocation', None, 2), ('collocation', None, 3), ('collocation', None, 4), ('fill_word', None, 5),
+                                              ('collocation', 'sentence', 101), ('collocation', 'sentence', 102), ('fill_word', 'typed', 201)]
+        assert first[-1][-1] == '公司派他去 ( ) 电脑。', '看不出几个字'
+        before = whole(self.IDS5['采购'])
+        again = self._import(imp, *words)
+        assert [again[k] for k in ('words_added', 'words_skipped', 'items_added', 'items_updated', 'items_removed')] == [0] * 5
+        assert whole(self.IDS5['采购']) == before
+        # 平常的题少一道、复习句换了一句：别的题号不动，换了的那句还是原来那一行
+        del words[1]['exercises'][3]
+        words[1]['reviews'][1]['sentence'] = '他在市场采购蔬菜。'
+        self._import(imp, *words)
+        after = items()
+        assert [row[0] for row in after if row[2]] == [row[0] for row in first if row[2]] and '蔬菜' in after[-2][-1]
+
+    def test_a_sentence_without_the_word_stops_the_import(self, imp):
+        broken = self._material('采购', 'cǎigòu', 'v. to buy')
+        broken['reviews'][1]['sentence'] = '这句话里没有它。'
+        with pytest.raises(ValueError, match='要正好出现一次'):
+            self._import(imp, self._material('运费', 'yùnfèi', 'n. fee'), broken)
+        assert self._sql(imp, "SELECT COUNT(*) FROM hsk4_batch_owner WHERE batch LIKE 'HSK5 %' OR batch LIKE 'HSK6 %'") == [(0,)], '一个词都不留'
+
+    @pytest.mark.parametrize('field,value', [
+        ('characters', []), ('characters', [{'character': c, 'pinyin': 'x', 'definition': 'x'} for c in '而反']),
+        ('examples', []), ('gloss', None), ('gloss', '　'), ('gloss', 1),
+        ('near', 1), ('near', [None]), ('also', None), ('also', ['另外', 1]),
+        ('reviews', None), ('typing', [None]),
+        ('options', ['反而', '甲', '乙', '丙', '甲']), ('options', ['反而', '甲', '乙', ' ']),
+        ('options', ['反而', '甲', '乙', 1]), ('options', ['反而', '甲', '乙', '乙']),
+        ('options', ['丁', '甲', '乙', '丙']), ('options', '反而甲乙'),
+    ])
+    @pytest.mark.parametrize('level', [5, 6])
+    def test_bad_upper_material_rolls_back(self, imp, field, value, level):
+        good = self._material('采购', 'cǎigòu', 'to buy')
+        word = self._material('反而', "fǎn'ér", 'instead', 'use', typing=[('review', 0, [])])
+        target = {'options': word['reviews'][0], 'also': word['typing'][0]}.get(field, word)
+        if value is None and field == 'gloss':
+            del target[field]
+        else:
+            target[field] = value
+        with pytest.raises(ValueError, match=f'反而.*{field}'):
+            self._import(imp, good, word, level=level)
+        assert self._sql(imp, 'SELECT id FROM word WHERE hsk_level = ?', level) == []
+
+    def test_typing_leaves_two_distinct_sentences_without_phrases(self, imp):
+        word = self._material('反而', "fǎn'ér", 'instead', 'use', collocations=0, typing=[('example', 0, []), ('review', 0, [])])
+        word['reviews'].append(dict(word['reviews'][1]))
+        with pytest.raises(ValueError, match='反而.*typing.*reviews'):
+            self._import(imp, word)
+        word['reviews'][-1]['sentence'] = '他反而很高兴。'
+        assert self._import(imp, word)['words_added'] == 1
+
+    @pytest.mark.parametrize('level', [5, 6])
+    def test_upper_command_syncs_only_its_own_tiers(self, imp, tmp_path, level):
+        import json
+        import subprocess
+        batch = {'batch': '第01批', 'status': '审核通过', 'words': [self._material('喝', 'hè', 'to shout')]}
+        (tmp_path / '第01批.json').write_text(json.dumps(batch), encoding='utf-8')
+        tiers = tmp_path / 'tiers.csv'
+        tiers.write_text('rank,word,tier\n8,喝,高频\n', encoding='utf-8')
+        lower = lambda: self._sql(imp, 'SELECT freq_rank, freq_tier, hsk_level FROM word WHERE id = ?', self.IDS['喝'])
+        old = lower()
+        subprocess.run([sys.executable, imp.__file__, '--db', imp.db, '--level', str(level)], check=True,
+                       env={**os.environ, f'HSK{level}_BATCH_DIR': str(tmp_path), f'HSK{level}_TIERS': str(tiers)})
+        assert lower() == old
+        assert self._sql(imp, 'SELECT freq_rank, freq_tier FROM word WHERE hsk_level = ?', level) == [(8, '高频')]
+
+    def test_frequency_table_of_its_own(self, imp, tmp_path):
+        """五级的词只照五级那张表；表里没有的、表丢了的还是五级，不会变成没有等级混进四级"""
+        self._import(imp, self._material('喝', 'hè', 'v. to shout'), self._material('采购', 'cǎigòu', 'v. to buy'))
+        old = self._sql(imp, 'SELECT id, freq_rank, freq_tier, hsk_level FROM word WHERE id NOT IN (?, ?)', *self.IDS5.values())
+        three, four, five = (tmp_path / f'{n}.csv' for n in (3, 4, 5))
+        for path, words in ((three, ['喝']), (four, ['采购']), (five, ['喝'])):
+            path.write_text('rank,word,tier\n' + ''.join(f'{i},{w},低频\n' for i, w in enumerate(words, 7)), encoding='utf-8')
+        mine = lambda: self._sql(imp, 'SELECT freq_rank, freq_tier, hsk_level FROM word WHERE id IN (?, ?) ORDER BY id', self.IDS5['喝'], self.IDS5['采购'])
+        try:
+            imp.apply_frequency_tiers(imp.db, four, three, five)
+            assert mine()[0] == (7, '低频', 5)
+            imp.apply_frequency_tiers(imp.db, four, three, tmp_path / 'gone.csv')
+            assert mine() == [(None, None, 5), (None, None, 5)]
+            imp.apply_frequency_tiers(imp.db, four, three, five)
+            assert mine() == [(7, '低频', 5), (None, None, 5)]
+            assert self._sql(imp, 'SELECT freq_rank, freq_tier, hsk_level FROM word WHERE id = ?', self.IDS['喝']) == [(7, '低频', 3)]
+        finally:
+            import sqlite3
+            conn = sqlite3.connect(imp.db)
+            conn.executemany('UPDATE word SET freq_rank = ?, freq_tier = ?, hsk_level = ? WHERE id = ?', [(*row[1:], row[0]) for row in old])
+            conn.commit()
+            conn.close()
+
+    @pytest.mark.parametrize('broken', [3, 5, 6, 'missing'])
+    def test_frequency_sync_survives_other_side_errors(self, imp, tmp_path, broken):
+        import shutil
+        import sqlite3
+        self._import(imp, self._material('喝', 'hè', 'to shout'))
+        self._import(imp, self._material('喝', 'hē', 'a drink'), level=6)
+        files = {n: tmp_path / f'{n}.csv' for n in (3, 4, 5, 6)}
+        for n, path in files.items():
+            if broken == 'missing' and n == 3:
+                continue
+            rank = 'x' if n == broken else n
+            path.write_text(f'rank,word,tier\n{rank},喝,中频\n', encoding='utf-8')
+        # 三四级同步会清掉小词表里没有的词的档位，在临时副本上验证
+        db = shutil.copy(imp.db, tmp_path / 'tiers.db')
+        imp.apply_frequency_tiers(db, files[4], files[3], files[5], files[6])
+        with sqlite3.connect(db) as conn:
+            for level, ids in ((4, self.IDS), (5, self.IDS5), (6, self.IDS6)):
+                if level == 4 and broken in (3, 'missing'):
+                    continue
+                assert conn.execute('SELECT freq_rank, hsk_level FROM word WHERE id = ?', (ids['喝'],)).fetchone() == (
+                    None if broken == level else level, level)
+        # 六级表撤下只清六级排名，等级和五级的排名都保留
+        imp.apply_upper_frequency_tiers(db, tmp_path / 'gone.csv', 6)
+        with sqlite3.connect(db) as conn:
+            assert conn.execute('SELECT freq_rank, hsk_level FROM word WHERE hsk_level >= 5 ORDER BY hsk_level').fetchall() == [
+                (None if broken == 5 else 5, 5), (None, 6)]
+
+    @pytest.mark.parametrize('level', [5, 6])
+    def test_frequency_table_in_the_repository(self, imp, level):
+        """正式的表：每个词一行，排名连着，三档一样多"""
+        tiers = imp.read_tiers(PROJECT_ROOT / f'data/hsk{level}_frequency_tiers.csv', level)
+        assert len(tiers) == {5: 1594, 6: 1790}[level]
+        assert sorted(rank for rank, *_ in tiers.values()) == list(range(1, len(tiers) + 1)) and len(tiers) > 1500
+        from collections import Counter
+        counts = Counter(tier for _, tier, _ in tiers.values())
+        assert set(counts) == {'高频', '中频', '低频'} and max(counts.values()) - min(counts.values()) <= 1
+
+    # ---- 等级 ----
+
+    def test_choosing_level_five(self, app, anon_client, imp):
+        """库里没有五级的词时选不了、各级进度里也没有它；有了以后能选，推荐的只有五级的词"""
+        import app_phase as mod
+        learner = _learner('l5choose')
+        choose = lambda level: anon_client.put(f'/api/users/{learner}/hsk-level', json={'level': level}, headers=guest_headers(learner))
+        progress = lambda **params: anon_client.get(f'/api/analytics/user/{learner}/dashboard', query_string=params, headers=guest_headers(learner)).get_json()['data']['overallProgress']
+        assert choose(5).status_code == 400 and '5' not in progress()['levels']
+        self._import(imp, self._material('采购', 'cǎigòu', 'v. to buy'), self._material('喝', 'hè', 'v. to shout'))
+        assert choose(5).status_code == 200
+        assert progress(maxLevel=5)['levels']['5'] == {'words': 2, 'studied': 0} and progress(maxLevel=5)['totalWords'] == 2
+        assert progress(maxLevel=5)['hskLevel'] == 5
+        assert progress()['hskLevel'] == 4, '旧版 App 不认得 5，一个词没学过的会被它重新问一遍、存成一级'
+        advice = lambda: anon_client.get(f'/api/adaptive/recommendation/{learner}', headers=guest_headers(learner)).get_json()['data']
+        assert advice()['word_id'] == min(self.IDS5.values())
+        with app.app_context():
+            assert mod.get_simple_recommendation(learner, {})['word_id'] in self.IDS5.values()
+            assert mod.recommendation_engine.get_fallback_recommendation(learner)['word_id'] in self.IDS5.values()
+        _practised(learner, *self.IDS5.values())
+        assert progress()['hskLevel'] == 5, '学过词的不会再问，如实说'
+        with app.app_context():
+            assert mod.upcoming_new_word(learner) is None, '学完就是学完了，不拿四级的词、没有等级的旧词顶上'
+            assert mod.get_simple_recommendation(learner, {})['word_id'] is None
+            assert mod.recommendation_engine.get_fallback_recommendation(learner)['word_id'] is None
+
+    def test_lower_levels_never_get_level_five_words(self, app, anon_client, imp, monkeypatch):
+        """四级全学完了：不拿五级的词顶上；新客户端说接着去五级，旧版 App 不说（它没有五级的示例词，首页会崩）"""
+        import app_phase as mod
+        learner = _learner('l4done')
+        self._import(imp, self._material('采购', 'cǎigòu', 'v. to buy'))
+        with app.app_context():
+            others = [i for (i,) in mod.db.session.query(mod.Word.id).filter(mod.Word.id != self.IDS5['采购'])]
+            assert not {i for (i,) in mod.db.session.query(mod.Word.id).filter(mod.words_on_side(False))} & set(self.IDS5.values())
+            assert not {i for (i,) in mod.db.session.query(mod.Word.id).filter(mod.taught_at_level(4))} & set(self.IDS5.values())
+            assert {i for (i,) in mod.db.session.query(mod.Word.id).filter(mod.taught_at_level(5))} == set(self.IDS5.values())
+            # 三级学完、四级也早学完了：旧版 App 上不能越过四级、说接着去五级
+            left = {str(n): {'words': 3, 'studied': 0 if n == 5 else 3} for n in mod.HSK_LEVELS}
+            mod.db.session.add(mod.UserProfile(user_id=_learner('l3done'), hsk_level=3))
+            mod.db.session.commit()
+        _practised(learner, *others)
+        try:
+            with app.app_context():
+                assert mod.upcoming_new_word(learner) is None
+                assert mod.recommendation_engine.get_fallback_recommendation(learner)['word_id'] is None
+                with mod.app.test_request_context():
+                    with monkeypatch.context() as patched:
+                        patched.setattr(mod, 'upcoming_new_word', lambda user_id: None)
+                        assert [mod.finished_level(_learner('l3done'), left, top) for top in (4, 5)] == [None, {'level': 3, 'words': 3, 'next': 5}]
+            get = lambda url, **params: anon_client.get(url, query_string=params, headers=guest_headers(learner)).get_json()['data']
+            dashboard, advice = f'/api/analytics/user/{learner}/dashboard', f'/api/adaptive/recommendation/{learner}'
+            assert get(dashboard, maxLevel=5)['overallProgress']['finishedLevel']['next'] == 5
+            assert 'finishedLevel' not in get(dashboard)['overallProgress']
+            assert get(advice, maxLevel=5)['finishedLevel']['next'] == 5 and 'finishedLevel' not in get(advice)
+        finally:
+            with app.app_context():
+                mod.UserProgress.query.filter_by(user_id=learner).delete()
+                mod.db.session.commit()
+
+    # ---- 出题 ----
+
+    @pytest.mark.parametrize('lessons', [5, 6], indirect=True)
+    def test_first_practice(self, anon_client, lessons):
+        """意思 1、搭配 2（第 1、2 条）、补字 1；第三条搭配、没见过的句子、打整词都不出。旧版 App 照旧题型"""
+        learner = _learner('l5first')
+        assert self._shape(self._questions(anon_client, learner, lessons['采购'])) == ['definition', 'collocation0', 'collocation1', 'fill_word']
+        assert self._shape(self._questions(anon_client, learner, lessons['反而'])) == ['definition', 'fill_word']
+        assert self._shape(self._questions(anon_client, learner, lessons['采购'], can='')) == ['definition', 'collocation0', 'collocation1', 'collocation2', 'fill_word']
+
+    @pytest.mark.parametrize('lessons', [5, 6], indirect=True)
+    def test_reviews_take_turns(self, app, anon_client, lessons):
+        """r 是做完过几次复习：句子 r、搭配 r + 2 轮着来；会用的词第二次复习（r = 1）起打整词，排在最前面，
+        句子选词和它不是同一句"""
+        learner = _learner('l5turns')
+        self._session(anon_client, learner, lessons['采购'], 's-l5t', wrong=['definition'], wait=False)  # 释义答错：复习里也有意思题
+        seen = [self._shape(self._session(anon_client, learner, lessons['采购'], f's-l5t{n}')) for n in range(4)]
+        assert seen == [['definition', 'sentence0', 'collocation2', 'fill_word'],
+                        ['typed0', 'definition', 'sentence1', 'collocation0'],
+                        ['typed0', 'definition', 'sentence1', 'collocation1'],  # r = 2 轮到第 0 句，和打整词撞了，换另一句
+                        ['typed0', 'definition', 'sentence1', 'collocation2']]
+
+    def test_reviews_after_completion_keep_turning(self, anon_client, lessons):
+        """学习期做完、进了巩固期：接着往下轮，四个题型都出"""
+        learner = _learner('l5later')
+        for n in range(6):
+            self._session(anon_client, learner, lessons['运费'], f's-l5later{n}')
+        # 做过 5 次复习（没有自评按 5 次），r = 5。「认得」的词不打整词，哪怕素材里有
+        assert self._shape(self._questions(anon_client, learner, lessons['运费'])) == ['definition', 'sentence第二句话里有运费这个词。', 'collocation1', 'fill_word']
+
+    def test_only_counted_consolidation_sessions_rotate_questions(self, app, anon_client, lessons):
+        import app_phase as mod
+        learner, word_id = _learner('l5partial'), lessons['采购']
+        for n in range(6):
+            self._session(anon_client, learner, word_id, f's-l5p{n}')
+        before = self._session(anon_client, learner, word_id, 's-l5partial', kinds=['fill_word'])
+        with app.app_context():
+            state = mod.review_state(learner, word_id)
+            assert (state['reviews_done'], state['after_completion']) == (5, 1)
+        assert self._shape(self._session(anon_client, learner, word_id, 's-l5complete')) == self._shape(before)
+        assert self._shape(self._questions(anon_client, learner, word_id)) != self._shape(before)
+
+    @pytest.mark.parametrize('lessons', [5, 6], indirect=True)
+    def test_a_word_without_phrases(self, app, anon_client, lessons):
+        """没有搭配的词：两道都是句子。它们不进复习计划：提前加练不会把日程往后推，也不用等它们答满"""
+        import app_phase as mod
+        learner = _learner('l5nophrase')
+        word_id = lessons['反而']
+        self._session(anon_client, learner, word_id, 's-l5n', wait=False)
+
+        def plan():
+            with app.app_context():
+                found = mod.review_state(learner, word_id)
+                due = mod.UserProgress.query.filter_by(user_id=learner, word_id=word_id).one().next_review_suggested
+                return found['targets'], found['pending'], found['reviews_done'], due
+        first = plan()
+        assert first[:3] == ({'definition': 0, 'fill_word': 5}, [], 0)
+        assert self._shape(self._questions(anon_client, learner, word_id)) == ['sentence0', 'sentence1', 'fill_word']
+        self._session(anon_client, learner, word_id, 's-l5n-early', kinds=['collocation'], wait=False)
+        assert plan() == first, '还没到期就加练了两道句子：计划、日程都不动'
+        assert self._shape(self._session(anon_client, learner, word_id, 's-l5n1')) == ['sentence0', 'sentence1', 'fill_word']
+        assert plan()[2] == 1
+        assert self._shape(self._questions(anon_client, learner, word_id))[:2] == ['sentence1', 'sentence0']
+
+    def test_only_phrases_left(self, anon_client, lessons):
+        """只剩搭配要复习时，同样是一道句子、一道搭配"""
+        learner = _learner('l5onlyphrase')
+        client, word_id = anon_client, lessons['采购']
+        client.post('/api/learning/session/start', json={'sessionId': 's-l5o', 'wordId': word_id, 'sessionType': 'exercise', 'moduleType': 'exercise', 'initialLevel': 'E',
+                    'startTime': '2026-01-01T10:00:00'}, headers=guest_headers(learner))
+        for q in self._questions(client, learner, word_id):
+            client.post('/api/learning/exercise/record', json=_answer_body('s-l5o', q, q['type'] != 'collocation', **_sent()), headers=guest_headers(learner))
+        for n in range(2):  # 释义不用复习，填空 2 次，搭配答错了 6 次
+            self._session(client, learner, word_id, f's-l5o{n}')
+        assert self._shape(self._questions(client, learner, word_id)) == ['sentence0', 'collocation1']
+
+    def test_client_that_knows_only_one_of_them(self, anon_client, lessons):
+        learner = _learner('l5half')
+        for n in range(2):
+            self._session(anon_client, learner, lessons['采购'], f's-l5h{n}')
+        assert self._shape(self._questions(anon_client, learner, lessons['采购'], can='sentence')) == ['sentence1', 'collocation0', 'fill_word']
+        assert self._shape(self._questions(anon_client, learner, lessons['采购'], can='typed')) == ['typed0', 'collocation0', 'collocation1']
+        old = self._shape(self._questions(anon_client, learner, lessons['采购'], can='listen,part,order'))
+        assert old == ['collocation0', 'collocation1', 'collocation2', 'fill_word'], '旧版 App'
+
+    @pytest.mark.parametrize('lessons', [5, 6], indirect=True)
+    def test_what_the_new_questions_carry(self, anon_client, lessons):
+        learner = _learner('l5fields')
+        for n in range(2):
+            self._session(anon_client, learner, lessons['采购'], f's-l5f{n}')
+        typed, sentence = self._questions(anon_client, learner, lessons['采购'])[:2]
+        assert {k: typed[k] for k in ('type', 'face', 'question', 'correctAnswer', 'options', 'sentence', 'translation', 'audio', 'also', 'startWithHint')} == {
+            'type': 'fill_word', 'face': 'typed', 'question': '公司派他去 ( ) 电脑。', 'correctAnswer': '采购', 'options': [], 'sentence': '公司派他去采购电脑。',
+            'translation': 'Type it.', 'audio': '', 'also': ['购买', '买'], 'startWithHint': False}
+        assert {k: sentence[k] for k in ('type', 'face', 'question', 'correctAnswer', 'sentence', 'translation', 'gloss')} == {
+            'type': 'collocation', 'face': 'sentence', 'question': '我们每周 ( ) 一次水果。', 'correctAnswer': '采购', 'sentence': '我们每周采购一次水果。',
+            'translation': 'Review 1.', 'gloss': None}
+        assert sorted(sentence['options']) == sorted(['采购', '顺利', '水平', '睡觉']) and sentence['optionMeaning']['水平'] == 'level'
+
+    @pytest.mark.parametrize('field', ['sentence', 'also'])
+    def test_changed_typing_question_with_same_id(self, anon_client, imp, lessons, field):
+        name = 's-l5change' + field
+        learner, word_id = _learner('l5change' + field), lessons['采购']
+        for n in range(2):
+            self._session(anon_client, learner, word_id, name + str(n))
+        old = self._session(anon_client, learner, word_id, name, kinds=[])[0]
+        assert old['face'] == 'typed' and 0 < len(old['contentVersion']) <= 16
+        word = self._material('采购', 'cǎigòu', 'v. to buy', 'use', typing=[('review', 0, ['购买', '买'])])
+        word['typing'][0][field] = '我去采购。' if field == 'sentence' else ['购买', '买', '选购']
+        self._import(imp, word)
+        new = self._questions(anon_client, learner, word_id)[0]
+        assert new['id'] == old['id'] and new['contentVersion'] != old['contentVersion']
+        send = lambda **extra: self._record(anon_client, learner, _answer_body(name, old, True, **extra)).get_json()
+        reply = send(contentVersion=old['contentVersion'])
+        assert reply['recorded'] is False and reply['code'] == 'QUESTION_CHANGED'
+        assert not self._sql(imp, 'SELECT id FROM exercise_record WHERE session_id = ?', name)
+        assert send(contentVersion=new['contentVersion'])['isCorrect']
+        assert send()['isCorrect'], '没带版本的旧轮次照旧'
+
+    @pytest.mark.parametrize('lag', [0, 0.01])
+    def test_missed_typing_starts_with_the_first_character_next_time(self, app, anon_client, lessons, lag):
+        """上一次打整词第一下就打错的，这次一开始给第一个字；这一轮末尾重考对了不改变，下次打对了就不再给"""
+        import app_phase as mod
+        learner, word_id = _learner('l5missed'), lessons['采购']
+        for n in range(2):
+            self._session(anon_client, learner, word_id, f's-l5m{n}')
+        typed = self._session(anon_client, learner, word_id, 's-l5m2', wrong=['typed'])[0]
+        # 弱网下照打的答案排队等了 36 秒，倒推的作答时间比首答还早
+        again = _answer_body('s-l5m2', typed, True, attemptId='again', **_sent(hours_ago=lag))
+        assert self._record(anon_client, learner, again).get_json()['isCorrect']
+        assert typed['startWithHint'] is False
+        assert self._session(anon_client, learner, word_id, 's-l5m3', hintUsed=True)[0]['startWithHint'] is True
+        assert self._questions(anon_client, learner, word_id)[0]['startWithHint'] is False
+        with app.app_context():
+            rows = mod.ExerciseRecord.query.filter_by(session_id='s-l5m3').order_by(mod.ExerciseRecord.id).all()
+            assert [(r.question_type, r.face, r.hint_used) for r in rows] == [('fill_word', 'typed', True), ('collocation', 'sentence', None), ('collocation', None, None)]
+
+    @pytest.mark.parametrize('lessons', [5, 6], indirect=True)
+    def test_grading_a_typed_word(self, app, imp, lessons):
+        """空格、全角不管；也说得通的词算对；含着完整的词、最多多出 2 个字的算对"""
+        import app_phase as mod
+        typed, fill = (self._sql(imp, f'SELECT id FROM exercise_item WHERE word_id = ? AND question_type = "fill_word" AND face IS {face}', lessons['采购'])[0][0]
+                       for face in ('NOT NULL', 'NULL'))
+        with app.app_context():
+            grade = lambda answer, item=typed: mod.grade_exercise_answer(lessons['采购'], f'authored-{item}', answer)
+            for answer in ('采购', '采\ufeff购', ' 采 购\u3000', '采购了', '去采购了', '购买', '买'):
+                assert grade(answer) == ('fill_word', '采购', True), answer
+            for answer in ('', '采', '采\u0085购', '购采', '采了购', '去采购东西', '购买了', '出售'):
+                assert grade(answer)[2] is False, answer
+            assert grade('购', fill)[2] is True and grade('采购', fill)[2] is False, '补字题照旧，只认那个字'
+
+    def test_the_two_new_questions_do_not_change_what_a_word_needs(self, app, lessons, imp):
+        import app_phase as mod
+        with app.test_request_context():
+            single = {w: mod.question_requirements(i) for w, i in lessons.items()}
+            mod.prefetch_review_inputs('nobody', list(lessons.values()))
+            assert {w: mod.question_requirements(i) for w, i in lessons.items()} == single
+            assert single == {'采购': {'definition': 1, 'collocation': 2, 'fill_word': 1}, '反而': {'definition': 1, 'fill_word': 1},
+                              '运费': {'definition': 1, 'collocation': 2, 'fill_word': 1}}
+
+    # ---- 词条 ----
+
+    def test_word_page(self, app, anon_client, imp):
+        """讲解只带有的；写法一样的低级词：读音不同的自评时带拼音，读音一样的说清问的不是它；复习句不在例句里"""
+        self._import(imp, self._material('喝', 'hè', 'v. to shout'), self._material('写', 'xiě', 'n. sketch', tone='written', unlike={'word': '画', 'text': 'x'}, use='Say it.'),
+                     self._material('采购', 'cǎigòu', 'v. to buy'))
+        page = {w: anon_client.get(f'/word/{i}').get_json() for w, i in self.IDS5.items()}
+        assert page['写']['notes'] == {'tone': 'written', 'use': 'Say it.', 'unlike': {'word': '画', 'text': 'x'}}
+        assert 'notes' not in page['采购'] and 'notes' not in anon_client.get(f"/word/{self.IDS['写']}").get_json()
+        assert [(page[w]['ambiguousReading'], page[w]['notMeaning']) for w in ('喝', '写', '采购')] == [(True, None), (False, 'to write'), (False, None)]
+        assert [e['sentence'] for e in page['采购']['examples']] == ['我学采购。'] and len(page['采购']['collocations']) == 3
+        lower = anon_client.get(f"/word/{self.IDS['喝']}").get_json()
+        assert (lower['ambiguousReading'], lower['notMeaning']) == (False, None) and 'known' not in lower['characters'][0]
+
+    def test_characters_already_learned(self, app, anon_client, imp):
+        """学过这个字、读音相同就跳过；标了新意思的，还要学过的那个词里释义一字不差。全部跳过的词从词页开始"""
+        import app_phase as mod
+        learner = _learner('l5chars')
+        self._import(imp, self._material('购买', 'gòu', 'v. to purchase', new=False), self._material('采购', 'gòu', 'v. to buy', new=False),
+                     self._material('购入', 'gòu', 'v. x'), self._material('网购', 'gǒu', 'v. x', new=False))
+        ids = self.IDS5
+        known = lambda word, who=learner: [c['known'] for c in anon_client.get(f'/word/{ids[word]}', headers=guest_headers(who)).get_json()['characters']]
+        assert known('采购') == [False, False]
+        _practised(learner, ids['购买'])
+        assert known('采购') == [False, True] and known('网购') == [False, False], '读音不同的不算'
+        assert known('购入') == [True, False], '标了新意思，释义和学过的一字不差'
+        with app.app_context():
+            mod.Character.query.filter_by(word_id=ids['购入'], character='购').one().definition = 'another meaning'
+            mod.db.session.commit()
+        assert known('购入') == [False, False] and known('采购', _learner('l5nobody')) == [False, False]
+        module = lambda word: mod.study_module(learner, ids[word], 'character')
+        with app.app_context():
+            assert module('采购') == 'character'
+        self._import(imp, self._material('购', 'gòu', 'v. x', new=False), batch='五级02')
+        ids = self.IDS5
+        with app.app_context():
+            assert module('购') == 'word'
+
+    # ---- 混合复习 ----
+
+    @pytest.mark.parametrize('lessons', [5, 6], indirect=True)
+    def test_a_round_with_upper_words(self, app, anon_client, lessons):
+        """一轮里各级混着：五级的带讲解、两种新题照复习次数出；四级的字段和以前一样"""
+        learner = _learner(f'l{self.level}round')
+        for n in range(2):
+            self._session(anon_client, learner, lessons['采购'], f's-l{self.level}r{n}')
+        self._practise(anon_client, learner, f's-l{self.level}r-old', '顺利')
+        ids = f"{lessons['采购']},{self.IDS['顺利']}"
+        fetch = lambda can: anon_client.get(f'/api/review/user/{learner}/round', query_string={'words': ids, 'can': can}, headers=guest_headers(learner)).get_json()['data']
+        five, four = fetch('part,order,' + self.CAN)
+        assert self._shape(five['questions']) == ['typed0', 'sentence1', 'collocation0'] and five['notes'] == {}
+        assert five['questions'][0]['contentVersion'] == self._questions(anon_client, learner, lessons['采购'])[0]['contentVersion']
+        assert 'notes' not in four and 'level' not in five and not any('face' in q for q in four['questions'])
+        assert set(five['extra']) == {'preferred', 'listen', 'meaning'}
+        assert self._shape(fetch('part,order')[0]['questions']) == ['collocation0', 'collocation1', 'collocation2', 'fill_word']
+
+    @pytest.mark.parametrize('lessons', [5, 6], indirect=True)
+    def test_upper_distractors_count_the_whole_round(self, app, lessons):
+        import app_phase as mod
+        learner, word_id = _learner(f'l{self.level}options'), lessons['采购']
+        lower = {'顺利', '水平', '生活'}
+        items = [{'wordId': self.IDS[w], 'word': w, 'level': 4} for w in lower]
+        items.append({'wordId': word_id, 'word': '采购', 'level': self.level})
+        _practised(learner, *(item['wordId'] for item in items))
+        with app.app_context():
+            extra = mod.round_extras(learner, items, mod.round_materials(4))[word_id]
+            assert len({o['text'] for o in extra['listen']['options']} & lower) <= 1
+            assert len({o['word'] for o in extra['meaning']['options']} & lower) <= 1
+
+    def test_meaning_question_uses_its_own_gloss(self, app, anon_client, imp):
+        """看词选意思：短释义用素材的；近义词不同题，两个方向都算；干扰项可以是三、四级的词，反过来四级的题里没有五级的词"""
+        import app_phase as mod
+        words = [self._material(w, p, d, **more) for w, p, d, more in (
+            ('采购', 'cǎigòu', 'v. to buy goods', {'near': ['买', '收购']}), ('收购', 'shōugòu', 'v. to acquire', {}),
+            ('喝', 'hè', 'v. to shout', {}), ('写', 'xiě', 'n. sketch', {}))]
+        self._import(imp, *words)
+        with app.app_context():
+            lexicon, materials = mod.upper_extras(5)
+            assert materials.gloss['采购'] == 'gloss of 采购' and materials.gloss['水平'] == 'level'
+            assert materials.meaning_conflicts['收购'] == {'采购'} and '采购' in materials.meaning_conflicts['买']
+            assert materials.pinyin_hint == {'得': 'děi', '喝': 'hè'} and materials.as_option('写') == 'to write; gloss of 写'
+            assert lexicon.by_word['喝'] is lexicon.by_id[self.IDS5['喝']] and self.IDS['喝'] not in lexicon.by_id
+            for _ in range(30):
+                extras = mod.standard_extras('nobody', [{'wordId': self.IDS5[w], 'word': w} for w in ('采购', '收购')], materials, True, 5)
+                assert '收购' not in {o['word'] for o in extras[self.IDS5['采购']]['meaning']['options']}
+                assert '采购' not in {o['word'] for o in extras[self.IDS5['收购']]['meaning']['options']}
+            assert not set(mod.review_lexicon().by_id) & set(self.IDS5.values())
+            assert '采购' not in mod.round_materials(4).gloss
+        # 作答照素材的短释义判
+        learner = _learner('l5gloss')
+        anon_client.post('/api/learning/session/start', json={'sessionId': 's-l5g', 'wordId': self.IDS5['采购'], 'sessionType': 'exercise', 'moduleType': 'exercise',
+                         'startTime': '2026-01-01T10:00:00'}, headers=guest_headers(learner))
+        body = {'sessionId': 's-l5g', 'questionId': f"meaning-{self.IDS5['采购']}", 'questionType': 'meaning', 'options': ['gloss of 采购', 'a', 'b', 'c'],
+                'selectedAnswer': 'gloss of 采购', **_sent()}
+        assert self._record(anon_client, learner, body).get_json() == {'success': True, 'recorded': True, 'isCorrect': True}
+
+    def test_same_writing_is_not_the_same_word(self, app, imp):
+        """五级的「写」和一级的「写」读音一样也是两个词：学过低级的，五级的照常推荐"""
+        import app_phase as mod
+        self._import(imp, self._material('写', 'xiě', 'n. sketch'))
+        learner = _learner('l5twin')
+        with app.app_context():
+            mod.db.session.get(mod.Word, self.IDS['写']).hsk_level = 1  # 当作一级的：同一个词只在一、二级和别的级之间配对
+            mod.db.session.add(mod.UserProfile(user_id=learner, hsk_level=5))
+            mod.db.session.commit()
+        _practised(learner, self.IDS['写'])
+        with app.app_context():
+            assert self.IDS5['写'] not in mod.twin_words() and mod.upcoming_new_word(learner)['wordId'] == self.IDS5['写']
+            assert mod.level_progress(learner)['5'] == {'words': 1, 'studied': 0}
+            mod.db.session.get(mod.Word, self.IDS['写']).hsk_level = 3
+            mod.db.session.commit()
+
+    def test_only_six_is_installed(self, anon_client, imp):
+        learner = _learner('l6alone')
+        self._import(imp, self._material('定位', 'dìngwèi', 'locate'), level=6)
+        headers = guest_headers(learner)
+        choose = lambda level: anon_client.put(f'/api/users/{learner}/hsk-level', json={'level': level}, headers=headers)
+        assert choose(5).status_code == 400 and choose(6).status_code == 200
+        progress = lambda top: anon_client.get(f'/api/analytics/user/{learner}/dashboard?maxLevel={top}', headers=headers).get_json()['data']['overallProgress']
+        assert '5' not in progress(6)['levels'] and progress(6)['levels']['6']['words'] == 1
+        assert progress(4)['hskLevel'] == 4 and progress(6)['hskLevel'] == 6
+        assert '6' not in progress(5)['levels']
+
+    def test_six_after_five(self, app, anon_client, imp):
+        """学完五级才引去六级。五级版和更早的客户端既看不到六级统计，也收不到跳转。"""
+        import app_phase as mod
+        learner = _learner('l6next')
+        headers = guest_headers(learner)
+        choose = lambda n: anon_client.put(f'/api/users/{learner}/hsk-level', json={'level': n}, headers=headers)
+        get = lambda path, top: anon_client.get(path, query_string={'maxLevel': top} if top else {}, headers=headers).get_json()['data']
+        progress = lambda top: get(f'/api/analytics/user/{learner}/dashboard', top)['overallProgress']
+        advice = lambda top: get(f'/api/adaptive/recommendation/{learner}', top)
+        self._import(imp, self._material('冲', 'chōng', 'rush'))
+        assert choose(5).status_code == 200 and choose(6).status_code == 400
+        assert '6' not in progress(6)['levels']
+        _practised(learner, self.IDS5['冲'])
+        assert 'finishedLevel' not in progress(6)
+        old = [progress(top) for top in (None, 4, 5)]
+        self._import(imp, self._material('冲', 'chòng', 'toward'), self._material('定位', 'dìngwèi', 'locate'), level=6)
+        assert [progress(top) for top in (None, 4, 5)] == old
+        assert all('finishedLevel' not in advice(top) for top in (None, 4, 5))
+        assert progress(6)['finishedLevel'] == advice(6)['finishedLevel'] == {'level': 5, 'words': 1, 'next': 6}
+        assert progress(6)['totalWords'] == 1 and progress(6)['levels']['6'] == {'words': 2, 'studied': 0}
+        assert choose(6).status_code == 200
+        assert progress(6)['totalWords'] == 2 and progress(6)['hskLevel'] == 6
+        assert progress(5)['hskLevel'] == 5
+        assert advice(6)['word_id'] == self.IDS6['冲']
+        with app.app_context():
+            assert mod.get_simple_recommendation(learner, {})['word_id'] in self.IDS6.values()
+            assert mod.recommendation_engine.get_fallback_recommendation(learner)['word_id'] in self.IDS6.values()
+        _practised(learner, *self.IDS6.values())
+        assert 'finishedLevel' not in progress(6) and advice(6)['word_id'] is None
+
+    def test_six_distinguishes_five(self, app, anon_client, imp):
+        import app_phase as mod
+        learner = _learner('l6chars')
+        self._import(imp, self._material('冲', 'chōng', 'rush', gloss='rush'), self._material('购买', 'gòu', 'buy'))
+        six = [self._material('冲', 'chòng', 'toward', gloss='toward', near=['向'], use='Use before a noun.'),
+               self._material('购', 'gòu', 'purchase', new=False), self._material('购入', 'gòu', 'buy'),
+               self._material('定位', 'dìngwèi', 'locate', 'use', typing=[('review', 0, ['GPS'])])]
+        six[2]['characters'][0]['definition'] = 'new meaning'
+        assert self._import(imp, *six, level=6, status='待审')['words_added'] == 0
+        assert self._import(imp, *six, level=6)['words_added'] == 4
+        ids = self.IDS6
+        again = self._import(imp, *six, level=6)
+        assert self.IDS6 == ids and again['words_synced'] == 4
+        assert not any(v for k, v in again.items() if k != 'words_synced')
+        assert self.IDS5['冲'] != self.IDS6['冲']
+        assert self._sql(imp, "SELECT batch FROM hsk4_batch_owner WHERE kind='word' AND ref_id=?", self.IDS6['冲']) == [('HSK6 六级01',)]
+        _practised(learner, *self.IDS5.values())
+        page = lambda i: anon_client.get(f'/word/{i}', headers=guest_headers(learner)).get_json()
+        assert not page(self.IDS5['冲'])['ambiguousReading']
+        assert page(self.IDS6['冲'])['ambiguousReading'] and page(self.IDS6['冲'])['notes']['use'] == 'Use before a noun.'
+        assert page(self.IDS6['购'])['characters'][0]['known']
+        assert not page(self.IDS6['购入'])['characters'][0]['known']
+        with app.app_context():
+            assert mod.study_module(learner, self.IDS6['购'], 'character') == 'word'
+            assert mod.study_module(learner, self.IDS6['购入'], 'character') == 'character'
+            five, six = mod.upper_extras(5), mod.upper_extras(6)
+            assert five[1].gloss['冲'] == 'rush' and '定位' not in five[0].by_word
+            assert six[1].gloss['冲'] == 'toward' and six[1].pinyin_hint['冲'] == 'chòng'
+            assert '冲' in six[1].meaning_conflicts['向'] and mod.upper_extras(5) is five
+            assert six[0].by_word['冲'] is six[0].by_id[self.IDS6['冲']] and self.IDS5['冲'] not in six[0].by_id
+            assert '购买' in six[0].by_word and '水平' in six[0].by_word
+            assert mod.option_meanings(['定位', '购买'], '', 6) == {'定位': 'gloss of 定位', '购买': 'gloss of 购买'}
+            typed = mod.ExerciseItem.query.filter_by(word_id=self.IDS6['定位'], face='typed').one()
+            assert mod.grade_exercise_answer(typed.word_id, f'authored-{typed.id}', 'ＧＰＳ')[2]
+            items = [{'wordId': ids['冲'], 'word': '冲', 'level': level} for level, ids in ((5, self.IDS5), (6, self.IDS6))]
+            extras = mod.round_extras(learner, items, mod.round_materials(4))
+            assert [extras[item['wordId']]['meaning']['answer'] for item in items] == ['rush', 'toward']
+
+    # ---- 旧库升级 ----
+
+    def test_old_database_gets_the_new_columns(self, app, tmp_path, capsys):
+        """旧库补上几列、原来的内容不动；补不上时 /api/stats 看得出来"""
+        import sqlite3
+        import app_phase as mod
+        path = str(tmp_path / 'old.db')
+        conn = sqlite3.connect(path)
+        conn.executescript("""CREATE TABLE word (id INTEGER PRIMARY KEY, pinyin TEXT, definition TEXT);
+            CREATE TABLE character (id INTEGER PRIMARY KEY, character TEXT);
+            CREATE TABLE exercise_item (id INTEGER PRIMARY KEY, stem TEXT);
+            INSERT INTO exercise_item VALUES (1, 'x')""")
+        try:
+            mod.ensure_material_columns(path)
+            assert mod.MATERIAL_SCHEMA_READY
+            assert conn.execute('SELECT * FROM exercise_item').fetchall() == [(1, 'x', None, None)]
+            assert {'notes', 'hsk_level'} <= {row[1] for row in conn.execute('PRAGMA table_info(word)')} and 'new_sense' in {row[1] for row in conn.execute('PRAGMA table_info(character)')}
+            conn.execute('DROP TABLE character')
+            mod.ensure_material_columns(path)
+            assert 'character' in capsys.readouterr().err
+            assert app.test_client().get('/api/stats').get_json()['data']['materialSchema'] is False
+        finally:
+            conn.close()
+            mod.ensure_material_columns()
+        assert app.test_client().get('/api/stats').get_json()['data']['materialSchema'] is True
+        assert {'face', 'hint_used'} <= {name for name, _ in mod.EXERCISE_RECORD_COLUMNS}
+
+
+# ================================================
+# 访客删除自己的数据；访客编号不进网址和日志
+# ================================================
+
+def _user_tables(conn):
+    """库里所有存用户数据的表：有 user_id 或 session_id 列的。新加的表自动算进来"""
+    tables = {}
+    for (name,) in conn.execute("SELECT name FROM sqlite_master WHERE type = 'table'").fetchall():
+        columns = {row[1] for row in conn.execute(f'PRAGMA table_info({name})')}
+        column = 'user_id' if 'user_id' in columns else 'session_id' if 'session_id' in columns else None
+        if column:
+            tables[name] = column
+    return tables
+
+
+def _rows_of(app, user_id, sessions):
+    """这个人在各表里有几行。挂在会话上的按会话号直接数：先删了会话的话，经会话表去查就查不出漏删的"""
+    import sqlite3
+    conn = sqlite3.connect(app.config['SQLALCHEMY_DATABASE_URI'].replace('sqlite:///', ''))
+    try:
+        counts = {}
+        for table, column in _user_tables(conn).items():
+            values = [user_id] if column == 'user_id' else sessions
+            counts[table] = sum(conn.execute(f'SELECT COUNT(*) FROM {table} WHERE {column} = ?', (v,)).fetchone()[0] for v in values)
+        return counts
+    finally:
+        conn.close()
+
+
+class TestGuestDeletion:
+    @pytest.fixture(autouse=True)
+    def _start_and_end_clean(self, app):
+        import app_phase as mod
+        import user_data_isolation
+        user_data_isolation._deleted_users.clear()
+        yield
+        user_data_isolation._deleted_users.clear()
+        # 这一组在请求里套请求、开线程，连接池里会多出几个连接。留着的话，后面改表结构的测试用 PRAGMA 查，
+        # 恰好轮到旧连接时看到的还是改之前的
+        with app.app_context():
+            mod.db.engine.dispose()
+
+    def _study(self, app, client, user_id, headers, session_id):
+        """在每张存用户数据的表里都留下记录（登录态表只有账号有）"""
+        import app_phase as mod
+        question = _word_questions(1)[0]
+        for path, body in (
+                ('/api/learning/session/start', {'sessionId': session_id, 'wordId': 1, 'sessionType': 'exercise',
+                                                 'moduleType': 'exercise', 'startTime': '2026-01-01T10:00:00'}),
+                ('/api/learning/exercise/record', _answer_body(session_id, question, True))):
+            r = client.post(path, json=body, headers=headers)
+            assert r.status_code == 200 and r.get_json()['success'], r.get_json()
+        _insert_legacy_event(app, session_id)
+        assert client.put(f'/api/users/{user_id}/learning-state', json={
+            'wordId': 1, 'module': 'word', 'clientId': 'tab', 'seq': 1}, headers=headers).get_json()['applied'] is True
+        with app.app_context():
+            mod.db.session.add(mod.AdaptiveRecommendation(user_id=user_id, recommendation_type='next_word', target_word_id=1))
+            mod.db.session.add(mod.ConfusableExerciseRecord(user_id=user_id, pair_id=1, is_correct=True))
+            mod.db.session.add(mod.ExtraExerciseRecord(session_id=session_id, word_id=1, question_type='listen', options='[]',
+                                                       selected='x', is_correct=True, is_retry=False))
+            mod.db.session.commit()
+
+    def test_guest_can_delete_everything(self, app, anon_client):
+        guest, other = 'guest_' + 'd3l3t3m3d3l3t3m3', 'guest_' + 'k33pm3k33pm3k33p'
+        self._study(app, anon_client, guest, guest_headers(guest), 'gone-s-del-1')
+        self._study(app, anon_client, other, guest_headers(other), 'gone-s-keep-1')
+        before = _rows_of(app, guest, ['gone-s-del-1'])
+        assert all(n > 0 for table, n in before.items() if table != 'user_session'), f'(前提) 每张表都有记录：{before}'
+        kept = _rows_of(app, other, ['gone-s-keep-1'])
+
+        r = anon_client.post('/api/guest/delete', json={'confirm_user_id': guest}, headers=guest_headers(guest))
+        assert r.status_code == 200 and r.get_json()['success'] is True, r.get_json()
+        assert not any(_rows_of(app, guest, ['gone-s-del-1']).values()), _rows_of(app, guest, ['gone-s-del-1'])
+        assert _rows_of(app, other, ['gone-s-keep-1']) == kept, '别人的一条不少'
+        # 响应丢了再点一次：同样答成功
+        again = anon_client.post('/api/guest/delete', json={'confirm_user_id': guest}, headers=guest_headers(guest))
+        assert again.status_code == 200 and again.get_json()['success'] is True
+
+    def test_account_deletion_covers_the_same_tables(self, app, client):
+        name = {'username': 'delete_all_tables', 'password': 'secret123'}
+        user_id = client.post('/api/auth/register', json=name).get_json()['data']['user_id']
+        headers = {'X-Session-Token': client.post('/api/auth/login', json=name).get_json()['data']['session_token']}
+        client.delete_cookie('session_token')
+        self._study(app, client, user_id, headers, 'gone-s-del-acc')
+        before = _rows_of(app, user_id, ['gone-s-del-acc'])
+        assert all(before.values()), f'(前提) 每张表都有记录：{before}'
+        assert client.post('/api/auth/account/delete', json={'confirm_user_id': user_id}, headers=headers).status_code == 200
+        assert not any(_rows_of(app, user_id, ['gone-s-del-acc']).values())
+
+    def test_only_the_guest_in_the_header_and_only_when_confirmed(self, app, auth_session):
+        guest = 'guest_' + 'c0nf1rmc0nf1rm00'
+        c = app.test_client()
+        self._study(app, c, guest, guest_headers(guest), 'gone-s-conf-1')
+        ok = {'confirm_user_id': guest}
+        # 只带 cookie 的（别的网站用表单发来的也会带上）不算数
+        c.set_cookie('guest_id', guest)
+        assert c.post('/api/guest/delete', json=ok).status_code == 401
+        # 登录着的不接：删账号走另一个接口
+        assert c.post('/api/guest/delete', json=ok, headers={**guest_headers(guest), 'X-Session-Token': auth_session[1]}).status_code == 401
+        assert c.post('/api/guest/delete', json=ok, headers=guest_headers('guest_short')).status_code == 401
+        # 界面上确认的和请求头对不上（别的标签页已经换了访客）、没带确认的
+        for body in ({'confirm_user_id': OTHER_GUEST}, {}, None, [guest]):
+            assert c.post('/api/guest/delete', json=body, headers=guest_headers(guest)).status_code == 409, body
+        assert _rows_of(app, guest, ['gone-s-conf-1'])['learning_session'] == 1
+
+    def test_failing_half_way_deletes_nothing_and_can_be_retried(self, app, anon_client):
+        import app_phase as mod
+        guest = 'guest_' + 'ha1fwayha1fway00'
+        self._study(app, anon_client, guest, guest_headers(guest), 'gone-s-half-1')
+        before = _rows_of(app, guest, ['gone-s-half-1'])
+        with app.app_context():
+            # 删到最后一张表时出错
+            mod.db.session.execute(mod.text("CREATE TRIGGER no_delete BEFORE DELETE ON user_profile BEGIN SELECT RAISE(ABORT, 'no'); END"))
+            mod.db.session.commit()
+        try:
+            r = anon_client.post('/api/guest/delete', json={'confirm_user_id': guest}, headers=guest_headers(guest))
+            assert r.status_code == 503 and r.get_json()['success'] is False
+        finally:
+            with app.app_context():
+                mod.db.session.execute(mod.text('DROP TRIGGER no_delete'))
+                mod.db.session.commit()
+        assert _rows_of(app, guest, ['gone-s-half-1']) == before, '前面几张表也退回来了'
+        assert anon_client.get(f'/api/review/user/{guest}/due', headers=guest_headers(guest)).status_code == 200, '没删成，照常能学'
+        assert anon_client.post('/api/guest/delete', json={'confirm_user_id': guest}, headers=guest_headers(guest)).status_code == 200
+
+    def test_late_requests_do_not_bring_the_guest_back(self, app, anon_client, monkeypatch):
+        import app_phase as mod
+        import user_data_isolation as isolation
+        guest = 'guest_' + 'latelatelatelate'
+        headers = guest_headers(guest)
+        start = {'wordId': 1, 'sessionType': 'exercise', 'moduleType': 'exercise', 'startTime': '2026-01-01T10:00:00'}
+        delete = lambda: app.test_client().post('/api/guest/delete', json={'confirm_user_id': guest}, headers=headers)
+        assert delete().status_code == 200
+        # 删完才到的
+        assert anon_client.post('/api/learning/session/start', json={**start, 'sessionId': 'gone-s-late-1'}, headers=headers).status_code == 401
+        assert anon_client.put(f'/api/users/{guest}/hsk-level', json={'level': 1}, headers=headers).status_code == 401
+        # 两分钟以后照常：响应丢了、客户端还在用这个编号的，不能一直学不了
+        monkeypatch.setattr(isolation, 'DELETED_USER_SECONDS', 0)
+        assert delete().status_code == 200
+        assert anon_client.put(f'/api/users/{guest}/hsk-level', json={'level': 1}, headers=headers).status_code == 200
+        monkeypatch.undo()
+        # 验过身份、正要写的时候删掉的：写入作废。建会话（ORM）、记学习位置（直接执行 SQL）都一样
+        real = isolation.get_guest_id
+        def deleted_meanwhile():
+            found = real()
+            if found:
+                assert delete().status_code == 200
+            return found
+        monkeypatch.setattr(isolation, 'get_guest_id', deleted_meanwhile)
+        for send in (
+                lambda: anon_client.post('/api/learning/session/start', json={**start, 'sessionId': 'gone-s-late-2'}, headers=headers),
+                lambda: anon_client.put(f'/api/users/{guest}/learning-state', json={
+                    'wordId': 1, 'module': 'word', 'clientId': 'tab', 'seq': 1}, headers=headers)):
+            isolation._deleted_users.clear()
+            assert send().status_code == 500
+            assert not any(_rows_of(app, guest, ['gone-s-late-2']).values()), _rows_of(app, guest, ['gone-s-late-2'])
+
+    def test_writes_waiting_for_the_lock_are_dropped_too(self, app):
+        """删除在这次写入等写锁的时候完成：拿到锁以后再核对一次。直接执行 SQL 的在提交前核对，ORM 的在 flush 以后核对"""
+        import app_phase as mod
+        import user_data_isolation as isolation
+        guest = 'guest_' + 'wa1t1ngwa1t1ng00'
+        def write(work):
+            with app.test_request_context():
+                mod.g.guest_user_id = guest
+                try:
+                    work()
+                    mod.db.session.commit()
+                except mod.UserDeleted:
+                    mod.db.session.rollback()
+                    return 'dropped'
+                return 'written'
+        def raw_sql():
+            mod.db.session.execute(mod.text("INSERT INTO user_profile (user_id) VALUES (:u)"), {'u': guest})
+            isolation.block_deleted_user(guest)
+        assert write(raw_sql) == 'dropped'
+        isolation.unblock_deleted_user(guest)
+        deleted_while_waiting = lambda *_: isolation.block_deleted_user(guest)
+        mod.db_event.listen(mod.db.session, 'before_flush', deleted_while_waiting)
+        try:
+            assert write(lambda: mod.db.session.add(mod.UserProfile(user_id=guest))) == 'dropped'
+        finally:
+            mod.db_event.remove(mod.db.session, 'before_flush', deleted_while_waiting)
+        assert _rows_of(app, guest, [])['user_profile'] == 0
+        isolation.unblock_deleted_user(guest)
+        assert write(lambda: mod.db.session.add(mod.UserProfile(user_id=guest))) == 'written', '没删的照常写'
+
+    def _account(self, app, name):
+        """新账号：(编号, 请求头)"""
+        body = {'username': name, 'password': 'secret123'}
+        user_id = app.test_client().post('/api/auth/register', json=body).get_json()['data']['user_id']
+        return user_id, {'X-Session-Token': app.test_client().post('/api/auth/login', json=body).get_json()['data']['session_token']}
+
+    def _delete(self, app, user_id, headers):
+        path = '/api/guest/delete' if user_id.startswith('guest_') else '/api/auth/account/delete'
+        r = app.test_client().post(path, json={'confirm_user_id': user_id}, headers=headers)
+        assert r.status_code == 200, r.get_json()
+
+    def test_a_recommendation_still_being_worked_out_is_not_saved(self, app, monkeypatch):
+        """推荐引擎自己开连接写库，不经过 db.session：推荐算好了、还没存的时候删掉了，也不能存进去。访客和账号都一样"""
+        import app_phase as mod
+        if mod.recommendation_engine is None:
+            pytest.skip('没有推荐引擎（缺 numpy）')
+        real = mod.recommendation_engine.save_recommendation
+        guest = 'guest_' + 'rec0mmendrec0mme'
+        for user_id, headers in ((guest, guest_headers(guest)), self._account(app, 'late_recommendation')):
+            get = lambda: app.test_client().get('/api/adaptive/recommendation/me', headers=headers)
+            assert get().get_json()['data']['recommendationId'], '(前提) 平时存得进去'
+            assert _rows_of(app, user_id, [])['adaptive_recommendation'] == 1
+            def deleted_meanwhile(*args):
+                self._delete(app, user_id, headers)
+                return real(*args)
+            monkeypatch.setattr(mod.recommendation_engine, 'save_recommendation', deleted_meanwhile)
+            late = get()
+            assert late.status_code == 200 and late.get_json()['data']['recommendationId'] is None, late.get_json()
+            monkeypatch.setattr(mod.recommendation_engine, 'save_recommendation', real)
+            assert not any(_rows_of(app, user_id, []).values()), _rows_of(app, user_id, [])
+
+    def test_late_writes_do_not_bring_a_deleted_account_back(self, app, monkeypatch):
+        """账号：验过登录以后、写库以前删掉的，写入作废；正在登录的时候删掉的，不留没有主人的登录"""
+        import app_phase as mod
+        import auth
+        import user_data_isolation as isolation
+        user_id, headers = self._account(app, 'late_account')
+        real = isolation.get_current_user_from_request
+        def deleted_meanwhile():
+            found = real()
+            self._delete(app, user_id, headers)
+            return found
+        monkeypatch.setattr(isolation, 'get_current_user_from_request', deleted_meanwhile)
+        r = app.test_client().post('/api/learning/session/start', json={
+            'sessionId': 'gone-s-late-acc', 'wordId': 1, 'sessionType': 'exercise', 'moduleType': 'exercise',
+            'startTime': '2026-01-01T10:00:00'}, headers=headers)
+        assert r.status_code == 500
+        monkeypatch.undo()
+        assert not any(_rows_of(app, user_id, ['gone-s-late-acc']).values()), _rows_of(app, user_id, ['gone-s-late-acc'])
+
+        user_id, headers = self._account(app, 'late_login')
+        check = auth.check_password_hash
+        def deleted_while_checking(*args):
+            if not isolation.is_deleted_user(user_id):
+                self._delete(app, user_id, headers)
+            return check(*args)
+        monkeypatch.setattr(auth, 'check_password_hash', deleted_while_checking)
+        r = app.test_client().post('/api/auth/login', json={'username': 'late_login', 'password': 'secret123'})
+        assert r.status_code == 401
+        assert not any(_rows_of(app, user_id, []).values()), _rows_of(app, user_id, [])
+
+    def test_signing_up_while_the_guest_is_deleted_leaves_no_empty_profile(self, app, monkeypatch):
+        """注册归并也是自己开的连接：归并前访客在别的标签页删掉了数据，不能再给他留一条空档案"""
+        import app_phase as mod
+        guest = 'guest_' + 'mergemergemerge0'
+        assert app.test_client().put('/api/users/me/hsk-level', json={'level': 2}, headers=guest_headers(guest)).status_code == 200
+        real = mod.merge_guest_into_user
+        def deleted_meanwhile(guest_id, user_id):
+            self._delete(app, guest, guest_headers(guest))
+            return real(guest_id, user_id)
+        monkeypatch.setattr(mod, 'merge_guest_into_user', deleted_meanwhile)
+        reg = app.test_client().post('/api/auth/register', json={'username': 'late_merge', 'password': 'secret123'},
+                                     headers=guest_headers(guest)).get_json()
+        assert reg['success'] and reg['data']['guest_merge'] == 'none', reg
+        assert not any(_rows_of(app, guest, []).values()), _rows_of(app, guest, [])
+        assert _rows_of(app, reg['data']['user_id'], [])['user_profile'] == 1
+
+    def test_deleting_while_everything_keeps_writing_leaves_nothing(self, app):
+        """几个线程不停地写（开会话、交作答、位置、等级、推荐），中间删掉：一行不剩。访客、账号各几轮"""
+        import threading
+        question = _word_questions(1)[0]
+        for turn in range(6):
+            if turn % 2:
+                user_id, headers = self._account(app, f'stress_{turn}')
+            else:
+                user_id = f'guest_str3ss{turn}' + 'x' * 12
+                headers = guest_headers(user_id)
+            stop, sessions, answers = threading.Event(), [], []
+            def write(worker):
+                client, n = app.test_client(), 0
+                while not stop.is_set():
+                    n += 1
+                    sid = f'gone-s-stress-{turn}-{worker}-{n}'
+                    sessions.append(sid)
+                    for method, path, body in (
+                            ('post', '/api/learning/session/start', {'sessionId': sid, 'wordId': 1, 'sessionType': 'exercise',
+                                                                     'moduleType': 'exercise', 'startTime': '2026-01-01T10:00:00'}),
+                            ('post', '/api/learning/exercise/record', _answer_body(sid, question, True)),
+                            ('put', '/api/users/me/learning-state', {'wordId': 1, 'module': 'word', 'clientId': f'c{worker}', 'seq': n}),
+                            ('put', '/api/users/me/hsk-level', {'level': 1}),
+                            ('get', '/api/adaptive/recommendation/me', None)):
+                        answers.append(getattr(client, method)(path, json=body, headers=headers).status_code)
+            threads = [threading.Thread(target=write, args=(k,)) for k in range(5)]
+            for thread in threads:
+                thread.start()
+            time.sleep(0.25)
+            self._delete(app, user_id, headers)
+            time.sleep(0.15)
+            stop.set()
+            for thread in threads:
+                thread.join()
+            assert answers.count(200) > 5, f'(前提) 删之前真的写进去了：{answers[:20]}'
+            left = _rows_of(app, user_id, sessions)
+            assert not any(left.values()), (turn, left)
+
+
+class TestGuestIdStaysOutOfAddressesAndLogs:
+    PATHS = ('/api/review/user/{}/due', '/api/review/user/{}/round?words=1', '/api/analytics/user/{}/dashboard',
+             '/api/analytics/user/{}/progress', '/api/adaptive/recommendation/{}', '/api/users/{}/learning-state',
+             '/api/users/{}/sessions/recent', '/api/confusable/user/{}/statistics',
+             '/api/review/user/{}/round/status?sessions=1:&since=2026-01-01T00:00:00Z')
+
+    @pytest.mark.parametrize('path', PATHS)
+    def test_me_means_whoever_is_asking(self, anon_client, auth_session, path):
+        account, token = auth_session
+        for user_id, headers in ((GUEST, guest_headers()), (account, {'X-Session-Token': token})):
+            # 旧版 App 的网址照样能用，两种写法都通
+            old, new = (anon_client.get(path.format(who), headers=headers) for who in (user_id, 'me'))
+            assert old.status_code == new.status_code == 200, (old.get_json(), new.get_json())
+            assert new.get_json().keys() == old.get_json().keys()
+        # 凭证已经换成别人的了（另一个标签页登录了账号）：这一页说明了是替谁发的，不把那个人的给它
+        stolen = anon_client.get(path.format('me'), headers={'X-Session-Token': token, 'X-User-Id': GUEST})
+        assert stolen.status_code == 403 and stolen.get_json()['code'] == 'PERMISSION_DENIED'
+        assert anon_client.get(path.format('me'), headers={**guest_headers(), 'X-User-Id': GUEST}).status_code == 200
+        assert anon_client.get(path.format('me')).status_code == 401
+
+    def test_answers_are_never_cached(self, app, anon_client, tmp_path, monkeypatch):
+        """访客的网址都一样以后，浏览器或代理留着上一个人的响应，下一个访客就会看到。因人而异但网址里没有编号的也一样；
+        发音音频的长缓存不能丢"""
+        import app_phase as mod
+        others = ('/word/1', '/words', '/api/learning/word/1/exercises', '/api/confusable/for-word/1', '/api/confusable/pairs', '/api/auth/validate')
+        for path in [p.format('me') for p in self.PATHS] + [p.format(GUEST) for p in self.PATHS] + list(others):
+            r = anon_client.get(path, headers=guest_headers())
+            assert r.headers.get('Cache-Control') == 'private, no-store', (path, r.status_code, r.headers.get('Cache-Control'))
+        assert anon_client.get('/api/users/me/learning-state').headers['Cache-Control'] == 'private, no-store', '出错的响应也一样'
+        name = 'a' * 16 + '.mp3'
+        (tmp_path / name).write_bytes(b'ID3')
+        monkeypatch.setattr(mod, 'AUDIO_DIR', str(tmp_path))
+        audio = anon_client.get(f'/api/audio/{name}')
+        assert audio.status_code == 200 and 'max-age=31536000' in audio.headers['Cache-Control'] and 'no-store' not in audio.headers['Cache-Control']
+
+    def test_every_user_route_understands_me(self, app):
+        """新加的带 <user_id> 的接口也要列进上面，都试一遍"""
+        routes = {rule.rule for rule in app.url_map.iter_rules() if '<user_id>' in rule.rule}
+        tried = {path.split('?')[0].replace('{}', '<user_id>') for path in self.PATHS}
+        assert routes - tried == {'/api/users/<user_id>/hsk-level'}, '（选等级只有 PUT，见下一项）'
+
+    def test_writes_through_me_go_to_the_asker(self, anon_client):
+        guest = 'guest_' + 'wr1t3m3wr1t3m300'
+        headers = {**guest_headers(guest), 'X-User-Id': guest}
+        assert anon_client.put('/api/users/me/hsk-level', json={'level': 2}, headers=headers).status_code == 200
+        assert anon_client.put('/api/users/me/learning-state', json={'wordId': 1, 'module': 'word', 'clientId': 'c', 'seq': 1},
+                               headers=headers).get_json()['applied'] is True
+        assert anon_client.get(f'/api/users/{guest}/learning-state', headers=headers).get_json()['data']['wordId'] == 1
+        assert anon_client.get(f'/api/analytics/user/{guest}/dashboard', headers=headers).get_json()['data']['overallProgress']['hskLevel'] == 2
+
+    def test_round_status_takes_the_sessions_in_the_body(self, anon_client):
+        guest = 'guest_' + 'b0dyb0dyb0dyb0dy'
+        headers, question = guest_headers(guest), _word_questions(1)[0]
+        assert anon_client.post('/api/learning/session/start', json={
+            'sessionId': 'gone-s-body-1', 'wordId': 1, 'sessionType': 'exercise', 'moduleType': 'exercise',
+            'startTime': '2026-01-01T10:00:00'}, headers=headers).status_code == 200
+        assert anon_client.post('/api/learning/exercise/record', json=_answer_body('gone-s-body-1', question, True), headers=headers
+                                ).status_code == 200
+        since = '2025-12-31T00:00:00Z'
+        def ask(sessions, **changed):
+            return anon_client.post('/api/review/user/me/round/status', headers=headers,
+                                    json={'since': since, 'sessions': sessions, **changed})
+        assert ask({'1': 'gone-s-body-1', '2': ''}).get_json()['data'] == {'1': {'superseded': False}, '2': {'superseded': False}}
+        assert ask({'1': 'another'}).get_json()['data'] == {'1': {'superseded': True}}, '在别的会话里答过'
+        old = anon_client.get('/api/review/user/me/round/status', query_string={'since': since, 'sessions': '1:another'}, headers=headers)
+        assert old.get_json() == ask({'1': 'another'}).get_json(), '和旧写法一样'
+        for sessions, since in ((['1'], since), ({'1': 5}, since), ({}, 'x'), ({}, None)):
+            assert ask(sessions).status_code == 400, (sessions, since)
+
+    def test_logs_carry_a_digest_instead(self, app, anon_client, monkeypatch, capsys, caplog):
+        import app_phase as mod
+        from log_privacy import hide_guest_ids
+        guest = 'guest_' + 'l0gl0gl0gl0gl0g0'
+        assert hide_guest_ids(f'{guest}_12_1735000000_ab {OTHER_GUEST}') != hide_guest_ids(f'{OTHER_GUEST}_12_1735000000_ab {OTHER_GUEST}')
+        assert hide_guest_ids('user_0123456789ab 词 3') == 'user_0123456789ab 词 3'
+        # 会话编号里拼着访客编号的（旧版前端建的）、直接打用户编号的，出错时都打摘要
+        session_id = f'{guest}_1_1735000000_abc'
+        assert anon_client.post('/api/learning/session/start', json={
+            'sessionId': session_id, 'wordId': 1, 'sessionType': 'exercise', 'moduleType': 'exercise',
+            'startTime': '2026-01-01T10:00:00'}, headers=guest_headers(guest)).status_code == 200
+        monkeypatch.setattr(mod, 'accumulate_exercise_into_progress', lambda *a: 1 / 0)
+        monkeypatch.setattr(mod, 'recover_progress', lambda *a: None)
+        assert anon_client.post('/api/learning/exercise/record', json=_answer_body(session_id, _word_questions(1)[0], True),
+                                headers=guest_headers(guest)).status_code == 200
+        monkeypatch.setattr(mod, 'get_word_hanzi', lambda *a: 1 / 0)
+        assert anon_client.post('/api/learning/exercise/record', json={
+            'sessionId': session_id, 'questionId': 'x-listen-1', 'questionType': 'listen', 'attemptId': 'a1', 'options': ['1', '2', '3', '4'],
+            'selectedAnswer': '1'}, headers=guest_headers(guest)).status_code == 200
+        # 没被接口接住的异常：Flask 自己记的日志带着请求网址和异常原文
+        try:
+            raise RuntimeError(f'params: {guest}')
+        except RuntimeError:
+            app.logger.exception('Exception on %s [GET]', f'/api/review/user/{guest}/due')
+        logged = ''.join(capsys.readouterr()) + caplog.text
+        assert '用户进度累加失败' in logged and '新题作答没存上' in logged and 'Exception on' in logged, logged
+        assert guest not in logged, logged
+        assert logged.count(hide_guest_ids(guest)) >= 4, logged
+
+
+def test_gunicorn_logs_hide_guest_ids(tmp_path):
+    """旧版 App 的网址里还有访客编号：gunicorn 的访问日志、错误日志都换成摘要。配置里用的就是这个类"""
+    pytest.importorskip('gunicorn')
+    import datetime as dt
+    from types import SimpleNamespace
+    from gunicorn.config import Config
+    conf = os.path.join(os.path.dirname(__file__), '..', 'gunicorn.conf.py')
+    with open(conf, encoding='utf-8') as f:
+        assert "logger_class = 'log_privacy.GunicornLogger'" in f.read()
+    cfg = Config()
+    cfg.set('accesslog', str(tmp_path / 'access.log'))
+    cfg.set('errorlog', str(tmp_path / 'error.log'))
+    cfg.set('logger_class', 'log_privacy.GunicornLogger')
+    log = cfg.logger_class(cfg)
+    try:
+        uri = f'/api/review/user/{GUEST}/round/status?sessions=1:{GUEST}_1_17_x'
+        log.access(SimpleNamespace(status='200 OK', sent=5, headers=[]), SimpleNamespace(headers=[]), {
+            'REQUEST_METHOD': 'GET', 'RAW_URI': uri, 'SERVER_PROTOCOL': 'HTTP/1.1', 'PATH_INFO': uri, 'QUERY_STRING': '',
+            'HTTP_REFERER': f'https://x/{GUEST}', 'HTTP_USER_AGENT': 'Zici/1.0.1'}, dt.timedelta(milliseconds=5))
+        log.error('Error handling request %s', uri)
+    finally:
+        for logger in (log.access_log, log.error_log):
+            for handler in list(logger.handlers):
+                handler.close()
+                logger.removeHandler(handler)
+    access, error = ((tmp_path / name).read_text(encoding='utf-8') for name in ('access.log', 'error.log'))
+    assert 'round/status' in access and 'Zici/1.0.1' in access and '" 200 5 ' in access, access
+    assert 'Error handling request' in error
+    assert GUEST not in access + error and 'guest#' in access and 'guest#' in error

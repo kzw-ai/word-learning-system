@@ -7,9 +7,11 @@ import { hasNoPhrases, isSingleCharacter, skipsCharacterPage, useLearningNavigat
 import { useSwipeNavigation } from '@/src/hooks/useSwipeNavigation';
 import NoWordNotice from '@/components/learning/NoWordNotice';
 import WordNote from '@/components/learning/WordNote';
+import WordNotes from '@/components/learning/WordNotes';
 import { useLearningContext } from '@/src/context/LearningContext';
-import { useComprehensiveTracking } from '@/hooks/useTimeTracking';
+import { useTimeTracking } from '@/hooks/useTimeTracking';
 import { isRealWordForm } from '@/src/lib/wordForm';
+import { notesFrom } from '@/src/lib/wordNotes';
 
 export default function Component() {
   const { session: learningSession, hydrated: sessionHydrated, restored: sessionRestored, serverStateLoaded, updateSession: updateLearningSession } = useLearningSession();
@@ -26,7 +28,7 @@ export default function Component() {
   const noPhrases = hasNoPhrases(word);
   const { previous, next, exit, leave, goTo } = useLearningNavigation('word', { skipCharacter: noCharacterPage, skipCollocation: noPhrases });
 
-  const tracking = useComprehensiveTracking({
+  useTimeTracking({
     userId,
     // 没有学习词时不建会话（ready 要等词取到），这个 0 不会发出去
     wordId: learningSession.wordId ?? 0,
@@ -39,14 +41,6 @@ export default function Component() {
     // 还要等词取到：取不到（出错）时不建一条什么也没学的会话
     ready: sessionHydrated && sessionRestored && Boolean(word)
   });
-  const { pageTracking, interactionTracking, trackEvent } = tracking;
-
-  useEffect(() => {
-    pageTracking.trackPageEnter('word-learning');
-    return () => {
-      pageTracking.trackPageLeave('word-learning');
-    };
-  }, [pageTracking]);
 
   // 等服务器上的学习位置真的取到了再记（serverStateLoaded）：提前记会把本地旧位置的时间刷成现在，另一台设备上的
   // 新进度随后到了会因为「比本地旧」被丢掉。没有学习词（页面显示的是兜底的默认词）不记
@@ -69,23 +63,12 @@ export default function Component() {
   const handleNavigate = (direction: 'previous' | 'next') => {
     const target = direction === 'previous' ? previous : next;
     if (!target) return;
-    interactionTracking.trackButtonClick(`navigate-${direction}`, target.label);
-    trackEvent('module_navigate', 'word', { direction, to: target.key });
     goTo(target.key);
   };
 
   // 顶栏左边离开学习步骤，见 useLearningNavigation 的 exit
   const handleExit = () => {
-    interactionTracking.trackButtonClick('navigate-exit', exit.label);
-    trackEvent('module_navigate', 'word', { direction: 'exit', to: exit.path });
     void leave();
-  };
-
-  // 点上方的步骤直接跳过去
-  const handleStepSelect = (key: string) => {
-    interactionTracking.trackButtonClick('step-progress', key);
-    trackEvent('module_navigate', 'word', { direction: 'step', to: key });
-    goTo(key);
   };
 
   // 左滑 / → 下一步，右滑 / ← 上一步；词加载出来以后才能翻
@@ -108,7 +91,7 @@ export default function Component() {
       skipCollocation={noPhrases}
       exitLabel={exit.label}
       onExit={handleExit}
-      onStepSelect={handleStepSelect}
+      onStepSelect={goTo}
       onContinue={() => handleNavigate('next')}
       status={status}
       loadingText="Loading the word…"
@@ -122,6 +105,7 @@ export default function Component() {
           <div className="flex flex-col gap-5 short:gap-4">
             <DefinitionBlock word={word} />
             <WordNote word={word} />
+            <WordNotes notes={notesFrom(word.notes)} />
             {/* 单字词拆不出字，又跳过了字页：在这里看怎么写。有字页的（一、二级）已经在那里看过 */}
             {isSingleCharacter(word) && skipsCharacterPage(word) && <HowToWrite key={word.id} character={word.hanzi} />}
             {isSingleCharacter(word) ? <WordBuilds word={word} /> : <CharacterBreakdown word={word} />}

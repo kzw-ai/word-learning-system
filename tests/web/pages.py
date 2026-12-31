@@ -1210,59 +1210,78 @@ def t_selfcheck_new_address(browser):
     ctx.close()
 
 
+def watch_selfcheck(page):
+    starts, ends = [], []
+
+    def observe(request):
+        if request.method != 'POST':
+            return
+        if request.url.endswith('/api/learning/session/start'):
+            starts.append(request.post_data_json)
+        elif request.url.endswith('/api/learning/session/end'):
+            ends.append(request.post_data_json)
+    page.on('request', observe)
+    return starts, ends
+
+
+def selfcheck_end(starts, ends):
+    sessions = [body['sessionId'] for body in starts if body['moduleType'] == 'entrance']
+    if len(sessions) != 1:
+        return None
+    matching = [body for body in ends if body['sessionId'] == sessions[0]]
+    return matching[0] if len(matching) == 1 else None
+
+
 def t_selfcheck_time_without_waiting(browser):
     """推荐没取到、停了五分钟才重试：这五分钟不算进自评用时"""
     ctx, page, _ = ready(browser)
     rec = serve(page, '**/api/adaptive/recommendation/*', {'now': 503})
     due(page, [])
-    events = []
-    page.on('request', lambda r: events.extend((r.post_data_json or {}).get('events', [])) if r.url.endswith('/api/learning/events/batch') else None)
+    starts, ends = watch_selfcheck(page)
     page.goto(BASE + '/word-learning-entrance')
     retry = page.get_by_role('button', name='Try again')
     retry.wait_for()
     page.clock.fast_forward(5 * 60 * 1000)
+    waiting = not starts
     rec['now'] = recommendation(6, '发现')
     retry.click()
     page.get_by_text('I can use it in a sentence.').click()
     page.wait_for_timeout(1000)
     page.get_by_role('button', name='Continue').click()
-    done = lambda: [e for e in events if e['type'] == 'vks_test_complete']
-    wait_until(page, lambda: bool(done()))
-    ok('self-check: the time spent waiting for a word is not counted', bool(done()) and done()[0]['data']['decisionTime'] < 60 * 1000)
+    wait_until(page, lambda: selfcheck_end(starts, ends))
+    end = selfcheck_end(starts, ends)
+    ok('自评取词失败后重试，等推荐的五分钟不算进会话',
+       waiting and end and end['completed'] and 0 < end['activeTimeSeconds'] <= end['durationSeconds'] < 60)
     ctx.close()
 
 
 def t_selfcheck_time_after_review_card(browser):
-    """先问「复习还是学新词」：停在这张卡片上的时间不算，选了学新词、题目出来才算开始自评"""
+    # 推荐已经取到时会话就开始了，停在复习提示卡上的空闲时间也受上限约束。
     ctx, page, _ = ready(browser)
     serve(page, '**/api/adaptive/recommendation/*', {'now': recommendation(6, '发现')})
     due(page, [review(1, '发生')])
-    events = []
-    page.on('request', lambda r: events.extend((r.post_data_json or {}).get('events', [])) if r.url.endswith('/api/learning/events/batch') else None)
+    starts, ends = watch_selfcheck(page)
     page.goto(BASE + '/word-learning-entrance')
     new_word = page.get_by_role('button', name='Learn a new word')
     new_word.wait_for()
-    page.wait_for_timeout(1000)
+    wait_until(page, lambda: any(body['moduleType'] == 'entrance' for body in starts))
     page.clock.fast_forward(5 * 60 * 1000)
     page.wait_for_timeout(500)
-    ok('self-check: not started while asking about reviews', not [e for e in events if e['type'] == 'vks_test_start'])
+    ok('停在复习提示卡时尚未提交自评', not ends and not page.get_by_text('I can use it in a sentence.').is_visible())
     new_word.click()
     page.get_by_text('I can use it in a sentence.').click()
     page.wait_for_timeout(500)
     page.get_by_role('button', name='Continue').click()
-    of = lambda kind: [e for e in events if e['type'] == kind]
-    wait_until(page, lambda: bool(of('vks_test_complete')))
-    ok('self-check: time counted from when the question shows',
-       len(of('vks_test_start')) == 1 and bool(of('vks_test_complete')) and of('vks_test_complete')[0]['data']['decisionTime'] < 60 * 1000)
+    wait_until(page, lambda: selfcheck_end(starts, ends))
+    end = selfcheck_end(starts, ends)
+    ok('选择学新词后只结束一次，五分钟的空闲只计入上限内的部分',
+       end and end['completed'] and end['durationSeconds'] >= 300 and 90 <= end['activeTimeSeconds'] < 120)
     ctx.close()
 
 
-def t_selfcheck_events_after_end(browser):
-    """自评提交、会话结束以后才记的事件（去下一页的那条）：站内离开时照样送到"""
+def t_selfcheck_then_exercise(browser):
     ctx, page, _ = ready(browser, clock=False)
-    sessions = {}
-    page.on('request', lambda r: sessions.setdefault((r.post_data_json or {}).get('moduleType'), (r.post_data_json or {}).get('sessionId'))
-            if r.url.endswith('/api/learning/session/start') and r.method == 'POST' else None)
+    starts, ends = watch_selfcheck(page)
     due(page, [])
     page.goto(BASE + '/word-learning-entrance?wordId=1')
     page.get_by_text('I can use it in a sentence.').click()
@@ -1270,14 +1289,13 @@ def t_selfcheck_events_after_end(browser):
     page.get_by_role('button', name='Continue').click()
     page.wait_for_url('**/exercise', timeout=15000)
 
-    def kinds():
-        con = sqlite3.connect(DB)
-        rows = [r[0] for r in con.execute('select event_type from learning_event where session_id = ?', (sessions.get('entrance'),))]
-        con.close()
-        return rows
-    wait_until(page, lambda: 'navigation' in kinds(), limit=5000)
-    ok('self-check: the event recorded after the session ended is saved, once',
-       kinds().count('navigation') == 1 and kinds().count('session_end') == 1 and kinds().count('vks_test_complete') == 1)
+    def practice_started():
+        return any(body['moduleType'] == 'exercise' and body['wordId'] == 1 and body.get('initialLevel') == 'E'
+                   for body in starts)
+
+    entered = wait_until(page, practice_started)
+    end = selfcheck_end(starts, ends)
+    ok('自评完成一次，进入同一个词的练习并带上所选档位', entered and end and end['completed'])
     ctx.close()
 
 

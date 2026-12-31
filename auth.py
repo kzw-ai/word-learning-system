@@ -165,6 +165,13 @@ class AuthManager:
                 SET last_login = ?
                 WHERE user_id = ?
             """, (datetime.now(), user_id))
+            if cursor.rowcount == 0:
+                # 核对密码的时候账号刚好删掉了：不给它留一条没有主人的登录
+                conn.rollback()
+                return {
+                    'success': False,
+                    'message': 'Wrong username or password'
+                }
             
             conn.commit()
             

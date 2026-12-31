@@ -249,17 +249,18 @@ def t_look_alike(browser):
     ok('look alike in a review: 午 at the end is right', question['id'] == again['id'] and feedback(page) == 'correct')
     ctx.close()
 
-    # 复习里从补部件改成手写：形近字的笔画马上取。取回来的内容是坏的：照常判分，按钮不会一直按不了
+    # 复习里从补部件改成手写：形近字的笔画跟着答案的一起来了，不另外取；别的字一个都取不到也照常判分
     ctx, page, guest = to_review(browser, ['身体'])
     question = review_until(page, lambda q: q['type'] == 'fill_word' and bool(q.get('part')))
-    page.route(re.compile('hanzi-data/' + '%'.join(['', *(f'{b:02X}' for b in '休'.encode())])), lambda route: route.fulfill(status=200, content_type='application/json', body='{}'))
     fetched = []
     page.on('request', lambda request: fetched.append(unquote(request.url)) if 'hanzi-data/' in request.url else None)
     page.get_by_role('button', name='Write it instead').click()
-    ok(f'look alike in a review: fetched as soon as it is to be written {fetched[-3:]}', wait_until(page, lambda: any('休.json' in url for url in fetched), 2000))
-    draw(page, question['correctAnswer'])
+    page.wait_for_timeout(500)
+    page.route('**/hanzi-data/**', lambda route: route.abort())
+    draw(page, '休')
     check(page)
-    ok('look alike in a review: bad data for the other character does not matter', feedback(page) == 'correct')
+    ok('look alike in a review: 休 for 体 is told apart without the network', feedback(page) == 'wrong' and page.locator(said).count() == 1)
+    ok(f'look alike in a review: 休 was not fetched on its own {fetched[-3:]}', not any('休.json' in url for url in fetched))
     ctx.close()
 
     # 误碰了一个点：还是对的
@@ -274,15 +275,15 @@ def t_look_alike(browser):
     ok('look alike: a stray dot changes nothing', feedback(page) == 'correct' and page.locator(said).count() == 0)
     ctx.close()
 
-    # 形近字的笔画一直没到：不等它，按写对算
+    # 单独取形近字的笔画一直没到：不受影响，它跟着答案的一起来了
     ctx, page, guest = fresh(browser)
     questions = watch_questions(page)
-    held = hold(page, '白')
+    hold(page, '白')
     open_practice(page, guest, '百')
     practice_until(page, questions, 'write')
     draw(page, '白')
     page.get_by_role('button', name='Check', exact=True).click()
-    ok('look alike: does not wait for the other character', len(held) == 1 and wait_until(page, lambda: page.locator('[data-feedback="correct"]').count() == 1, 2500))
+    ok('look alike: the other character came with the answer', wait_until(page, lambda: page.locator('[data-feedback="wrong"]').count() == 1, 2500) and page.locator(said).count() == 1)
     ctx.close()
 
     ctx, page, guest = fresh(browser, level=3)

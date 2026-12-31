@@ -14,6 +14,8 @@ from datetime import datetime, timedelta
 from typing import Dict, List, Optional, Tuple
 import numpy as np
 import same_words
+from log_privacy import hide_guest_ids
+from user_data_isolation import is_deleted_user
 
 # 到期的词最多看多少个再排先后（同今日复习一次取的条数）
 DUE_POOL = 200
@@ -99,7 +101,7 @@ class AdaptiveRecommendationEngine:
             return self.get_default_recommendation(user_id)
             
         except Exception:
-            print(f"推荐引擎错误: {traceback.format_exc()}")
+            print(f"推荐引擎错误: {hide_guest_ids(traceback.format_exc())}")
             return self.get_fallback_recommendation(user_id)
     
     def check_due_review(self, user_id: str) -> Optional[Dict]:
@@ -184,14 +186,20 @@ class AdaptiveRecommendationEngine:
 
     # 推荐新词时三档轮流的先后：学过的词数相同时先高频
     FREQ_TIERS = ('高频', '中频', '低频')
-    LEVELS = (1, 2, 3, 4)
+    LEVELS = (1, 2, 3, 4, 5, 6)
 
     @classmethod
     def user_level(cls, cursor, user_id: str) -> int:
-        """学习者选的等级（一到四级）；没选过、没有档案时按四级"""
+        """学习者选的等级（一到六级）；没选过、没有档案时按四级"""
         cursor.execute("SELECT hsk_level FROM user_profile WHERE user_id = ?", (user_id,))
         row = cursor.fetchone()
         return row[0] if row and row[0] in cls.LEVELS else 4
+
+    @staticmethod
+    def same_side(level: int) -> str:
+        """SQL 条件：三、四级的学习者只给三、四级和没有等级的词，五级及以上的只给所选的这一级"""
+        return (f'w.hsk_level = {int(level)}' if level >= same_words.UPPER_LEVEL
+                else f'COALESCE(w.hsk_level, 0) NOT IN (1, 2) AND COALESCE(w.hsk_level, 0) < {same_words.UPPER_LEVEL}')
 
     @staticmethod
     def not_learned_elsewhere(cursor, user_id: str) -> str:
@@ -221,10 +229,12 @@ class AdaptiveRecommendationEngine:
         易混淆词不提前带：直接从二级开始的人多半会「了、的、我」这些一级搭档，第二天一开始就问它们没有意思，二级的进度也不动。
         学完就是学完了，不接着推别的：没有等级的旧词，例句是给三、四级写的，太难。
 
+        五级及以上：只推所选的这一级，按下面第 2 条的三档轮流；词频表里没有的排在最后。三、四级的搭档词、没有等级的旧词都不带，学完就是学完了。
+
         三、四级（没选过等级的按四级），顺序固定，刷新不会换词：
         1. 易混淆词：它的目标词已经学过、且不是今天才学的（论文 2.2.4：先分开学，排在目标词之后）；
            只带比目标词低级的（四级词对里的三级词），同级的按下一条轮到。一、二级的搭档（想、对、也）不带：选了三、四级就是学过了；
-           只看三、四级自己的词对：换到三级以后，不再回头带以前学的二级词的搭档；
+           只看三、四级自己的词对：换到三级以后，不再回头带以前学的二级词的搭档，也不带五、六级词的；
         2. 学习者所选等级（user_profile.hsk_level，没选过按四级）的词按高、中、低频轮流
            （论文 5.3.1：每次学习安排相当比例的三档词）：从学过的词最少的一档里取词频排名最靠前的。
            数各档学过几个时只数这一级自己的行：在一、二级学过的多是高频词，也算进来的话，刚换到三级要先连学几十个中低频的；
@@ -248,7 +258,8 @@ class AdaptiveRecommendationEngine:
                     JOIN user_progress up ON up.word_id = json_extract(same.value, '$[1]') AND up.user_id = ?
                   ) GROUP BY word_id) t ON t.word_id = p.word1_id
             WHERE p.word2_level < COALESCE(target.hsk_level, 4) AND date(t.first_studied) < date('now') AND {unstudied}
-                AND COALESCE(target.hsk_level, 4) NOT IN (1, 2) AND COALESCE(w.hsk_level, 0) NOT IN (1, 2)
+                AND COALESCE(target.hsk_level, 4) BETWEEN 3 AND 4 AND COALESCE(w.hsk_level, 0) NOT IN (1, 2)
+                AND {int(level)} < {same_words.UPPER_LEVEL}
             ORDER BY t.first_studied, p.id
             LIMIT 1
         """, (user_id, same, user_id, user_id))
@@ -277,7 +288,7 @@ class AdaptiveRecommendationEngine:
 
         cursor.execute(f"""
             SELECT w.id, w.pinyin FROM word w
-            WHERE w.freq_tier IS NULL AND COALESCE(w.hsk_level, 0) NOT IN (1, 2) AND {unstudied}
+            WHERE w.freq_tier IS NULL AND {self.same_side(level)} AND {unstudied}
             ORDER BY EXISTS (SELECT 1 FROM confusable_pairs p WHERE p.word2_id = w.id AND p.word2_level < 4), w.id
             LIMIT 1
         """, (user_id,))
@@ -634,7 +645,7 @@ class AdaptiveRecommendationEngine:
     
     def get_fallback_recommendation(self, user_id: Optional[str] = None) -> Dict:
         """推荐出错时的退路：这个用户还没学过、出得了题的词；都学过了或查不出来时 word_id 为空（暂无任务）。
-        一、二级按学习顺序只给所选的这一级；三、四级先给所选的这一级，再给别的（不给一、二级的），都按 id。
+        一、二级按学习顺序只给所选的这一级；三、四级先给所选的这一级，再给别的（不给一、二级和五级的），都按 id；五级起只给所选的这一级。
         以前固定返回 1 号词，出错就一直推荐同一个词，故障也被掩盖了"""
         word_id = None
         if user_id:
@@ -646,7 +657,7 @@ class AdaptiveRecommendationEngine:
                         SELECT w.id FROM word w
                         WHERE EXISTS (SELECT 1 FROM example e WHERE e.word_id = w.id)
                         AND EXISTS (SELECT 1 FROM character c WHERE c.word_id = w.id)
-                        AND COALESCE(w.hsk_level, 0) NOT IN (1, 2)
+                        AND {self.same_side(level)}
                         AND NOT EXISTS (SELECT 1 FROM user_progress up WHERE up.word_id = w.id AND up.user_id = ?)
                         {self.not_learned_elsewhere(conn.cursor(), user_id)}
                         ORDER BY COALESCE(w.hsk_level, 0) = ? DESC, w.id LIMIT 1
@@ -656,7 +667,7 @@ class AdaptiveRecommendationEngine:
                 if row:
                     word_id = row[0]
             except Exception:
-                print(f"推荐引擎退路也出错: {traceback.format_exc()}")
+                print(f"推荐引擎退路也出错: {hide_guest_ids(traceback.format_exc())}")
         return {
             'type': 'system_default',
             'priority': 'low',
@@ -693,8 +704,8 @@ class AdaptiveRecommendationEngine:
         finally:
             conn.close()
     
-    def save_recommendation(self, user_id: str, recommendation: Dict) -> int:
-        """保存推荐记录"""
+    def save_recommendation(self, user_id: str, recommendation: Dict) -> Optional[int]:
+        """保存推荐记录，返回编号。推荐还在算的时候这个人删掉了数据或账号的，不存，返回 None"""
         conn = self.get_connection()
         cursor = conn.cursor()
         
@@ -715,6 +726,10 @@ class AdaptiveRecommendationEngine:
                 # UTC，与其他表的 created_at（模型默认 utcnow）一致
                 datetime.utcnow()
             ))
+            # 这里自己开的连接，不经过 db.session：拿到写锁以后自己再看一次（见 user_data_isolation.is_deleted_user）
+            if is_deleted_user(user_id):
+                conn.rollback()
+                return None
             
             conn.commit()
             return cursor.lastrowid or 0

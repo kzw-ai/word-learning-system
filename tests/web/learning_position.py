@@ -375,10 +375,16 @@ def identity_switch_no_save(browser):
     other.goto(BASE + '/api/stats')
     other.evaluate("(a) => localStorage.setItem(a[0], a[1])", [GUEST_KEY, other_identity(guest)])
     pg.wait_for_timeout(300)
-    to_phrases(pg)  # 短语页在身份是别人的时候加载完、记下这一步
+    # 访客编号换了（别的标签页删掉了访客的数据）：盖上提示，手点不到下面的页面
+    told = pg.get_by_text('Learning data deleted in another tab')
+    ok('the page says its guest was replaced', told.count() == 1)
+    # 短语页在身份是别人的时候加载完、记下这一步：点的那一下和换身份挤在一起时，提示盖上之前就已经点了
+    pg.get_by_role('button', name='Phrases', exact=False, include_hidden=True).first.dispatch_event('click')
+    pg.wait_for_url('**/collocation-learning*')
     pg.wait_for_timeout(2500)
     other.evaluate("(a) => localStorage.setItem(a[0], a[1])", [GUEST_KEY, guest])
     pg.wait_for_timeout(3000)
+    ok('the notice goes away when the guest is back', told.count() == 0)
     sent = [e['body'].get('module') for e in log]
     print('  PUTs after the switch back:', sent)
     ok('no save is created while the identity is someone else', 'collocation' not in sent)

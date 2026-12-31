@@ -1,17 +1,17 @@
 import React, { useState } from 'react';
 import { useRouter } from 'next/router';
-import { HelpCircle, LogIn, LogOut, Shield, Trash2, UserPlus, UserRound } from 'lucide-react';
+import { HelpCircle, LogIn, LogOut, Scale, Shield, Trash2, UserPlus, UserRound } from 'lucide-react';
 import { FormSwitch } from '@/components/app/Form';
 import NavBar from '@/components/app/NavBar';
 import { PageTitle } from '@/components/app/PageTitle';
 import Screen from '@/components/app/Screen';
 import { ListRow, Panel, Section } from '@/components/app/Section';
-import Segmented from '@/components/app/Segmented';
+import LevelPicker from '@/components/app/LevelPicker';
 import { NoticeLine } from '@/components/app/icons';
 import { Onboarding } from '@/components/Onboarding';
 import { useLearningContext } from '@/src/context/LearningContext';
 import { useNotStudyingPage } from '@/src/context/LearningSessionContext';
-import { LEVEL_NOT_SAVED, levelNote, LEVEL_OPTIONS, useHskLevel } from '@/src/hooks/useHskLevel';
+import { LEVEL_NOT_SAVED, levelNote, useHskLevel } from '@/src/hooks/useHskLevel';
 import { autoPlayOn, setAutoPlay } from '@/src/lib/autoPlay';
 import { isGuestId } from '@/src/lib/guestIdentity';
 import { getLoginItem } from '@/src/lib/loginStore';
@@ -22,7 +22,7 @@ const SettingsBody = () => {
   const { userId, signOut } = useLearningContext();
   // 不在学的页面：刚离开的学习页不用等交接时间，暂存的服务器位置马上按时间比较
   useNotStudyingPage();
-  const { level, levelKnown, levelError, chooseLevel, stats, statsFailed, reloadStats } = useHskLevel(userId);
+  const { level, levels, levelKnown, levelError, chooseLevel, stats, statsFailed, reloadStats } = useHskLevel(userId);
   // 首帧（身份还没读出来）和服务器生成的页面一致，按默认的开着；身份一到整页重建，再读这台设备记的
   const [autoPlay, setAutoPlayShown] = useState(() => (userId ? autoPlayOn() : true));
   const [showOnboarding, setShowOnboarding] = useState(false);
@@ -54,7 +54,7 @@ const SettingsBody = () => {
           <PageTitle className="flat:col-span-2">Settings</PageTitle>
 
           <Section title="Learning">
-            <Segmented label="Your level" value={levelKnown ? level : null} onChange={chooseLevel} options={LEVEL_OPTIONS} />
+            <LevelPicker levels={levels} value={levelKnown ? level : null} onChange={chooseLevel} />
             {levelError ? <NoticeLine role="alert">{LEVEL_NOT_SAVED}</NoticeLine>
               // 不知道是哪一级时都不选中：说一声为什么
               : statsFailed && !levelKnown ? (
@@ -64,7 +64,7 @@ const SettingsBody = () => {
                     Try again
                   </button>
                 </NoticeLine>
-              ) : <p className="mb-2.5 text-note text-balance text-ios-secondary">{levelKnown ? levelNote(level, stats, statsFailed) : '\u00a0'}</p>}
+              ) : <p className="mb-2.5 text-note text-balance text-ios-secondary">{levelKnown ? levelNote(level, stats, statsFailed, levels.length > 5) : '\u00a0'}</p>}
             <FormSwitch panel id="auto-play" label="Play words automatically" checked={autoPlay} onChange={on => { setAutoPlay(on); setAutoPlayShown(on); }} />
           </Section>
 
@@ -91,10 +91,12 @@ const SettingsBody = () => {
               ) : (
                 <>
                   {/* 访客的记录跟着这个浏览器里的访客身份走，只有注册会把它并进账号；登录已有的账号不并 */}
-                  <p className="text-note text-ios-secondary"><span className="inline-block text-balance">Your progress is only available in this browser.</span>{' '}<span className="inline-block text-balance">Sign up to keep it on any device.</span></p>
+                  <p className="text-note text-ios-secondary"><span className="inline-block text-balance">Your progress is saved on our server, but only this browser can open it.</span>{' '}<span className="inline-block text-balance">Sign up to use it on any device.</span></p>
                   <Panel>
                     <ListRow icon={UserPlus} label="Sign up" onClick={go('/register')} />
                     <ListRow icon={LogIn} label="Sign in" onClick={go('/login')} />
+                    {/* 没注册也要能删掉服务器上的记录（应用商店要求）；去的那一页先问一句 */}
+                    <ListRow icon={Trash2} label="Delete my learning data" destructive onClick={go('/delete-data')} />
                   </Panel>
                 </>
               )}
@@ -105,6 +107,7 @@ const SettingsBody = () => {
             <Panel>
               <ListRow icon={HelpCircle} label="How it works" onClick={() => setShowOnboarding(true)} />
               <ListRow icon={Shield} label="Privacy policy" onClick={go('/privacy')} />
+              <ListRow icon={Scale} label="Third-party licenses" onClick={go('/licenses')} />
             </Panel>
             <p className="text-note text-ios-secondary text-balance">Zici (<span lang="zh-CN" className="font-zh">字词</span>, zìcí) means “characters and words”.</p>
           </Section>

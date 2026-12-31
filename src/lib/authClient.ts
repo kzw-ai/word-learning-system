@@ -2,6 +2,7 @@ import { buildApiUrl } from './apiClient';
 import { getAuthHeaders } from './authHeaders';
 import { fetchWithTimeout } from './fetchWithTimeout';
 import { noteRejectedRequest } from './loginCheck';
+import { hideGuestId } from './selfPath';
 
 /**
  * 带认证的fetch函数
@@ -11,14 +12,18 @@ export async function authenticatedFetch(
   url: string,
   options: RequestInit = {}
 ): Promise<Response> {
+  const target = hideGuestId(url);
   const headers: Record<string, string> = {
     'Content-Type': 'application/json',
     ...getAuthHeaders(),
+    ...target.headers,
     ...((options.headers as Record<string, string>) || {}),
   };
 
   // 带超时（20 秒，含读响应体）：挂住的请求不能让页面一直等
-  const response = await fetchWithTimeout(buildApiUrl(url), {
+  const response = await fetchWithTimeout(buildApiUrl(target.path), {
+    // 不用浏览器缓存的：访客的网址都一样，留着的可能是上一个访客的（后端也说了 no-store，这里再保一层）
+    cache: 'no-store',
     ...options,
     headers,
     credentials: 'include', // 支持cookie

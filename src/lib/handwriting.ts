@@ -13,6 +13,8 @@ export type Stroke = Point[];
 export interface CharacterData {
   strokes: string[];
   medians: Point[][];
+  /** 判分时要拿来和它比的字（closeCharacters.json、lookAlikes.json）的笔画中线，构建时放在一起（scripts/copy_hanzi_data.js）：答案取到了，它们就都有 */
+  close?: Record<string, Point[][]>;
 }
 
 export interface HandwritingResult {
@@ -276,12 +278,15 @@ export const gradeHandwriting = (drawn: Stroke[], data: CharacterData): Handwrit
 
 const cache = new Map<string, Promise<CharacterData>>();
 
+/** 是不是能判的笔画中线：至少一笔，每一笔至少两个点。空的、坏的拿去比，会把写错的说成写对的 */
+export const isMedians = (medians: unknown): medians is Point[][] => Array.isArray(medians) && medians.length > 0
+  && medians.every(stroke => Array.isArray(stroke) && stroke.length > 1 && stroke.every(p => Array.isArray(p) && Number.isFinite(p[0]) && Number.isFinite(p[1])));
+
 /** 取回来的是不是完整的笔画数据：不完整的（{}、没有 medians、一笔只有一个点）画不出来也判不了，当成没取到 */
 const isCharacterData = (data: unknown): data is CharacterData => {
   const { strokes, medians } = (data ?? {}) as Partial<CharacterData>;
-  return Array.isArray(strokes) && Array.isArray(medians) && medians.length > 0 && strokes.length === medians.length
-    && strokes.every(outline => typeof outline === 'string' && outline.length > 0)
-    && medians.every(stroke => Array.isArray(stroke) && stroke.length > 1 && stroke.every(p => Array.isArray(p) && Number.isFinite(p[0]) && Number.isFinite(p[1])));
+  return Array.isArray(strokes) && isMedians(medians) && strokes.length === medians.length
+    && strokes.every(outline => typeof outline === 'string' && outline.length > 0);
 };
 
 /** 按字取笔画数据（构建时复制到 public/hanzi-data/，见 scripts/copy_hanzi_data.js） */

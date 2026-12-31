@@ -141,6 +141,16 @@ def test_dry_run_changes_nothing(old):
     assert library.db.read_bytes() == before and not (library.home / 'words.db.before-2025-syllabus').exists()
 
 
+def test_level_five_words_are_left_alone(old):
+    """换好以后又导入了五级的词：再跑一次不能把它们当成素材里没有的撤掉，写法一样的（两）也不算重复"""
+    library, _ = old
+    assert library.script.main(['--db', str(library.db), '--apply']) == 0
+    five = [library.add(hanzi, 5, 'HSK5 五级01', 'HSK5 五级01') for hanzi in ('采购', '两')]
+    before = library.rows('SELECT * FROM word ORDER BY id')
+    assert library.script.main(['--db', str(library.db), '--apply']) == 0
+    assert library.rows('SELECT * FROM word ORDER BY id') == before and set(five) < {row[0] for row in before}
+
+
 def test_switch(old, capsys):
     library, ids = old
     questions = dict(library.rows('SELECT stem, id FROM exercise_item WHERE word_id = ?', ids['发生']))

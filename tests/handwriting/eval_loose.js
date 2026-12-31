@@ -39,7 +39,7 @@ const spoiled = (strokes, rand) => {
 const measure = ({ dbFile, seed, samples, part, parts }) => {
   const load = loader();
   const { gradeHandwriting, targetStrokes } = load('src/lib/handwriting');
-  const { compareLoosely, gradeLoosely } = load('src/lib/handwritingLoose');
+  const { compareLoosely, gradeAnswer, isOpenMoon } = load('src/lib/handwritingLoose');
   const close = JSON.parse(fs.readFileSync(require.resolve('../../src/lib/exercise/closeCharacters.json'), 'utf8'));
   const people = samples ? JSON.parse(fs.readFileSync(samples, 'utf8')) : {};
   const { answers, chars } = vocabulary(dbFile);
@@ -56,11 +56,12 @@ const measure = ({ dbFile, seed, samples, part, parts }) => {
   return [...answers.keys()].filter((char, i) => strokeData(char) && i % parts === part).flatMap(answer => {
     const data = strokeData(answer);
     const count = data.medians.length;
-    const rivals = Array.from(close[answer] ?? '').map(strokeData);
+    const rivals = Array.from(close[answer] ?? '').map(char => ({ char, data: strokeData(char) }));
     const rows = [];
     const put = (group, char, all) => {
       const right = all.map(strokes => gradeHandwriting(strokes, data).correct);
-      rows.push({ group, char, answer, count, all: all.length, before: right.filter(Boolean).length, after: all.filter((strokes, i) => right[i] || gradeLoosely(strokes, data, rivals) !== null).length });
+      rows.push({ group, char, answer, count, all: all.length, before: right.filter(Boolean).length, after: all.filter((strokes, i) => (right[i] || gradeAnswer(strokes, answer, data, rivals) !== null)
+        && !(answer === '日' && isOpenMoon(strokes, data))).length });
     };
     const [standard, rand] = [targetStrokes(data), random(seed * 104729 + answer.codePointAt(0) * 31)];
     for (const [name, write] of Object.entries(OWN)) put(name, answer, Array.from({ length: 30 }, () => write(standard, rand)));

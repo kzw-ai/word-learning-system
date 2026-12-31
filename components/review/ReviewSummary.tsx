@@ -130,9 +130,12 @@ export default function ReviewSummary({ view, reviewed, kept, exitLabel, onExit,
   // 还没答对的、错得多的在前：最该看的是它们
   const ranked = [...words].sort((a, b) => (b.missed - b.fixed) - (a.missed - a.fixed) || b.missed - a.missed);
   const dated = next !== null && next.words.length < words.length;
+  // 整条的搭配，和五级的整句（句子选词、打整词）
   const phrases = ranked.flatMap(word => word.questions
-    .filter(({ question, first }) => question.type === 'collocation' && !first)
+    .filter(({ question, first }) => (question.type === 'collocation' || question.face) && !first)
     .map(({ question }) => ({ word, question: question as ExerciseQuestionPayload })));
+  const sentences = phrases.filter(({ question }) => question.face).length;
+  const missedTitle = sentences === 0 ? 'Phrases you missed' : sentences === phrases.length ? 'Sentences you missed' : 'Phrases and sentences you missed';
   const listRef = useRef<HTMLUListElement>(null);
   useGlossFit(listRef);
 
@@ -199,8 +202,8 @@ export default function ReviewSummary({ view, reviewed, kept, exitLabel, onExit,
         )}
         <Panel className="mt-3"><ul ref={listRef}>{ranked.map(word => <WordRow key={word.wordId} word={word} reviewed={reviewed} dated={dated} />)}</ul></Panel>
         {phrases.length > 0 && (
-          // 上面每个词写着错了几道，这里只列得出整条的搭配：不叫「Missed the first time」，数目对不上
-          <Section title="Phrases you missed" className="mt-7 short:mt-5">
+          // 上面每个词写着错了几道，这里只列得出整条的搭配、整句：不叫「Missed the first time」，数目对不上
+          <Section title={missedTitle} className="mt-7 short:mt-5">
             <Panel data-missed-phrases=""><MissedRows items={phrases.map(({ word, question }) => ({ question, word: null, wordLabel: word.word, definition: word.definition }))} /></Panel>
           </Section>
         )}

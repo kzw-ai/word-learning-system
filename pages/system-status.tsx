@@ -137,12 +137,6 @@ const SystemStatus: React.FC = () => {
       requiresApi: true,
     },
     {
-      title: '⏱️ 时间追踪演示',
-      description: '精确的学习行为追踪和数据记录',
-      path: '/time-tracking-demo',
-      requiresApi: false,
-    },
-    {
       title: '🚀 开始自适应学习',
       description: 'VKS测试引导的个性化学习体验',
       path: '/word-learning-entrance',
@@ -323,7 +317,6 @@ const SystemStatus: React.FC = () => {
                 <h4 className="font-semibold mb-3 text-blue-600">🎨 第一阶段功能</h4>
                 <ul className="space-y-1 text-sm">
                   <li>• 毫秒级时间追踪</li>
-                  <li>• 详细行为记录</li>
                   <li>• 学习会话管理</li>
                   <li>• 练习数据记录</li>
                   <li>• 用户进度跟踪</li>

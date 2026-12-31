@@ -11,7 +11,7 @@ import { useSignIn } from '@/src/hooks/useSignIn';
 import { canGoBackInApp } from '@/src/lib/inAppHistory';
 import { storedGuestId } from '@/src/lib/guestIdentity';
 import { getLoginItem, isLoginExpiredWithBrowser } from '@/src/lib/loginStore';
-import { moveReviewData } from '@/src/lib/reviewRound';
+import { moveReviewData, sendBeforeSignUp } from '@/src/lib/reviewRound';
 import { wasSignedInWhenSignUpStarted } from '@/src/context/LearningContext';
 
 type Field = 'username' | 'email' | 'password' | 'confirmPassword';
@@ -90,6 +90,12 @@ const Register = () => {
     const signInAtSubmit = signInState();
 
     try {
+      if (guest && !await sendBeforeSignUp(guest)) {
+        if (mountedRef.current) setError('Some of your answers haven’t been saved yet. Check your connection and try again.');
+        return;
+      }
+      // 等的时候离开了这一页：还没发，不注册了
+      if (!mountedRef.current) return;
       const response = await authenticatedFetch('/api/auth/register', {
         method: 'POST',
         body: JSON.stringify({
@@ -101,11 +107,13 @@ const Register = () => {
       });
 
       const result = await response.json();
+      const merged = result.success && ['done', 'none'].includes(result.data?.guest_merge) && result.data?.user_id;
+      // 已经离开这一页也要改：服务器那边并完了，没做完的一轮要在新账号名下才接着做得了
+      if (guest && merged) moveReviewData(guest, String(merged));
       if (!mountedRef.current) return;
 
       if (result.success) {
         const mergeFailed = result.data?.guest_merge === 'failed';
-        if (guest && ['done', 'none'].includes(result.data?.guest_merge) && result.data?.user_id) moveReviewData(guest, String(result.data.user_id));
         // 直接登录，不用把刚填的再填一遍。访客记录没并进去的先说清楚：登录以后看不到它，会以为丢了
         if (!mergeFailed) {
           const signedInNowWith = await signIn({ username: formData.username, password: formData.password, remember_me: formData.remember_me }, signInAtSubmit);

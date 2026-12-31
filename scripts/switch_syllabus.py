@@ -5,7 +5,7 @@
   python3 scripts/switch_syllabus.py --db 词库.db --apply    # 先备份到 词库.db.before-2025-syllabus，再改
 
 平时的批次导入只加词、改词，从来不删；换大纲时素材里没有的词要撤掉，所以单独有这个脚本。跑之前先停后端，新素材
-（data/learning_materials/hsk3/、hsk4/、搭配拼音.json）和词频分级表要放好。一、二级的词不动。做三件事，在一个事务里：
+（data/learning_materials/hsk3/、hsk4/、搭配拼音.json）和词频分级表要放好。一、二级和五级的词不动。做三件事，在一个事务里：
 
 1. 撤词：三、四级这边（包括没有等级的搭档词）素材里没有的，连同它的字、搭配、例句、题目、辨析词对一起删掉；两个词都留下、素材里却没有了的
    词对也删。学习者在这些词上的学习记录一起删掉：先列出有多少条、几个人，--apply 之前自己看一眼。
@@ -41,10 +41,10 @@ def tables(conn):
 
 def plan(conn, sources):
     """(要撤的 {词号: 汉字}, 要收进论文词批次的 {词号: 汉字}, 要新加的 [汉字])。sources：{汉字: 归属名}"""
-    owned, beginners = batches.owners(conn, 'word'), batches.beginner_ids(conn)
+    owned, elsewhere = batches.owners(conn, 'word'), batches.beginner_ids(conn) | batches.upper_ids(conn)
     retired, adopted, kept = {}, {}, set()
     for word_id, hanzi in batches.word_hanzi(conn).items():
-        if word_id in beginners:
+        if word_id in elsewhere:
             continue
         source, owner = sources.get(hanzi), owned.get(word_id)
         if source and owner == source:
@@ -164,8 +164,8 @@ def load(conn, loaded, tiers):
 def problems(conn, sources, loaded, others):
     """换完以后不对的地方。others：换之前别的词上的学习记录各有几条"""
     found = []
-    hanzi, beginners = batches.word_hanzi(conn), batches.beginner_ids(conn)
-    here = Counter(h for word_id, h in hanzi.items() if word_id not in beginners)
+    hanzi, elsewhere = batches.word_hanzi(conn), batches.beginner_ids(conn) | batches.upper_ids(conn)
+    here = Counter(h for word_id, h in hanzi.items() if word_id not in elsewhere)
     for text, words in (('素材里有、词库里没有', set(sources) - set(here)), ('词库里有、素材里没有', set(here) - set(sources)),
                         ('一个词有两行', {h for h, n in here.items() if n > 1})):
         if words:
@@ -173,7 +173,7 @@ def problems(conn, sources, loaded, others):
     rows = conn.execute('''SELECT id, hsk_level, freq_tier, (SELECT COUNT(*) FROM example e WHERE e.word_id = w.id),
         (SELECT COUNT(*) FROM exercise_item x WHERE x.word_id = w.id) FROM word w''').fetchall()
     for word_id, level, tier, examples, items in rows:
-        if word_id not in beginners and (level not in LEVELS or not tier or not examples or not items or word_id not in hanzi):
+        if word_id not in elsewhere and (level not in LEVELS or not tier or not examples or not items or word_id not in hanzi):
             found.append(f'「{hanzi.get(word_id)}」（{word_id}）：级别 {level}、档位 {tier}、例句 {examples} 条、题 {items} 道')
     names, wanted = pair_rows(conn, loaded)
     stored = {}
