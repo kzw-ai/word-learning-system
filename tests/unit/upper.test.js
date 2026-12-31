@@ -88,6 +88,13 @@ test('引导、首页和设置都显示六级，数字按钮保留完整读屏�
   assert.match(picker, /aria-checked="true" aria-label="HSK 6"/);
 });
 
+test('五、六级写明现在免费，一到四级不写', () => {
+  const { levelNote } = load('src/hooks/useHskLevel');
+  const stats = { levels: { 4: { words: 600 }, 6: { words: 1790 } } };
+  assert.equal(levelNote(6, stats, false, true).replace(/\u00a0/g, ' '), 'HSK 6 (2025) · 1790 words\nEarly access: free for now');
+  assert.doesNotMatch(levelNote(4, stats), /free/);
+});
+
 test('用法和区别：三样都没有是空；不认得的不要；用第一处有的', () => {
   [undefined, null, {}, 'x', { tone: 'both' }, { use: ' ' }, { unlike: { word: '用' } }, { unlike: null }].forEach(raw => assert.equal(notesFrom(raw), null));
   assert.deepEqual(notesFrom({}, { tone: 'spoken', extra: 1 }, { use: 'x' }), { tone: 'spoken' });
