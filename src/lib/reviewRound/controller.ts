@@ -5,7 +5,6 @@ import { isRightChoice, partAnswerText } from '@/src/lib/exercise/kinds';
 import { gradeWholeWord, isWholeWord } from '@/src/lib/exercise/upper';
 import { reviewMillis } from '@/src/lib/reviewTime';
 import { isMissingOrBroken, isOffline, type ReviewApi } from './api';
-import { EventLog } from './events';
 import type { AnswerOutbox, SessionStart } from './outbox';
 import type { PageHandlers } from './page';
 import {
@@ -48,8 +47,6 @@ export interface ControllerDeps {
   isVisible: () => boolean;
   watch: (handlers: PageHandlers) => () => void;
   deviceType: () => string;
-  /** 现在的页面地址，行为事件里带上 */
-  pageUrl: () => string;
   delay: (ms: number) => Promise<void>;
   /** 学习者说过现在不方便听（练习页里说的也算，见 src/lib/exercise/quiet.ts）：不出听音题 */
   isQuiet: () => boolean;
@@ -102,7 +99,6 @@ export class ReviewRoundController {
   private readonly listeners = new Set<() => void>();
   private round: StoredRound | null = null;
   private readonly clock: RoundClock;
-  private readonly events: EventLog;
   private timer = { key: '', startedAt: 0, foreground: 0 };
   /** 每次重新开始、离开都加一：之前还在等的请求回来就不再用 */
   private run = 0;
@@ -127,9 +123,6 @@ export class ReviewRoundController {
     this.showSummary = options.showSummary === true;
     this.tab = deps.newId();
     this.clock = new RoundClock(deps.ticks, deps.isVisible());
-    this.events = new EventLog({
-      userId: options.userId, post: deps.api.post, now: deps.now, pageUrl: deps.pageUrl, hasSession: id => deps.outbox.hasSession(id)
-    });
   }
 
   /** 现在该显示什么。没有变化时返回同一个对象 */
@@ -284,17 +277,11 @@ export class ReviewRoundController {
   /** 关掉页面会丢作答（浏览器不让存、又没交上）：离开前要问一句 */
   hasUnsaved = (): boolean => !this.deps.outbox.isSafe();
 
-  /** 记一条行为事件（听发音、点按钮这些，名字照练习页的），算在现在这个词的会话上。看小结时没有哪个词，不记 */
-  track = (type: string, target?: string, data?: Record<string, unknown>): void => {
-    const step = this.round && currentStep(this.round);
-    if (step) this.events.add(this.wordOf(step.wordId).sessionId, type, target, data);
-  };
-
   /** 离开这一页（换身份也算）：存进度、报时长。之后这个对象不再用 */
   leave = (): void => {
     this.run += 1;
     this.report();
-    void this.deps.outbox.flush().then(() => this.events.flush());
+    void this.deps.outbox.flush();
     this.stopWatching?.();
     this.stopWatching = null;
     this.stopListening?.();
@@ -711,7 +698,6 @@ export class ReviewRoundController {
     };
     update({});
     await outbox.flush();
-    void this.events.flush();
     while (alive() && outbox.pending(sessions) > 0) {
       // 没交上：存着，会自己再试；交上以后再查下次复习时间
       if (summary.saving !== 'waiting') update({ saving: 'waiting' });
@@ -784,7 +770,6 @@ export class ReviewRoundController {
       onHide: () => {
         this.hiddenAt = this.hiddenAt ?? this.deps.now();
         saveTime();
-        void this.events.flush(true);
       },
       onShow: () => {
         this.clock.show();
@@ -797,7 +782,6 @@ export class ReviewRoundController {
       onExit: () => {
         this.report();
         this.deps.outbox.flushOnExit();
-        void this.events.flush(true);
       },
       onStorage: key => {
         if (key === null || key === tabKey(this.options.userId)) this.owns();

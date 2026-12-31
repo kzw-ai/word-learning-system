@@ -28,7 +28,7 @@ const optionIndex = ({ key, code, shiftKey }: KeyboardEvent): number => {
 
 /**
  * 做题的快捷键：1 到 4（或 A 到 D）选答案，回车提交、继续，空格听发音。
- * 都是替学习者点页面上的按钮，点按钮时的检查（禁用、正在判分、正在离开）和埋点照旧。
+ * 都是替学习者点页面上的按钮，点按钮时的检查（禁用、正在判分、正在离开）照旧。
  */
 export const useAnswerKeys = (keys: AnswerKeys) => {
   const latest = useRef(keys);

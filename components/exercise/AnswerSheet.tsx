@@ -28,7 +28,7 @@ const PAIR = 'var(--pair)';
 const BESIDE = 40;
 
 /** 正确的那一条：中文、拼音、英文，右边是发音。lines 是英文最多几行（见 Gloss），整句的翻译不限 */
-const AnswerLine = ({ answer, lines, label, onPlay, autoPlay = false }: { answer: AnswerText; lines?: string; label: string; onPlay: () => void; autoPlay?: boolean }) => (
+const AnswerLine = ({ answer, lines, label, autoPlay = false }: { answer: AnswerText; lines?: string; label: string; autoPlay?: boolean }) => (
   <div className="flex items-center gap-3">
     <div className="flex-1 min-w-0">
       {/* 整句比一条搭配长得多，字小一号 */}
@@ -43,7 +43,7 @@ const AnswerLine = ({ answer, lines, label, onPlay, autoPlay = false }: { answer
       )}
     </div>
     <span className="inline-flex rounded-full bg-ios-surface">
-      <AudioPlayer text={answer.text} audioUrl={answer.audio} language="zh-CN" label={label} onPlay={onPlay} autoPlay={autoPlay} />
+      <AudioPlayer text={answer.text} audioUrl={answer.audio} language="zh-CN" label={label} autoPlay={autoPlay} />
     </span>
   </div>
 );
@@ -113,7 +113,6 @@ const AnswerSheet = React.forwardRef<HTMLDivElement, {
   wrongPick?: string;
   /** 填字题交上去的那份答案：手写的笔迹，或者打的字 */
   fill?: { mode: FillMode; strokes: Stroke[]; text: string; hint: string | null; instead?: WroteInstead | null };
-  onPlay: (id: string) => void;
   /** 五级的词：怎么用、和哪个词容易混。答错了才写 */
   notes?: Notes | null;
   /** 补部件：缺的部件是什么意思、读音（字页上的那句讲解） */
@@ -125,7 +124,7 @@ const AnswerSheet = React.forwardRef<HTMLDivElement, {
   /** 补部件、连词成句答对了就念出来 */
   speak?: boolean;
   action: React.ReactNode;
-}>(({ question, wordLabel, word, definition, correct, retried, streak, comesBack, wrongPick, fill, notes = null, onPlay, about, wrongOne, whole, speak = false, action }, ref) => {
+}>(({ question, wordLabel, word, definition, correct, retried, streak, comesBack, wrongPick, fill, notes = null, about, wrongOne, whole, speak = false, action }, ref) => {
   const meaning = definitionPlain(definition);
   // 几个词性的词（花：flower；to spend）题里用的不一定是第一条，只写第一条会对不上（「花钱」下面写 flower）
   const several = definitionSenses(definition).length > 1;
@@ -200,13 +199,13 @@ const AnswerSheet = React.forwardRef<HTMLDivElement, {
       )}
       <div className="flex flex-col gap-2 short:gap-1.5">
         {/* 搭配的英文题目里就有：矮屏上只写一行，这个词本身的意思也不写，少把选项顶上去 */}
-        {phrase && <AnswerLine answer={phrase} lines={question.gloss ? '[--lines:3] short:[--lines:1]' : undefined} label="Play the phrase" onPlay={() => onPlay('answer-phrase')} />}
-        {sentence && <AnswerLine answer={sentence} label="Play the sentence" onPlay={() => onPlay('answer-sentence')} />}
+        {phrase && <AnswerLine answer={phrase} lines={question.gloss ? '[--lines:3] short:[--lines:1]' : undefined} label="Play the phrase" />}
+        {sentence && <AnswerLine answer={sentence} label="Play the sentence" />}
         {inContext && (
           <div className="flex items-center gap-3">
             <p className="flex-1 min-w-0 text-body leading-snug text-tidy text-ios-label" data-sentence-meaning="">{curly(inContext.translation)}</p>
             <span className="inline-flex rounded-full bg-ios-surface">
-              <AudioPlayer text={inContext.text} audioUrl={inContext.audio} language="zh-CN" label="Play the sentence" onPlay={() => onPlay('answer-sentence')} />
+              <AudioPlayer text={inContext.text} audioUrl={inContext.audio} language="zh-CN" label="Play the sentence" />
             </span>
           </div>
         )}
@@ -215,7 +214,7 @@ const AnswerSheet = React.forwardRef<HTMLDivElement, {
           <div className="flex items-center gap-3">
             <p className="flex-1 min-w-0 text-body leading-snug text-tidy text-ios-label" data-about=""><Phrases text={keepReading(curly(about))} special={halfPart} /></p>
             <span className="inline-flex rounded-full bg-ios-surface">
-              <AudioPlayer text={wordLabel} audioUrl={word?.audio || undefined} language="zh-CN" label="Play the word" onPlay={() => onPlay('answer-word')} autoPlay={says} />
+              <AudioPlayer text={wordLabel} audioUrl={word?.audio || undefined} language="zh-CN" label="Play the word" autoPlay={says} />
             </span>
           </div>
         )}
@@ -225,7 +224,6 @@ const AnswerSheet = React.forwardRef<HTMLDivElement, {
             answer={whole ? { ...whole, translation: '' } : { text: wordLabel, pinyin: word?.pinyin ?? '', translation: meaning, audio: word?.audio || undefined }}
             lines={whole ? undefined : '[--lines:3] short:[--lines:2] flat:[--lines:1]'}
             label={whole ? 'Play the sentence' : 'Play the word'}
-            onPlay={() => onPlay(whole ? 'answer-sentence' : 'answer-word')}
             autoPlay={says}
           />
         )}
@@ -236,7 +234,6 @@ const AnswerSheet = React.forwardRef<HTMLDivElement, {
               answer={{ text: wordLabel, pinyin: word?.pinyin ?? '', translation: meaning, audio: word?.audio || undefined }}
               lines="[--lines:2]"
               label="Play the word"
-              onPlay={() => onPlay('answer-word')}
             />
             {/* 打的和这个词不完全一样：答错了的，和答对了、带上旁边的字的（随时都） */}
             {typed && tidyTyped(typed) !== tidyTyped(question.correctAnswer) && (

@@ -11,7 +11,7 @@ import { Panel } from '@/components/app/Section';
 import { DoneIcon, NoticeLine } from '@/components/app/icons';
 import { LoadError, Loading } from '@/components/app/LoadState';
 import WordTiles from '@/components/learning/WordTiles';
-import { useComprehensiveTracking } from '@/hooks/useTimeTracking';
+import { useTimeTracking } from '@/hooks/useTimeTracking';
 import { stopPendingLoad } from '@/src/lib/stopPendingLoad';
 import { authenticatedFetch, sendRecommendationFeedback } from '@/src/lib/authClient';
 import { isIdentityCurrent, useLearningContext } from '@/src/context/LearningContext';
@@ -161,8 +161,6 @@ function EntranceBody() {
   sessionRef.current = learningSession;
 
   const [selectedOption, setSelectedOption] = useState('');
-  // 这一节自评从什么时候开始：题目显示出来的那一刻（见下面记 vks_test_start 的地方）
-  const startedAtRef = useRef(new Date());
   const [isSubmitting, setIsSubmitting] = useState(false);
   // 提交以后、进入学习之前选项不能再改（见 handleOptionChange）
   // 正在离开这一页（顶栏跳转、整页跳转还没完成，见 leaveTo、onRouteError）：给界面用，「继续」和选项都不可点
@@ -211,7 +209,7 @@ function EntranceBody() {
   // 整页跳转结束等待时要做的：「继续」那次没跳成，到点解开按钮并提示
   const afterHardNavRef = useRef<(() => void) | null>(null);
   // 这个清理要写在追踪 hook 之前：卸载时按书写顺序清理，先取消整页加载、交代补发，追踪器再结束会话、换下。
-  // 反过来的话，追踪器结束时刚发出的请求（建会话、结束会话、事件）会被随后的 window.stop() 掐掉
+  // 反过来的话，追踪器结束时刚发出的请求（建会话、结束会话）会被随后的 window.stop() 掐掉
   useEffect(() => () => {
     if (hardNavTimerRef.current) clearTimeout(hardNavTimerRef.current);
     hardNavTimerRef.current = null;
@@ -221,24 +219,17 @@ function EntranceBody() {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
 
-  // 自评做完的事件记给了哪个词：同一个词只记一次。等结束会话时点了别的跳转、那次跳转迟迟没完成（页面还在）时
-  // 按钮会解开，再点一次 Continue 不能再记一条：结束已确认的会话，关页时会把之后记的事件补发进库（同练习页的「做完了」）。
-  // 也是这一节自评算不算做完：没提交就离开（站内跳走、关页面）的按没做完结束
-  const vksTrackedForRef = useRef<number | null>(null);
-  const tracking = useComprehensiveTracking({
+  // 没提交就离开（站内跳走、关页面）的按没做完结束
+  const submittedForRef = useRef<number | null>(null);
+  const { endSession } = useTimeTracking({
     userId,
-    // 自评问的是哪个词就记哪个词；推荐没拿到、页面退回去问默认词时记默认词。暂无任务时不问，也不建会话
     wordId: targetWord?.id ?? DEFAULT_WORD_ID,
     moduleType: 'entrance',
     sessionType: 'learning',
     // 取到了要问的词才建会话：取推荐失败时不给默认词记一节自评
     ready: recommendationSettled && !caughtUp && Boolean(targetWord) && !resuming,
-    isComplete: ({ wordId }) => vksTrackedForRef.current === wordId
+    isComplete: ({ wordId }) => submittedForRef.current === wordId
   });
-
-  const { pageTracking, interactionTracking, trackEvent, endSession } = tracking;
-  const { trackPageEnter, trackPageLeave, trackNavigation } = pageTracking;
-  const { trackSelectionChange, trackButtonClick } = interactionTracking;
 
   // 自评是对页面上问的这个词的。只有会话里正是这个词时才预选它已有的档位；
   // 推荐的词晚到、换掉了页面上的词时，之前的选择作废，要重新选。词还没取到时没有要问的词（不拿 1 号词占位：
@@ -251,10 +242,10 @@ function EntranceBody() {
   useEffect(() => {
     // 手选的是别的词（要问的词换过了）：那个选择对这个词不算
     if (pickedForRef.current !== null && pickedForRef.current !== askedWordId) pickedForRef.current = null;
-    // 提交过的是别的词：换回那个词时是新的一节自评（新会话），不算提交过（完成事件、完成状态、历史替换都按这一节）。
+    // 提交过的是别的词：换回那个词时是新的一节自评（新会话），不算提交过（完成状态、历史替换都按这一节）。
     // 旧会话在换词时已经按它自己的结束（提交时就定下了完成）
-    if (vksTrackedForRef.current !== null && vksTrackedForRef.current !== askedWordId) {
-      vksTrackedForRef.current = null;
+    if (submittedForRef.current !== null && submittedForRef.current !== askedWordId) {
+      submittedForRef.current = null;
       setSubmittedFor(null);
     }
     // 换了要问的词：上一个词的「打不开下一页」不再适用
@@ -390,7 +381,7 @@ function EntranceBody() {
     };
   }, [userId]);
 
-  // 页面上问的这个词已经提交了自评（给界面用；判断用 vksTrackedForRef）
+  // 页面上问的这个词已经提交了自评（给界面用；判断用 submittedForRef）
   const [submittedFor, setSubmittedFor] = useState<number | null>(null);
   // 从今日复习进来（复习模式）本来就在复习，不再问。这个词已经选了档位、提交了自评（到期列表晚到）也不再问：
   // 选好了正要点继续，界面突然换成「先复习还是学新词」，接着按的回车就成了去复习
@@ -402,7 +393,6 @@ function EntranceBody() {
   // 到期数还没回来：先不给「Continue」，不然马上又换成「先复习还是接着学」，手快的点到的就是另一个按钮
   const resumeWaiting = resuming && dueCount === null && !dueFailed && !reviewChoiceMade && !learningSession.reviewMode;
   const chooseReviewFirst = (choice: 'review' | 'new') => {
-    trackEvent('review_first_choice', 'entrance', { choice, dueCount });
     if (choice === 'review') {
       void leaveTo('/review');
       return;
@@ -422,46 +412,9 @@ function EntranceBody() {
     void leaveTo(moduleRouteMap[resume.module].path, true);
   };
 
-  useEffect(() => {
-    // 追踪器等推荐结果出来才建（见上），进页和「开始自评」要等它建好再记
-    // 真取到了要问的词才算开始自评（取不到、都学完了时不记；点 Try again 取到以后再记一次就是唯一的一次）
-    if (!recommendationSettled || !targetWord || caughtUp || resuming) return;
-    trackPageEnter('word-learning-entrance');
-    return () => {
-      trackPageLeave('word-learning-entrance');
-    };
-  }, [trackPageEnter, trackPageLeave, userId, recommendationSettled, targetWord, caughtUp, resuming]);
-
-  // 自评的题目真的显示出来了才算开始、才计时：等推荐、停在「先复习还是学新词」的时间都不算。同一节自评只记一次
-  // （到期列表晚到、题目被那张卡片换下又换回来时不重记，用时从换回来算起）；换了词、重新取推荐是新的一节
-  const startedForRef = useRef<number | null>(null);
-  const askingWord = recommendationSettled && !caughtUp && !askReviewFirst && !resuming ? targetWord : null;
-  useEffect(() => {
-    if (askedWordId === null) startedForRef.current = null;
-    if (!askingWord) return;
-    startedAtRef.current = new Date();
-    if (startedForRef.current === askingWord.id) return;
-    startedForRef.current = askingWord.id;
-    trackEvent('vks_test_start', 'entrance', {
-      word: askingWord.word,
-      startTime: startedAtRef.current.toISOString(),
-      userId
-    });
-  }, [trackEvent, userId, askedWordId, askingWord]);
-
   const handleOptionChange = (value: string) => {
     // 已经提交、正在进入学习：选择不再改（不然页面上显示的是新选的，实际记下、进入的是提交时的那个）
     if (choiceLocked) return;
-    trackSelectionChange('vks-level', selectedOption, value);
-
-    if (selectedOption && selectedOption !== value) {
-      trackEvent('option_change', 'vks-radio', {
-        from: selectedOption,
-        to: value,
-        hesitation: true
-      });
-    }
-
     // 只改页面上的选择；点「继续」时连同词一起写进会话。此前选择时就写，
     // 会话里还是上一个词，档位就先记到了上一个词上
     pickedForRef.current = askedWordId;
@@ -484,7 +437,7 @@ function EntranceBody() {
   // 页面上问的这个词：给事件回调读最新值（换了要问的词以后，之前提交的不算这个词提交过）
   const askedWordRef = useRef<number | null>(null);
   askedWordRef.current = askedWordId;
-  const submittedHere = () => vksTrackedForRef.current !== null && vksTrackedForRef.current === askedWordRef.current;
+  const submittedHere = () => submittedForRef.current !== null && submittedForRef.current === askedWordRef.current;
   // 顶栏离开（看板、复习、注册）进行中：哪一次、去哪儿。这期间不接受「继续」：那次跳转在点「继续」之前已经按「没提交」
   // 选了 push，跳过去以后历史里会留着已提交的自评页（后退又要一条新推荐）。按次记：旧的一次被新的取消时不能清掉新的
   // started：Next 已经为它发过 routeChangeStart（之后再来一次去同一地址的就是别处发起的了）
@@ -606,7 +559,7 @@ function EntranceBody() {
       if (hardNavTimerRef.current) clearTimeout(hardNavTimerRef.current);
       hardNavTimerRef.current = setTimeout(() => {
         hardNavTimerRef.current = null;
-        // 取消不了也照样解开。被掐掉的结束会话、事件由追踪器补发（等结束的这段时间里结束请求超时了的，也再结束一次）；
+        // 取消不了也照样解开。被掐掉的结束会话由追踪器补发（等结束的这段时间里结束请求超时了的，也再结束一次）；
         // 学习位置的保存失败了自己会补传
         stopPendingLoad();
         hardNavigatingRef.current = false;
@@ -628,21 +581,14 @@ function EntranceBody() {
   }, [router.events]);
 
   const handleContinue = async () => {
-    // 正在离开这一页（顶栏、别处发起的跳转，整页跳转还没完成）、正在提交：不接受（按钮本来就不可点，这里兜底；也不记这次点击）
+    // 正在离开这一页（顶栏、别处发起的跳转，整页跳转还没完成）、正在提交：不接受（按钮本来就不可点，这里兜底）
     if (leavingRef.current !== null || externalNavsRef.current.size > 0 || hardNavigatingRef.current
       || submittingRef.current) return;
-    trackButtonClick('continue-button', 'CONTINUE', {
-      selectedOption,
-      timeToDecision: Date.now() - startedAtRef.current.getTime()
-    });
 
     // 还没取到要问的词、词还没显示出来（按钮本来就不可点，这里兜底）
     if (!targetWord || !wordShown) return;
 
     if (!selectedOption) {
-      trackEvent('validation_error', 'continue-button', {
-        error: 'no_option_selected'
-      });
       alert('Please choose an answer first');
       return;
     }
@@ -664,7 +610,6 @@ function EntranceBody() {
     // 提交前的学习位置（这一次渲染的那份）：等结束会话以后据它判断这次提交有没有被别处盖过（见下面）
     const sessionBefore = sessionRef.current;
 
-    // 学的是页面上问的那个词：进页时推荐引擎给的词，没拿到推荐时是默认词。
     // 入口模块由所选档位决定（与后端的 VKS→模块对照表相同），不再请求第二次推荐：
     // 第二次请求会让引擎另挑一个词，自评档位就记到了没问过的词上，还多一条对不上的推荐日志
     const resolvedWordId = targetWord?.id ?? DEFAULT_WORD_ID;
@@ -680,23 +625,10 @@ function EntranceBody() {
     const recommendationId = targetWord?.recommendationId ?? null;
 
     try {
-      if (vksTrackedForRef.current !== resolvedWordId) {
-        vksTrackedForRef.current = resolvedWordId;
+      if (submittedForRef.current !== resolvedWordId) {
+        submittedForRef.current = resolvedWordId;
         setSubmittedFor(resolvedWordId);
-        trackEvent('vks_test_complete', 'entrance', {
-          selectedLevel: selectedOption,
-          selectedPath: selectedLearning.path,
-          resolvedPath: resolvedModule.path,
-          resolvedModule: resolvedModule.moduleKey,
-          recommendationId,
-          decisionTime: Date.now() - startedAtRef.current.getTime(),
-          totalTime: Date.now() - startedAtRef.current.getTime(),
-          userId
-        });
       }
-
-      // 不改追踪器的模块：这一节是自评，记成 entrance 到结束（下一步由学习位置、导航事件记，目标页自己建会话）。
-      // 以前改成下一步的模块，自评会话第一次没建成、结束时重建，就被记成了字页、词页
 
       // 照推荐的词开始学了
       sendRecommendationFeedback(userId, recommendationId, true, `${resolvedModule.moduleKey}:${resolvedWordId}`);
@@ -738,7 +670,6 @@ function EntranceBody() {
         return;
       }
       navigating = true;
-      trackNavigation('word-learning-entrance', resolvedModule.path);
       // 用 replace：自评做完就不在浏览器的历史里了。按浏览器的后退（手机侧滑返回）回到不带参数的自评页，
       // 会另要一条新词推荐，复习中、学习中的词被换掉（字页左上角也不再退回自评页）。
       // 等跳转的结果：跳成了按钮保持「提交中」直到页面换掉（目标页代码还在加载时不能再点）；没跳成（被取消、加载失败）才解开

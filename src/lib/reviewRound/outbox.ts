@@ -134,11 +134,6 @@ export class AnswerOutbox {
     return { keys: items.map(({ key }) => key), words: unique(items.filter(({ item }) => !item.refused).map(({ item }) => item.start.wordId)) };
   }
 
-  /** 这一页里已经建好这节会话 */
-  hasSession(sessionId: string): boolean {
-    return this.started.has(sessionId);
-  }
-
   /** 没交上的都已经存进浏览器，关掉页面不会丢 */
   isSafe(): boolean {
     return this.waiting().every(({ key }) => this.deps.store.persists(key));

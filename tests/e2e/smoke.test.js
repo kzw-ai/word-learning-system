@@ -31,7 +31,7 @@ const ROUTES = [
 ];
 
 // 只给开发用的页面：正式构建里要取不到（404）
-const DEV_ROUTES = ['/learning-stats', '/phase-demo', '/system-status', '/time-tracking-demo'];
+const DEV_ROUTES = ['/learning-stats', '/phase-demo', '/system-status'];
 
 // 底部标签栏：四个主页面都有，点哪个到哪个，当前的那个标出来（对应 components/app/TabBar.tsx）
 const TABS = { Learn: '/', Review: '/today-review', Progress: '/learning-dashboard', Settings: '/settings' };

@@ -71,7 +71,7 @@ const useSlide = (box: React.RefObject<HTMLElement>, key: string) => {
  * 第一次排错，只有位置不对的标红，留在原处自己改，挪开的就不红了；同时放一遍整句，词块多半没学过的人能听着排
  * （说了听不了的不放）。揭晓以后词块不能再动
  */
-export default function OrderCard({ puzzle, tiles, placed, onPlace, wrongAnswer, revealed, correct, checkRef, lineRef, onPlay, children }: {
+export default function OrderCard({ puzzle, tiles, placed, onPlace, wrongAnswer, revealed, correct, checkRef, lineRef, children }: {
   puzzle: OrderPuzzle;
   /** 打乱的词块 */
   tiles: string[];
@@ -87,7 +87,6 @@ export default function OrderCard({ puzzle, tiles, placed, onPlace, wrongAnswer,
   /** 排好的那几行：揭晓以后滚到结果面板上面，看得见哪里排错了 */
   lineRef?: React.Ref<HTMLDivElement>;
   /** 听了一遍整句 */
-  onPlay?: () => void;
   /** 词块下面说一声（换了一道题、少了几个词） */
   children?: React.ReactNode;
 }) {
@@ -215,7 +214,7 @@ export default function OrderCard({ puzzle, tiles, placed, onPlace, wrongAnswer,
                 {notice}
                 {right > 0 && wrongNow.length > 0 && <span className="block narrow:hidden mt-0.5 font-normal text-ios-secondary">The other {right === 1 ? 'word is' : 'words are'} in the right place.</span>}
               </NoticeLine>
-              {!isQuiet() && <AudioPlayer text={puzzle.sentence} audioUrl={puzzle.audio} language="zh-CN" variant="soft" label="Play the sentence" onPlay={onPlay} autoPlay={autoPlayOn()} />}
+              {!isQuiet() && <AudioPlayer text={puzzle.sentence} audioUrl={puzzle.audio} language="zh-CN" variant="soft" label="Play the sentence" autoPlay={autoPlayOn()} />}
             </div>
           )}
           {children}

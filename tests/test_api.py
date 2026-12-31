@@ -292,7 +292,6 @@ class TestSessionTracking:
             'durationSeconds': 300,
             'activeTimeSeconds': 250,
             'completed': True,
-            'eventCount': 3,
         }, headers=headers)
         assert end.get_json()['success'] is True, end.get_json()
 
@@ -601,6 +600,16 @@ def _practised(learner, *word_ids):
             mod.db.session.execute(text(
                 "INSERT INTO user_progress (user_id, word_id, mastery_level, review_count) VALUES (:user, :word, 0.5, 1)"),
                 {'user': learner, 'word': word_id})
+        mod.db.session.commit()
+
+
+def _insert_legacy_event(app, session_id):
+    import app_phase as mod
+    from datetime import datetime
+
+    with app.app_context():
+        mod.db.session.add(mod.LearningEvent(session_id=session_id, event_type='click',
+                                             timestamp=datetime(2026, 1, 1, 10, 0, 1)))
         mod.db.session.commit()
 
 
@@ -1615,6 +1624,7 @@ class TestGuestIdentity:
         c.put(f'/api/users/{guest}/learning-state', json={'wordId': 1, 'word': '发生'},
               headers=guest_headers(guest))
 
+        _insert_legacy_event(app, 's-guest-merge')
         reg = c.post('/api/auth/register', json={'username': 'merged_user', 'password': 'secret123'},
                      headers=guest_headers(guest)).get_json()
         assert reg['success'], reg
@@ -1625,6 +1635,10 @@ class TestGuestIdentity:
         try:
             owner = conn.execute("SELECT user_id FROM learning_session WHERE session_id='s-guest-merge'").fetchone()[0]
             assert owner == reg['data']['user_id']
+            assert conn.execute(
+                "SELECT user_id, event_type FROM learning_event JOIN learning_session USING (session_id) "
+                "WHERE session_id='s-guest-merge'"
+            ).fetchall() == [(owner, 'click')]
             word = conn.execute("SELECT current_word FROM user_profile WHERE user_id=?",
                                 (reg['data']['user_id'],)).fetchone()[0]
             assert word == '发生'
@@ -1870,7 +1884,7 @@ class TestDeleteAccount:
         token = login['data']['session_token']
         headers = {'X-Session-Token': token}
 
-        # 产生学习数据：会话 + 作答 + 事件 + 进度 + 推荐
+        # 产生学习数据：会话 + 作答 + 旧事件 + 进度 + 推荐
         session_id = f's-{user_id}-1'
         r = client.post('/api/learning/session/start', json={
             'sessionId': session_id, 'wordId': 1,
@@ -1881,9 +1895,7 @@ class TestDeleteAccount:
         question = _word_questions(1)[0]
         r = client.post('/api/learning/exercise/record', json=_answer_body(session_id, question, False), headers=headers)
         assert r.status_code == 200 and r.get_json().get('recorded', True), r.get_json()
-        r = client.post('/api/learning/events/batch', json={
-            'sessionId': session_id, 'events': [{'type': 'click'}]}, headers=headers)
-        assert r.status_code == 200, r.get_json()
+        _insert_legacy_event(app, session_id)
         # 学习位置（记下来源）
         r = client.put(f'/api/users/{user_id}/learning-state', json={
             'wordId': 1, 'module': 'word', 'clientId': 'tab-1', 'seq': 1}, headers=headers)
@@ -1998,71 +2010,51 @@ class TestDeleteAccount:
         assert resp.status_code == 200, resp.get_json()
 
 
+def test_legacy_events_are_discarded(app, anon_client, caplog, capsys):
+    import app_phase as mod
+    from sqlalchemy import event
+
+    sid = 's-legacy-events'
+    response = anon_client.post('/api/learning/session/start', json={
+        'sessionId': sid, 'wordId': 1, 'sessionType': 'learning', 'moduleType': 'word',
+        'startTime': '2026-01-01T10:00:00',
+    }, headers=guest_headers())
+    assert response.get_json()['success']
+    marker = 'private-lesson-input-735'
+    batch = {'sessionId': sid, 'events': [{'type': 'also_right', 'data': {'answer': marker}}]}
+    with app.app_context():
+        before = mod.LearningEvent.query.count()
+        engine = mod.db.engine
+
+    def unexpected_sql(*args):
+        pytest.fail('兼容接口不应查询或写入数据库')
+
+    caplog.set_level('DEBUG')
+    event.listen(engine, 'before_cursor_execute', unexpected_sql)
+    try:
+        for options in (
+            {'json': batch, 'headers': guest_headers()},
+            {'json': batch, 'headers': guest_headers(OTHER_GUEST)},
+            {'json': batch},
+            {'json': {'sessionId': 'unknown', 'events': 123}, 'headers': {'X-Session-Token': 'invalid'}},
+            {'json': [marker]},
+            {'data': marker, 'content_type': 'application/json'},
+            {'data': marker, 'environ_overrides': {'CONTENT_LENGTH': '100'}},
+            {},
+        ):
+            response = anon_client.post('/api/learning/events/batch', **options)
+            assert response.status_code == 200
+            assert response.get_json() == {'success': True, 'count': 0}
+    finally:
+        event.remove(engine, 'before_cursor_execute', unexpected_sql)
+    out, err = capsys.readouterr()
+    assert marker not in out + err + caplog.text
+    with app.app_context():
+        assert mod.LearningEvent.query.count() == before
+        assert mod.LearningEvent.query.filter_by(session_id=sid).count() == 0
+
+
 class TestSessionBoundWrites:
-    """事件与作答必须写进「自己的、真实存在的」会话"""
-
-    def test_events_require_identity(self, anon_client):
-        resp = anon_client.post('/api/learning/events/batch', json={
-            'sessionId': 's-guest-1', 'events': [{'type': 'click'}]})
-        assert resp.status_code == 401
-
-    def test_events_into_unknown_session_rejected(self, anon_client):
-        resp = anon_client.post('/api/learning/events/batch', json={
-            'sessionId': 's-does-not-exist', 'events': [{'type': 'click'}]}, headers=guest_headers())
-        assert resp.status_code == 404
-
-    def test_events_into_other_users_session_rejected(self, anon_client):
-        # s-guest-1 由 GUEST 创建（见 TestGuestIdentity），换一个访客写入
-        anon_client.post('/api/learning/session/start', json={
-            'sessionId': 's-guest-owned', 'userId': GUEST, 'wordId': 1,
-            'sessionType': 'learning', 'moduleType': 'word',
-            'startTime': '2026-01-01T10:00:00',
-        }, headers=guest_headers())
-        resp = anon_client.post('/api/learning/events/batch', json={
-            'sessionId': 's-guest-owned', 'events': [{'type': 'click'}]},
-            headers=guest_headers(OTHER_GUEST))
-        assert resp.status_code == 403
-        ok = anon_client.post('/api/learning/events/batch', json={
-            'sessionId': 's-guest-owned', 'events': [{'type': 'click'}]}, headers=guest_headers())
-        assert ok.get_json()['success'] is True
-
-    def test_resent_events_are_recorded_once(self, app, anon_client):
-        """响应丢了、请求被掐断时客户端原样再发一批：已经存好的不再记，没存过的照记"""
-        import app_phase as mod
-        sid = 's-guest-resend'
-        anon_client.post('/api/learning/session/start', json={
-            'sessionId': sid, 'userId': GUEST, 'wordId': 1, 'sessionType': 'learning', 'moduleType': 'word',
-            'startTime': '2026-01-01T10:00:00',
-        }, headers=guest_headers())
-
-        def event(kind, ms, **extra):
-            return {'type': kind, 'target': 't', 'pageUrl': '/word-learning', 'data': {'a': 1},
-                    'timestamp': f'2026-01-01T10:00:01.{ms:03d}Z', **extra}
-
-        def send(events):
-            r = anon_client.post('/api/learning/events/batch', json={'sessionId': sid, 'events': events}, headers=guest_headers())
-            assert r.status_code == 200, r.get_json()
-            return r.get_json()['count'], r.get_json()['duplicates']
-
-        # 同一毫秒里本来就有两条一样的：都是真的，第一次都记
-        first = [event('selection_change', 5), event('selection_change', 5), event('page_enter', 1)]
-        assert send(first) == (3, 0)
-        # 重传时队列里又多了一条新的
-        assert send(first + [event('session_end', 9)]) == (1, 3)
-        assert send(first) == (0, 3)
-        # 时刻、内容、对象有一样不同就是另一条；时区写法不同但是同一刻的算同一条
-        assert send([event('page_enter', 2), event('page_enter', 1, data={'a': 2}), event('page_enter', 1, target='u'),
-                     event('page_enter', 1, timestamp='2026-01-01T18:00:01.001+08:00')]) == (3, 1)
-        # 内容是 0、false、空对象、没有内容：各是各的
-        falsy = [event('tick', 7, data=0), event('tick', 7, data=False), event('tick', 7, data={}), event('tick', 7, data=None)]
-        assert [send([e]) for e in falsy] == [(1, 0)] * 4
-        assert send(falsy) == (0, 4)
-        # 没带时刻的认不出重复，照记
-        assert send([{'type': 'click'}]) == (1, 0)
-        assert send([{'type': 'click'}]) == (1, 0)
-        with app.app_context():
-            assert mod.LearningEvent.query.filter_by(session_id=sid).count() == 13
-
     def test_exercise_into_unknown_session_rejected(self, anon_client):
         resp = anon_client.post('/api/learning/exercise/record', json={
             'sessionId': 's-does-not-exist', 'questionId': 'q1', 'questionType': 'definition',
@@ -6496,35 +6488,6 @@ class TestFixes1217:
         # 回滚了：账号和登录都还在
         assert c.get('/api/auth/validate', headers=headers).get_json()['valid'] is True
 
-    def test_event_batch_client_errors_are_400(self, anon_client):
-        """批量事件：请求体不是 JSON 对象、或请求体没收完客户端就断开（关页面时正在上传），是客户端的错，回 400（以前兜底成 500）"""
-        anon_client.post('/api/learning/session/start', json={
-            'sessionId': 's-batch-400', 'wordId': 1, 'sessionType': 'learning',
-            'moduleType': 'word', 'startTime': '2026-01-01T10:00:00'}, headers=guest_headers())
-        url = '/api/learning/events/batch'
-        bad_json = anon_client.post(url, data='{"sessionId": ', content_type='application/json',
-                                    headers=guest_headers())
-        assert bad_json.status_code == 400 and bad_json.get_json()['success'] is False
-        not_object = anon_client.post(url, json=['s-batch-400'], headers=guest_headers())
-        assert not_object.status_code == 400
-        # 声明 100 字节、只到了 20 字节就断了
-        cut = anon_client.post(url, data=b'{"sessionId": "s-bat', content_type='application/json',
-                               headers=guest_headers(), environ_overrides={'CONTENT_LENGTH': '100'})
-        assert cut.status_code == 400
-        # 字段类型不对：也是客户端的错
-        assert anon_client.post(url, json={'sessionId': ['s-batch-400']}, headers=guest_headers()).status_code == 400
-        assert anon_client.post(url, json={'sessionId': 's-batch-400', 'events': 123},
-                                headers=guest_headers()).status_code == 400
-        # 漏传整个 events：400，不回「成功，记了 0 条」
-        assert anon_client.post(url, json={'sessionId': 's-batch-400'}, headers=guest_headers()).status_code == 400
-        # 事件本身不对（不是对象、没有 type、type 不是字符串）：整批 400，不跳过后回「成功」，也不撞约束变 500
-        for bad in ([None], ['click'], [{'type': None}], [{'target': 'x'}], [{'type': 'click', 'pageUrl': 5}]):
-            resp = anon_client.post(url, json={'sessionId': 's-batch-400', 'events': bad}, headers=guest_headers())
-            assert resp.status_code == 400, (bad, resp.status_code)
-        ok = anon_client.post(url, json={'sessionId': 's-batch-400', 'events': [{'type': 'click'}]},
-                              headers=guest_headers())
-        assert ok.status_code == 200 and ok.get_json()['count'] == 1
-
     def test_delete_account_rejects_non_object_body(self, app):
         """删号的请求体是 JSON 却不是对象：回 400，账号不删（以前抛 AttributeError，500 并带出报错原文）"""
         c = app.test_client()
@@ -10184,10 +10147,10 @@ class TestGuestDeletion:
         for path, body in (
                 ('/api/learning/session/start', {'sessionId': session_id, 'wordId': 1, 'sessionType': 'exercise',
                                                  'moduleType': 'exercise', 'startTime': '2026-01-01T10:00:00'}),
-                ('/api/learning/exercise/record', _answer_body(session_id, question, True)),
-                ('/api/learning/events/batch', {'sessionId': session_id, 'events': [{'type': 'click'}]})):
+                ('/api/learning/exercise/record', _answer_body(session_id, question, True))):
             r = client.post(path, json=body, headers=headers)
             assert r.status_code == 200 and r.get_json()['success'], r.get_json()
+        _insert_legacy_event(app, session_id)
         assert client.put(f'/api/users/{user_id}/learning-state', json={
             'wordId': 1, 'module': 'word', 'clientId': 'tab', 'seq': 1}, headers=headers).get_json()['applied'] is True
         with app.app_context():
@@ -10400,7 +10363,7 @@ class TestGuestDeletion:
         assert _rows_of(app, reg['data']['user_id'], [])['user_profile'] == 1
 
     def test_deleting_while_everything_keeps_writing_leaves_nothing(self, app):
-        """几个线程不停地写（开会话、交作答、事件、位置、等级、推荐），中间删掉：一行不剩。访客、账号各几轮"""
+        """几个线程不停地写（开会话、交作答、位置、等级、推荐），中间删掉：一行不剩。访客、账号各几轮"""
         import threading
         question = _word_questions(1)[0]
         for turn in range(6):
@@ -10420,7 +10383,6 @@ class TestGuestDeletion:
                             ('post', '/api/learning/session/start', {'sessionId': sid, 'wordId': 1, 'sessionType': 'exercise',
                                                                      'moduleType': 'exercise', 'startTime': '2026-01-01T10:00:00'}),
                             ('post', '/api/learning/exercise/record', _answer_body(sid, question, True)),
-                            ('post', '/api/learning/events/batch', {'sessionId': sid, 'events': [{'type': 'click'}]}),
                             ('put', '/api/users/me/learning-state', {'wordId': 1, 'module': 'word', 'clientId': f'c{worker}', 'seq': n}),
                             ('put', '/api/users/me/hsk-level', {'level': 1}),
                             ('get', '/api/adaptive/recommendation/me', None)):

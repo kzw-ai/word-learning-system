@@ -9,7 +9,6 @@
 //   round.ts       一轮的状态怎么变（纯函数）
 //   clock.ts       整轮一个计时器，时间归到各个词
 //   outbox.ts      作答队列
-//   events.ts      行为事件
 //   storage.ts     本机存储
 //   api.ts page.ts 接口、页面事件
 //   controller.ts  把上面这些接起来
@@ -89,7 +88,6 @@ export const createReviewRound = (options: RoundOptions): ReviewRoundController 
   watch: watchPage,
   // 同 TimeTracker.getDeviceType
   deviceType: () => (/Mobi|Android/i.test(navigator.userAgent) ? 'mobile' : 'web'),
-  pageUrl: () => window.location.pathname,
   delay: ms => new Promise(resolve => setTimeout(resolve, ms)),
   isQuiet,
   goQuiet

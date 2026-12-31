@@ -135,7 +135,6 @@ const Review = () => {
     });
   };
   const exit = () => {
-    actions?.track('button_click', 'leave-button', { buttonText: EXIT_LABEL });
     // 做完了的不留在历史里：按后退不会又开一轮
     leave('/today-review', !studying);
   };

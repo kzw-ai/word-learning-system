@@ -23,7 +23,6 @@ import same_words
 from log_privacy import HideGuestIds, hide_guest_ids
 from api_errors import INTERNAL_ERROR_MESSAGE, error_summary as _error_summary, internal_error as _internal_error
 import hashlib
-import threading
 from collections import Counter
 from sqlalchemy import and_, case, event as db_event, func, not_, or_, text
 from sqlalchemy.exc import IntegrityError
@@ -435,24 +434,6 @@ class LearningEvent(db.Model):
     page_url = db.Column(db.String(200))
     timestamp = db.Column(db.DateTime, nullable=False)
     created_at = db.Column(db.DateTime, default=datetime.utcnow)
-
-_event_write_lock = threading.Lock()
-
-
-def event_timestamp(value):
-    """事件发生的时刻（UTC，不带时区，和库里存的一致）；没带、格式不对时 None"""
-    if not isinstance(value, str) or not value:
-        return None
-    try:
-        moment = datetime.fromisoformat(value.replace('Z', '+00:00'))
-    except ValueError:
-        return None
-    if moment.tzinfo is None:
-        return moment
-    try:
-        return moment.astimezone(timezone.utc).replace(tzinfo=None)
-    except OverflowError:
-        return None
 
 
 # 论文表 4.3 的按题型特征列：题型 -> (作答次数列, 答对次数列)
@@ -1570,7 +1551,6 @@ def home():
             "POST /api/learning/session/end - 结束学习会话",
             "POST /api/learning/session/initial-level - 补写会话的 VKS 初始档位",
             "POST /api/learning/exercise/record - 记录练习结果",
-            "POST /api/learning/events/batch - 批量记录学习事件",
             "GET  /api/adaptive/recommendation/<user_id> - 获取个性化推荐",
             "POST /api/adaptive/feedback - 记录推荐反馈",
             "GET  /api/review/user/<user_id>/due - 获取到期复习内容",
@@ -2554,102 +2534,10 @@ def record_exercise_result(current_user_id=None, **kwargs):
         return _internal_error('exercise/record', e)
 
 
-# 异常摘要 _error_summary、通用错误响应 _internal_error：见 api_errors.py
-
-
 @app.route('/api/learning/events/batch', methods=['POST'])
-@require_authentication(allow_url_param=True)
-def record_batch_events(current_user_id=None, **kwargs):
-    """批量记录学习事件（页面停留、点击、音频播放等）。
-
-    同一批重传不重复记：响应在路上丢了、页面把请求掐断时，服务器可能已经存好，客户端会原样再发一次。
-    同一会话里类型、对象、内容、页面和发生时刻（毫秒）都相同的算同一条。同一批里本来就有几条一样的，
-    按条数比：库里已有几条就跳过几条
-    """
-    try:
-        data = request.get_json(silent=True)
-        if not isinstance(data, dict):
-            return jsonify({'success': False, 'error': 'Request body must be a JSON object'}), 400
-        session_id = data.get('sessionId')
-        # 不给默认值：漏传整个 events 时回 400，不能回「成功，记了 0 条」让客户端以为送到了
-        events = data.get('events')
-        
-        if not session_id:
-            return jsonify({'success': False, 'error': 'sessionId is required'}), 400
-        if not isinstance(session_id, str) or not isinstance(events, list):
-            return jsonify({'success': False, 'error': 'sessionId must be a string and events a list'}), 400
-        # 每条事件都要是对象、带字符串 type：不然到提交时才撞非空约束，整批回滚成 500；
-        # 或者被下面逐条跳过，客户端却收到「成功」
-        def valid_event(event):
-            return (isinstance(event, dict) and isinstance(event.get('type'), str) and bool(event['type'])
-                    and all(event.get(k) is None or isinstance(event.get(k), str) for k in ('target', 'pageUrl', 'timestamp')))
-        if not all(valid_event(event) for event in events):
-            return jsonify({'success': False, 'error': 'Each event must be an object with a string type'}), 400
-
-        # 此前不认证也不查归属：知道 sessionId 就能往别人的会话里写伪造事件，
-        # 编一个不存在的 sessionId 也能写进孤立事件
-        session = LearningSession.query.filter_by(session_id=session_id).first()
-        if session is None:
-            return jsonify({'success': False, 'error': 'Session not found', 'code': 'SESSION_NOT_FOUND'}), 404
-        if session.user_id != current_user_id:
-            return jsonify({'success': False, 'error': 'You can only record events in your own sessions', 'code': 'PERMISSION_DENIED'}), 403
-        
-        if not events:
-            return jsonify({'success': True, 'message': 'No events to record', 'count': 0})
-        
-        rows = []
-        for event in events:
-            try:
-                sent_at = event_timestamp(event.get('timestamp'))
-                rows.append((sent_at is not None, LearningEvent(
-                    session_id=session_id,
-                    event_type=event.get('type', 'unknown'),
-                    target=event.get('target'),
-                    # 0、false、空对象照实存：都记成空的话，查重时会把内容不同的两条当成一条
-                    event_data=json.dumps(event['data']) if event.get('data') is not None else None,
-                    page_url=event.get('pageUrl'),
-                    timestamp=sent_at or datetime.utcnow()
-                )))
-            except Exception as e:
-                print(f"⚠️  跳过无效事件: {_error_summary(e)}")
-                continue
-
-        def same_event(e):
-            return (e.event_type, e.target, e.event_data, e.page_url, e.timestamp)
-
-        recorded_count = duplicates = 0
-        # 查重和写入之间不能插进另一个请求（重传时第一次的可能还在处理）。后端只有一个工作进程，进程内的锁就够
-        with _event_write_lock:
-            times = [row.timestamp for timed, row in rows if timed]
-            already = Counter(same_event(e) for e in LearningEvent.query.filter(
-                LearningEvent.session_id == session_id,
-                LearningEvent.timestamp.between(min(times), max(times)))) if times else Counter()
-            for timed, row in rows:
-                # 没带时刻的（时刻是现在补的）没法认出重复，照记
-                if timed and already[same_event(row)] > 0:
-                    already[same_event(row)] -= 1
-                    duplicates += 1
-                    continue
-                db.session.add(row)
-                recorded_count += 1
-            db.session.commit()
-
-        return jsonify({
-            'success': True,
-            'message': f'Recorded {recorded_count} events',
-            'count': recorded_count,
-            'duplicates': duplicates
-        })
-        
-    except HTTPException:
-        # 客户端的错：请求体没收完就断开（关页面、关浏览器时正在上传）会抛 ClientDisconnected。
-        # 原来被下面的兜底记成 500；它本是 400，照原样交给 Flask
-        db.session.rollback()
-        raise
-    except Exception as e:
-        print(f"❌ 批量事件写入失败: {_error_summary(e)}")
-        db.session.rollback()
-        return jsonify({'success': False, 'error': 'Could not save events'}), 500
+def discard_legacy_events():
+    # 旧版客户端会重传未确认的请求，统一确认且不读取正文。
+    return jsonify({'success': True, 'count': 0})
 
 
 def pick_questions(items, limit, type_of):

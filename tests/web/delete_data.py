@@ -129,12 +129,13 @@ def going_back_shows_nothing_old(playwright):
         page.goto(BASE + '/settings')
         open_confirm(page).click()
         page.get_by_role('heading', name='Learning data deleted').wait_for()
-        seen = []
-        page.on('requestfinished', lambda r: seen.append(r) if '/dashboard?' in r.url else None)
+        # 在页面里读响应：往回走两页，前一页的响应到这里已经被浏览器丢掉，从外面读会报错
+        page.add_init_script("""window.__shown = []; const real = window.fetch;
+            window.fetch = async (...args) => { const r = await real(...args); if (r.url.includes('/dashboard?')) r.clone().json().then(b => window.__shown.push(b.data.overallProgress.studiedWords)); return r; };""")
         page.go_back(), page.go_back()
         page.wait_for_url('**/learning-dashboard')
         page.wait_for_timeout(3500)
-        shown = [r.response().json()['data']['overallProgress']['studiedWords'] for r in seen]
+        shown = page.evaluate('() => window.__shown')
         ok('back on the dashboard: it answers for the new guest', len(shown) > 0 and not any(shown))
         if any(shown):
             print('  shown:', shown)

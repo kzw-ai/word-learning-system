@@ -450,17 +450,72 @@ def t_word_not_found(browser):
     ctx.close()
 
 
-def t_one_start_event(browser):
-    """去掉听音题：开始练习、进页面这两条行为事件不多记一次"""
+def t_one_session(browser):
+    for away in (False, True):
+        ctx, page, guest = fresh(browser)
+        questions = watch_questions(page)
+        paths = []
+        page.on('request', lambda r: paths.append(r.url) if r.method == 'POST' else None)
+        open_practice(page, guest, '学生')
+        if away:
+            page.get_by_role('button', name='I can’t listen right now').click()
+            page.wait_for_timeout(700)
+            # 会话看 hidden，单题时钟看 visibilityState，模拟切后台时两者要同步。
+            page.evaluate("""() => {
+                Object.defineProperty(document, 'hidden', { get: () => document.visibilityState === 'hidden', configurable: true });
+            }""")
+            page.evaluate(HIDE)
+            page.wait_for_timeout(3200)
+            page.evaluate(SHOW)
+        practice(page, [q for q in questions if not away or q['type'] != 'listen'])
+        page.wait_for_timeout(1500)
+        sessions = rows("SELECT completed, initial_level, end_time, duration_seconds, active_time_seconds, "
+                        "(SELECT COUNT(*) FROM exercise_record e WHERE e.session_id = s.session_id) "
+                        "FROM learning_session s WHERE user_id = ? AND module_type = 'exercise'", guest)
+        case = '跳过听音题、切到后台再回来' if away else '正常学完一个词'
+        completed, level, ended, duration, active, answers = sessions[0] if len(sessions) == 1 else (None,) * 6
+        ok(f'{case}，只建一节练习，保存档位、时长和作答，不上报操作',
+           not any('/api/learning/events/batch' in url for url in paths)
+           and sum(url.endswith('/api/learning/session/start') for url in paths) == 1
+           and any(url.endswith('/api/learning/exercise/record') for url in paths)
+           and completed == 1 and level == 'B' and ended is not None and answers > 0
+           and duration is not None and active is not None and 0 < active <= duration - (2 if away else 0))
+        ctx.close()
+
+
+def t_changed_choice(browser):
+    """交卷前改选过几次要存下来（排复习用），练习页和混合复习都是"""
+    stored = "SELECT question_type, hesitation_count FROM exercise_record e JOIN learning_session s USING (session_id) WHERE s.user_id = ? AND e.question_id = ? ORDER BY e.id DESC LIMIT 1"
     ctx, page, guest = fresh(browser)
     questions = watch_questions(page)
     open_practice(page, guest, '学生')
-    page.get_by_role('button', name='I can’t listen right now').click()
-    page.wait_for_timeout(700)
-    practice(page, [q for q in questions if q['type'] != 'listen'])
-    page.wait_for_timeout(1500)
-    counts = dict(rows('SELECT e.event_type, COUNT(*) FROM learning_event e JOIN learning_session s USING (session_id) WHERE s.user_id = ? GROUP BY e.event_type', guest))
-    ok(f"one start: the practice starts once ({counts.get('exercise_session_start')}, {counts.get('page_enter')})", counts.get('exercise_session_start') == 1 and counts.get('page_enter') == 1)
+    for question in list(questions):
+        if question['type'] == 'definition':
+            break
+        solve(page, question)
+        go_on(page)
+    for right in (False, True, False, True):
+        respond(page, question, right)
+    check(page)
+    feedback(page)
+    ok('changed choice: practice stores three changes', wait_until(page, lambda: [r[1] for r in rows(stored, guest, str(question['id']))] == [3]))
+    ctx.close()
+    ctx, page, guest, _ = rounds.reviewer(browser, 1)
+    page.goto(BASE + '/review')
+    while rounds.reach(page, 'question', 'material') == 'material' or rounds.state(page)['question']['type'] not in ('definition', 'collocation'):
+        if rounds.state(page)['step']['kind'] == 'material':
+            page.wait_for_timeout(600)
+            page.get_by_role('button', name='Continue').click()
+            page.wait_for_timeout(300)
+        else:
+            rounds.solve(page)
+            rounds.go_on(page)
+    asked = str(rounds.state(page)['question']['id'])
+    for right in (False, True, False, True):
+        rounds.fill_in(page, right)
+    rounds.check(page)
+    rounds.reach(page, 'result')
+    ok('changed choice: review stores three changes', wait_until(page, lambda: [r[1] for r in rows(stored, guest, asked)] == [3]))
     ctx.close()
 
 
@@ -571,7 +626,7 @@ def t_listening_pinyin(browser):
 
 TESTS = {'title': t_title, 'write instead': t_write_instead, 'strokes slow': t_strokes_slow, 'last listening': t_last_listening, 'away while ordering': t_away_while_ordering,
          'spoken sentence': t_spoken_sentence, 'order focus': t_order_focus, 'double tap to pad': t_double_tap_to_pad, 'quiet': t_quiet, 'silent order': t_quiet_order, 'no second play': t_no_second_play,
-         'word not found': t_word_not_found, 'one start event': t_one_start_event, 'part tiles': t_part_tiles, 'listening pinyin': t_listening_pinyin}
+         'word not found': t_word_not_found, 'one session': t_one_session, 'changed choice': t_changed_choice, 'part tiles': t_part_tiles, 'listening pinyin': t_listening_pinyin}
 
 if __name__ == '__main__':
     wanted = [a for a in sys.argv[1:] if not a.startswith('--')]

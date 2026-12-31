@@ -62,8 +62,8 @@ test('听音题先选错再跳过：不再考，小结保留一道错；没选�
     const { finishWord } = actions('exercise', ['finishWord'], {
       exerciseQuestions, baseCount, firstTryRef, missedListeningRef, userId: 'me', wordId: 12, mountedRef: { current: true }, leavingRef: { current: false },
       isCurrentOwner: () => true, pendingRecordRef: {}, flushFailedRecords: async () => true, setSaveError: noop,
-      finishedOwnerRef: {}, ownerKey: () => 'owner', setRoundFinished: noop, firstPractice: { set: noop }, trackEvent: noop,
-      roundStartRef: { current: 0 }, sessionInfo: null, authenticatedGet: async () => ({ json: async () => ({}) }),
+      finishedOwnerRef: {}, ownerKey: () => 'owner', setRoundFinished: noop, firstPractice: { set: noop },
+      authenticatedGet: async () => ({ json: async () => ({}) }),
       endSession: async () => true, todayReviewKey: () => 'today', learningSession: {}, fetchNextReview: async () => null,
       fetchLevelProgress: noop, setSummary: result => { summary = result; }
     });

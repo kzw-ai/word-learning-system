@@ -210,6 +210,7 @@ def t_levels(browser):
         group = page.get_by_role('radiogroup', name='Your level')
         group.get_by_role('radio', name=f'HSK {top}').wait_for()
         ok(f'levels: without higher levels there are {top}', group.get_by_role('radio').count() == top)
+        page.unroute_all(behavior='wait')   # 还在改的那次响应做完再关，不然关页面时它读不到
         ctx.close()
 
 

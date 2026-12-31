@@ -106,7 +106,7 @@ exports.ORDER = {
  */
 exports.fakeServer = (time, words) => {
   const server = {
-    words, sessions: {}, records: [], ends: {}, events: [], log: [], online: true, enabled: true, override: null, changed: null, extrasAsked: [], quietAsked: [],
+    words, sessions: {}, records: [], ends: {}, log: [], online: true, enabled: true, override: null, changed: null, extrasAsked: [], quietAsked: [],
   };
   const questionsOf = id => {
     const list = type => Array.from({ length: NEED[type] }, (_, i) => ({
@@ -199,10 +199,6 @@ exports.fakeServer = (time, words) => {
     }
     const session = server.sessions[body.sessionId];
     if (!session) return reply(404, { success: false, error: 'Session not found', ...(path.endsWith('/end') ? {} : { code: 'SESSION_NOT_FOUND' }) });
-    if (path.endsWith('/events/batch')) {
-      server.events.push(...body.events.map(event => ({ ...event, sessionId: body.sessionId })));
-      return reply(200, { success: true });
-    }
     if (session.userId !== body.userId) return forbidden();
     if (path.endsWith('/session/end')) {
       server.ends[body.sessionId] = body;
@@ -317,7 +313,7 @@ exports.fakeDevice = (load, { time, server, storage = exports.fakeStorage(), use
         page.unwatch = () => { storage.watchers = storage.watchers.filter(other => other !== watcher); };
         return page.unwatch;
       },
-      deviceType: () => 'web', pageUrl: () => '/review', delay: ms => time.delay(ms).then(() => (page.alive ? undefined : new Promise(() => undefined))),
+      deviceType: () => 'web', delay: ms => time.delay(ms).then(() => (page.alive ? undefined : new Promise(() => undefined))),
       isQuiet: () => device.quiet, goQuiet: () => { device.quiet = true; },
     });
     // 自己写的不通知自己（storage 事件只发给别的页面）

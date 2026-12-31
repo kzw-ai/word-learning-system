@@ -1,5 +1,5 @@
 // 整轮只有一个计时器：任何一刻的时间只算给一个词，几个词的时长加起来就是这一轮的时长
-import { DEFAULT_IDLE_CAP_SECONDS, splitGap } from '@/utils/activeTime';
+import { DEFAULT_IDLE_CAP_SECONDS, activeGapMs } from '@/utils/activeTime';
 
 /**
  * 规则同 TimeTracker：两次操作之间最多算 90 秒有效时长；切到后台、锁屏的那段不算有效，只算进总时长。
@@ -60,7 +60,7 @@ export class RoundClock {
 
   private settleActive(): void {
     const at = this.now();
-    this.add(splitGap(at - this.lastActive, this.capMs).activeMs, 0);
+    this.add(activeGapMs(at - this.lastActive, this.capMs), 0);
     this.lastActive = at;
   }
 

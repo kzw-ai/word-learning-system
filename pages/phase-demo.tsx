@@ -134,7 +134,6 @@ const PhaseDemo: React.FC = () => {
   const navigateToFeature = (feature: string) => {
     const routes: Record<string, string> = {
       'dashboard': '/learning-stats',
-      'time-tracking': '/time-tracking-demo',
       'learning': '/word-learning-entrance',
       'exercise': '/exercise'
     };
@@ -165,14 +164,6 @@ const PhaseDemo: React.FC = () => {
               <div className="text-3xl mb-2">📊</div>
               <h3 className="font-semibold">学习分析Dashboard</h3>
               <p className="text-sm text-gray-600 mt-1">数据可视化和学习洞察</p>
-            </CardContent>
-          </Card>
-
-          <Card className="cursor-pointer hover:shadow-md transition-shadow" onClick={() => navigateToFeature('time-tracking')}>
-            <CardContent className="p-6 text-center">
-              <div className="text-3xl mb-2">⏱️</div>
-              <h3 className="font-semibold">时间追踪系统</h3>
-              <p className="text-sm text-gray-600 mt-1">精确的学习行为记录</p>
             </CardContent>
           </Card>
 
@@ -337,7 +328,7 @@ const PhaseDemo: React.FC = () => {
                   <div className="w-2 h-2 bg-red-500 rounded-full mt-2"></div>
                   <div>
                     <h4 className="font-medium">实时学习追踪</h4>
-                    <p className="text-sm text-gray-600">毫秒级精确记录学习时间和行为数据</p>
+                    <p className="text-sm text-gray-600">记录学习时长和每题作答</p>
                   </div>
                 </div>
                 
@@ -407,7 +398,6 @@ const PhaseDemo: React.FC = () => {
                 <ul className="space-y-1 text-sm">
                   <li>• 扩展数据库模型</li>
                   <li>• 用户学习档案</li>
-                  <li>• 详细行为事件</li>
                   <li>• 进度追踪记录</li>
                   <li>• 推荐反馈数据</li>
                 </ul>

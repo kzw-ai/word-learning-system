@@ -8,7 +8,7 @@ export interface ArticleSection {
   paragraphs: string[];
 }
 
-export const EFFECTIVE = 'December 30, 2026';
+export const EFFECTIVE = 'December 31, 2026';
 
 export const PRIVACY_POLICY: ArticleSection[] = [
   {
@@ -23,8 +23,8 @@ export const PRIVACY_POLICY: ArticleSection[] = [
     paragraphs: [
       'Guest ID: If you study without an account, your browser or the app creates a random ID. Your learning records are saved on our server under this ID.',
       'Account: If you sign up, we store your username, a salted hash of your password (not the password itself), your email address if you give one, and when you signed up and last signed in. Accounts made before late December 2026 may also have the native language that sign-up used to ask for.',
-      'Learning records: The HSK level you choose, the words and steps you study, your self-check ratings, your answers, how long each answer took and how often you changed it, your study time, your review dates, and the words we suggest and whether you follow them.',
-      'Activity in lessons: Actions such as opening a step, playing a recording, choosing or changing an option, leaving the page and coming back, and pauses. Records also show the time, your time zone offset, and whether you used a phone or a computer.',
+      'Learning records: The HSK level you choose, the words and steps you study, your self-check ratings, your answers, how long each answer took and how many times you changed it, your study time, your review dates, and the words we suggest and whether you follow them. These records also show when you studied, your time zone offset, and whether you used a phone or a computer.',
+      'Earlier versions of Zici also recorded actions like taps and pauses during lessons. We keep those records with your other learning records and delete them when you delete your data.',
       'Handwriting: The strokes you draw are checked on your device and are not sent to us. We store the result, for example which character it was read as.',
       'Server logs: Our server records requests to keep the service running and secure: your IP address, your browser or app version, the address requested, and the time.',
     ],
@@ -32,6 +32,7 @@ export const PRIVACY_POLICY: ArticleSection[] = [
   {
     title: 'What we don’t collect',
     paragraphs: [
+      'We don’t log individual taps, clicks, or pauses during lessons.',
       'Zici does not ask for your microphone, camera, photos, contacts, or location. It has no advertising and no third-party analytics, and it does not track you across other apps or websites.',
     ],
   },

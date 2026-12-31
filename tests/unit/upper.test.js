@@ -271,7 +271,7 @@ test('逐词练习提交打整词时把题目的内容版本原样发回', async
     sent = JSON.parse(request.body);
     return { ok: true, json: async () => ({ success: true }) };
   });
-  const tracker = { config: {}, ensureSessionStarted: async () => false, trackEvent: () => {} };
+  const tracker = { config: {}, ensureSessionStarted: async () => false };
   await TimeTracker.prototype.trackExercise.call(tracker, {
     questionId: TYPED.id, startTime: new Date(), endTime: new Date(), hintUsed: false, contentVersion: 'abc123'
   });

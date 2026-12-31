@@ -83,7 +83,7 @@ export default function ReviewQuestion({ view, actions, word, exitLabel, onExit,
   notice: string | null;
   onNotice: (text: string | null) => void;
 }) {
-  const { question, stage, result, eliminated, progress, repeat } = view;
+  const { question, stage, result, eliminated, progress } = view;
   // key 的最后两段是第几次交、到了哪一步：同一道题里再选、看结果时，作答还留着
   const step = view.key.split(':').slice(0, -2).join(':');
   const [stored, setDraft] = useState<Draft>(() => emptyDraft(step));
@@ -135,8 +135,6 @@ export default function ReviewQuestion({ view, actions, word, exitLabel, onExit,
   // 新的一道题从头看
   useEffect(() => {
     scrollToTop();
-    actions.track('question_display', 'review', { questionId: question.id, questionType: question.type, questionIndex: progress.at, totalQuestions: progress.total, repeat });
-    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [step]);
   // 手写要用的笔画先取着；补部件改成手写的也是
   useEffect(() => {
@@ -172,8 +170,6 @@ export default function ReviewQuestion({ view, actions, word, exitLabel, onExit,
   const choosing = !isFill && !revealed && (!asPart || parts.data !== null);
   const choose = (option: string) => {
     if (draft.selected === option) return;
-    if (draft.selected) actions.track('answer_change', 'option-change', { questionId: question.id, from: draft.selected, to: option, hesitationCount: draft.hesitations + 1 });
-    actions.track('selection_change', 'exercise-option', { oldValue: draft.selected, newValue: option });
     change({ selected: option, hesitations: draft.hesitations + (draft.selected ? 1 : 0) });
   };
 
@@ -199,7 +195,6 @@ export default function ReviewQuestion({ view, actions, word, exitLabel, onExit,
       const verdict = gradeWholeWord(draft.text, question);
       if (verdict === 'empty') return;
       if (verdict === 'also' || verdict === 'pinyin') {
-        if (verdict === 'also') actions.track('also_right', 'fill-input', { questionId: question.id, answer: draft.text.trim() });
         change({ typedNotice: verdict, ...(verdict === 'also' ? { text: '' } : {}) });
         inputRef.current?.focus({ preventScroll: true });
         if (verdict === 'pinyin') inputRef.current?.select();
@@ -212,7 +207,6 @@ export default function ReviewQuestion({ view, actions, word, exitLabel, onExit,
       inputRef.current?.select();
       return;
     }
-    actions.track('button_click', 'submit-button', { buttonText: 'CHECK', questionId: question.id });
     onNotice(null);
     // 用时在点 Check 这一刻定下，等笔画数据的时间不算
     const mark = actions.check();
@@ -250,16 +244,11 @@ export default function ReviewQuestion({ view, actions, word, exitLabel, onExit,
     if (outcome === 'ignored') return;
     // 第一次选错：划掉以后重新选、重新数改了几次。连词成句排错的留在原处，自己改
     change(outcome === 'again' ? { selected: '', hesitations: 0 } : { hint, instead });
-    actions.track('exercise_submit', 'submit-button', {
-      questionId: question.id, questionType: question.type, isCorrect: outcome === 'right', responseTime: mark.seconds,
-      hesitationCount: hesitations, selectedAnswer: answer, correctAnswer: question.correctAnswer, copy: stage === 'copy', repeat
-    });
   };
 
   /** 想不起来怎么写：按没写出来记一次错（一轮最后会再考），不看结果，直接照着写一遍 */
   const showMe = () => {
     if (revealed || gradingRef.current) return;
-    actions.track('button_click', 'show-me-button', { buttonText: 'Show me', questionId: question.id });
     onNotice(null);
     const mark = actions.check();
     flushSync(() => {
@@ -267,18 +256,12 @@ export default function ReviewQuestion({ view, actions, word, exitLabel, onExit,
       change({ strokes: [], hint: null, instead: null, hesitations: 0 });
       actions.writeAgain();
     });
-    actions.track('exercise_submit', 'show-me-button', {
-      questionId: question.id, questionType: question.type, isCorrect: false, responseTime: mark.seconds,
-      hesitationCount: draft.hesitations, selectedAnswer: SHOWN_ANSWER, correctAnswer: question.correctAnswer, copy: false, repeat
-    });
   };
 
   const goOn = () => {
-    actions.track('button_click', 'continue-button', { buttonText: 'CONTINUE', questionIndex: progress.at, totalQuestions: progress.total });
     actions.next(view.key);
   };
   const again = () => {
-    actions.track('button_click', 'copy-again-button', { buttonText: writing ? 'Write it again' : 'Type it again', questionId: question.id });
     flushSync(() => {
       change({ text: '', strokes: [], hint: null, instead: null, needHanzi: false, typedNotice: null, hesitations: 0 });
       actions.writeAgain();
@@ -287,19 +270,12 @@ export default function ReviewQuestion({ view, actions, word, exitLabel, onExit,
     inputRef.current?.focus();
   };
 
-  const played = (id: string) => actions.track('audio_play', id, { audioType: 'exercise-audio', questionId: question.id, questionType: question.type });
-  const cannotListen = () => {
-    actions.track('button_click', 'cannot-listen-button', { buttonText: 'I can’t listen right now', questionId: question.id });
-    actions.cannotListen();
-  };
   const audioFailed = () => {
-    actions.track('audio_failed', 'listen-question', { questionId: question.id });
     // 声音还没出来就答完了的：题没有换，不能说换了
     if (actions.cannotAsk()) onNotice('The recording didn’t play, so here’s another question.');
   };
   /** 笔画取不到，部件画不出来：字形题改成手写，单独的补部件题换一道 */
   const partFailed = () => {
-    actions.track('part_failed', 'part-question', { questionId: question.id });
     if (question.type === 'fill_word') {
       change({ writeInstead: true, mode: 'write', selected: '' });
       onNotice('The parts didn’t load, so write it instead.');
@@ -326,7 +302,7 @@ export default function ReviewQuestion({ view, actions, word, exitLabel, onExit,
   // 填字题答错：先照着再写一遍，也可以直接往下
   const copyFirst = isFill && revealed && !correct;
   const prompt = listening
-    ? { title: 'Which word do you hear?', stem: <ListenStem key={step} id={question.id} audio={question.audio ?? ''} buttonRef={revealed ? undefined : audioRef} onPlay={() => played('listen-question')} onFailed={audioFailed} /> }
+    ? { title: 'Which word do you hear?', stem: <ListenStem key={step} id={question.id} audio={question.audio ?? ''} buttonRef={revealed ? undefined : audioRef} onFailed={audioFailed} /> }
     : question.type === 'meaning'
       ? { title: 'What does this word mean?', stem: <MeaningStem word={question.question} pinyin={question.pinyin} /> }
       : undefined;
@@ -368,7 +344,6 @@ export default function ReviewQuestion({ view, actions, word, exitLabel, onExit,
           speak={asPart || Boolean(ordering)}
           fill={isFill ? { mode, strokes: draft.strokes, text: draft.text, hint: draft.hint, instead: draft.instead } : undefined}
           notes={notesFrom(word?.notes, view.word.notes)}
-          onPlay={played}
           action={(
             <>
               {copyFirst ? (
@@ -398,7 +373,6 @@ export default function ReviewQuestion({ view, actions, word, exitLabel, onExit,
           onChoose={choose}
           onUnavailable={partFailed}
           onWriteInstead={question.type === 'fill_word' ? () => {
-            actions.track('button_click', 'write-instead-button', { buttonText: 'Write it instead', questionId: question.id });
             change({ writeInstead: true, mode: 'write', selected: '' });
           } : undefined}
           gridRef={optionsRef}
@@ -418,7 +392,6 @@ export default function ReviewQuestion({ view, actions, word, exitLabel, onExit,
           correct={correct}
           checkRef={primaryRef}
           lineRef={optionsRef}
-          onPlay={() => played('order-hint')}
         >
           {saidLine}
         </OrderCard>
@@ -434,7 +407,6 @@ export default function ReviewQuestion({ view, actions, word, exitLabel, onExit,
           copyPinyin={view.word.pinyin}
           sentence={sentence}
           sentenceAudioRef={isFill ? audioRef : undefined}
-          onPlaySentence={() => played('answer-sentence')}
           prompt={prompt}
         >
           {!isFill ? (
@@ -448,14 +420,13 @@ export default function ReviewQuestion({ view, actions, word, exitLabel, onExit,
                 optionAudio={question.optionAudio}
                 wrongOf={option => wrongOption(practice, option)}
                 onChoose={choose}
-                onPlay={index => played(`option-${index}`)}
                 gridRef={optionsRef}
                 noticeRef={againRef}
                 answerAudioRef={revealed ? audioRef : undefined}
               />
               {saidLine}
               {listening && !revealed && (
-                <TextButton onClick={cannotListen}>I can’t listen right now</TextButton>
+                <TextButton onClick={actions.cannotListen}>I can’t listen right now</TextButton>
               )}
             </>
           ) : !revealed && (wholeWord ? (
@@ -466,7 +437,6 @@ export default function ReviewQuestion({ view, actions, word, exitLabel, onExit,
               notice={draft.typedNotice}
               hint={view.hinted && stage !== 'copy' ? firstCharacter(question) : null}
               onShowHint={stage === 'copy' ? undefined : () => {
-                actions.track('button_click', 'show-hint-button', { buttonText: 'Show the first character', questionId: question.id });
                 actions.showHint();
                 inputRef.current?.focus({ preventScroll: true });
               }}

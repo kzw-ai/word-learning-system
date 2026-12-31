@@ -56,14 +56,13 @@ const nextReview = (at: string | null, hiddenToday: boolean, today: Date) => {
  * 做完一个词的小结：标题写这个词什么时候再来，下面是这个词、日历上的那一天、几道一次答对、哪些题错了，然后往下学（复习时接着复习）。
  * 错过的题不给徽章也不打分：说清楚下次复习还会再考
  */
-export default function PracticeSummary({ result, wordLabel, word, definition, audioRef, primaryRef, onPlay, reviewing, hiddenToday, fullMeaning = false, exitLabel, onExit, onNextWord, onProgress, onContinueReview, onHome }: {
+export default function PracticeSummary({ result, wordLabel, word, definition, audioRef, primaryRef, reviewing, hiddenToday, fullMeaning = false, exitLabel, onExit, onNextWord, onProgress, onContinueReview, onHome }: {
   result: PracticeResult;
   wordLabel: string;
   word: WordData | null;
   definition: string;
   audioRef: React.RefObject<HTMLDivElement>;
   primaryRef: React.RefObject<HTMLButtonElement>;
-  onPlay: () => void;
   reviewing: boolean;
   /** 记成今天复习过了：今天的复习列表里不再有它 */
   hiddenToday: boolean;
@@ -145,7 +144,7 @@ export default function PracticeSummary({ result, wordLabel, word, definition, a
               {brief && <p ref={meaningRef} className="mt-1 text-body leading-snug text-tidy"><Gloss text={brief} className={fullMeaning ? '' : '[--lines:2]'} /></p>}
             </div>
             <span ref={audioRef as React.RefObject<HTMLSpanElement>} className="inline-flex rounded-full bg-ios-surface">
-              <AudioPlayer text={wordLabel} audioUrl={word?.audio || undefined} language="zh-CN" label={word?.pinyin ? `Play ${word.pinyin}` : undefined} onPlay={onPlay} />
+              <AudioPlayer text={wordLabel} audioUrl={word?.audio || undefined} language="zh-CN" label={word?.pinyin ? `Play ${word.pinyin}` : undefined} />
             </span>
           </div>
         </Panel>

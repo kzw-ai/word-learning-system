@@ -87,7 +87,7 @@ const RUBY_SIZE = '[--pinyin:16px] text-[25px] short:text-[23px] narrow:text-[23
  * 揭晓（revealed）以后空位里放正确答案，答对答错都一样：错的只在选项上标红，学习者最后看到、听到的是对的那条。
  * 只管显示，选了什么、揭晓没有都由外面传进来。横过来的手机左右两栏：左边题干，右边作答
  */
-export default function QuestionCard({ question, word, mode, revealed, selected, copying = false, copyPinyin, tracing = false, sentence, sentenceAudioRef, onPlaySentence, prompt, tall = false, beginner = false, children }: {
+export default function QuestionCard({ question, word, mode, revealed, selected, copying = false, copyPinyin, tracing = false, sentence, sentenceAudioRef, prompt, tall = false, beginner = false, children }: {
   question: ExerciseQuestionPayload;
   /** 正在练的词。空位是词里的一个字时，折行不拆开这个词 */
   word: string;
@@ -108,7 +108,6 @@ export default function QuestionCard({ question, word, mode, revealed, selected,
    */
   sentence?: AnswerText | null;
   sentenceAudioRef?: React.Ref<HTMLDivElement>;
-  onPlaySentence?: () => void;
   /** 换掉说明和题干：混合复习的听音选词、看词选意思（见 components/review/），版式照选择题 */
   prompt?: { title: string; stem: React.ReactNode };
   /** 题干比别的选择题高（补部件：田字格下面还有拼音和意思），选项让出来一点 */
@@ -165,7 +164,7 @@ export default function QuestionCard({ question, word, mode, revealed, selected,
               <div className="mt-2 flex items-center gap-3">
                 <p className="flex-1 min-w-0 text-body leading-snug text-tidy text-ios-label" data-sentence-meaning={sentence.translation ? '' : undefined}>{curly(sentence.translation)}</p>
                 <span ref={sentenceAudioRef} className="inline-flex">
-                  <AudioPlayer text={sentence.text} audioUrl={sentence.audio} language="zh-CN" variant="soft" label="Play the sentence" onPlay={onPlaySentence} />
+                  <AudioPlayer text={sentence.text} audioUrl={sentence.audio} language="zh-CN" variant="soft" label="Play the sentence" />
                 </span>
               </div>
             )}

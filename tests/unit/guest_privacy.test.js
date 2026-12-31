@@ -5,7 +5,7 @@ const { execFileSync } = require('node:child_process');
 const fs = require('node:fs');
 const path = require('node:path');
 const { loader } = require('./load_ts');
-const { fakeStorage } = require('./review_round_env');
+const { fakeStorage, settle } = require('./review_round_env');
 
 const ROOT = path.resolve(__dirname, '../..');
 const GUEST = `guest_${'a1b2c3d4e5'.repeat(2)}`;
@@ -19,13 +19,18 @@ const browser = (t, { reply, stored = {} } = {}) => {
   const sent = [];
   const env = { storage, session, sent, cookies: [], reply: reply ?? (() => [200, { success: true }]) };
   const globals = {
-    window: { localStorage: storage, sessionStorage: session, crypto: globalThis.crypto, location: { protocol: 'https:', pathname: '/' },
-      addEventListener() {}, removeEventListener() {}, dispatchEvent() {} },
+    window: Object.assign(new EventTarget(), {
+      localStorage: storage, sessionStorage: session, crypto: globalThis.crypto, location: { protocol: 'https:', pathname: '/' }
+    }),
     localStorage: storage,
     sessionStorage: session,
-    document: { get cookie() { return ''; }, set cookie(value) { env.cookies.push(value); }, addEventListener() {}, hidden: false, visibilityState: 'visible' },
+    document: Object.defineProperties(new EventTarget(), {
+      cookie: { get: () => '', set(value) { env.cookies.push(value); } },
+      hidden: { value: false, writable: true },
+      visibilityState: { get() { return this.hidden ? 'hidden' : 'visible'; } },
+    }),
     fetch: async (url, init = {}) => {
-      const request = { url, method: init.method ?? 'GET', cache: init.cache, headers: init.headers, body: init.body ? JSON.parse(init.body) : null };
+      const request = { url, method: init.method ?? 'GET', keepalive: init.keepalive, cache: init.cache, headers: init.headers, body: init.body ? JSON.parse(init.body) : null };
       sent.push(request);
       const [status, body] = await env.reply(request);
       return new Response(JSON.stringify(body), { status });
@@ -81,10 +86,109 @@ test('新建的会话，编号里没有访客编号', t => {
   const { TimeTracker } = env.load('utils/timeTracker');
   const tracker = new TimeTracker({ userId: GUEST, wordId: 7, sessionType: 'learning', moduleType: 'word' });
   t.after(() => tracker.dispose());
-  const { sessionId } = tracker.getSessionInfo();
+  const { sessionId } = env.sent.find(r => r.url.endsWith('/session/start')).body;
   assert.match(sessionId, /^study_7_\d+_\w+$/);
   const source = fs.readFileSync(path.join(ROOT, 'src/lib/reviewRound/controller.ts'), 'utf8');
   assert.match(source, /sessionIdFor: wordId => `review_\$\{wordId\}_/);
+});
+
+for (const away of [false, true]) {
+  test(`学习隐私：${away ? '切后台再回来' : '正常学完'}，只上报会话、时长和作答`, async t => {
+    t.mock.timers.enable({ apis: ['Date', 'setInterval', 'setTimeout'], now: Date.UTC(2026, 11, 31) });
+    const env = browser(t, { stored: { 'learningSystem.guestId': GUEST } });
+    const { TimeTracker } = env.load('utils/timeTracker');
+    const { activeNow } = env.load('src/lib/activeClock');
+    t.mock.method(performance, 'now', () => Date.now());
+    const tracker = new TimeTracker({ userId: GUEST, wordId: 7, sessionType: 'exercise', moduleType: 'exercise', initialLevel: 'C' });
+    t.after(() => tracker.dispose());
+    await settle();
+    t.mock.timers.tick(100_000);
+    document.dispatchEvent(new Event('mousedown'));
+    const startTime = new Date();
+    const foreground = activeNow();
+    t.mock.timers.tick(3_000);
+    if (away) {
+      document.hidden = true;
+      document.dispatchEvent(new Event('visibilitychange'));
+      t.mock.timers.tick(120_000);
+      document.dispatchEvent(new Event('mousemove'));
+      document.hidden = false;
+      document.dispatchEvent(new Event('visibilitychange'));
+    }
+    t.mock.timers.tick(4_000);
+    assert.equal(await tracker.trackExercise({
+      questionId: 'q1', questionType: 'definition', userAnswer: 'a', correctAnswer: 'a', isCorrect: true,
+      startTime, endTime: new Date(), tzOffset: -480,
+      responseTimeSeconds: (activeNow() - foreground) / 1000, hesitationCount: 2, confidenceLevel: 3,
+    }), true);
+    assert.equal(await tracker.endSession(), true);
+    await settle();
+    assert.equal(env.sent.some(r => r.url.endsWith('/events/batch')), false);
+    assert.deepEqual(env.sent.map(r => r.url.split('/api/learning/')[1]), ['session/start', 'exercise/record', 'session/end']);
+    const [start, answer, end] = env.sent.map(r => r.body);
+    assert.equal(start.initialLevel, 'C');
+    assert.equal(answer.sessionId, start.sessionId);
+    assert.deepEqual([answer.responseTimeSeconds, answer.hesitationCount, answer.confidenceLevel], [7, 2, 3]);
+    assert.equal(end.sessionId, start.sessionId);
+    assert.equal(end.completed, true);
+    assert.equal(end.durationSeconds, away ? 227 : 107);
+    assert.equal(end.activeTimeSeconds, 97);
+    assert.ok(!('eventCount' in end));
+  });
+}
+
+test('每隔 30 秒重试建会话和补写档位，关页时用 keepalive 结束', async t => {
+  t.mock.timers.enable({ apis: ['Date', 'setInterval', 'setTimeout'], now: Date.UTC(2026, 11, 31) });
+  const failed = new Set(['session/start', 'session/initial-level']);
+  const env = browser(t, {
+    stored: { 'learningSystem.guestId': GUEST },
+    reply: ({ url }) => failed.delete(url.split('/api/learning/')[1]) ? [503, { success: false }] : [200, { success: true }],
+  });
+  const { TimeTracker } = env.load('utils/timeTracker');
+  const tracker = new TimeTracker({ userId: GUEST, wordId: 7, moduleType: 'word', sessionType: 'learning' });
+  t.after(() => tracker.dispose());
+  await tracker.setInitialLevel('B', 7);
+  assert.equal(env.sent.length, 1);
+  t.mock.timers.tick(30_000);
+  await settle();
+  assert.equal(env.sent.length, 3);
+  t.mock.timers.tick(30_000);
+  await settle();
+  assert.equal(env.sent.length, 4);
+  window.dispatchEvent(new Event('pagehide'));
+  await settle();
+  assert.deepEqual(env.sent.map(r => r.url.split('/session/')[1]), ['start', 'start', 'initial-level', 'initial-level', 'end']);
+  assert.ok(env.sent.every(r => r.body.sessionId === env.sent[0].body.sessionId));
+  assert.equal(env.sent[3].body.initialLevel, 'B');
+  assert.equal(env.sent[4].keepalive, true);
+  assert.equal(env.sent[4].body.activeTimeSeconds, 60);
+  assert.equal(env.sent[4].body.completed, false);
+});
+
+test('window.stop() 中断已离开页面的档位补写，补发档位且不重复结束已确认的会话', async t => {
+  t.mock.timers.enable({ apis: ['Date', 'setInterval', 'setTimeout'], now: Date.UTC(2026, 11, 31) });
+  const env = browser(t, { stored: { 'learningSystem.guestId': GUEST } });
+  const { TimeTracker } = env.load('utils/timeTracker');
+  const { stopPendingLoad } = env.load('src/lib/stopPendingLoad');
+  const tracker = new TimeTracker({ userId: GUEST, wordId: 7, moduleType: 'word', sessionType: 'learning' });
+  t.after(() => tracker.dispose());
+  let attempts = 0;
+  env.reply = ({ url }) => {
+    if (url.endsWith('/initial-level')) {
+      attempts += 1;
+      if (attempts === 1) return [503, { success: false }];
+      if (attempts === 2) return new Promise(resolve => { window.stop = () => resolve([503, { success: false }]); });
+    }
+    return [200, { success: true }];
+  };
+  await tracker.setInitialLevel('D', 7);
+  assert.equal(await tracker.endSession(true), true);
+  tracker.dispose();
+  assert.equal(attempts, 2);
+  stopPendingLoad();
+  await settle();
+  assert.deepEqual(env.sent.map(r => r.url.split('/session/')[1]), ['start', 'initial-level', 'initial-level', 'end', 'initial-level']);
+  assert.deepEqual(env.sent[4].body, env.sent[2].body);
 });
 
 const LOCAL = {

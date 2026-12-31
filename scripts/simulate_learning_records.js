@@ -87,8 +87,7 @@ const simulateSession = async (userId, wordId, moduleType, index) => {
       endTime: new Date().toISOString(),
       durationSeconds: randomInt(120, 480),
       activeTimeSeconds: randomInt(90, 420),
-      completed: true,
-      eventCount: exerciseCount + 2
+      completed: true
     })
   });
 

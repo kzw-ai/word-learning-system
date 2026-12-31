@@ -39,6 +39,7 @@ test('一轮从头到尾：四个词、每个词一节会话、作答齐全、�
   assert.deepEqual(view.words.map(w => [w.wordId, w.total, w.right, w.missed, w.fixed]), [[1, 5, 4, 1, 1], [2, 5, 4, 1, 1], [3, 5, 5, 0, 0], [4, 5, 5, 0, 0]]);
   assert.ok(view.words.every(w => /^\d{4}-\d\d-\d\d \d\d:\d\d:\d\d$/.test(w.nextReviewAt)));
   assert.equal(Object.keys(server.sessions).length, 4);
+  assert.ok(!server.log.some(line => line.startsWith('batch ')));
   assert.equal(new Set(server.records.map(r => r.attemptId)).size, server.records.length);
   server.records.forEach(r => {
     assert.equal(typeof r.isRetry, 'boolean');
@@ -416,6 +417,7 @@ test('用时：切到后台的不算；判不了、改用打字时等的那段�
   const [end] = Object.values(server.ends);
   assert.equal(end.activeTimeSeconds, 15, '后台那一分钟不算有效时长');
   assert.equal(end.durationSeconds, 75);
+  assert.ok(!server.log.some(line => line.startsWith('batch ')));
 });
 
 test('做完时断网：小结照样看，说没交上；连上以后自己补，再查出下次复习时间', async () => {
@@ -1310,35 +1312,4 @@ test('随机走很多遍（断网、退出、隔天、答错、不方便听）�
     Object.keys(got).forEach(key => assert.equal(got[key], truth[key], `seed ${seed} ${key}`));
     assert.deepEqual(Object.keys(truth).filter(key => !(key in got)), [], `seed ${seed} 丢了作答`);
   }
-});
-
-test('行为事件：算在当时那个词的会话上，会话建好以后才发，断网的下次再发', async () => {
-  const { time, server, device } = setup([1, 2]);
-  const page = await device.open();
-  const first = page.view().word.wordId;
-  page.round.track('audio_play', 'option-0', { questionId: page.view().question.id });
-  page.handlers.onHide();
-  await settle();
-  assert.equal(server.events.length, 0, '还没交过作答，会话还没建');
-  await play(page, time, { limit: 1 });
-  const second = page.view().word.wordId;
-  assert.notEqual(second, first);
-  page.round.track('button_click', 'cannot-listen-button');
-  await play(page, time, { limit: 1 });
-  server.online = false;
-  page.handlers.onHide();
-  await settle();
-  assert.equal(server.events.length, 0);
-  server.online = true;
-  await play(page, time);
-  assert.equal(page.view().phase, 'summary');
-  await settle();
-  const wordOf = event => server.sessions[event.sessionId].wordId;
-  assert.deepEqual(server.events.map(event => [event.type, event.target, wordOf(event)]).sort(),
-    [['audio_play', 'option-0', first], ['button_click', 'cannot-listen-button', second]].sort());
-  assert.ok(server.events.every(event => event.pageUrl === '/review' && !Number.isNaN(Date.parse(event.timestamp))));
-  page.round.track('button_click', 'home');
-  page.round.leave();
-  await settle();
-  assert.equal(server.events.length, 2, '小结里没有哪个词，不记');
 });
