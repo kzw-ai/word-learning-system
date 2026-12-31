@@ -520,7 +520,7 @@ const HomeBody = () => {
                 : (
                   <div className="mt-5 short:mt-3">
                     <LevelPicker levels={levels} value={level} onChange={chooseLevel} />
-                    <p className="mt-2 short:mt-1.5 text-note text-ios-secondary">{levelNote(level, stats, statsFailed)}</p>
+                    <p className="mt-2 short:mt-1.5 text-note whitespace-pre-line text-ios-secondary">{levelNote(level, stats, statsFailed)}</p>
                   </div>
                 )}
             </div>
