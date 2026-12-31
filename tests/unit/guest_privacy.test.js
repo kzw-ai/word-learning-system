@@ -305,3 +305,14 @@ test('联系邮箱还是占位：正式构建报错并说明怎么改；测试�
     else process.env.PLACEHOLDER_CONTACT_OK = env;
   }
 });
+
+test('说明页源码里的邮箱不是完整的一串（线上的 Cloudflare 会改写），读出来还是原样', () => {
+  const load = loader();
+  const { createElement } = require('react');
+  const { renderToStaticMarkup } = require('react-dom/server');
+  const { CONTACT_EMAIL } = load('src/lib/contact');
+  const { PRIVACY_POLICY } = load('src/lib/privacyPolicy');
+  const html = renderToStaticMarkup(createElement(load('components/app/Article').default, { sections: PRIVACY_POLICY }));
+  assert.doesNotMatch(html, /[\w.+-]+@[\w-]+\.\w+/);
+  assert.ok(html.replace(/<[^>]*>/g, '').includes(CONTACT_EMAIL));
+});
