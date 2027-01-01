@@ -2728,17 +2728,22 @@ def first_practice(word, hanzi, questions, can):
         return questions
 
 
-# 五级及以上的词只在复习里出的两种题（ExerciseItem.face），客户端用 can= 报了认得才出
+# 只在复习里出的两种题（ExerciseItem.face），客户端用 can= 报了认得才出：五级及以上的词两种都有，四级的词只有 sentence
 UPPER_FACES = frozenset(('sentence', 'typed'))
 
 
 def upper_plan(user_id, word, can):
-    """五级及以上的词这次按第几次复习出题。低级的词、两种新题都不认得的客户端（旧版 App）为 None：按旧题型出。
+    """五级及以上的词、有复习句的四级词这次按第几次复习出题。别的词、不认得这种题的客户端（旧版 App）为 None：按旧题型出。
+    四级的词只有复习时才按这里出，第一次练习还是原来那几道。
     reviews：这个词做完过几次复习（学习期的加巩固期的），第一次练习还没做完的为 None；
     missed：上一次打整词，第一下就打错了，这次一开始就给第一个字"""
-    if not is_upper(word.hsk_level) or not can & UPPER_FACES:
+    upper = is_upper(word.hsk_level)
+    if not can & UPPER_FACES or not upper and ('sentence' not in can or ExerciseItem.query.filter_by(word_id=word.id, face='sentence').first() is None):
         return None
     state = review_state(user_id, word.id) if user_id else None
+    if not upper:
+        return None if state is None or state['pending'] else {
+            'can': can, 'reviews': state['reviews_done'] + state['consolidation_reviews'], 'missed': False}
     if state is None or state['pending']:
         return {'can': can, 'reviews': None, 'missed': False}
     # 弱网时照打的推算时间可能早于首答。每节先按入库顺序取首答，再按作答时间找最近一节。
@@ -2753,7 +2758,7 @@ def upper_plan(user_id, word, can):
 
 
 def upper_items(word, review_types, plan):
-    """五级及以上的词这次出哪几道（ExerciseItem），按出题的先后。
+    """五级及以上的词、四级词复习时这次出哪几道（ExerciseItem），按出题的先后。四级的词没有打整词，填空题位还是补字。
     第一次练习：意思 1、搭配 2、补字 1（第三条搭配只在词的搭配页和以后的复习里）。
     复习：搭配题位一道没见过的句子、一道搭配，填空题位会用的词改成打出整个词；都随复习次数轮着来。打整词和句子选词不能是同一句：
     选项里就有答案。要自己想的排在前面，选项才不会先把答案露出来"""
@@ -2778,6 +2783,8 @@ def upper_items(word, review_types, plan):
         same = [json.loads(item.detail)['sentence'] for item in typed]
         fresh = [item for item in in_turn(sentences, turn) if json.loads(item.detail)['sentence'] not in same]
         collocation = (fresh[:1] + in_turn(plain['collocation'], turn + 2) + fresh[1:])[:2]
+        # 有的四级词两个意思各有一道释义题、一道补字题，也轮着来
+        definition, fill = in_turn(plain['definition'], turn)[:1], in_turn(plain['fill_word'], turn)[:1]
     picked = [*typed, *(item for kind, items in (('definition', definition), ('collocation', collocation), ('fill_word', [] if typed else fill))
                         if wanted(kind) for item in items)]
     return picked or [*definition, *collocation, *fill]

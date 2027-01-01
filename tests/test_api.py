@@ -9919,6 +9919,95 @@ class TestLevelFive(_RoundCase):
 
     # ---- 混合复习 ----
 
+    # ---- 四级的词也有复习句 ----
+
+    @pytest.fixture
+    def level4(self, imp, tmp_path, monkeypatch):
+        """导入四级的词（只有复习句，没有五级的那几样），返回 {词: 词号}；用完删掉"""
+        import json
+        import sqlite3
+        folder = tmp_path / 'hsk4'
+        folder.mkdir()
+        monkeypatch.setattr(imp, 'BATCH_DIR', folder)
+        made = {}
+
+        def put(*words):
+            keep = ('hanzi', 'pinyin', 'definition', 'audio', 'characters', 'collocations', 'examples', 'exercises', 'reviews')
+            words = [{k: w[k] for k in keep if k in w} for w in words]
+            (folder / '复习句.json').write_text(json.dumps({'batch': '复习句', 'status': imp.APPROVED, 'words': words}, ensure_ascii=False), encoding='utf-8')
+            counts = imp.import_details(imp.db, level=4)
+            conn = sqlite3.connect(imp.db)
+            made.update({h: i for h, i in imp.hanzi_map(conn).items() if h in {w['hanzi'] for w in words}})
+            conn.executemany('UPDATE word SET hsk_level = 4 WHERE id = ?', [(i,) for i in made.values()])
+            conn.commit()
+            conn.close()
+            return counts
+        put.ids = made
+        yield put
+        conn = sqlite3.connect(imp.db)
+        ids = [(i,) for i in made.values()]
+        conn.executemany('DELETE FROM exercise_record WHERE session_id IN (SELECT session_id FROM learning_session WHERE word_id = ?)', ids)
+        for table in ('learning_session', 'user_progress', 'character', 'collocation', 'example', 'exercise_item'):
+            conn.executemany(f'DELETE FROM {table} WHERE word_id = ?', ids)
+        conn.executemany('DELETE FROM word WHERE id = ?', ids)
+        conn.execute("DELETE FROM hsk4_batch_owner WHERE batch = '复习句'")
+        conn.commit()
+        conn.close()
+
+    def test_level_four_import_with_review_sentences(self, imp, level4):
+        """复习句排在平常的题后面；重复导不变；撤掉就删；词上不写五级的那几列；格式不对的整个退回"""
+        word = self._material('采购', 'cǎigòu', 'v. to buy', collocations=2)
+        bare = {k: v for k, v in word.items() if k != 'reviews'}
+        items = lambda: self._sql(imp, 'SELECT id, question_type, face, source_slide FROM exercise_item WHERE word_id = ? ORDER BY source_slide', level4.ids['采购'])
+        level4(bare)
+        plain = items()
+        assert level4(word)['items_added'] == 2
+        full = items()
+        assert full[:4] == plain and [row[1:] for row in full[4:]] == [('collocation', 'sentence', 101), ('collocation', 'sentence', 102)]
+        assert self._sql(imp, 'SELECT notes FROM word WHERE id = ?', level4.ids['采购']) == [(None,)]
+        again = level4(word)
+        assert [again[k] for k in ('words_added', 'items_added', 'items_updated', 'items_removed')] == [0] * 4 and items() == full
+        broken = {**word, 'reviews': [word['reviews'][0], {**word['reviews'][1], 'options': ['甲', '乙', '丙', '丁']}]}
+        with pytest.raises(ValueError, match='采购.*options'):
+            level4(broken)
+        with pytest.raises(ValueError, match='采购.*translation'):
+            level4({**word, 'reviews': [{**r, 'translation': None} for r in word['reviews']]})
+        assert items() == full
+        assert level4(bare)['items_removed'] == 2 and items() == plain
+
+    def test_level_four_reviews_use_new_sentences(self, app, anon_client, level4):
+        """第一次练习和没有复习句时一样；复习时一道搭配换成没见过的句子，两句轮着来，题数不变；没有搭配的考两句；
+        旧版 App 照旧；做完一节照样算一次复习"""
+        level4(self._material('采购', 'cǎigòu', 'v. to buy', collocations=2), self._material('反而', "fǎn'ér", 'adv. instead', collocations=0),
+               {k: v for k, v in self._material('运费', 'yùnfèi', 'n. fee', collocations=2).items() if k != 'reviews'})
+        buy, instead, plain = (level4.ids[w] for w in ('采购', '反而', '运费'))
+        learner = _learner('l4reviews')
+        first = ['definition', 'collocation0', 'collocation1', 'fill_word']
+        assert self._shape(self._questions(anon_client, learner, buy)) == first
+        assert self._shape(self._session(anon_client, learner, buy, 'four-0', wait=False, wrong=('definition', 'collocation', 'fill_word'))) == first
+        assert self._shape(self._questions(anon_client, learner, buy, can='listen,part,order')) == first, '旧版 App'
+        seen = [self._session(anon_client, learner, buy, f'four-{n}') for n in (1, 2, 3)]
+        assert [self._shape(q) for q in seen] == [['definition', f'sentence{n}', f'collocation{c}', 'fill_word'] for n, c in ((0, 0), (1, 1), (0, 0))]
+        asked = seen[0][1]
+        assert asked['translation'] == 'Review 0.' and asked['type'] == 'collocation' and 'also' not in asked and sorted(asked['options']) == sorted(['采购', '顺利', '水平', '睡觉'])
+        with app.app_context():
+            import app_phase as mod
+            assert mod.review_state(learner, buy)['reviews_done'] == 3
+        self._session(anon_client, learner, instead, 'four-i0', wait=False, wrong=('definition', 'fill_word'))
+        assert self._shape(self._session(anon_client, learner, instead, 'four-i1')) == ['definition', 'sentence0', 'sentence1', 'fill_word']
+        self._session(anon_client, learner, plain, 'four-p0', wait=False, wrong=('definition', 'collocation', 'fill_word'))
+        _wait_until_due(learner)
+        assert self._shape(self._questions(anon_client, learner, plain)) == first, '没有复习句的词照旧'
+        two = self._material('深', 'shēn', 'adj. deep', collocations=2)
+        two['exercises'].append({**two['exercises'][0], 'stem': 'adj. (of color) dark'})
+        level4(two)
+        self._session(anon_client, learner, level4.ids['深'], 'four-d0', wait=False, wrong=('definition', 'collocation', 'fill_word'))
+        meanings = [self._session(anon_client, learner, level4.ids['深'], f'four-d{n}')[0]['question'] for n in (1, 2)]
+        assert len(set(meanings)) == 2, '两个意思的释义题轮着来'
+        mixed = anon_client.get(f'/api/review/user/{learner}/round?words={buy},{plain}&can=part,order,{self.CAN}', headers=guest_headers(learner)).get_json()['data']
+        assert [self._shape(item['questions']) for item in mixed] == [['definition', 'sentence1', 'collocation1', 'fill_word'], first]
+        assert all('notes' not in item for item in mixed)
+
     @pytest.mark.parametrize('lessons', [5, 6], indirect=True)
     def test_a_round_with_upper_words(self, app, anon_client, lessons):
         """一轮里各级混着：五级的带讲解、两种新题照复习次数出；四级的字段和以前一样"""

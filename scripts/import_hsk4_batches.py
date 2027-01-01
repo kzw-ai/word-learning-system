@@ -158,16 +158,10 @@ def validate_upper(w):
         raise ValueError(f'「{hanzi}」的 gloss 要是非空字符串')
     if not strings(w.get('near')):
         raise ValueError(f'「{hanzi}」的 near 要是字符串数组')
-    for key in ('reviews', 'typing'):
-        if not isinstance(w.get(key), list) or not all(isinstance(row, dict) and isinstance(row.get('sentence'), str) for row in w[key]):
-            raise ValueError(f'「{hanzi}」的 {key} 要是每条都有 sentence 的数组')
-    sentences = set()
-    for r in w['reviews']:
-        options = r.get('options')
-        if (not strings(options) or len(options) != 4 or not all(o.strip() for o in options)
-                or len(set(options)) != 4 or hanzi not in options):
-            raise ValueError(f'「{hanzi}」的 reviews.options 要有四个不同的非空字符串，含答案')
-        sentences.add(r['sentence'])
+    validate_reviews(w)
+    if not isinstance(w.get('typing'), list) or not all(isinstance(row, dict) and isinstance(row.get('sentence'), str) for row in w['typing']):
+        raise ValueError(f'「{hanzi}」的 typing 要是每条都有 sentence 的数组')
+    sentences = {r['sentence'] for r in w['reviews']}
     for t in w['typing']:
         if not strings(t.get('also')):
             raise ValueError(f'「{hanzi}」的 typing.also 要是字符串数组')
@@ -176,14 +170,33 @@ def validate_upper(w):
             raise ValueError(f'「{hanzi}」去掉 typing 的同一句后，reviews 还要有两句不同的句子')
 
 
+def validate_reviews(w):
+    """复习句：每条有句子、英文，四个选项互不相同、含答案"""
+    hanzi, rows = w['hanzi'], w.get('reviews')
+    if not isinstance(rows, list) or not all(isinstance(r, dict) and isinstance(r.get('sentence'), str) for r in rows):
+        raise ValueError(f'「{hanzi}」的 reviews 要是每条都有 sentence 的数组')
+    for r in rows:
+        options = r.get('options')
+        if (not isinstance(options, list) or len(options) != 4 or not all(isinstance(o, str) and o.strip() for o in options)
+                or len(set(options)) != 4 or hanzi not in options):
+            raise ValueError(f'「{hanzi}」的 reviews.options 要有四个不同的非空字符串，含答案')
+        if not isinstance(r.get('translation'), str) or not r['translation'].strip():
+            raise ValueError(f'「{hanzi}」的 reviews.translation 不能为空')
+
+
+def sentence_exercises(w):
+    """没见过的句子里选词（exercise_item.face = sentence），算搭配题，只在复习里出。五级及以上的词都有，四级的词也有"""
+    hanzi = w['hanzi']
+    return [{'question_type': 'collocation', 'face': 'sentence', 'slide': FACE_SLIDES['sentence'] + i,
+             'stem': blanked(hanzi, r['sentence']), 'options': r['options'], 'correct_answer': hanzi,
+             'detail': {'sentence': r['sentence'], 'translation': r['translation'], 'audio': r.get('audio', ''), 'index': i}}
+            for i, r in enumerate(w['reviews'])]
+
+
 def upper_exercises(w):
     """五级及以上的词的题：平常的几道，加上只在复习里出的两种（exercise_item.face）——sentence 没见过的句子里选词，
     算搭配题；typed 打出整个词，算填词题。句子、英文、录音放在 detail 里，不进例句表：例句页只显示学过的那一句"""
-    hanzi, asks = w['hanzi'], list(w['exercises'])
-    for i, r in enumerate(w['reviews']):
-        asks.append({'question_type': 'collocation', 'face': 'sentence', 'slide': FACE_SLIDES['sentence'] + i,
-                     'stem': blanked(hanzi, r['sentence']), 'options': r['options'], 'correct_answer': hanzi,
-                     'detail': {'sentence': r['sentence'], 'translation': r['translation'], 'audio': r.get('audio', ''), 'index': i}})
+    hanzi, asks = w['hanzi'], [*w['exercises'], *sentence_exercises(w)]
     for i, t in enumerate(w['typing']):
         asks.append({'question_type': 'fill_word', 'face': 'typed', 'slide': FACE_SLIDES['typed'] + i,
                      'stem': blanked(hanzi, t['sentence']), 'options': [], 'correct_answer': hanzi,
@@ -199,10 +212,15 @@ def upper_notes(w):
 
 def write_upper(conn, word_id, deck, w, exercises, level):
     """五级及以上的词多出来的几列：等级（导入时就写，不等词频表：没有等级的词会混进三、四级那边）、讲解、字是不是新的意思、题的 face。
-    和 write_content、sync_exercises 分开写，三、四级的词一列也不碰"""
+    和 write_content、sync_exercises 分开写，三、四级的词只写题的 face"""
     conn.execute('UPDATE word SET hsk_level = ?, notes = ? WHERE id = ?', (level, upper_notes(w), word_id))
     ids = [row[0] for row in conn.execute('SELECT id FROM character WHERE word_id = ? ORDER BY id', (word_id,))]
     conn.executemany('UPDATE character SET new_sense = ? WHERE id = ?', [(bool(c.get('new', True)), i) for c, i in zip(w['characters'], ids)])
+    write_faces(conn, deck, exercises)
+
+
+def write_faces(conn, deck, exercises):
+    """题是哪一种（face），和只在复习里出的题的整句、英文、录音（detail）"""
     conn.executemany('UPDATE exercise_item SET face = ?, detail = ? WHERE source_deck = ? AND source_slide = ? AND question_type = ?',
                      [(q.get('face'), json.dumps(q['detail'], ensure_ascii=False) if 'detail' in q else None, deck, q.get('slide', index), q['question_type'])
                       for index, q in enumerate(exercises, 1)])
@@ -350,11 +368,18 @@ def import_batch(conn, batch, now, level=4):
             word_owners[word_id] = name
             known[hanzi] = word_id
             counts[0] += 1
-        deck, exercises = f"HSK{level} {batch['batch']} {hanzi}", upper_exercises(w) if upper else w['exercises']
+        deck, exercises = f"HSK{level} {batch['batch']} {hanzi}", w['exercises']
+        if upper:
+            exercises = upper_exercises(w)
+        elif 'reviews' in w:
+            validate_reviews(w)
+            exercises = [*exercises, *sentence_exercises(w)]
         for i, n in enumerate(sync_exercises(conn, word_id, deck, exercises, now)):
             counts[3 + i] += n
         if upper:
             write_upper(conn, word_id, deck, w, exercises, level)
+        elif 'reviews' in w:
+            write_faces(conn, deck, exercises)
     return counts
 
 

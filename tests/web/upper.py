@@ -546,10 +546,10 @@ def t_offline(browser):
 
 
 def t_lower(browser):
-    """一到四级的词：不带 face、没有用法说明，补字题照旧能手写"""
+    """三级的词（一、二级也一样）：不带 face、没有用法说明，补字题照旧能手写"""
     from review_round import pick_words, study as study_lower
     guest = 'guest_rr' + uuid.uuid4().hex[:20]
-    api('PUT', f'/api/users/{guest}/hsk-level', guest, {'level': 4})
+    api('PUT', f'/api/users/{guest}/hsk-level', guest, {'level': 3})
     word_id, = pick_words(guest, 1)
     study_lower(guest, word_id, ('collocation',))
     ctx, page = device(browser, guest)
@@ -620,8 +620,71 @@ def t_contrast(browser, level):
     ctx.close()
 
 
+def t_level_four(browser):
+    """四级的词：第一次练习没有新句子；复习时一道搭配换成没见过的句子，逐词复习和混合复习里都走到，没有打整词，做完两句都见过"""
+    (word_id, word), = rows("select e.word_id, (select group_concat(character, '') from (select character from character where word_id = e.word_id order by id)) "
+                            "from exercise_item e join word w on w.id = e.word_id where w.hsk_level = 4 group by e.word_id "
+                            "having sum(e.face = 'sentence') = 2 and sum(e.face is null and e.question_type = 'collocation') = 2 order by w.freq_rank limit 1 offset 40")
+    guest, shots, seen = learner(4), os.environ.get('SHOTS'), set()
+    ok('level 4: no new sentence in the first practice', study(guest, word_id, 3, wrong=('definition', 'collocation', 'fill_word')) == ['definition', 'collocation', 'collocation', 'fill_word'])
+    ctx, page = device(browser, guest)
+    page.goto(BASE + '/privacy')
+    for turn in (1, 2):
+        asked = questions(guest, word_id)
+        ok(f'level 4, review {turn}: one new sentence, the rest as before', [kind_of(q) for q in asked] == ['definition', 'sentence', 'collocation', 'fill_word'])
+        seen.add(asked[1]['sentence'])
+        if turn == 2:
+            ctx.close()
+            ctx, page = device(browser, guest)
+            start_round(page)
+        else:
+            seed(page, guest, word_id, word, 'exercise', reviewMode=True)
+            page.goto(BASE + '/exercise')
+        while True:
+            if turn == 2:
+                if reach(page, 'summary', 'material', 'question') == 'summary':
+                    summary_ready(page)
+                    break
+                now = state(page)
+                question = now['question']
+            elif not asked:
+                page.locator('[data-summary]').wait_for(timeout=20000)
+                break
+            else:
+                question = asked.pop(0)
+                page.locator('[data-stem]').wait_for()
+            fresh = question.get('face') == 'sentence'
+            if fresh:
+                ok(f'level 4, review {turn}: the English waits for the answer', question['translation'][:20].replace("'", '’') not in page.locator('main').inner_text())
+                if shots:
+                    page.screenshot(path=f'{shots}/level4-{turn}-question.png')
+            if question['type'] == 'fill_word' and not page.locator(INPUT).count():
+                page.get_by_role('button', name=re.compile('Type')).first.click()
+            solve_step(page, question)
+            if fresh:
+                sheet = page.locator('[data-feedback]')
+                ok(f'level 4, review {turn}: then the English and the recording are there', question['translation'][:12].replace("'", '’') in sheet.inner_text().replace('\u00a0', ' ')
+                   and sheet.get_by_role('button', name='Play the sentence').count() == 1)
+                if shots:
+                    page.wait_for_timeout(400)
+                    page.screenshot(path=f'{shots}/level4-{turn}-answer.png')
+            page.wait_for_timeout(600)
+            if turn == 2:
+                go_on(page)
+            else:
+                page.locator('[data-feedback-continue]').click()
+            page.wait_for_timeout(250)
+        if shots:
+            page.screenshot(path=f'{shots}/level4-{turn}-summary.png')
+        age(guest, 20)
+    ok('level 4: two reviews showed both sentences', len(seen) == 2)
+    ok('level 4: the answers are saved as new sentences', rows("select count(*) from exercise_record r join learning_session s on s.session_id = r.session_id "
+                                                                 "where s.user_id = ? and r.face = 'sentence' and r.is_correct = 1", guest) == [(2,)])
+    ctx.close()
+
+
 SCENARIOS = [('levels', t_levels), ('level_up', t_level_up), ('notes', t_notes), ('journey', t_journey), ('typed', t_typed), ('hint_first', t_hint_first),
-             ('ime', t_ime), ('keys', t_keys), ('offline', t_offline), ('contrast', t_contrast), ('lower', t_lower)]
+             ('ime', t_ime), ('keys', t_keys), ('offline', t_offline), ('contrast', t_contrast), ('four', t_level_four), ('lower', t_lower)]
 
 
 def main():
