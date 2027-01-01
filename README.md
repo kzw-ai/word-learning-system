@@ -4,9 +4,9 @@
 [![CI](https://github.com/kzw-ai/zici-learn-chinese/actions/workflows/ci.yml/badge.svg?branch=main)](https://github.com/kzw-ai/zici-learn-chinese/actions/workflows/ci.yml)
 [![License: MIT](https://img.shields.io/badge/License-MIT-green.svg)](./LICENSE)
 
-Zici (字词, *zìcí*, “characters and words”) teaches the 1,989 words of HSK 1 to 4 (the 2025 syllabus) one at a time: how the characters are built, what the word means, which words go with it, and how to use it in a sentence. Then you practice it, write it by hand, and see it again just before you would forget it.
+Zici (字词, *zìcí*, “characters and words”) teaches the 5,373 words of HSK 1 to 6 (the 2025 syllabus) one at a time: how the characters are built, what the word means, which words go with it, and how to use it in a sentence. Then you practice it, write it by hand, and see it again just before you would forget it.
 
-**[Start learning at learnchinese.kzwbelieve.top](https://learnchinese.kzwbelieve.top)**. It is free, works on phones and computers, and needs no sign-up.
+**[Start learning at learnchinese.kzwbelieve.top](https://learnchinese.kzwbelieve.top)**. It is free (HSK 5 and 6 are in early access and free for now), works on phones and computers, and needs no sign-up.
 
 <a href="https://learnchinese.kzwbelieve.top"><img src="docs/screenshots/hero.png?v=8" alt="Four screens: the characters in 咖啡 and what their parts do, the word 咖啡 with a picture, a phrase question for 顺利, and a handwritten answer marked correct"></a>
 
@@ -66,11 +66,11 @@ There is also a React Native app for iOS and Android, in the `mobile/` folder on
 
 ## What you learn
 
-- Every word in levels 1 to 4 of the 2025 syllabus (HSK 3.0): **300 HSK 1 words**, **197 HSK 2 words**, **498 HSK 3 words** and **994 HSK 4 words**. You choose a level on the home page and can switch at any time.
+- Every word in levels 1 to 6 of the 2025 syllabus (HSK 3.0): **300 HSK 1 words**, **197 HSK 2 words**, **498 HSK 3 words**, **994 HSK 4 words**, **1,594 HSK 5 words** and **1,790 HSK 6 words**. You choose a level on the home page and can switch at any time.
 - HSK 1 and 2 words also explain what each part of a character does and list the other words it builds. 165 of these words have a picture.
-- Each word comes with a character breakdown, collocations, example sentences and practice questions. Words that learners mix up are paired (154 pairs, such as 适合 and 合适) and get their own contrast exercises.
+- Each word comes with a character breakdown, collocations, example sentences and practice questions. Words that learners mix up are paired (296 pairs, such as 适合 and 合适) and get their own contrast exercises.
 - Words, characters, collocations and example sentences all have audio: pre-generated Mandarin recordings, with the browser's speech synthesis as a fallback.
-- The word lists, collocations, example sentences and the wrong options in multiple-choice questions were produced in batches following section 5.3 of the thesis. The author reviewed the original HSK 3 and 4 batches (the words of the 2012 syllabus) before they went live. The HSK 1 and 2 materials, and the HSK 3 and 4 words added for the 2025 syllabus, were written by large language models and cross-checked by separate ones. See [学习资料制作](./学习资料制作/README.md) (in Chinese).
+- The word lists, collocations, example sentences and the wrong options in multiple-choice questions were produced in batches following section 5.3 of the thesis. The author reviewed the original HSK 3 and 4 batches (the words of the 2012 syllabus) before they went live. The HSK 1, 2, 5 and 6 materials, and the HSK 3 and 4 words added for the 2025 syllabus, were written by large language models and cross-checked by separate ones. See [学习资料制作](./学习资料制作/README.md) (in Chinese).
 
 ## How learning works
 
@@ -82,9 +82,9 @@ There is also a React Native app for iOS and Android, in the `mobile/` folder on
    | C | I know the meaning, not which words go with it | Collocations |
    | D | I know the collocations, but can't use it in a sentence yet | Sentences |
    | E | I can use it in a sentence | Practice |
-2. **Five steps**: character → word → collocation → sentence → practice. Single-character words at HSK 3 and 4 skip the character step, and words without collocations skip the collocation step. Swipe or tap the progress bar to move between steps.
-3. **Practice**: three question types, definition, collocation and fill-in. Fill-in questions are handwritten by default on phones and graded stroke by stroke; on a computer they default to typing, and learners can still switch to writing with the mouse. HSK 1 and 2 words start with a listening question; for some characters they ask for the missing part instead of handwriting, and words without collocations ask learners to put a sentence in order.
-4. **Confusable-word contrast**: a target word and its confusable partner are first learned separately; contrast questions open once both are learned well enough. An HSK 4 word must have finished its learning phase; an HSK 1 to 3 partner must have been learned and reviewed once.
+2. **Five steps**: character → word → collocation → sentence → practice. Single-character words at HSK 3 and 4 skip the character step, as do HSK 5 and 6 words whose characters you have already learned, and words without collocations skip the collocation step. Swipe or tap the progress bar to move between steps.
+3. **Practice**: three question types, definition, collocation and fill-in. Fill-in questions are handwritten by default on phones and graded stroke by stroke; on a computer they default to typing, and learners can still switch to writing with the mouse. HSK 1 and 2 words start with a listening question; for some characters they ask for the missing part instead of handwriting, and words without collocations ask learners to put a sentence in order. When HSK 4, 5 and 6 words come up for review, learners also choose the word for a sentence they have not seen before; for many HSK 5 and 6 words they type it in.
+4. **Confusable-word contrast**: a target word and its confusable partner are first learned separately; contrast questions open once both are learned well enough. An HSK 4 word must have finished its learning phase; an HSK 1 to 3 partner must have been learned and reviewed once. For HSK 5 and 6 words, a partner from a lower level does not have to be learned first.
 5. **Mixed review rounds**: words due for review are practiced up to four at a time, with their questions mixed together. A word answered wrong last time shows its study material first, and missed questions come back at the end of the round. The first dozen words each day also get one extra question that does not count toward their schedule: pick the word you hear, or pick what a word means (HSK 1 and 2 words also ask for a missing part or the order of a sentence). A round can be left at any point and picked up later.
 6. **Today's review and the dashboard**: words due for review are listed under Today's Review; the dashboard shows progress and the recommended next step. Due reviews come first, then new words, balanced across high-, mid- and low-frequency words.
 
@@ -101,7 +101,7 @@ For every question the site records whether the answer was right, how long it to
 | Number of answer changes | Whether the word moves on to a longer interval or stays where it is once more |
 | Recent accuracy, mistakes in a row, days overdue | Which of the due words comes first |
 | Words already learned | Which new word comes next (HSK 3 and 4 balance high-, mid- and low-frequency words), and when a pair of confusable words opens |
-| Characters already learned in other words | Which characters still need explaining (HSK 1 and 2) |
+| Characters already learned in other words | Which characters still need explaining (HSK 1, 2, 5 and 6) |
 
 Typing and handwriting take longer than choosing an option, so their times are scaled before they are compared. We record total and active time for each step. Neither affects the review schedule. We don’t log individual clicks, pauses, or audio plays.
 
@@ -170,9 +170,9 @@ node scripts/copy_hanzi_data.js       # stroke data for handwriting; without it,
 python3 scripts/import_sample_materials.py   # creates words_extended.db with 100 sample words
 ```
 
-The sample (`data/sample_materials/`) has 100 words from all four levels and 13 pairs of confusable words, with the same text as the live site: enough to try learning, practice, review and contrast locally.
+The sample (`data/sample_materials/`) has 100 words from HSK 1 to 4 and 13 pairs of confusable words, with the same text as the live site: enough to try learning, practice, review and contrast locally.
 
-The [live site](https://learnchinese.kzwbelieve.top) has 1,989 words. The full materials and the audio recordings are not in the repository, because some of the sentences come from published textbooks. Without the recordings, the speaker buttons use the browser's speech synthesis, and there are no listening questions.
+The [live site](https://learnchinese.kzwbelieve.top) has 5,373 words. The full materials, including everything for HSK 5 and 6, and the audio recordings are not in the repository. Without the recordings, the speaker buttons use the browser's speech synthesis, and there are no listening questions.
 
 ### Starting
 
@@ -207,7 +207,7 @@ End-to-end tests and the browser regression tests are described in [tests/README
 
 | Page | Route | What it does |
 |---|---|---|
-| Home | `/` | Choose HSK 1, 2, 3 or 4 on the first visit; continue learning from here afterwards |
+| Home | `/` | Choose a level from HSK 1 to 6 on the first visit; continue learning from here afterwards |
 | VKS self-rating | `/word-learning-entrance` | Rate a new word to decide where to start |
 | Characters | `/character-learning` | Pronunciation and meaning of each character in the word |
 | Word | `/word-learning` | Meaning and usage |
@@ -270,7 +270,7 @@ auth.py                sign-up, sign-in, sessions
 models_extended.py     database tables
 gunicorn.conf.py       production gunicorn settings
 scripts/               material import, backend switch script, etc.
-data/                  sample learning materials, HSK 3 and 4 frequency tiers, character parts and picture credits (HSK 1 and 2), review questions
+data/                  sample learning materials, HSK 3 to 6 frequency tiers, character parts and picture credits (HSK 1 and 2), review questions
 学习资料制作/           pipeline and tools for producing learning materials
 tests/                 pytest, end-to-end tests, browser regression
 docs/                  development and testing docs, screenshots
